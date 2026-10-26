@@ -10,9 +10,13 @@ use super::{
     python_tests::discover_python_tests,
 };
 use crate::call_graph::pyan3::{Pyan3Provider, Pyan3Status};
-use models::{call_graph::Language, python_impact::*};
+use models::{
+    call_graph::Language,
+    python_impact::*,
+};
 use std::{
     path::{Path, PathBuf},
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -97,10 +101,7 @@ pub fn analyze_python_impact(
             }
             Pyan3Status::Failed => {
                 let mut d = result.diagnostics;
-                d.insert(
-                    0,
-                    "pyan3 failed; falling back to conservative selection".into(),
-                );
+                d.insert(0, "pyan3 failed; falling back to conservative selection".into());
                 (PythonStageStatus::Failed, d)
             }
         };
@@ -193,9 +194,10 @@ pub fn analyze_python_impact(
             let selected = discovered_tests
                 .iter()
                 .map(|t| {
-                    let mut reasons = vec![PythonSelectionReason::ConservativeFallback {
-                        diagnostic: conservative_diag.clone(),
-                    }];
+                    let mut reasons =
+                        vec![PythonSelectionReason::ConservativeFallback {
+                            diagnostic: conservative_diag.clone(),
+                        }];
                     // Annotate with graph-suggested changed callables (advisory).
                     if let Some(suggestion) = graph_suggested_tests.iter().find(|s| &s.test == t) {
                         for target in &suggestion.changed_targets {
@@ -351,8 +353,13 @@ fn find_python_scope(project_root: &Path, changed_elements: &[PythonChangedEleme
         }
     }
 
-    // No marker found anywhere — fall back to project_root so pyan3 sees the full project.
-    project_root.to_path_buf()
+    // No marker found — check if project_root itself has a marker.
+    if MARKERS.iter().any(|m| project_root.join(m).exists()) {
+        return project_root.to_path_buf();
+    }
+
+    // Last resort: use the common ancestor directory directly.
+    common.to_path_buf()
 }
 
 fn resolve_revision(root: &Path, rev: &str) -> Result<String, PythonImpactError> {
@@ -437,14 +444,8 @@ fn read_python_diff(
                 .filter(|l| l.starts_with("@@ "))
             {
                 let parts: Vec<_> = line.split(' ').collect();
-                let old = parts
-                    .get(1)
-                    .and_then(|s| s.strip_prefix('-'))
-                    .and_then(super::git_diff::parse_hunk_side);
-                let new = parts
-                    .get(2)
-                    .and_then(|s| s.strip_prefix('+'))
-                    .and_then(super::git_diff::parse_hunk_side);
+                let old = parts.get(1).and_then(|s| s.strip_prefix('-')).and_then(parse_hunk_side);
+                let new = parts.get(2).and_then(|s| s.strip_prefix('+')).and_then(parse_hunk_side);
                 if let (Some((os, oc)), Some((ns, nc))) = (old, new) {
                     hunks.push(PythonHunk {
                         old_start: os,

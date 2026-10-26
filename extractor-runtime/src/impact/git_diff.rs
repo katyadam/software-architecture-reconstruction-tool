@@ -1,8 +1,4 @@
-use super::{
-    ModuleCatalog,
-    inert::is_inert_path,
-    java_changes::{map_java_range, map_java_range_in_source},
-};
+use super::{ModuleCatalog, inert::is_inert_path, java_changes::{map_java_range, map_java_range_in_source}};
 use models::{ChangedElement, ChangedElementKind};
 use std::{ops::RangeInclusive, path::Path, process::Command};
 use thiserror::Error;
@@ -160,6 +156,7 @@ pub(super) fn parse_hunk_side(value: &str) -> Option<(u32, u32)> {
     let (s, c) = value.split_once(',').unwrap_or((value, "1"));
     Some((s.parse().ok()?, c.parse().ok()?))
 }
+
 
 /// Runs Git in the candidate checkout and returns UTF-8 standard output.
 fn git_output(project_root: &Path, arguments: &[&str]) -> Result<String, ImpactError> {
