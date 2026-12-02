@@ -9,7 +9,6 @@ mod go_package;
 mod go_package_changes;
 pub mod go_package_selection;
 mod go_selection;
-mod inert;
 mod java_changes;
 mod java_modules;
 mod java_tests;
