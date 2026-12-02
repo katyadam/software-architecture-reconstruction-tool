@@ -121,6 +121,42 @@ pub fn analyze_changes_with_catalog(
     Ok(deduplicate(changes))
 }
 
+pub(super) fn run_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = Command::new("git")
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().into());
+    }
+    Ok(out.stdout)
+}
+
+pub(super) fn resolve_revision(root: &Path, rev: &str) -> Result<String, String> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return Err("revision must not be empty or a Git option".into());
+    }
+    let raw = run_git(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )?;
+    String::from_utf8(raw)
+        .map_err(|_| "non-UTF8 revision output".into())
+        .map(|s| s.trim().into())
+}
+
+pub(super) fn parse_hunk_side(value: &str) -> Option<(u32, u32)> {
+    let (s, c) = value.split_once(',').unwrap_or((value, "1"));
+    Some((s.parse().ok()?, c.parse().ok()?))
+}
+
 /// Runs Git in the candidate checkout and returns UTF-8 standard output.
 fn git_output(project_root: &Path, arguments: &[&str]) -> Result<String, ImpactError> {
     let output = Command::new("git")
