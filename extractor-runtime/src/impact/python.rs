@@ -1,8 +1,14 @@
 //! Git-to-source change mapping for Python test impact analysis.
 //!
-//! When all changed elements are callable-level and pyan3 produces a call graph, the tool
+//! When all changed elements are callable-level and a call graph is available, the tool
 //! uses `CallGraphPrecise` mode to select only tests reachable from changed callables.
 //! Otherwise it falls back to `ConservativeAll` (run every discovered test).
+//!
+//! **Call-graph backends** (tried in order):
+//! 1. **PyCG** — inter-procedural, flow-sensitive; primary backend. Correctly models class
+//!    instantiation and dispatch. Does not trace through live gRPC/network calls, which is
+//!    correct: cross-service propagation is handled by the inter-service messaging layer.
+//! 2. **pyan3** — import-graph heuristic; fallback when PyCG is not installed or fails.
 
 use super::{
     python_changes::{PythonFileDiff, PythonHunk, map_python_changes},
