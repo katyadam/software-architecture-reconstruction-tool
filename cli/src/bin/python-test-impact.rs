@@ -23,9 +23,6 @@ struct Arguments {
     /// Seconds to allow pyan3 to run as fallback when PyCG is unavailable (0 = skip fallback).
     #[arg(long, default_value = "30")]
     pyan3_timeout_secs: u64,
-    /// Seconds to allow PyCG to run (0 = skip; PyCG is tried first when non-zero).
-    #[arg(long, default_value = "0")]
-    pycg_timeout_secs: u64,
 }
 
 fn main() -> Result<()> {

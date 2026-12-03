@@ -159,7 +159,9 @@ fn collect_recursive(root: &Path, dir: &Path, out: &mut Vec<String>) {
             Err(_) => continue,
         };
         if path.is_dir() {
-            if name.starts_with('.') || name == "__pycache__" {
+            if name.starts_with('.')
+                || matches!(name.as_str(), "__pycache__" | "venv" | "env" | "Lib" | "site-packages")
+            {
                 continue;
             }
             collect_recursive(root, &path, out);
@@ -199,7 +201,7 @@ pub fn parse_pycg_output(text: &str) -> HashMap<String, Vec<String>> {
                         .flatten()
                         .filter_map(|c| c.as_str().map(str::to_owned))
                 })
-                .collect::<std::collections::HashSet<_>>()
+                .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect();
             for callee in &callees {
@@ -244,18 +246,20 @@ fn tail(text: &str) -> &str {
 }
 
 fn wait_with_timeout(
-    child: std::process::Child,
+    mut child: std::process::Child,
     timeout: Duration,
 ) -> Result<std::process::Output, String> {
-    use std::{sync::mpsc, thread};
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(timeout) {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(e)) => Err(format!("pycg I/O error: {e}")),
-        Err(_) => Err(format!("pycg timed out after {}s", timeout.as_secs())),
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(_) => return child.wait_with_output().map_err(|e| e.to_string()),
+            None if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("pycg timed out after {}s", timeout.as_secs()));
+            }
+            None => std::thread::sleep(Duration::from_millis(100)),
+        }
     }
 }
 
