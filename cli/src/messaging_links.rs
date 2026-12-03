@@ -59,6 +59,13 @@ pub fn extract_messaging_links(
         project_dir,
         module_roots,
     ));
+    links.sort_by(|a, b| {
+        (&a.producer_file, &a.consumer_file, &a.destination).cmp(&(
+            &b.producer_file,
+            &b.consumer_file,
+            &b.destination,
+        ))
+    });
     links.dedup_by(|a, b| {
         a.producer_file == b.producer_file
             && a.consumer_file == b.consumer_file
@@ -190,9 +197,8 @@ fn match_rest_links(
     links
 }
 
-/// Returns true when both methods are the same, or either side is unknown/unset.
 fn http_methods_match(caller: HttpMethod, endpoint: HttpMethod) -> bool {
-    caller == endpoint
+    caller == HttpMethod::Unknown || endpoint == HttpMethod::Unknown || caller == endpoint
 }
 
 /// Returns true when the caller's target URI path matches the endpoint URI (possibly with
@@ -336,12 +342,7 @@ fn rabbitmq_binding_matches_consumer(binding: &MessageEdge, consumer: &MessageEd
 }
 
 fn grpc_service_matches(a: &str, b: &str) -> bool {
-    canonical_grpc_service(a) == canonical_grpc_service(b)
-}
-
-fn canonical_grpc_service(destination: &str) -> &str {
-    let base = destination.split('/').next().unwrap_or_default();
-    base.strip_suffix("Service").unwrap_or(base)
+    a.split('/').next().unwrap_or_default() == b.split('/').next().unwrap_or_default()
 }
 
 fn module_for_file<'a>(
@@ -495,6 +496,94 @@ mod tests {
         assert!(links.is_empty());
     }
 
+    #[test]
+    fn rabbitmq_binding_routes_producer_to_consumer() {
+        let edges = vec![
+            make_edge(
+                MessageRole::Producer,
+                CommunicationProtocol::RabbitMq,
+                MessageDestinationKind::ExchangeRoutingKey,
+                "orders.exchange/created",
+                None,
+                None,
+                Some("orders.exchange"),
+                Some("created"),
+                "svc-a/OrderPublisher.java",
+            ),
+            make_edge(
+                MessageRole::Binding,
+                CommunicationProtocol::RabbitMq,
+                MessageDestinationKind::Queue,
+                "orders.exchange/created",
+                None,
+                Some("billing-queue"),
+                Some("orders.exchange"),
+                Some("created"),
+                "svc-b/BillingConfig.java",
+            ),
+            make_edge(
+                MessageRole::Consumer,
+                CommunicationProtocol::RabbitMq,
+                MessageDestinationKind::Queue,
+                "billing-queue",
+                None,
+                Some("billing-queue"),
+                None,
+                None,
+                "svc-b/BillingListener.java",
+            ),
+        ];
+        let project = Path::new("/p");
+        let modules = vec![PathBuf::from("/p/svc-a"), PathBuf::from("/p/svc-b")];
+        let links = match_cross_module_links(&edges, project, &modules);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].producer_file, "svc-a/OrderPublisher.java");
+        assert_eq!(links[0].consumer_file, "svc-b/BillingListener.java");
+    }
+
+    #[test]
+    fn rabbitmq_binding_queue_mismatch_not_matched() {
+        let edges = vec![
+            make_edge(
+                MessageRole::Producer,
+                CommunicationProtocol::RabbitMq,
+                MessageDestinationKind::ExchangeRoutingKey,
+                "ex/key",
+                None,
+                None,
+                Some("ex"),
+                Some("key"),
+                "svc-a/Producer.java",
+            ),
+            make_edge(
+                MessageRole::Binding,
+                CommunicationProtocol::RabbitMq,
+                MessageDestinationKind::Queue,
+                "ex/key",
+                None,
+                Some("queue-x"),
+                Some("ex"),
+                Some("key"),
+                "svc-b/Config.java",
+            ),
+            make_edge(
+                MessageRole::Consumer,
+                CommunicationProtocol::RabbitMq,
+                MessageDestinationKind::Queue,
+                "queue-y",
+                None,
+                Some("queue-y"),
+                None,
+                None,
+                "svc-b/Listener.java",
+            ),
+        ];
+        let project = Path::new("/p");
+        let modules = vec![PathBuf::from("/p/svc-a"), PathBuf::from("/p/svc-b")];
+        let links = match_cross_module_links(&edges, project, &modules);
+        assert!(links.is_empty(), "binding queue mismatch must not produce a link");
+    }
+
     fn make_restcall(target_uri: &str, method: HttpMethod, file_path: &str) -> RestCall {
         RestCall {
             function_name: "fn".into(),
@@ -613,5 +702,36 @@ mod tests {
         assert!(path_template_matches("/api/{svc}/items/{id}", "/api/shop/items/7"));
         assert!(!path_template_matches("/api/orders/{id}", "/api/payments/42"));
         assert!(!path_template_matches("/api/orders/{id}", "/api/orders/42/detail"));
+    }
+
+    #[test]
+    fn unknown_http_method_matches_any_endpoint() {
+        let restcalls = vec![make_restcall(
+            "http://svc-b/api/payments",
+            HttpMethod::Unknown,
+            "svc-a/Client.java",
+        )];
+        let endpoints = vec![make_endpoint(
+            "/api/payments",
+            HttpMethod::POST,
+            "svc-b/Controller.java",
+        )];
+        let project = Path::new("/p");
+        let modules = vec![PathBuf::from("/p/svc-a"), PathBuf::from("/p/svc-b")];
+        let links = match_rest_links(&restcalls, &endpoints, project, &modules);
+        assert_eq!(links.len(), 1, "Unknown caller method must match any endpoint method");
+    }
+
+    #[test]
+    fn grpc_service_names_differing_only_by_suffix_do_not_match() {
+        // "FooService/Method" and "Foo/Method" must NOT match after the suffix-strip removal.
+        assert!(
+            !grpc_service_matches("FooService/Method", "Foo/Method"),
+            "FooService and Foo are different services"
+        );
+        assert!(
+            grpc_service_matches("OrderService/Get", "OrderService/Create"),
+            "same service, different methods must match"
+        );
     }
 }
