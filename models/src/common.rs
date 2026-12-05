@@ -13,6 +13,8 @@ pub enum HttpMethod {
     PATCH,
     HEAD,
     OPTIONS,
+    /// Method could not be determined statically; treated as matching any endpoint.
+    Unknown,
 }
 
 impl HttpMethod {
@@ -35,6 +37,7 @@ impl HttpMethod {
             Self::PATCH => "PATCH",
             Self::HEAD => "HEAD",
             Self::OPTIONS => "OPTIONS",
+            Self::Unknown => "UNKNOWN",
         }
     }
 }
@@ -51,7 +54,7 @@ impl FromStr for HttpMethod {
             "PATCH" | "PATCH_STREAM_RESPONSE" => Ok(HttpMethod::PATCH),
             "HEAD" | "HEAD_STREAM_RESPONSE" => Ok(HttpMethod::HEAD),
             "OPTIONS" | "OPTIONS_STREAM_RESPONSE" => Ok(HttpMethod::OPTIONS),
-            _ => Err(format!("Invalid HTTP method: {s}")),
+            _ => Ok(HttpMethod::Unknown),
         }
     }
 }
