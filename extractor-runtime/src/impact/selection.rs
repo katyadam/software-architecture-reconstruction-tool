@@ -369,16 +369,24 @@ fn callable_signature_matches(graph_signature: &str, changed_signature: &str) ->
     if graph_signature == changed_signature {
         return true;
     }
-    let Some((class_name, method_with_parentheses)) = changed_signature.split_once('.') else {
-        return false;
-    };
-    let Some(method_name) = method_with_parentheses.strip_suffix("()") else {
-        return false;
+    let (class_name, method_name) = if let Some((cn, rest)) = changed_signature.split_once('.') {
+        (cn, rest.split_once('(').map_or(rest, |(n, _)| n))
+    } else {
+        // Constructor format "ClassName(params)": in Java source the constructor name == class name.
+        let cn = changed_signature
+            .split_once('(')
+            .map_or(changed_signature, |(n, _)| n);
+        (cn, cn)
     };
     signature_belongs_to_class(graph_signature, class_name)
         && graph_signature
             .split_once('/')
-            .is_some_and(|(_, declaration)| declaration.contains(&format!(" {method_name}(")))
+            .is_some_and(|(_, declaration)| {
+                let call = format!("{method_name}(");
+                // Methods: "void changed()" — space before name from return type.
+                // Constructors: "Order(String)" — name at start, no return type.
+                declaration.contains(&format!(" {call}")) || declaration.starts_with(&call)
+            })
 }
 
 /// Matches resolved callable IDs and JVM test identities emitted by JUnit source discovery.
@@ -467,6 +475,14 @@ mod tests {
         assert!(callable_signature_matches(
             "class:Service/void changed()",
             "Service.changed()"
+        ));
+    }
+
+    #[test]
+    fn matches_constructor_no_dot_format_to_extractor_signature() {
+        assert!(callable_signature_matches(
+            "class:Order/Order(String)",
+            "Order(String)"
         ));
     }
 
