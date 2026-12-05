@@ -19,7 +19,12 @@ pub(super) fn map_java_range(
         .owner_for(source_path)
         .to_string_lossy()
         .into_owned();
-    Ok(map_java_range_in_source(&code, &module_root, source_path, range))
+    Ok(map_java_range_in_source(
+        &code,
+        &module_root,
+        source_path,
+        range,
+    ))
 }
 
 /// Maps a line range in already-loaded Java source to changed elements.
@@ -182,7 +187,10 @@ mod tests {
         parser.parse(code, None).unwrap()
     }
 
-    fn first_node_of_kind<'t>(root: tree_sitter::Node<'t>, kind: &str) -> Option<tree_sitter::Node<'t>> {
+    fn first_node_of_kind<'t>(
+        root: tree_sitter::Node<'t>,
+        kind: &str,
+    ) -> Option<tree_sitter::Node<'t>> {
         if root.kind() == kind {
             return Some(root);
         }

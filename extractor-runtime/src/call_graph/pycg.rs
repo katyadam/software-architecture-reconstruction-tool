@@ -45,8 +45,7 @@ impl PyCGProvider {
         }
 
         // PyCG writes JSON to a file rather than stdout; use a unique temp path.
-        let tmp_path = std::env::temp_dir()
-            .join(format!("pycg-{}.json", uuid::Uuid::new_v4()));
+        let tmp_path = std::env::temp_dir().join(format!("pycg-{}.json", uuid::Uuid::new_v4()));
 
         let mut cmd = Command::new("pycg");
         cmd.args(&files);
@@ -160,7 +159,10 @@ fn collect_recursive(root: &Path, dir: &Path, out: &mut Vec<String>) {
         };
         if path.is_dir() {
             if name.starts_with('.')
-                || matches!(name.as_str(), "__pycache__" | "venv" | "env" | "Lib" | "site-packages")
+                || matches!(
+                    name.as_str(),
+                    "__pycache__" | "venv" | "env" | "Lib" | "site-packages"
+                )
             {
                 continue;
             }
@@ -273,8 +275,14 @@ mod tests {
         let json = r#"{"calls": {"mymod.MyClass.method": [{"callees": ["other.OtherClass.other"], "col": 4, "line": 5}]}, "format": "pycg/1"}"#;
         let edges = parse_pycg_output(json);
         assert!(edges.contains_key("mymod.MyClass.method"), "{edges:?}");
-        assert_eq!(edges["mymod.MyClass.method"], vec!["other.OtherClass.other"]);
-        assert!(edges.contains_key("other.OtherClass.other"), "callee must be a key");
+        assert_eq!(
+            edges["mymod.MyClass.method"],
+            vec!["other.OtherClass.other"]
+        );
+        assert!(
+            edges.contains_key("other.OtherClass.other"),
+            "callee must be a key"
+        );
         assert!(edges["other.OtherClass.other"].is_empty());
     }
 
@@ -299,10 +307,14 @@ mod tests {
     // Legacy flat format tests (backward compatibility)
     #[test]
     fn parse_pycg_legacy_extracts_edges() {
-        let json = r#"{"mymod.MyClass.method": ["other.OtherClass.other"], "other.OtherClass.other": []}"#;
+        let json =
+            r#"{"mymod.MyClass.method": ["other.OtherClass.other"], "other.OtherClass.other": []}"#;
         let edges = parse_pycg_output(json);
         assert!(edges.contains_key("mymod.MyClass.method"), "{edges:?}");
-        assert_eq!(edges["mymod.MyClass.method"], vec!["other.OtherClass.other"]);
+        assert_eq!(
+            edges["mymod.MyClass.method"],
+            vec!["other.OtherClass.other"]
+        );
         assert!(edges.contains_key("other.OtherClass.other"));
         assert!(edges["other.OtherClass.other"].is_empty());
     }
