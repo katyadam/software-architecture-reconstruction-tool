@@ -579,13 +579,11 @@ fn kafka_producer_change_selects_consumer_service_tests() {
         });
 
     assert_eq!(
-        messaging_reason["messaging_consumer"]["destination"],
-        "orders",
+        messaging_reason["messaging_consumer"]["destination"], "orders",
         "messaging destination must match Kafka topic"
     );
     assert_eq!(
-        messaging_reason["messaging_consumer"]["protocol"],
-        "kafka",
+        messaging_reason["messaging_consumer"]["protocol"], "kafka",
         "messaging protocol must be kafka"
     );
 }

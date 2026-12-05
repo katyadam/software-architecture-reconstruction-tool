@@ -89,11 +89,12 @@ fn run(arguments: Arguments) -> Result<()> {
         let messaging_links = if arguments.no_messaging_analysis || module_roots.len() < 2 {
             vec![]
         } else {
-            cli::messaging_links::extract_messaging_links(&project, &module_roots)
-                .unwrap_or_else(|e| {
+            cli::messaging_links::extract_messaging_links(&project, &module_roots).unwrap_or_else(
+                |e| {
                     eprintln!("[tia] messaging link extraction failed: {e}");
                     vec![]
-                })
+                },
+            )
         };
         let result = cli::configured_java_impact::analyze_configured_impact(
             &project,
