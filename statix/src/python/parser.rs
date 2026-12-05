@@ -160,6 +160,16 @@ fn parse_block(
             "try_statement" => {
                 stmts.extend(parse_try(child, source, scope_vars)?);
             }
+            // `with` / `async with`: no block scope in Python, so the body joins the current scope.
+            "with_statement" => {
+                let body = child
+                    .child_by_field_name("body")
+                    .ok_or(ParseError::FieldNotFound("with body".to_string()))?;
+                for name in with_aliases(child, source)? {
+                    stmts.push(bind_unknown(name, scope_vars));
+                }
+                stmts.extend(parse_block(body, source, scope_vars)?);
+            }
             "return_statement" => {
                 let expr = child
                     .named_child(0)
@@ -170,6 +180,44 @@ fn parse_block(
         }
     }
     Ok(stmts)
+}
+
+/// Names bound by `with a() as x, b() as y:`. Tuple targets are skipped.
+fn with_aliases(with_stmt: Node, source: &str) -> Result<Vec<String>, ParseError> {
+    let mut names = Vec::new();
+    let mut cursor = with_stmt.walk();
+    for clause in with_stmt.named_children(&mut cursor) {
+        let mut items = clause.walk();
+        for item in clause.named_children(&mut items) {
+            let alias = item
+                .child_by_field_name("value")
+                .filter(|v| v.kind() == "as_pattern")
+                .and_then(|v| v.child_by_field_name("alias"));
+            if let Some(alias) = alias {
+                let name = node_text(alias, source)?;
+                if name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                    names.push(name);
+                }
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// Binds `name` to an unknown value, so reading it later does not fail evaluation.
+fn bind_unknown(name: String, scope_vars: &mut HashSet<String>) -> Stmt {
+    if scope_vars.insert(name.clone()) {
+        Stmt::Declaration {
+            name,
+            dtype: None,
+            value: Expr::Empty,
+        }
+    } else {
+        Stmt::Assignment {
+            name,
+            value: Expr::Empty,
+        }
+    }
 }
 
 fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {

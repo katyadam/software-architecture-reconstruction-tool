@@ -1071,3 +1071,37 @@ def get_url() -> str:
     .expect("evaluation should succeed");
     assert_eq!(result.return_value, Expr::Literal("http://b".to_string()));
 }
+
+// ── Parser: with / async with ────────────────────────────────────────────────
+
+#[test]
+fn python_with_body_is_parsed_in_current_scope() {
+    // `with` has no block scope: `route` bound inside is read after the block.
+    let code = r#"
+class MpsClient:
+    async def app_info(self) -> dict:
+        async with httpx.AsyncClient() as client:
+            with lock:
+                route = "/v1/apps"
+            alias = client
+        return await client.get(route)
+"#;
+    let tree = get_python_tree(code);
+    let map = parse_python(&tree, code);
+    let result = symbolic_evaluation(
+        &map,
+        "dict app_info(Any)",
+        Box::new(PythonCallableMatcher::new()),
+    )
+    .expect("a variable bound inside a with body should not fail evaluation");
+
+    assert_eq!(
+        result.final_env.get("route").expect("route in env").1,
+        Expr::Literal("/v1/apps".to_string())
+    );
+    // `as client` binds `client`; reading it bare must not fail evaluation.
+    assert_eq!(
+        result.final_env.get("alias").expect("alias in env").1,
+        Expr::Empty
+    );
+}
