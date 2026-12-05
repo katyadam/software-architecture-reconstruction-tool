@@ -373,7 +373,9 @@ fn push_link(links: &mut Vec<MessagingLink>, producer: &MessageEdge, consumer: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use models::{CommunicationProtocol, Endpoint, HttpMethod, MessageDestinationKind, MessageRole, RestCall};
+    use models::{
+        CommunicationProtocol, Endpoint, HttpMethod, MessageDestinationKind, MessageRole, RestCall,
+    };
 
     fn make_edge(
         role: MessageRole,
@@ -412,7 +414,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "order-events",
                 Some("order-events"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "order-service/src/main/java/OrderPublisher.java",
             ),
             make_edge(
@@ -421,7 +425,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "order-events",
                 Some("order-events"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "payment-service/src/main/java/PaymentConsumer.java",
             ),
         ];
@@ -433,8 +439,14 @@ mod tests {
         let links = match_cross_module_links(&edges, project, &modules);
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].destination, "order-events");
-        assert_eq!(links[0].producer_file, "order-service/src/main/java/OrderPublisher.java");
-        assert_eq!(links[0].consumer_file, "payment-service/src/main/java/PaymentConsumer.java");
+        assert_eq!(
+            links[0].producer_file,
+            "order-service/src/main/java/OrderPublisher.java"
+        );
+        assert_eq!(
+            links[0].consumer_file,
+            "payment-service/src/main/java/PaymentConsumer.java"
+        );
     }
 
     #[test]
@@ -446,7 +458,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "events",
                 Some("events"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "service-a/src/Producer.java",
             ),
             make_edge(
@@ -455,7 +469,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "events",
                 Some("events"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "service-a/src/Consumer.java",
             ),
         ];
@@ -477,7 +493,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "topic-a",
                 Some("topic-a"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "svc-a/Producer.java",
             ),
             make_edge(
@@ -486,7 +504,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "topic-b",
                 Some("topic-b"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "svc-b/Consumer.java",
             ),
         ];
@@ -581,7 +601,10 @@ mod tests {
         let project = Path::new("/p");
         let modules = vec![PathBuf::from("/p/svc-a"), PathBuf::from("/p/svc-b")];
         let links = match_cross_module_links(&edges, project, &modules);
-        assert!(links.is_empty(), "binding queue mismatch must not produce a link");
+        assert!(
+            links.is_empty(),
+            "binding queue mismatch must not produce a link"
+        );
     }
 
     fn make_restcall(target_uri: &str, method: HttpMethod, file_path: &str) -> RestCall {
@@ -685,13 +708,22 @@ mod tests {
         let project = Path::new("/p");
         let modules = vec![PathBuf::from("/p/svc-a"), PathBuf::from("/p/svc-b")];
         let links = match_rest_links(&restcalls, &endpoints, project, &modules);
-        assert!(links.is_empty(), "same-module REST pair must be filtered out");
+        assert!(
+            links.is_empty(),
+            "same-module REST pair must be filtered out"
+        );
     }
 
     #[test]
     fn uri_path_extraction() {
-        assert_eq!(extract_uri_path("http://svc:8080/api/orders"), "/api/orders");
-        assert_eq!(extract_uri_path("https://svc/api/v1/items"), "/api/v1/items");
+        assert_eq!(
+            extract_uri_path("http://svc:8080/api/orders"),
+            "/api/orders"
+        );
+        assert_eq!(
+            extract_uri_path("https://svc/api/v1/items"),
+            "/api/v1/items"
+        );
         assert_eq!(extract_uri_path("/api/orders"), "/api/orders");
         assert_eq!(extract_uri_path("http://svc"), "/");
     }
@@ -699,9 +731,18 @@ mod tests {
     #[test]
     fn path_template_matching() {
         assert!(path_template_matches("/api/orders/{id}", "/api/orders/42"));
-        assert!(path_template_matches("/api/{svc}/items/{id}", "/api/shop/items/7"));
-        assert!(!path_template_matches("/api/orders/{id}", "/api/payments/42"));
-        assert!(!path_template_matches("/api/orders/{id}", "/api/orders/42/detail"));
+        assert!(path_template_matches(
+            "/api/{svc}/items/{id}",
+            "/api/shop/items/7"
+        ));
+        assert!(!path_template_matches(
+            "/api/orders/{id}",
+            "/api/payments/42"
+        ));
+        assert!(!path_template_matches(
+            "/api/orders/{id}",
+            "/api/orders/42/detail"
+        ));
     }
 
     #[test]
@@ -719,7 +760,11 @@ mod tests {
         let project = Path::new("/p");
         let modules = vec![PathBuf::from("/p/svc-a"), PathBuf::from("/p/svc-b")];
         let links = match_rest_links(&restcalls, &endpoints, project, &modules);
-        assert_eq!(links.len(), 1, "Unknown caller method must match any endpoint method");
+        assert_eq!(
+            links.len(),
+            1,
+            "Unknown caller method must match any endpoint method"
+        );
     }
 
     #[test]
