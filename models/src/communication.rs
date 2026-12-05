@@ -46,6 +46,18 @@ pub struct MessageEdge {
     pub file_path: String,
 }
 
+/// Checks whether two gRPC destination strings refer to the same service.
+/// Strips the method component (`ServiceName/Method` → `ServiceName`) and treats the
+/// `Service` suffix as optional: Go clients are often named `searchClient` (resolved to
+/// `search`) while the server registers as `SearchService`; this bridges that gap.
+pub fn grpc_destinations_match(a: &str, b: &str) -> bool {
+    fn canonical(d: &str) -> &str {
+        let base = d.split('/').next().unwrap_or_default();
+        base.strip_suffix("Service").unwrap_or(base)
+    }
+    canonical(a) == canonical(b)
+}
+
 impl MessageEdge {
     pub fn clone_with_resolved_destination(
         &self,
