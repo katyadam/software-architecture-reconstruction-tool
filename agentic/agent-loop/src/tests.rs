@@ -7,11 +7,15 @@ use agentic_models::{Fact, FactId};
 
 use super::*;
 
+mod guard;
+
 /// Replays a script of replies; records the option ids offered per call.
 struct Scripted {
     id: String,
     script: VecDeque<Result<Reply<String>, String>>,
     offered: Vec<Vec<String>>,
+    /// `must_call` per call.
+    must: Vec<bool>,
 }
 
 impl Scripted {
@@ -20,6 +24,7 @@ impl Scripted {
             id: "fake-1".into(),
             script: script.into(),
             offered: vec![],
+            must: vec![],
         }
     }
 }
@@ -32,6 +37,7 @@ impl Model<String> for Scripted {
     async fn step(&mut self, req: &Request<'_>) -> Result<Reply<String>, String> {
         self.offered
             .push(req.options.iter().map(|o| o.id.clone()).collect());
+        self.must.push(req.must_call);
         self.script
             .pop_front()
             .unwrap_or_else(|| Err("script empty".into()))

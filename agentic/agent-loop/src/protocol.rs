@@ -20,6 +20,8 @@ pub struct Request<'a> {
     pub facts: &'a [Fact],
     /// Empty -> the model must answer.
     pub options: &'a [ToolOption],
+    /// The model must call one of `options`, not answer.
+    pub must_call: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,4 +60,12 @@ pub trait Tools {
     fn available(&self, taken: &BTreeSet<String>) -> Vec<ToolOption>;
     /// Tool output; the impl bounds its size.
     fn run(&self, option: &ToolOption) -> String;
+}
+
+/// Names the tools whose facts must back an answer.
+pub trait Guard<A> {
+    /// Part of the prompt hash.
+    fn id(&self) -> &str;
+    /// Tools whose facts must back `answer`; `None` = no evidence needed.
+    fn evidence(&self, answer: &A) -> Option<&[&str]>;
 }

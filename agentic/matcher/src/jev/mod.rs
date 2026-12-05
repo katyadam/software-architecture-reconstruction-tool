@@ -2,6 +2,7 @@
 //! endpoint session within the picked service.
 
 mod answers;
+mod guard;
 mod outcome;
 mod task;
 mod wording;
@@ -9,7 +10,7 @@ mod wording;
 use std::collections::HashMap;
 use std::io;
 
-use agent_loop::{Log, Outcome, Session, SessionKey, run_session};
+use agent_loop::{Guard, Log, Outcome, Session, SessionKey, run_guarded_session};
 use agentic_models::{Excluded, Link, PointId, ServiceId, Unmatched, UnmatchedReason};
 use agentic_tools::{PointTools, ToolCtx};
 use extractor_runtime::pipeline::pass3::OperandBindings;
@@ -17,6 +18,7 @@ use extractor_runtime::pipeline::pass3::OperandBindings;
 use crate::metrics::JevMetrics;
 use crate::plan::Pending;
 use crate::services::Services;
+use guard::OwnService;
 use outcome::{Resolved, Sessions};
 
 pub use wording::{JevFactory, Pick, Stage, Target};
@@ -88,16 +90,20 @@ async fn one<F: JevFactory>(
         let note = format!("no service has {:?} receivers", p.call.protocol);
         return Ok(no_candidate(p, &note));
     }
-    let service = run.session(Stage::Service, &task, answers, metrics).await?;
+    let own = OwnService::new(&p.call.service.0);
+    let service = run
+        .session(Stage::Service, &task, answers, Some(&own), metrics)
+        .await?;
     let mut endpoint = None;
     if let Outcome::Answer(a) = &service.outcome
         && let Some(Target::Point(name)) = &a.value
+        && !guard::unbacked(name, &p.call.service.0, &service.facts)
     {
         let answers = answers::endpoints(&p.call, name, receivers);
         if !answers.options.is_empty() {
             let task = task::endpoint_task(&task, name);
             endpoint = Some(
-                run.session(Stage::Endpoint, &task, answers, metrics)
+                run.session(Stage::Endpoint, &task, answers, None, metrics)
                     .await?,
             );
         }
@@ -124,6 +130,7 @@ impl<F: JevFactory> Run<'_, F> {
         stage: Stage,
         task: &str,
         answers: agent_loop::adapters::Answers<Pick>,
+        guard: Option<&dyn Guard<Pick>>,
         metrics: &mut JevMetrics,
     ) -> io::Result<Session<Pick>> {
         let key = SessionKey {
@@ -131,7 +138,8 @@ impl<F: JevFactory> Run<'_, F> {
             subject: self.p.call.id.0.clone(),
         };
         let mut model = self.factory.model(stage, answers);
-        let s = run_session(&key, task, &mut model, self.tools, BUDGET, self.log).await?;
+        let s = run_guarded_session(&key, task, &mut model, self.tools, BUDGET, guard, self.log)
+            .await?;
         metrics.session(&s);
         Ok(s)
     }
@@ -149,6 +157,7 @@ impl JevMetrics {
         self.model_calls += s.calls;
         self.input_tokens += s.input_tokens;
         self.output_tokens += s.output_tokens;
+        self.forced_calls += usize::from(s.forced);
     }
 
     fn count(&mut self, resolved: &Resolved) {

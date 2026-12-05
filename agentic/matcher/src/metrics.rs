@@ -25,6 +25,8 @@ pub struct JevMetrics {
     pub model_calls: usize,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Sessions that made the one forced evidence call.
+    pub forced_calls: usize,
     pub receiver_links: usize,
     /// Links with a target service and no receiver.
     pub service_links: usize,

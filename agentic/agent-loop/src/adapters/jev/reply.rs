@@ -7,24 +7,31 @@ use crate::adapters::Answers;
 use crate::protocol::{Answer, Step};
 
 /// Calls `next` unless no options were offered, `enough` passed, or `next`
-/// is `stop` or missing; then answers.
+/// is `stop` or missing; then answers. `must_call` ignores `enough`.
 pub(in crate::adapters) fn step_from<A: Clone>(
     response: &SystemOneResponse,
     answers: &Answers<A>,
     limits: JevLimits,
     offered: bool,
+    must_call: bool,
 ) -> Result<Step<A>, String> {
-    match next_call(response, limits, offered) {
+    match next_call(response, limits, offered, must_call) {
         Some(id) => Ok(Step::Call(id)),
         None => final_answer(response, answers, limits).map(Step::Final),
     }
 }
 
-fn next_call(response: &SystemOneResponse, limits: JevLimits, offered: bool) -> Option<String> {
-    let enough = matches!(
-        response.answers.get(ENOUGH),
-        Some(JevAnswer::Noul { noul }) if *noul >= limits.enough
-    );
+fn next_call(
+    response: &SystemOneResponse,
+    limits: JevLimits,
+    offered: bool,
+    must_call: bool,
+) -> Option<String> {
+    let enough = !must_call
+        && matches!(
+            response.answers.get(ENOUGH),
+            Some(JevAnswer::Noul { noul }) if *noul >= limits.enough
+        );
     if !offered || enough {
         return None;
     }

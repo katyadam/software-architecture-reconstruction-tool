@@ -39,14 +39,22 @@ pub(in crate::adapters) fn request<A>(
         .model(model)
         .messages(messages)
         .temperature(0.0_f32)
-        .response_format(schema(picks(req.options, answers)))
+        .response_format(schema(picks(req.options, answers, req.must_call)))
         .build()
         .map_err(err)
 }
 
-/// Every id the model may pick: calls, answers, then `none`.
-pub(in crate::adapters) fn picks<A>(options: &[ToolOption], answers: &Answers<A>) -> Vec<String> {
+/// Every id the model may pick: calls, answers, then `none`; calls only
+/// when the model must call.
+pub(in crate::adapters) fn picks<A>(
+    options: &[ToolOption],
+    answers: &Answers<A>,
+    must_call: bool,
+) -> Vec<String> {
     let calls = options.iter().map(|o| format!("{CALL}{}", o.id));
+    if must_call {
+        return calls.collect();
+    }
     let labels = answers
         .options
         .iter()
@@ -83,6 +91,10 @@ pub(in crate::adapters) fn render<A>(req: &Request<'_>, answers: &Answers<A>) ->
     out.push_str("\nTools:\n");
     for o in req.options {
         let _ = writeln!(out, "- {CALL}{}: {}", o.id, o.description);
+    }
+    if req.must_call {
+        out.push_str("\nPick one `call:` id: this turn may not answer.\n");
+        return out;
     }
     out.push_str("\nAnswers:\n");
     for o in &answers.options {

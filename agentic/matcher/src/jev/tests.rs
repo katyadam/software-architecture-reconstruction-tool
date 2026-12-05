@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agent_loop::adapters::Answers;
-use agent_loop::{Answer, Log, Model, Outcome, Reply, Request, Session, Step};
+use agent_loop::{Answer, Guard, Log, Model, Outcome, Reply, Request, Session, Step};
 use agentic_models::{
     ConnectionPoint, ExcludedReason, Fact, FactId, MatchSource, PointId, ServiceId, UnmatchedReason,
 };
@@ -12,6 +13,7 @@ use extractor_runtime::pipeline::facts::test_fixtures::{ORIGIN, World, world};
 use extractor_runtime::pipeline::pass3::OperandBindings;
 use models::{Endpoint, HttpMethod, RestCall};
 
+use super::guard::{CALLER_SIDE, OwnService, unbacked};
 use super::outcome::{self, Resolved, Sessions};
 use super::{JevCtx, JevFactory, Pick, Stage, Target, answers, resolve, task};
 use crate::plan::Pending;
@@ -137,11 +139,62 @@ fn service_wording_rules_out_local_calls() {
         "cache",
         "SDK",
         "not-a-service",
-        "own endpoints",
+        "own receivers",
     ] {
         assert!(answer.contains(word), "{word} missing: {answer}");
     }
     assert!(!Stage::Endpoint.wording().answer.contains("not-a-service"));
+}
+
+#[test]
+fn service_wording_names_no_protocol() {
+    let w = Stage::Service.wording();
+    let criteria = &w.enough_criteria;
+    for text in [&w.answer, &w.enough, &criteria.yes, &criteria.no] {
+        assert!(!text.to_lowercase().contains("http"), "{text}");
+    }
+    assert!(criteria.yes.contains("over the network"));
+}
+
+// --- own-service guard ---
+
+fn fact(tool: &str) -> Fact {
+    Fact {
+        id: FactId("f1".into()),
+        tool: tool.into(),
+        args: String::new(),
+        text: String::new(),
+    }
+}
+
+#[test]
+fn guard_backs_only_own_service() {
+    let g = OwnService::new("caller");
+    let point = |s: &str| Some(Target::Point(s.into()));
+    assert_eq!(g.evidence(&point("caller")), Some(CALLER_SIDE));
+    for other in [
+        point("mds"),
+        Some(Target::External),
+        Some(Target::NotAService),
+        None,
+    ] {
+        assert_eq!(g.evidence(&other), None, "{other:?}");
+    }
+    assert_eq!(g.id(), "own-service:receiver,open,imports");
+}
+
+#[test]
+fn unbacked_needs_a_caller_side_fact() {
+    let facts = [fact("callers"), fact("service")];
+    assert!(unbacked("caller", "caller", &facts));
+    assert!(!unbacked("mds", "caller", &facts));
+    for tool in CALLER_SIDE {
+        assert!(!unbacked(
+            "caller",
+            "caller",
+            &[fact("callers"), fact(tool)]
+        ));
+    }
 }
 
 #[test]
@@ -174,9 +227,14 @@ fn endpoints_capped_to_closest() {
 // --- outcome table ---
 
 fn session(outcome: Outcome<Pick>, facts: usize) -> Session<Pick> {
+    session_with(outcome, facts, "similar")
+}
+
+/// `facts` facts, all from `tool`.
+fn session_with(outcome: Outcome<Pick>, facts: usize, tool: &str) -> Session<Pick> {
     let fact = |i: usize| Fact {
         id: FactId(format!("f{i}")),
-        tool: "similar".into(),
+        tool: tool.into(),
         args: String::new(),
         text: format!("row {i}"),
     };
@@ -186,6 +244,7 @@ fn session(outcome: Outcome<Pick>, facts: usize) -> Session<Pick> {
         calls: facts + 1,
         input_tokens: 0,
         output_tokens: 0,
+        forced: false,
         replayed: false,
     }
 }
@@ -204,11 +263,16 @@ fn answer(value: Option<&str>, confidence: f64) -> Outcome<Pick> {
 
 /// Resolves one point from its two session outcomes.
 fn decide(service: Outcome<Pick>, endpoint: Option<Outcome<Pick>>) -> Resolved {
+    decide_with(service, endpoint, "similar")
+}
+
+/// `decide`, with the service session's facts from `tool`.
+fn decide_with(service: Outcome<Pick>, endpoint: Option<Outcome<Pick>>, tool: &str) -> Resolved {
     let w = world();
     let eps = mds();
     let receivers: Vec<&ConnectionPoint> = eps.iter().collect();
     let p = pending(vec![eps[0].clone(), eps[1].clone()]);
-    let service = session(service, 2);
+    let service = session_with(service, 2, tool);
     let endpoint = endpoint.map(|o| session(o, 1));
     let s = Sessions {
         service: &service,
@@ -282,7 +346,7 @@ fn endpoint_none_or_budget_or_skipped_links_service() {
 
 #[test]
 fn own_service_link_is_reflexive() {
-    let Resolved::Link(_, link) = decide(answer(Some("caller"), 0.9), None) else {
+    let Resolved::Link(_, link) = decide_with(answer(Some("caller"), 0.9), None, "open") else {
         panic!("expected link");
     };
     assert_eq!(link.kind, agentic_models::InteractionKind::Reflexive);
@@ -290,6 +354,19 @@ fn own_service_link_is_reflexive() {
         panic!("expected link");
     };
     assert_eq!(other.kind, agentic_models::InteractionKind::Business);
+}
+
+#[test]
+fn own_service_without_caller_side_facts_is_unbacked() {
+    let r = decide_with(answer(Some("caller"), 0.9), None, "callers");
+    let Resolved::Unmatched(u) = r else {
+        panic!("expected unmatched");
+    };
+    assert_eq!(
+        (u.reason, u.note.as_str()),
+        (UnmatchedReason::Unbacked, "confidence 0.9")
+    );
+    assert_eq!(u.evidence.len(), 2);
 }
 
 #[test]
@@ -346,11 +423,14 @@ fn service_outcomes_unmatched() {
 
 // --- end to end with a scripted model ---
 
-/// Fetches the first offered fact once, then picks a label or fails.
+/// Fetches the first offered fact once, then picks a label or fails. On a
+/// forced call it records the offered ids and, if `comply`, fetches the first.
 struct Scripted<'a> {
     answers: Answers<Pick>,
     pick: Result<&'static str, &'static str>,
     calls: &'a AtomicUsize,
+    comply: bool,
+    forced: &'a Mutex<Vec<Vec<String>>>,
 }
 
 impl Model<Pick> for Scripted<'_> {
@@ -360,7 +440,12 @@ impl Model<Pick> for Scripted<'_> {
 
     async fn step(&mut self, req: &Request<'_>) -> Result<Reply<Pick>, String> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if req.must_call {
+            let ids = req.options.iter().map(|o| o.id.clone()).collect();
+            self.forced.lock().expect("lock").push(ids);
+        }
         let step = match (req.facts.is_empty(), req.options.first()) {
+            (_, Some(o)) if req.must_call && self.comply => Step::Call(o.id.clone()),
             (true, Some(o)) => Step::Call(o.id.clone()),
             _ => Step::Final(Answer {
                 value: self.value()?,
@@ -393,6 +478,9 @@ struct Script {
     service: Result<&'static str, &'static str>,
     endpoint: Result<&'static str, &'static str>,
     calls: AtomicUsize,
+    comply: bool,
+    /// Offered ids of each forced call.
+    forced: Mutex<Vec<Vec<String>>>,
 }
 
 impl Script {
@@ -404,6 +492,8 @@ impl Script {
             service,
             endpoint,
             calls: AtomicUsize::new(0),
+            comply: true,
+            forced: Mutex::new(vec![]),
         }
     }
 }
@@ -420,6 +510,8 @@ impl JevFactory for Script {
             answers,
             pick,
             calls: &self.calls,
+            comply: self.comply,
+            forced: &self.forced,
         }
     }
 }
@@ -461,6 +553,7 @@ async fn run_with(
 async fn end_to_end_outcomes() {
     let w = world();
     let cases = [
+        (Ok("caller"), Ok("e1"), "Unbacked"),
         (Ok("mds"), Ok("e1"), "receiver"),
         (Ok("mds"), Ok("none"), "service"),
         (Ok("none"), Ok("e1"), "NoFit"),
@@ -471,7 +564,9 @@ async fn end_to_end_outcomes() {
     let mut total = crate::JevMetrics::default();
     for (i, (service, endpoint, want)) in cases.into_iter().enumerate() {
         let log = Log::open(&temp_log(&format!("e2e-{i}"))).expect("log");
-        let out = run(&w, &Script::new(service, endpoint), &log).await;
+        let mut script = Script::new(service, endpoint);
+        script.comply = false;
+        let out = run_with(&w, with_own(), &script, &log).await;
         let got = match (
             out.links.first(),
             out.unmatched.first(),
@@ -502,18 +597,67 @@ async fn end_to_end_outcomes() {
             *total.excluded.entry(k).or_default() += v;
         }
     }
-    assert_eq!(total.initiators, 6);
+    assert_eq!(total.initiators, 7);
     // Two sessions each for the receiver and service cases, one for the rest:
-    // no endpoint session after `external` or `not-a-service`.
-    assert_eq!(total.sessions, 8);
+    // no endpoint session after `external`, `not-a-service` or an unbacked pick.
+    assert_eq!(total.sessions, 9);
     assert_eq!((total.receiver_links, total.service_links), (1, 1));
     let reasons: Vec<_> = total.unmatched.into_iter().collect();
-    assert_eq!(reasons, vec![("ModelError".into(), 1), ("NoFit".into(), 1)]);
+    assert_eq!(
+        reasons,
+        vec![
+            ("ModelError".into(), 1),
+            ("NoFit".into(), 1),
+            ("Unbacked".into(), 1)
+        ]
+    );
     let excluded: Vec<_> = total.excluded.into_iter().collect();
     assert_eq!(
         excluded,
         vec![("External".into(), 1), ("NotAService".into(), 1)]
     );
+}
+
+/// `mds()` plus a GET receiver in the caller's own service.
+fn with_own() -> Vec<ConnectionPoint> {
+    let mut eps = mds();
+    eps.push(ep("caller", HttpMethod::GET, "/v3/cases/{id}"));
+    eps
+}
+
+#[tokio::test]
+async fn own_service_pick_forces_a_caller_side_fact() {
+    let w = world();
+    let script = Script::new(Ok("caller"), Ok("e1"));
+    let log = Log::open(&temp_log("own-forced")).expect("log");
+    let out = run_with(&w, with_own(), &script, &log).await;
+    let forced = script.forced.lock().expect("lock").clone();
+    assert_eq!(forced.len(), 1, "one forced call");
+    assert!(!forced[0].is_empty());
+    for id in &forced[0] {
+        let tool = id.split(':').next().unwrap_or_default();
+        assert!(
+            CALLER_SIDE.contains(&tool),
+            "{id} offered on the forced call"
+        );
+    }
+    // The forced fact backs the pick: a reflexive link, endpoint session run.
+    let (target, link) = &out.links[0];
+    assert_eq!(target, &ServiceId("caller".into()));
+    assert_eq!(link.kind, agentic_models::InteractionKind::Reflexive);
+    assert_eq!(out.metrics.sessions, 2);
+    assert_eq!(out.metrics.forced_calls, 1);
+}
+
+#[tokio::test]
+async fn other_picks_are_not_guarded() {
+    let w = world();
+    for pick in ["mds", "not-a-service"] {
+        let script = Script::new(Ok(pick), Ok("e1"));
+        let log = Log::open(&temp_log(&format!("unguarded-{pick}"))).expect("log");
+        run_with(&w, with_own(), &script, &log).await;
+        assert!(script.forced.lock().expect("lock").is_empty(), "{pick}");
+    }
 }
 
 #[tokio::test]

@@ -31,11 +31,15 @@ A link SHALL hold the initiating point, an optional receiving point, its interac
 - **THEN** the link has no receiver and the dependency still appears in the SDG
 
 ### Requirement: Every unmatched point has a reason
-An unmatched point SHALL carry one reason from: `AddressUnresolved`, `NoCandidate`, `NoFit`, `Ambiguous`, `BudgetExhausted`, `DroppedByVerifier`, `ModelError`. It SHALL also carry the candidates the model saw, the receivers banned for it, a note and evidence.
+An unmatched point SHALL carry one reason from: `AddressUnresolved`, `NoCandidate`, `NoFit`, `Ambiguous`, `BudgetExhausted`, `DroppedByVerifier`, `ModelError`, `Unbacked`. `Unbacked` means the model picked the caller's own service without any fact about the object the call is made on. It SHALL also carry the candidates the model saw, the receivers banned for it, a note and evidence.
 
 #### Scenario: Provider failure
 - **WHEN** the model call times out, returns an error status or returns an unparsable answer
 - **THEN** the point is unmatched with reason `ModelError`, not `NoFit`
+
+#### Scenario: Unbacked own-service pick
+- **WHEN** the model picks the caller's own service and no fact describes the call's object
+- **THEN** the point is unmatched with reason `Unbacked`, not linked as `Reflexive`
 
 ### Requirement: Excluded points are kept for audit
 Points deliberately left out of the SDG SHALL be listed as excluded, with a reason, note and evidence. A point talking to a system outside the analysed project SHALL be excluded with reason `External`. A point that calls no service's API, such as a map, cache, data-store or library call mistaken for a REST call, SHALL be excluded with reason `NotAService`.

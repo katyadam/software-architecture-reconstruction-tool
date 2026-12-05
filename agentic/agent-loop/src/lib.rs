@@ -7,8 +7,8 @@ mod protocol;
 mod session;
 
 pub use log::{Log, prompt_hash};
-pub use protocol::{Answer, Model, Reply, Request, Step, ToolOption, Tools};
-pub use session::{Outcome, Session, SessionKey, run_session};
+pub use protocol::{Answer, Guard, Model, Reply, Request, Step, ToolOption, Tools};
+pub use session::{Outcome, Session, SessionKey, run_guarded_session, run_session};
 
 #[cfg(test)]
 mod tests;
