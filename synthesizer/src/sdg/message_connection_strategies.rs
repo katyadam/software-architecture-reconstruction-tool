@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use models::{CommunicationProtocol, MessageDestinationKind, MessageRole, communication::grpc_destinations_match};
+use models::{
+    CommunicationProtocol, MessageDestinationKind, MessageRole,
+    communication::grpc_destinations_match,
+};
 
 use super::model::{AssignedMessageEdge, MessageConnection, MessageRequest};
 
@@ -184,4 +187,3 @@ fn matches(producer: &AssignedMessageEdge, destination: &AssignedMessageEdge) ->
         MessageDestinationKind::Unknown => false,
     }
 }
-

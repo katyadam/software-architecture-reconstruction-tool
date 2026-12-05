@@ -292,7 +292,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "order-events",
                 Some("order-events"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "order-service/src/main/java/OrderPublisher.java",
             ),
             make_edge(
@@ -301,7 +303,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "order-events",
                 Some("order-events"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "payment-service/src/main/java/PaymentConsumer.java",
             ),
         ];
@@ -313,8 +317,14 @@ mod tests {
         let links = match_cross_module_links(&edges, project, &modules);
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].destination, "order-events");
-        assert_eq!(links[0].producer_file, "order-service/src/main/java/OrderPublisher.java");
-        assert_eq!(links[0].consumer_file, "payment-service/src/main/java/PaymentConsumer.java");
+        assert_eq!(
+            links[0].producer_file,
+            "order-service/src/main/java/OrderPublisher.java"
+        );
+        assert_eq!(
+            links[0].consumer_file,
+            "payment-service/src/main/java/PaymentConsumer.java"
+        );
     }
 
     #[test]
@@ -326,7 +336,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "events",
                 Some("events"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "service-a/src/Producer.java",
             ),
             make_edge(
@@ -335,7 +347,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "events",
                 Some("events"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "service-a/src/Consumer.java",
             ),
         ];
@@ -357,7 +371,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "topic-a",
                 Some("topic-a"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "svc-a/Producer.java",
             ),
             make_edge(
@@ -366,7 +382,9 @@ mod tests {
                 MessageDestinationKind::Topic,
                 "topic-b",
                 Some("topic-b"),
-                None, None, None,
+                None,
+                None,
+                None,
                 "svc-b/Consumer.java",
             ),
         ];
