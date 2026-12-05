@@ -28,7 +28,11 @@ impl MethodCallIdentificationStrategy {
     }
 
     fn identify_target_uri(&self, call_args: &[Argument]) -> Option<String> {
-        let raw = &call_args.first()?.value;
+        let raw = &call_args
+            .iter()
+            .find(|arg| arg.assigned_variable == "url")
+            .or_else(|| call_args.first())?
+            .value;
         if let Some(target) = concat_target(raw) {
             return Some(target);
         }

@@ -117,10 +117,14 @@ pub fn get_java_callables_in_roots_with_progress(
                 continue;
             }
         };
-        callables.extend(
-            java_extractor::extract_syntactic_callables(&source, &path.to_string_lossy())
-                .with_context(|| format!("Unable to extract Java callables from {path:?}"))?,
-        );
+        match java_extractor::extract_syntactic_callables(&source, &path.to_string_lossy()) {
+            Ok(found) => callables.extend(found),
+            Err(error) => eprintln!(
+                "⚠️  Skipping file {:?}: {}",
+                path.file_name().unwrap_or_default(),
+                error
+            ),
+        }
     }
     Ok(callables)
 }

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use models::ir::syntax::FileRecord;
 
 use super::dispatch_syntactic;
@@ -63,10 +63,14 @@ pub fn collect_syntactic_records(
                 path.file_name().unwrap_or_default()
             );
         }
-        if let Some(record) = dispatch_syntactic(&code, path.to_str().unwrap_or_default())
-            .with_context(|| format!("Error dispatching file: {path:?}"))?
-        {
-            records.push(record);
+        // A failing file is skipped with a warning, not fatal (#70).
+        match dispatch_syntactic(&code, path.to_str().unwrap_or_default()) {
+            Ok(Some(record)) => records.push(record),
+            Ok(None) => {}
+            Err(e) => eprintln!(
+                "Skipping file {:?}: {e}",
+                path.file_name().unwrap_or_default()
+            ),
         }
     }
     Ok(records)

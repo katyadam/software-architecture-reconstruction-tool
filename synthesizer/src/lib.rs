@@ -10,8 +10,8 @@ pub mod utils;
 
 pub use contextmap::builder::{ContextMapBuilder, ContextMapBuilderImpl};
 pub use imcg::construction::inter::{ImcgBuilder, ImcgBuilderImpl};
-pub use sdg::builder::{SdgBuilder, SdgBuilderImpl, UnmatchedCall};
 pub use jev_match::{MatchStats, tie_break};
+pub use sdg::builder::{SdgBuilder, SdgBuilderImpl, UnmatchedCall};
 
 use crate::connectors::dto::Constant;
 use crate::contextmap::model::ContextMap;

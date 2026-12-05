@@ -411,3 +411,51 @@ fn test_endpoint_edge_cases() {
     assert!(endpoints.iter().all(|e| e.route_prefixes
         == class_prefix("./examples/EndpointEdgeCases.java", "/api/v1/products")));
 }
+
+/// `(method, uri)` of every endpoint extracted from inline Java source.
+fn routes(code: &str) -> Vec<(HttpMethod, String)> {
+    let tree = get_tree(code);
+    EndpointsExtractor
+        .extract(code, &tree, "Inline.java")
+        .into_iter()
+        .map(|e| (e.http_method, e.uri))
+        .collect()
+}
+
+// Issue #71 B3: `method =` sets the verb, `value =` still gives the path.
+#[test]
+fn test_request_mapping_method_argument() {
+    let code = r#"
+public class A {
+    @RequestMapping(value = "/a", method = RequestMethod.POST)
+    public String a() { return ""; }
+}"#;
+    assert_eq!(routes(code), vec![(HttpMethod::POST, s!("/a"))]);
+}
+
+// Issue #71 B4: Feign clients call endpoints, they do not serve them.
+#[test]
+fn test_feign_client_is_not_endpoint() {
+    let code = r#"
+@FeignClient(name = "x")
+@RequestMapping("/api")
+public interface XClient {
+    @GetMapping("/x")
+    String x();
+}"#;
+    assert_eq!(routes(code), vec![]);
+}
+
+// An anonymous class does not inherit the outer class prefix.
+#[test]
+fn test_anonymous_class_has_no_outer_prefix() {
+    let code = r#"
+@RequestMapping("/api")
+public class A {
+    Object r = new R() {
+        @GetMapping("/x")
+        public String x() { return ""; }
+    };
+}"#;
+    assert_eq!(routes(code), vec![(HttpMethod::GET, s!("/x"))]);
+}

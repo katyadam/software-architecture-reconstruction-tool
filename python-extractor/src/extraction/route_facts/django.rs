@@ -22,9 +22,8 @@ pub(super) fn facts(file: &TypedFileRecord) -> Vec<RouteFact> {
         .collect()
 }
 
-/// Arguments arrive naively split on `,` and `=`, so `include(("a.b", "app"), namespace="x")`
-/// is the fragments `include(("a.b"`, `"app")`, `namespace` = `"x"))`.
-// ponytail: a prefix holding `,` shifts the fragments -> no fact, today's URI; needs a syntax-aware split.
+/// Arguments arrive split by syntax, so the second one is the whole
+/// `include(("a.b", "app"), namespace="x")` call text.
 fn include_fact(arguments: &[Argument], prefix: fn(&str) -> Option<String>) -> Option<RouteFact> {
     let positional = |index: usize| {
         let argument = arguments.get(index)?;
@@ -44,13 +43,19 @@ fn include_fact(arguments: &[Argument], prefix: fn(&str) -> Option<String>) -> O
     })
 }
 
-/// `a.b` of the first fragment of an `include("a.b")` or `include(("a.b", ...))` call.
-fn included_module(fragment: &str) -> Option<String> {
-    let inner = fragment
+/// `a.b` of an `include("a.b", ...)` or `include(("a.b", ...), ...)` call.
+fn included_module(call: &str) -> Option<String> {
+    let inner = call
         .strip_prefix("include(")?
-        .trim_start_matches(|c: char| c == '(' || c.is_whitespace())
-        .trim_end_matches(|c: char| c == ')' || c.is_whitespace());
-    literal(inner).filter(|module| module.split('.').all(is_identifier))
+        .trim_start_matches(|c: char| c == '(' || c.is_whitespace());
+    literal(leading_literal(inner)?).filter(|module| module.split('.').all(is_identifier))
+}
+
+/// The string literal `text` starts with, quotes kept: `"a.b", x)` -> `"a.b"`.
+fn leading_literal(text: &str) -> Option<&str> {
+    let quote = text.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    let end = text[1..].find(quote)? + 2;
+    Some(&text[..end])
 }
 
 fn is_identifier(part: &str) -> bool {
@@ -156,9 +161,15 @@ mod tests {
     }
 
     #[test]
-    fn route_holding_equals_or_comma_gives_no_fact() {
-        assert_eq!(entry(r#"path("id=<x>/", include("app.urls"))"#), vec![]);
-        assert_eq!(entry(r#"path("a,b/", include("app.urls"))"#), vec![]);
+    fn route_holding_equals_or_comma_gives_a_fact() {
+        assert_eq!(
+            entry(r#"path("id=<x>/", include("app.urls"))"#),
+            vec![app_urls(r#""id={x}/""#)]
+        );
+        assert_eq!(
+            entry(r#"path("a,b/", include("app.urls"))"#),
+            vec![app_urls(r#""a,b/""#)]
+        );
     }
 
     #[test]

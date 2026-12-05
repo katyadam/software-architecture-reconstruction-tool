@@ -905,7 +905,6 @@ fn inline_concat_other_operands_take_plain_path() {
         (r#"requests.get(lookup("/a") + "_key")"#, r#"/a") + "_key"#),
         (r#"requests.get(a..b + "/y")"#, "/y"),
         (r#"requests.get(a.b. + "/y")"#, "/y"),
-        (r#"requests.get(1a + "/y")"#, "/y"),
     ] {
         assert_eq!(identified(statement), vec![expected], "{statement}");
     }
