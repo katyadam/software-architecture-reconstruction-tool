@@ -1,6 +1,7 @@
 use extractor_runtime::pipeline::{build_project_ir, dispatch_syntactic, evaluate};
 use models::{
     CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
+    communication::grpc_destinations_match,
 };
 use std::{
     collections::HashMap,
@@ -29,7 +30,6 @@ impl MessagingLink {
             CommunicationProtocol::Kafka => "kafka",
             CommunicationProtocol::RabbitMq => "rabbitmq",
             CommunicationProtocol::Grpc => "grpc",
-            CommunicationProtocol::Http => "http",
         }
     }
 }
@@ -208,7 +208,7 @@ fn edge_destinations_match(producer: &MessageEdge, consumer: &MessageEdge) -> bo
                 && producer.routing_key == consumer.routing_key
         }
         MessageDestinationKind::GrpcService => {
-            grpc_service_matches(&producer.destination, &consumer.destination)
+            grpc_destinations_match(&producer.destination, &consumer.destination)
         }
         MessageDestinationKind::Unknown => false,
     }
@@ -223,15 +223,6 @@ fn rabbitmq_producer_matches_binding(producer: &MessageEdge, binding: &MessageEd
 
 fn rabbitmq_binding_matches_consumer(binding: &MessageEdge, consumer: &MessageEdge) -> bool {
     binding.queue.is_some() && binding.queue == consumer.queue
-}
-
-fn grpc_service_matches(a: &str, b: &str) -> bool {
-    canonical_grpc_service(a) == canonical_grpc_service(b)
-}
-
-fn canonical_grpc_service(destination: &str) -> &str {
-    let base = destination.split('/').next().unwrap_or_default();
-    base.strip_suffix("Service").unwrap_or(base)
 }
 
 fn module_for_file<'a>(
