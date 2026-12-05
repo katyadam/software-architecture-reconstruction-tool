@@ -6,6 +6,7 @@ use agentic_models::{
     ServiceId, Unmatched, UnmatchedReason,
 };
 
+use super::guard::unbacked;
 use super::{Pick, Target};
 use crate::http::request_kind;
 use crate::plan::Pending;
@@ -52,6 +53,9 @@ pub fn resolve(p: &Pending, s: &Sessions, services: &Services) -> Resolved {
         }
         Outcome::ModelError(e) => return unmatched(UnmatchedReason::ModelError, e.clone()),
     };
+    if unbacked(service, &p.call.service.0, &s.service.facts) {
+        return unmatched(UnmatchedReason::Unbacked, confidence_note(service_conf));
+    }
     let (receiver, confidence) = match s.endpoint.map(|e| &e.outcome) {
         Some(Outcome::ModelError(e)) => return unmatched(UnmatchedReason::ModelError, e.clone()),
         Some(Outcome::Answer(Answer {
@@ -104,7 +108,7 @@ fn excluded(
     confidence: Option<f64>,
     evidence: Vec<Fact>,
 ) -> Resolved {
-    let mut note = confidence.map_or(String::new(), |c| format!("confidence {c}"));
+    let mut note = confidence_note(confidence);
     if !p.candidates.is_empty() {
         let ids: Vec<&str> = p.candidates.iter().map(|r| r.id.0.as_str()).collect();
         note.push_str(&format!("; candidates: {}", ids.join(", ")));
@@ -115,6 +119,11 @@ fn excluded(
         note,
         evidence,
     }))
+}
+
+/// `confidence 0.9`, or empty when the answer has none.
+fn confidence_note(confidence: Option<f64>) -> String {
+    confidence.map_or(String::new(), |c| format!("confidence {c}"))
 }
 
 /// Service facts, then endpoint facts, numbered `f1..`.

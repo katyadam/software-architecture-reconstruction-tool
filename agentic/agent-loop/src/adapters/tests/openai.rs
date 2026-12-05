@@ -30,7 +30,7 @@ fn step_for(content: &str) -> Result<Step<String>, String> {
 fn picks_hold_offered_ids_labels_and_none() {
     let opts = options(&["open:a.py", "define:x"]);
     assert_eq!(
-        picks(&opts, &answers()),
+        picks(&opts, &answers(), false),
         vec![
             "call:open:a.py",
             "call:define:x",
@@ -44,9 +44,33 @@ fn picks_hold_offered_ids_labels_and_none() {
 #[test]
 fn no_options_only_answer_picks() {
     assert_eq!(
-        picks(&[], &answers()),
+        picks(&[], &answers(), false),
         vec!["answer:orders", "answer:payments", NONE]
     );
+}
+
+#[test]
+fn required_call_picks_only_tool_ids() {
+    let opts = options(&["open:a.py#db"]);
+    assert_eq!(picks(&opts, &answers(), true), vec!["call:open:a.py#db"]);
+}
+
+#[test]
+fn required_call_render_lists_no_answers() {
+    let opts = options(&["open:a.py#db"]);
+    let req = Request {
+        task: "T",
+        facts: &[],
+        options: &opts,
+        must_call: true,
+    };
+    let text = render(&req, &answers());
+    assert!(text.contains("call:open:a.py#db"));
+    assert!(
+        !text.contains("answer:") && !text.contains("- none"),
+        "{text}"
+    );
+    assert!(text.contains("may not answer"));
 }
 
 #[test]
@@ -56,6 +80,7 @@ fn request_carries_schema_and_zero_temperature() {
         task: "Where does this call go?",
         facts: &[],
         options: &opts,
+        must_call: false,
     };
     let built = request(&req, &answers(), "deepseek-v4-flash").expect("builds");
     let v = serde_json::to_value(&built).expect("serializable");
@@ -78,6 +103,7 @@ fn render_lists_task_facts_tools_answers() {
         task: "T",
         facts: &facts,
         options: &opts,
+        must_call: false,
     };
     let text = render(&req, &answers());
     for part in [

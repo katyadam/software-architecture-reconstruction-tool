@@ -53,7 +53,7 @@ fn step(enough: f64, next: &str, pick: &str, p: f64) -> Result<Step<String>, Str
         (NEXT, choice(next, 0.9)),
         (ANSWER, choice(pick, p)),
     ]);
-    step_from(&r, &answers(), JevLimits::default(), true)
+    step_from(&r, &answers(), JevLimits::default(), true, false)
 }
 
 fn keys(q: &std::collections::BTreeMap<String, Question>) -> Vec<&str> {
@@ -62,7 +62,7 @@ fn keys(q: &std::collections::BTreeMap<String, Question>) -> Vec<&str> {
 
 #[test]
 fn no_options_asks_answer_only() {
-    let q = questions(&wording(), &answers(), &[]).expect("fits");
+    let q = questions(&wording(), &answers(), &[], false).expect("fits");
     assert_eq!(keys(&q), vec![ANSWER]);
     let Question::Choice { criteria, .. } = &q[ANSWER] else {
         panic!("answer is a choice")
@@ -75,7 +75,7 @@ fn no_options_asks_answer_only() {
 
 #[test]
 fn options_ask_all_three() {
-    let q = questions(&wording(), &answers(), &options(&["open:a.py"])).expect("fits");
+    let q = questions(&wording(), &answers(), &options(&["open:a.py"]), false).expect("fits");
     assert_eq!(keys(&q), vec![ANSWER, ENOUGH, NEXT]);
     let Question::Choice { criteria, .. } = &q[NEXT] else {
         panic!("next is a choice")
@@ -87,7 +87,7 @@ fn options_ask_all_three() {
 fn too_many_options_keep_the_best() {
     let ids: Vec<String> = (0..300).map(|i| format!("open:{i:03}.py")).collect();
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let q = questions(&wording(), &answers(), &options(&refs)).expect("truncates");
+    let q = questions(&wording(), &answers(), &options(&refs), false).expect("truncates");
     let Question::Choice { criteria, .. } = &q[NEXT] else {
         panic!("next is a choice")
     };
@@ -100,12 +100,12 @@ fn too_many_options_keep_the_best() {
 fn reserved_or_duplicate_ids_are_errors() {
     let mut a = answers();
     a.options[0].label = NONE.into();
-    assert!(questions(&wording(), &a, &[]).is_err());
+    assert!(questions(&wording(), &a, &[], false).is_err());
     let mut a = answers();
     a.options[1].label = "orders".into();
-    assert!(questions(&wording(), &a, &[]).is_err());
-    assert!(questions(&wording(), &answers(), &options(&[STOP])).is_err());
-    assert!(questions(&wording(), &answers(), &options(&["x", "x"])).is_err());
+    assert!(questions(&wording(), &a, &[], false).is_err());
+    assert!(questions(&wording(), &answers(), &options(&[STOP]), false).is_err());
+    assert!(questions(&wording(), &answers(), &options(&["x", "x"]), false).is_err());
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn stop_answers() {
 #[test]
 fn no_options_answers_whatever_next_says() {
     let r = response(vec![(ANSWER, choice("orders", 0.9))]);
-    let s = step_from(&r, &answers(), JevLimits::default(), false);
+    let s = step_from(&r, &answers(), JevLimits::default(), false, false);
     assert!(matches!(s, Ok(Step::Final(_))));
 }
 
@@ -175,7 +175,7 @@ fn missing_next_answers() {
         (ENOUGH, JevAnswer::Noul { noul: 0.1 }),
         (ANSWER, choice("orders", 0.9)),
     ]);
-    let s = step_from(&r, &answers(), JevLimits::default(), true);
+    let s = step_from(&r, &answers(), JevLimits::default(), true, false);
     assert!(matches!(s, Ok(Step::Final(_))));
 }
 
@@ -190,4 +190,32 @@ fn none_pick_gives_none_value() {
         panic!("answers")
     };
     assert_eq!(a.value, "");
+}
+
+#[test]
+fn required_call_ignores_enough() {
+    let r = response(vec![
+        (ENOUGH, JevAnswer::Noul { noul: 0.95 }),
+        (NEXT, choice("open:a.py#db", 0.9)),
+        (ANSWER, choice("orders", 0.9)),
+    ]);
+    let s = step_from(&r, &answers(), JevLimits::default(), true, true);
+    assert_eq!(s, Ok(Step::Call("open:a.py#db".into())));
+}
+
+#[test]
+fn required_call_still_stops() {
+    let r = response(vec![
+        (ENOUGH, JevAnswer::Noul { noul: 0.1 }),
+        (NEXT, choice(STOP, 0.9)),
+        (ANSWER, choice("orders", 0.9)),
+    ]);
+    let s = step_from(&r, &answers(), JevLimits::default(), true, true);
+    assert!(matches!(s, Ok(Step::Final(_))));
+}
+
+#[test]
+fn required_call_asks_no_enough() {
+    let q = questions(&wording(), &answers(), &options(&["open:a.py"]), true).expect("fits");
+    assert_eq!(keys(&q), vec![ANSWER, NEXT]);
 }

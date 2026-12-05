@@ -121,6 +121,8 @@ pub enum UnmatchedReason {
     DroppedByVerifier,
     /// Provider failure (timeout, error status, unparsable answer), not a model decision.
     ModelError,
+    /// The model picked the caller's own service with no fact about the call's object.
+    Unbacked,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -508,5 +510,30 @@ mod tests {
         };
         let json = serde_json::to_string(&matches).unwrap();
         assert_eq!(serde_json::from_str::<Matches>(&json).unwrap(), matches);
+    }
+
+    #[test]
+    fn unbacked_unmatched_round_trips_through_json() {
+        let element = call(10, 20);
+        let unmatched = Unmatched {
+            point: ConnectionPoint {
+                id: element.point_id(),
+                service: ServiceId("orders".into()),
+                side: Side::Initiator,
+                protocol: element.protocol(),
+                address: Address::Unresolved {
+                    raw: "http://orders/api".into(),
+                },
+                element,
+            },
+            reason: UnmatchedReason::Unbacked,
+            tried: vec![],
+            banned: vec![],
+            note: "confidence 0.9".into(),
+            evidence: vec![],
+        };
+        let json = serde_json::to_string(&unmatched).unwrap();
+        assert!(json.contains("\"Unbacked\""));
+        assert_eq!(serde_json::from_str::<Unmatched>(&json).unwrap(), unmatched);
     }
 }

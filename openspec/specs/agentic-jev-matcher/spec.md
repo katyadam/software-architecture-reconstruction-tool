@@ -46,7 +46,9 @@ Each Jev initiator SHALL first get one service session, in stage `match-service`
 
 A configured service named `external` or `not-a-service` SHALL fail the session with a model error rather than overwrite a fixed answer.
 
-The service question SHALL say that a call on an in-memory map or cache, a data-store client, or a library or SDK object is not a service call. It SHALL also say that the caller's own service fits only an HTTP call to that service's own endpoints. The tools SHALL be the `agentic-tools` options for the point, built with the call's operand bindings. The budget SHALL be 6 tool calls.
+The service question SHALL say that a call on an in-memory map or cache, a data-store client, or a library or SDK object is not a service call. It SHALL also say that the caller's own service fits only a network call to that service's own receivers. The `enough` criterion SHALL count the facts as enough only when they show that the object the call is made on sends to a service over the network, and which service that is. The question and the criterion SHALL NOT name a protocol, so the same text serves every protocol. The tools SHALL be the `agentic-tools` options for the point, built with the call's operand bindings. The budget SHALL be 6 tool calls.
+
+The service session SHALL run with an own-service guard. The guard backs a pick of the caller's own service with the caller-side tools `receiver`, `open` and `imports`. It backs no other answer. The guard's id SHALL change whenever its tools change.
 
 The task text SHALL name:
 - the caller's service, file and function
@@ -72,6 +74,18 @@ The task text SHALL name:
 - **WHEN** the call's operand `self._mds_url` is bound to `settings.mds_url`
 - **THEN** the session offers `define:mds_url`
 
+#### Scenario: Wording names no protocol
+- **WHEN** the service question and the `enough` criterion are read
+- **THEN** neither names HTTP or any other protocol
+
+#### Scenario: Own-service pick forces a caller-side fact
+- **WHEN** an annotation-service call `clients.annotation.delete(annotation_id=annotation_id)` has facts from `callers` and `service:annotation-service`, and Jev picks `annotation-service`
+- **THEN** the session makes one more call that offers only the `receiver`, `open:` and `imports` options, and requires a tool call
+
+#### Scenario: Other picks are not guarded
+- **WHEN** an annotation-service call has one `callers` fact and Jev picks `medical-data-service` or `not-a-service`
+- **THEN** the session ends with that answer and makes no extra call
+
 ### Requirement: Endpoint session
 When the service session picks a service, the initiator SHALL get one endpoint session, in stage `match-endpoint`, keyed by its point id. The answer set SHALL be the receivers of the picked service with the initiator's protocol, and with the same method when the initiator's method is known. Each answer is labelled `e1`, `e2`, ... in order of address, then point id. Its description holds the address and handler function, and its value is the receiver's point id. When more than 254 receivers qualify, the 254 closest to the substituted target SHALL be kept. The task SHALL be the service task plus the picked service. The tools and the budget SHALL be as in the service session. When no receiver qualifies, no endpoint session SHALL run.
 
@@ -88,6 +102,7 @@ Each Jev initiator SHALL end in exactly one outcome:
 
 | Service session | Endpoint session | Outcome |
 |---|---|---|
+| picks the caller's own service, with no caller-side fact | does not run | `Unmatched`, reason `Unbacked` |
 | picks service `S` | picks receiver `R` | link to `R`, confidence of the endpoint answer |
 | picks `S` | answers none, runs out of budget, or does not run | link to `S` with no receiver, confidence of the service answer |
 | picks `S` | model error | `Unmatched`, reason `ModelError` |
@@ -96,6 +111,8 @@ Each Jev initiator SHALL end in exactly one outcome:
 | answers none | — | `Unmatched`, reason `NoFit` |
 | runs out of budget | — | `Unmatched`, reason `BudgetExhausted` |
 | model error | — | `Unmatched`, reason `ModelError` |
+
+A caller-side fact is a fact from `receiver`, `open` or `imports`. The first row applies before the others. An `Unbacked` note SHALL hold the pick's confidence.
 
 A link SHALL have `MatchSource::Jev`. A link to the caller's own service SHALL have kind `Reflexive`. Any other link's kind SHALL be computed by the same classification as a static link; with no receiver, the classification uses the substituted target. A model error's note SHALL hold the error message. `tried` SHALL hold the static candidates' point ids. An `Excluded` note SHALL hold the answer's confidence and, when there are any, the static candidates' point ids. A pick of `external` or `not-a-service` below the answer threshold SHALL count as none, like any other pick.
 
@@ -108,8 +125,12 @@ A link SHALL have `MatchSource::Jev`. A link to the caller's own service SHALL h
 - **THEN** a `Jev` link with no receiver sits in the dependency to `medical-data-service`
 
 #### Scenario: Own service is reflexive
-- **WHEN** the service session picks the caller's own service
+- **WHEN** the service session recorded an `open:` fact and picks the caller's own service
 - **THEN** the link's kind is `Reflexive`, so score.py leaves it out of the business view
+
+#### Scenario: Own service without caller-side facts
+- **WHEN** the service session picks the caller's own service with probability 0.9, and its facts are only `callers` and `service:<own>`
+- **THEN** the call is in `unmatched` with reason `Unbacked` and note holding 0.9, no endpoint session runs, and no link is written
 
 #### Scenario: Cache lookup is not a service call
 - **WHEN** the service session picks `not-a-service` for `v3_scope_case_cache.get(scope_id)`
@@ -146,8 +167,12 @@ With `--jev`, sessions SHALL be logged to `match/sessions.jsonl` under the outpu
 - **THEN** no Jev call is made, and every output file except the log is byte-identical
 
 ### Requirement: Jev metrics
-With `--jev`, `metrics.json` SHALL hold a `jev` entry. It SHALL count Jev initiators, sessions, replayed sessions, model calls, input tokens and output tokens. It SHALL also count outcomes: links with a receiver, links with no receiver, unmatched by reason, and excluded by reason. The per-protocol `links` count SHALL include Jev links. Without `--jev`, the entry SHALL be absent.
+With `--jev`, `metrics.json` SHALL hold a `jev` entry. It SHALL count Jev initiators, sessions, replayed sessions, model calls, input tokens, output tokens, and sessions that made a forced evidence call. It SHALL also count outcomes: links with a receiver, links with no receiver, unmatched by reason, and excluded by reason. The per-protocol `links` count SHALL include Jev links. Without `--jev`, the entry SHALL be absent.
 
 #### Scenario: Counts add up
 - **WHEN** a run sends 6 initiators to Jev, and they give 3 receiver links, 1 service link, 1 `NoFit` and 1 `NotAService`
 - **THEN** the `jev` entry counts 6 initiators, 3, 1, `NoFit` 1 and excluded `NotAService` 1
+
+#### Scenario: Forced calls counted
+- **WHEN** one service session's own-service pick forced an evidence call
+- **THEN** the `jev` entry counts 1 forced call

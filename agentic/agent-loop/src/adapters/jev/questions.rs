@@ -8,12 +8,14 @@ use super::{ANSWER, ENOUGH, JevWording, NEXT, NONE, STOP};
 use crate::adapters::{Answers, NONE_DESCRIPTION};
 use crate::protocol::ToolOption;
 
-/// `answer` always; `enough` and `next` only while tool options are offered.
-/// `next` keeps the best `MAX_CHOICE_OPTIONS - 1` options, leaving room for `stop`.
+/// `answer` always; `next` while tool options are offered, and `enough` too
+/// unless the model must call. `next` keeps the best `MAX_CHOICE_OPTIONS - 1`
+/// options, leaving room for `stop`.
 pub(in crate::adapters) fn questions<A>(
     wording: &JevWording,
     answers: &Answers<A>,
     options: &[ToolOption],
+    must_call: bool,
 ) -> Result<BTreeMap<String, Question>, String> {
     let labels = answers.options.iter().map(|o| (&o.label, &o.description));
     let labels = distinct(labels, NONE, NONE_DESCRIPTION)?;
@@ -24,11 +26,13 @@ pub(in crate::adapters) fn questions<A>(
     let best = &options[..options.len().min(MAX_CHOICE_OPTIONS - 1)];
     let ids = best.iter().map(|o| (&o.id, &o.description));
     let next = distinct(ids, STOP, "Stop: no listed fact would help.")?;
-    let enough = Question::Noul {
-        instructions: wording.enough.clone(),
-        criteria: Some(wording.enough_criteria.clone()),
-    };
-    q.insert(ENOUGH.to_string(), enough);
+    if !must_call {
+        let enough = Question::Noul {
+            instructions: wording.enough.clone(),
+            criteria: Some(wording.enough_criteria.clone()),
+        };
+        q.insert(ENOUGH.to_string(), enough);
+    }
     q.insert(NEXT.to_string(), choice(&wording.next, next)?);
     Ok(q)
 }

@@ -97,7 +97,7 @@ impl<A: Clone + Send + Sync> Model<A> for JevModel<'_, A> {
     }
 
     async fn step(&mut self, req: &Request<'_>) -> Result<Reply<A>, String> {
-        let questions = questions(self.wording, &self.answers, req.options)?;
+        let questions = questions(self.wording, &self.answers, req.options, req.must_call)?;
         let state = JevState {
             task: req.task,
             facts: req.facts,
@@ -109,7 +109,13 @@ impl<A: Clone + Send + Sync> Model<A> for JevModel<'_, A> {
             .map_err(|e| format!("jev: {e}"))?;
         let offered = !req.options.is_empty();
         Ok(Reply {
-            step: step_from(&response, &self.answers, self.limits, offered)?,
+            step: step_from(
+                &response,
+                &self.answers,
+                self.limits,
+                offered,
+                req.must_call,
+            )?,
             input_tokens: response.usage.input_tokens,
             output_tokens: response.usage.output_tokens,
         })
