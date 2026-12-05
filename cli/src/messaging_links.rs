@@ -122,7 +122,7 @@ fn collect_source_files(
 fn should_skip_dir(name: &str) -> bool {
     matches!(
         name,
-        "target" | "build" | "out" | "dist" | "node_modules" | ".git" | "__pycache__"
+        "target" | "build" | "out" | "dist" | "node_modules" | "__pycache__" | "venv" | "vendor"
     ) || name.starts_with('.')
 }
 
