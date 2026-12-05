@@ -379,9 +379,12 @@ fn callable_signature_matches(graph_signature: &str, changed_signature: &str) ->
         (cn, cn)
     };
     signature_belongs_to_class(graph_signature, class_name)
-        && graph_signature
-            .split_once('/')
-            .is_some_and(|(_, declaration)| declaration.contains(&format!(" {method_name}(")))
+        && graph_signature.split_once('/').is_some_and(|(_, declaration)| {
+            let call = format!("{method_name}(");
+            // Methods: "void changed()" — space before name from return type.
+            // Constructors: "Order(String)" — name at start, no return type.
+            declaration.contains(&format!(" {call}")) || declaration.starts_with(&call)
+        })
 }
 
 /// Matches resolved callable IDs and JVM test identities emitted by JUnit source discovery.
