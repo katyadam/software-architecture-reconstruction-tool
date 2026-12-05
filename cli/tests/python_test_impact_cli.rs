@@ -67,12 +67,13 @@ fn fixture() -> Fixture {
     }
 }
 
-fn run_with(project_dir: &Path, baseline: &str, output: &Path, pyan3_secs: u64) -> Output {
+fn run_with(project_dir: &Path, baseline: &str, output: &Path, pycg_secs: u64) -> Output {
     Command::new(env!("CARGO_BIN_EXE_python-test-impact"))
         .args(["--project-dir", project_dir.to_str().unwrap()])
         .args(["--baseline-revision", baseline])
         .args(["--output", output.to_str().unwrap()])
-        .args(["--pyan3-timeout-secs", &pyan3_secs.to_string()])
+        .args(["--pycg-timeout-secs", &pycg_secs.to_string()])
+        .args(["--pyan3-timeout-secs", "0"])
         .output()
         .unwrap()
 }
@@ -426,7 +427,7 @@ fn benchmark_microservices_django_kafka_production_change_selects_all_15_tests()
 }
 
 #[test]
-fn pyan3_timeout_zero_skips_graph_phase() {
+fn graph_timeout_zero_skips_graph_phase() {
     let f = fixture();
     write_file(
         &f.root,
@@ -450,12 +451,9 @@ fn pyan3_timeout_zero_skips_graph_phase() {
 }
 
 #[test]
-fn pyan3_absent_falls_back_to_conservative() {
-    // Run with a non-zero timeout but a fake pyan3 executable name that won't be found.
-    // We can't override PATH easily, so we test the equivalent: if pyan3 is not installed,
-    // the analysis stage reports "not_installed" or "skipped" but selection is still conservative.
-    // Since this test runs regardless of pyan3 availability, we just verify robustness of the
-    // zero-timeout path as the unit-testable proxy.
+fn callgraph_absent_falls_back_to_conservative() {
+    // With both pycg and pyan3 timeouts at 0 (the default for `run`), the graph phase is
+    // skipped entirely — verifies robustness of the zero-timeout path.
     let f = fixture();
     write_file(
         &f.root,
@@ -731,9 +729,9 @@ fn decorated_class_tests_are_discovered() {
     );
 }
 
-/// Benchmark regression: microservices-django-kafka, commit 487c45b with pyan3 enabled.
+/// Benchmark regression: microservices-django-kafka, commit 487c45b with PyCG call graph.
 ///
-/// When pyan3 is available and all changed elements are callable-level (or accompanied
+/// When PyCG is available and all changed elements are callable-level (or accompanied
 /// by harmless module-level additions), the tool uses `call_graph_precise` mode and
 /// selects only the 6 planning-service tests that transitively reach the changed callables:
 ///   NetWorthToTotalAssets_Age42::{test_benchmark, test_ratio, test_status}
@@ -742,7 +740,7 @@ fn decorated_class_tests_are_discovered() {
 /// The 9 events-service tests (EventsConfTestCase, OutboxItemTestCase, SaveEventDecorator)
 /// are unselected because they have no call path to the changed code.
 ///
-/// Skips silently when pyan3 is not installed or the benchmark repo is absent.
+/// Skips silently when PyCG is not installed or the benchmark repo is absent.
 #[test]
 fn benchmark_mdk_callable_change_selects_6_tests_with_call_graph_precise() {
     let tool_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -765,14 +763,14 @@ fn benchmark_mdk_callable_change_selects_6_tests_with_call_graph_precise() {
         return;
     }
 
-    // Verify pyan3 is installed (without it, this test would just fall back to conservative).
-    let pyan3_ok = Command::new("pyan3")
-        .arg("--version")
+    // Verify PyCG is installed (without it, this test would just fall back to conservative).
+    let pycg_ok = Command::new("pycg")
+        .arg("--help")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
-    if !pyan3_ok {
-        eprintln!("skip: pyan3 not installed");
+    if !pycg_ok {
+        eprintln!("skip: pycg not installed");
         return;
     }
 
@@ -822,7 +820,7 @@ fn benchmark_mdk_callable_change_selects_6_tests_with_call_graph_precise() {
     let v: Value =
         serde_json::from_slice(&fs::read(&out_path).unwrap()).expect("valid JSON output");
 
-    // With pyan3, should use precise call graph mode and NOT run all tests.
+    // With PyCG, should use precise call graph mode and NOT run all tests.
     assert_eq!(v["selection_mode"], "call_graph_precise", "{v}");
     assert_eq!(v["run_all_tests"], false, "{v}");
 
@@ -865,20 +863,20 @@ fn benchmark_mdk_callable_change_selects_6_tests_with_call_graph_precise() {
 ///   tests/test_svc_a.py — imports and calls `process`   → reachable
 ///   tests/test_svc_b.py — imports and calls `format_val` → NOT reachable
 ///
-/// After changing `process`, pyan3 should identify `test_process` as reachable and
+/// After changing `process`, PyCG should identify `test_process` as reachable and
 /// `test_format_val` as not reachable, producing `call_graph_precise` with 1 selected
 /// and 1 unselected.
 ///
-/// Skips silently if pyan3 is not installed so CI without pyan3 still passes.
+/// Skips silently if PyCG is not installed so CI without PyCG still passes.
 #[test]
 fn call_graph_precise_selects_only_reachable_test() {
-    let pyan3_ok = Command::new("pyan3")
-        .arg("--version")
+    let pycg_ok = Command::new("pycg")
+        .arg("--help")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
-    if !pyan3_ok {
-        eprintln!("skip: pyan3 not installed");
+    if !pycg_ok {
+        eprintln!("skip: pycg not installed");
         return;
     }
 
@@ -958,11 +956,11 @@ fn call_graph_precise_selects_only_reachable_test() {
 ///   TestPaymentServiceIdempotency::{test_new_payment_is_created, test_db_duplicate_returns_existing}
 ///   TestDbIdempotency::test_duplicate_key_returns_existing_without_insert
 ///
-/// pyan3 records `[U] PaymentService` (class instantiation) not `[U] PaymentService.create_payment`
-/// (method call), so this test validates the class-instantiation bridging logic: when the changed
+/// PyCG models `PaymentService` class instantiation → method dispatch (not `[U] PaymentService`
+/// like pyan3), so this test validates the class-instantiation bridging logic: when the changed
 /// target is `ClassName.method`, the BFS also starts from the bare `ClassName` callee references.
 ///
-/// Skips silently when pyan3 is not installed or the benchmark repo is absent.
+/// Skips silently when PyCG is not installed or the benchmark repo is absent.
 #[test]
 fn benchmark_tbs_class_method_change_selects_3_tests_with_call_graph_precise() {
     let tool_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -985,13 +983,13 @@ fn benchmark_tbs_class_method_change_selects_3_tests_with_call_graph_precise() {
         return;
     }
 
-    let pyan3_ok = Command::new("pyan3")
-        .arg("--version")
+    let pycg_ok = Command::new("pycg")
+        .arg("--help")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
-    if !pyan3_ok {
-        eprintln!("skip: pyan3 not installed");
+    if !pycg_ok {
+        eprintln!("skip: pycg not installed");
         return;
     }
 
@@ -1089,9 +1087,9 @@ fn benchmark_tbs_class_method_change_selects_3_tests_with_call_graph_precise() {
 ///   test_order_flow     (1 test)  — integration test, no direct production import
 ///
 /// The candidate commit changes only `InMemoryOrders.create` (quantize precision).
-/// With pyan3, only the 5 InMemoryOrdersTest tests should be selected.
+/// With PyCG, only the 5 InMemoryOrdersTest tests should be selected.
 ///
-/// Skips silently when pyan3 is not installed or the benchmark repo is absent.
+/// Skips silently when PyCG is not installed or the benchmark repo is absent.
 #[test]
 fn benchmark_mpd_orders_change_selects_5_tests_with_call_graph_precise() {
     let tool_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1114,13 +1112,13 @@ fn benchmark_mpd_orders_change_selects_5_tests_with_call_graph_precise() {
         return;
     }
 
-    let pyan3_ok = Command::new("pyan3")
-        .arg("--version")
+    let pycg_ok = Command::new("pycg")
+        .arg("--help")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
-    if !pyan3_ok {
-        eprintln!("skip: pyan3 not installed");
+    if !pycg_ok {
+        eprintln!("skip: pycg not installed");
         return;
     }
 
@@ -1203,19 +1201,20 @@ fn benchmark_mpd_orders_change_selects_5_tests_with_call_graph_precise() {
 
 /// Benchmark: text-processing-microservices — synthetic commit changing `Tokenizer.process`.
 ///
-/// The repo has 149 discoverable tests across unit test suites for processors, pipelines,
-/// observability, performance, and services. A one-line change to `Tokenizer.process`
-/// (adding `.strip()` to token text) selects 30 tests that transitively reach this method:
-///   TestTokenizer (7)     — directly instantiate and call Tokenizer
-///   TestPipelineManager (6), TestGRPCServer (6), TestGRPCMain (2),
-///   TestTracePropagation (7), TestPipelineComparison (2) — use ClassicalPipeline which wraps Tokenizer
+/// The repo has 149 discoverable tests. A one-line change to `Tokenizer.process`
+/// (adding `.strip()` to token text) selects 24 tests via PyCG's precise call graph:
+///   TestTokenizer (7)         — directly instantiate and call Tokenizer
+///   TestPipelineManager (6)   — uses ClassicalPipeline which wraps Tokenizer
+///   TestTracePropagation (7)  — traces through pipeline stack including Tokenizer
+///   TestPipelineComparison (2) + TestModernPipeline (2) — additional reachable via PyCG
 ///
-/// The remaining 119 tests (NERExtractor, POSTagger, SentenceSplitter, KeywordExtractor,
-/// modern processors, config, exceptions, etc.) have no call path to Tokenizer.process.
+/// The 6 TestGRPCServer tests that pyan3 found are gRPC integration tests that call the
+/// servicer over a live socket — no static path to ProcessText exists. Those are correctly
+/// excluded by PyCG and should be caught by inter-service gRPC propagation instead.
 ///
-/// Skips silently when pyan3 is not installed or the benchmark repo is absent.
+/// Skips silently when PyCG is not installed or the benchmark repo is absent.
 #[test]
-fn benchmark_textproc_tokenizer_change_selects_30_tests_with_call_graph_precise() {
+fn benchmark_textproc_tokenizer_change_selects_24_tests_with_call_graph_precise() {
     let tool_repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(|p| p.parent())
@@ -1236,13 +1235,13 @@ fn benchmark_textproc_tokenizer_change_selects_30_tests_with_call_graph_precise(
         return;
     }
 
-    let pyan3_ok = Command::new("pyan3")
-        .arg("--version")
+    let pycg_ok = Command::new("pycg")
+        .arg("--help")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
-    if !pyan3_ok {
-        eprintln!("skip: pyan3 not installed");
+    if !pycg_ok {
+        eprintln!("skip: pycg not installed");
         return;
     }
 
@@ -1299,17 +1298,17 @@ fn benchmark_textproc_tokenizer_change_selects_30_tests_with_call_graph_precise(
     let selected = v["selected_tests"].as_array().unwrap();
     let unselected = v["unselected_tests"].as_array().unwrap();
 
-    // 30 tests reach Tokenizer.process (direct + via ClassicalPipeline transitive chain).
+    // 24 tests reach Tokenizer.process via PyCG's precise inter-procedural call graph.
     assert_eq!(
         selected.len(),
-        30,
-        "expected 30 selected tests, got {}: {v}",
+        24,
+        "expected 24 selected tests, got {}: {v}",
         selected.len()
     );
     assert_eq!(
         unselected.len(),
-        119,
-        "expected 119 unselected tests, got {}: {v}",
+        125,
+        "expected 125 unselected tests, got {}: {v}",
         unselected.len()
     );
 

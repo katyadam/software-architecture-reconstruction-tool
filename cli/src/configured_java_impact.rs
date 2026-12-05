@@ -223,11 +223,15 @@ pub fn analyze_configured_impact(
         // Messaging propagation: if any changed file is a producer whose consumer
         // belongs to this module, select all tests in the consumer module.
         if relevant.is_empty() {
-            if let Some(link) = messaging_links.iter().find(|link| {
-                changed_files.contains(&link.producer_file)
-                    && project.join(&link.consumer_file).starts_with(&module)
-            }) {
-                select_messaging_consumer(&mut result, tests, link);
+            let matched: Vec<_> = messaging_links
+                .iter()
+                .filter(|link| {
+                    changed_files.contains(&link.producer_file)
+                        && project.join(&link.consumer_file).starts_with(&module)
+                })
+                .collect();
+            if !matched.is_empty() {
+                select_messaging_consumer(&mut result, tests, &matched);
                 continue;
             }
             result.unselected_tests.extend(tests);
@@ -371,24 +375,27 @@ fn select_broad(result: &mut TestImpactResult, tests: Vec<JavaTestCase>, reason:
 fn select_messaging_consumer(
     result: &mut TestImpactResult,
     tests: Vec<JavaTestCase>,
-    link: &MessagingLink,
+    links: &[&MessagingLink],
 ) {
-    let reason = SelectionReason::MessagingConsumer {
-        destination: link.destination.clone(),
-        protocol: link.protocol_label().into(),
-        producer_file: link.producer_file.clone(),
-    };
-    let diagnostic = format!(
-        "messaging consumer: {} ({}) → {}",
-        link.destination,
-        link.protocol_label(),
-        link.consumer_file
-    );
-    result.diagnostics.push(diagnostic);
+    for link in links {
+        result.diagnostics.push(format!(
+            "messaging consumer: {} ({}) → {}",
+            link.destination,
+            link.protocol_label(),
+            link.consumer_file
+        ));
+    }
     result
         .selected_tests
         .extend(tests.into_iter().map(|test| SelectedTest {
             test,
-            reasons: vec![reason.clone()],
+            reasons: links
+                .iter()
+                .map(|l| SelectionReason::MessagingConsumer {
+                    destination: l.destination.clone(),
+                    protocol: l.protocol_label().into(),
+                    producer_file: l.producer_file.clone(),
+                })
+                .collect(),
         }));
 }
