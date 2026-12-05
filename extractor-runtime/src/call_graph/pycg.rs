@@ -116,6 +116,7 @@ impl PyCGProvider {
                 t
             }
             Err(e) => {
+                let _ = fs::remove_file(&tmp_path);
                 return PyCGResult {
                     status: PyCGStatus::Failed,
                     edges: HashMap::new(),

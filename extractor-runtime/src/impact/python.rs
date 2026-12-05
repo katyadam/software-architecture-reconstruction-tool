@@ -191,12 +191,12 @@ pub fn analyze_python_impact(
     {
         (vec![], vec![], false, PythonSelectionMode::NoChanges)
     } else {
-        // Use CallGraphPrecise when pyan3 succeeded and the graph actually excludes
-        // some tests (strict subset reachable). This is safe even when some changed
-        // elements are module-level (e.g. a new import or logger declaration) because
-        // pyan3 does not model module-level data flow; the caller graph is still the
-        // right signal for which test classes transitively exercise the changed callables.
-        let can_use_graph = matches!(analysis_stage.status, PythonStageStatus::Ok)
+        // Use CallGraphPrecise only when every changed element has a callable target.
+        // Module-level changes (constants, imports) have no call-graph node; activating
+        // graph-precise mode on mixed commits would silently drop tests that only exercise
+        // the non-callable change.
+        let can_use_graph = changed_elements.iter().all(|e| e.target.is_some())
+            && matches!(analysis_stage.status, PythonStageStatus::Ok)
             && !graph_suggested_tests.is_empty()
             && graph_suggested_tests.len() < discovered_tests.len();
 
