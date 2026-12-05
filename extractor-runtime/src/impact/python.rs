@@ -13,7 +13,6 @@ use crate::call_graph::pyan3::{Pyan3Provider, Pyan3Status};
 use models::{call_graph::Language, python_impact::*};
 use std::{
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -338,58 +337,22 @@ fn find_python_scope(project_root: &Path, changed_elements: &[PythonChangedEleme
         }
     }
 
-    // No marker found — check if project_root itself has a marker.
-    if MARKERS.iter().any(|m| project_root.join(m).exists()) {
-        return project_root.to_path_buf();
-    }
-
-    // Last resort: use the common ancestor directory directly.
-    common.to_path_buf()
-}
-
-/// Parses `start,count` from one side of a unified-diff hunk header.
-fn parse_hunk_side(value: &str) -> Option<(u32, u32)> {
-    let (s, c) = value.split_once(',').unwrap_or((value, "1"));
-    Some((s.parse().ok()?, c.parse().ok()?))
+    // No marker found anywhere — fall back to project_root so pyan3 sees the full project.
+    project_root.to_path_buf()
 }
 
 fn resolve_revision(root: &Path, rev: &str) -> Result<String, PythonImpactError> {
-    if rev.is_empty() || rev.starts_with('-') {
-        return Err(PythonImpactError::Input(
-            "revision must not be empty or a Git option".into(),
-        ));
-    }
-    let out = Command::new("git")
-        .args([
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{rev}^{{commit}}"),
-        ])
-        .current_dir(root)
-        .output()
-        .map_err(|e| PythonImpactError::Git(e.to_string()))?;
-    if !out.status.success() {
-        return Err(PythonImpactError::Git(
-            String::from_utf8_lossy(&out.stderr).trim().into(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().into())
+    super::git_diff::resolve_revision(root, rev).map_err(|e| {
+        if e.contains("empty") || e.contains("Git option") {
+            PythonImpactError::Input(e)
+        } else {
+            PythonImpactError::Git(e)
+        }
+    })
 }
 
 fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, PythonImpactError> {
-    let out = Command::new("git")
-        .env("GIT_LITERAL_PATHSPECS", "1")
-        .args(args)
-        .current_dir(root)
-        .output()
-        .map_err(|e| PythonImpactError::Git(e.to_string()))?;
-    if !out.status.success() {
-        return Err(PythonImpactError::Git(
-            String::from_utf8_lossy(&out.stderr).trim().into(),
-        ));
-    }
-    Ok(out.stdout)
+    super::git_diff::run_git(root, args).map_err(PythonImpactError::Git)
 }
 
 /// Reads a name-status diff and parses it into `PythonFileDiff` records with hunk data.
@@ -463,11 +426,11 @@ fn read_python_diff(
                 let old = parts
                     .get(1)
                     .and_then(|s| s.strip_prefix('-'))
-                    .and_then(parse_hunk_side);
+                    .and_then(super::git_diff::parse_hunk_side);
                 let new = parts
                     .get(2)
                     .and_then(|s| s.strip_prefix('+'))
-                    .and_then(parse_hunk_side);
+                    .and_then(super::git_diff::parse_hunk_side);
                 if let (Some((os, oc)), Some((ns, nc))) = (old, new) {
                     hunks.push(PythonHunk {
                         old_start: os,

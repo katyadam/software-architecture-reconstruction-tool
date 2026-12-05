@@ -369,12 +369,15 @@ fn callable_signature_matches(graph_signature: &str, changed_signature: &str) ->
     if graph_signature == changed_signature {
         return true;
     }
-    let Some((class_name, method_with_parentheses)) = changed_signature.split_once('.') else {
-        return false;
+    let (class_name, method_name) = if let Some((cn, rest)) = changed_signature.split_once('.') {
+        (cn, rest.split_once('(').map_or(rest, |(n, _)| n))
+    } else {
+        // Constructor format "ClassName(params)": in Java source the constructor name == class name.
+        let cn = changed_signature
+            .split_once('(')
+            .map_or(changed_signature, |(n, _)| n);
+        (cn, cn)
     };
-    let method_name = method_with_parentheses
-        .split_once('(')
-        .map_or(method_with_parentheses, |(n, _)| n);
     signature_belongs_to_class(graph_signature, class_name)
         && graph_signature
             .split_once('/')
@@ -467,6 +470,14 @@ mod tests {
         assert!(callable_signature_matches(
             "class:Service/void changed()",
             "Service.changed()"
+        ));
+    }
+
+    #[test]
+    fn matches_constructor_no_dot_format_to_extractor_signature() {
+        assert!(callable_signature_matches(
+            "class:Order/Order(String)",
+            "Order(String)"
         ));
     }
 

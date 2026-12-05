@@ -4,8 +4,10 @@
 /// Changes to inert paths produce no `ChangedElement` and never trigger a conservative
 /// fallback.  The criteria are:
 ///
-/// * **Documentation extensions** — `.md`, `.rst`, `.adoc` are never loaded by a build
-///   tool or runtime.
+/// * **Documentation extensions** — `.md` and `.adoc` are always inert.  `.rst` is inert
+///   only at the repo root or directly under a top-level `docs/` directory; files deeper
+///   in the tree are excluded because `.rst` files under `tests/` may be doctest sources
+///   executed by pytest, and `README.rst` read by `setup.py` affects build metadata.
 /// * **Known-inert stems** — `LICENSE`, `NOTICE`, `CHANGELOG`, `AUTHORS`, `CONTRIBUTORS`
 ///   (with any extension, e.g. `LICENSE.txt`).
 /// * **Known-inert dotfiles** — `.gitignore`, `.gitattributes`, `.mailmap`, `CODEOWNERS`,
@@ -26,8 +28,12 @@ pub(super) fn is_inert_path(path: &str) -> bool {
         .map(|(s, e)| (s, e))
         .unwrap_or((name, ""));
 
-    if matches!(ext, "md" | "rst" | "adoc") {
+    if matches!(ext, "md" | "adoc") {
         return true;
+    }
+    if ext == "rst" {
+        // .rst files under tests/ may be doctest sources; README.rst is read by setup.py.
+        return !path.contains('/') || path.starts_with("docs/");
     }
 
     if matches!(
@@ -69,8 +75,18 @@ mod tests {
     fn documentation_extensions_are_inert() {
         assert!(is_inert_path("README.md"));
         assert!(is_inert_path("docs/ARCHITECTURE.md"));
-        assert!(is_inert_path("orders/docs/api.rst"));
+        assert!(is_inert_path("orders/docs/api.md"));
         assert!(is_inert_path("spec.adoc"));
+        // .rst inert only at root or top-level docs/
+        assert!(is_inert_path("CONTRIBUTING.rst"));
+        assert!(is_inert_path("docs/guides/api.rst"));
+    }
+
+    #[test]
+    fn rst_deeper_than_root_or_docs_is_not_inert() {
+        assert!(!is_inert_path("orders/docs/api.rst"));
+        assert!(!is_inert_path("tests/example.rst"));
+        assert!(!is_inert_path("service/README.rst"));
     }
 
     #[test]
