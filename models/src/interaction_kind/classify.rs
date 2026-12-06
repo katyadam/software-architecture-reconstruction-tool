@@ -58,7 +58,7 @@ pub fn classify(
     own_urls: &[String],
     all_urls: &[String],
 ) -> InteractionKind {
-    if is_test_path(Language::from_path(s.caller_file), s.caller_file) {
+    if Language::from_path(s.caller_file).is_test_path(s.caller_file) {
         return InteractionKind::TestOrigin;
     }
     if is_reflexive(s.target_uri, own_urls, all_urls) {
@@ -145,39 +145,6 @@ pub fn host_of(uri: &str) -> &str {
         Some((host, _port)) => host,
         None => host_port,
     }
-}
-
-/// Does this call site live in test code?
-///
-/// The only rule that varies by language. Adding a language means adding one
-/// arm here and one arm in [`Language::from_path`] -- e.g. TypeScript would
-/// match `*.spec.ts` and a `__tests__` segment.
-fn is_test_path(lang: Language, path: &str) -> bool {
-    let file_name = path.rsplit('/').next().unwrap_or(path);
-
-    match lang {
-        Language::Java => {
-            path.contains("/src/test/")
-                || file_name.ends_with("Test.java")
-                || file_name.ends_with("Tests.java")
-                || file_name.ends_with("IT.java")
-        }
-        Language::Python => {
-            has_test_segment(path)
-                || file_name == "conftest.py"
-                || (file_name.starts_with("test_") && file_name.ends_with(".py"))
-                || file_name.ends_with("_test.py")
-        }
-        Language::Go => has_test_segment(path) || file_name.ends_with("_test.go"),
-        // A language whose arm has not been added yet still gets the safe,
-        // convention-independent part of the rule.
-        Language::Unknown => has_test_segment(path),
-    }
-}
-
-/// A whole path segment equal to `test` or `tests` -- so `latest/` does not match.
-fn has_test_segment(path: &str) -> bool {
-    path.split('/').any(|seg| seg == "test" || seg == "tests")
 }
 
 /// Is this a liveness or health probe?

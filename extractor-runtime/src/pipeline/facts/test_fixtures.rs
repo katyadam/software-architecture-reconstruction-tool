@@ -182,8 +182,9 @@ fn service(name: &str, dir: &str, url: Option<&str>) -> ServiceDescription {
 }
 
 pub fn world() -> World {
+    // Real extractors store the header, not the bare name.
     let fetch_case = callable(
-        "fetch_case",
+        "fetch_case(self, case_id)",
         "fetch_case(self, case_id)",
         "h1",
         ORIGIN,
@@ -271,6 +272,7 @@ pub fn world() -> World {
     world.link(ORIGIN, "Stub", "/proj/caller/Stub.java");
     world.link(ORIGIN, "gone", "/proj/caller/gone.py");
     world.link("/proj/caller/settings.py", "client", ORIGIN);
+    world.link("/proj/caller/api.py", "client", ORIGIN);
     world.link(
         "/proj/caller/settings.py",
         "config",

@@ -1,0 +1,23 @@
+//! Java rules for shared extractor-runtime code.
+
+use models::ir::language_rules::{LanguageRules, same_dir};
+use models::ir::project::TypedFileRecord;
+
+/// Headers are `Response doPreserve(String url)`: the neutral simple name fits.
+pub struct JavaRules;
+
+impl LanguageRules for JavaRules {
+    /// A class sees its own package, the subject's directory, without imports,
+    /// and a wildcard import (`import shop.service.*;`) of the subject's package.
+    fn sees_without_file_import(&self, caller: &TypedFileRecord, subject: &str) -> bool {
+        if same_dir(&caller.file_path, subject) {
+            return true;
+        }
+        let dir = std::path::Path::new(subject)
+            .parent()
+            .map_or(String::new(), |d| d.to_string_lossy().into_owned());
+        caller.imports.iter().any(|i| {
+            i.orig_name == "*" && dir.ends_with(&format!("/{}", i.orig_module.replace('.', "/")))
+        })
+    }
+}
