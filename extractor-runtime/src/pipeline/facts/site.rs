@@ -27,7 +27,7 @@ pub(crate) fn read_span(file_path: &str, span: &SourceSpan) -> Option<String> {
     match std::fs::read(file_path) {
         Ok(bytes) => slice_span(&bytes, span),
         Err(e) => {
-            warn!("jev: cannot read {file_path} for snippet: {e}");
+            warn!("cannot read {file_path} for a code fact: {e}");
             None
         }
     }
