@@ -364,21 +364,27 @@ fn signature_belongs_to_class(signature: &str, class_name: &str) -> bool {
     owner.0 == class_name || owner.0.rsplit('.').next() == Some(class_name)
 }
 
-/// Matches exact graph IDs and the simple `Class.method()` identities produced by Git mapping.
+/// Matches exact graph IDs and the simple `Class.method(params)` identities produced by Git mapping.
+/// Handles constructors (no dot in name part) and qualified parameter types.
 fn callable_signature_matches(graph_signature: &str, changed_signature: &str) -> bool {
     if graph_signature == changed_signature {
         return true;
     }
-    let Some((class_name, method_with_parentheses)) = changed_signature.split_once('.') else {
-        return false;
-    };
-    let Some(method_name) = method_with_parentheses.strip_suffix("()") else {
-        return false;
-    };
-    signature_belongs_to_class(graph_signature, class_name)
-        && graph_signature
-            .split_once('/')
-            .is_some_and(|(_, declaration)| declaration.contains(&format!(" {method_name}(")))
+    let name_part = changed_signature
+        .split_once('(')
+        .map_or(changed_signature, |(p, _)| p);
+    if let Some((class_name, method_name)) = name_part.rsplit_once('.') {
+        signature_belongs_to_class(graph_signature, class_name)
+            && graph_signature
+                .split_once('/')
+                .is_some_and(|(_, declaration)| declaration.contains(&format!(" {method_name}(")))
+    } else {
+        // Constructor: no dot in name_part means the whole token is the class name.
+        signature_belongs_to_class(graph_signature, name_part)
+            && graph_signature
+                .split_once('/')
+                .is_some_and(|(_, decl)| decl.starts_with(&format!("{name_part}(")))
+    }
 }
 
 /// Matches resolved callable IDs and JVM test identities emitted by JUnit source discovery.
@@ -482,6 +488,38 @@ mod tests {
                 callable_signature: "ServiceTest.coversChanged()V".into(),
                 source_path: "test.java".into(),
             }
+        ));
+    }
+
+    #[test]
+    fn matches_parameterized_method_to_extractor_signature() {
+        assert!(callable_signature_matches(
+            "class:Service/void process(String, int)",
+            "Service.process(String, int)"
+        ));
+    }
+
+    #[test]
+    fn matches_method_with_qualified_param_types() {
+        assert!(callable_signature_matches(
+            "class:OrderService/void placeOrder(java.util.List)",
+            "OrderService.placeOrder(java.util.List)"
+        ));
+    }
+
+    #[test]
+    fn matches_constructor_signature() {
+        assert!(callable_signature_matches(
+            "class:Order/Order(String)",
+            "Order(String)"
+        ));
+    }
+
+    #[test]
+    fn matches_constructor_with_qualified_param_types() {
+        assert!(callable_signature_matches(
+            "class:Order/Order(java.util.List)",
+            "Order(java.util.List)"
         ));
     }
 

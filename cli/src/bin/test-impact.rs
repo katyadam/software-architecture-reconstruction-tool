@@ -597,10 +597,6 @@ fn callgraph_targets(
 ) -> Vec<String> {
     let mut targets = BTreeSet::new();
     for change in changes {
-        let method = change
-            .callable_signature
-            .as_deref()
-            .and_then(|signature| signature.split_once('.'));
         for callable in callables {
             if !callable.file_path.ends_with(&change.source_path) {
                 continue;
@@ -609,11 +605,22 @@ fn callgraph_targets(
                 continue;
             };
             let matches_change = match change.kind {
-                ChangedElementKind::Callable => method.is_some_and(|(owner, name)| {
-                    owner == class
-                        && callable_method_name(&callable.name) == Some(name.trim_end_matches("()"))
-                }),
-                ChangedElementKind::Class => change.callable_signature.as_deref() == Some(class),
+                ChangedElementKind::Callable => {
+                    if let Some(sig) = change.callable_signature.as_deref() {
+                        let name_part = sig.split_once('(').map_or(sig, |(n, _)| n);
+                        if let Some((owner, member)) = name_part.rsplit_once('.') {
+                            owner == class
+                                && callable_method_name(&callable.name) == Some(member)
+                        } else {
+                            name_part == class && callable.is_constructor
+                        }
+                    } else {
+                        false
+                    }
+                }
+                ChangedElementKind::Class => {
+                    change.callable_signature.as_deref() == Some(class)
+                }
                 ChangedElementKind::Module => false,
             };
             if !matches_change {
