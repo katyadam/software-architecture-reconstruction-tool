@@ -1,9 +1,9 @@
 //! `Callers` action: call sites of the enclosing function, with the caller's body.
 
-use std::path::Path;
-
-use models::ir::{language::Language, project::TypedFileRecord};
+use models::ir::project::TypedFileRecord;
 use models::{Argument, ParsedCallStatement};
+
+use crate::language_rules::rules;
 
 use super::site::{read_span, strip_args};
 use super::{FactCtx, fact_path, scoped_files};
@@ -17,14 +17,7 @@ const MAX_SITES: usize = 5;
 pub(super) fn enclosing_name<'a>(ctx: &FactCtx<'a>) -> Option<&'a str> {
     ctx.project_ir
         .enclosing_callable(&ctx.subject.file, &ctx.subject.function_hash)
-        .map(|c| bare_name(&c.metadata.name))
-}
-
-/// Java `Response doPreserve(String url)`, Python `fetch_case(self, id)` and
-/// Go `fetch` all give the bare name.
-fn bare_name(header: &str) -> &str {
-    let before = header.split('(').next().unwrap_or(header).trim();
-    before.split_whitespace().next_back().unwrap_or(before)
+        .map(|c| rules(ctx.origin.language).simple_name(&c.metadata.name))
 }
 
 /// One block per call site: the call line, then the calling function's body.
@@ -46,7 +39,8 @@ pub(super) fn callers_lines(ctx: &FactCtx) -> Vec<String> {
                 m.enclosing_function_name.as_deref().unwrap_or("<module>"),
                 render_args(&m.arguments)
             );
-            sites.push((is_test_file(&rel), head, f.file_path.as_str(), c));
+            let is_test = f.language.is_test_path(&format!("/{rel}"));
+            sites.push((is_test, head, f.file_path.as_str(), c));
         }
     }
     sites.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
@@ -66,66 +60,18 @@ pub(super) fn callers_lines(ctx: &FactCtx) -> Vec<String> {
     out
 }
 
-/// `path` is service-relative. A directory starting with `test`, or a `test_*`, `*_test.go`,
-/// `*Test.java` or `*Tests.java` file name.
-fn is_test_file(path: &str) -> bool {
-    let p = Path::new(path);
-    let in_test_dir = p
-        .parent()
-        .into_iter()
-        .flat_map(Path::components)
-        .any(|c| c.as_os_str().to_string_lossy().starts_with("test"));
-    let name = p
-        .file_name()
-        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-    in_test_dir
-        || name.starts_with("test_")
-        || name.ends_with("_test.go")
-        || name.ends_with("Test.java")
-        || name.ends_with("Tests.java")
-}
-
-/// `f` can call into the subject's file: it is that file, imports it, or,
-/// for Java and Go, shares its directory (package scope needs no import).
-/// Go imports packages: an import path ending in the subject's directory counts.
-/// A Java wildcard import of the subject's package counts too.
+/// `f` can call into the subject's file: it is that file, imports it, or
+/// sees it by its language's rules (same package, package import).
 fn sees_subject(ctx: &FactCtx, f: &TypedFileRecord) -> bool {
     let subject = ctx.subject.file.as_str();
-    if f.file_path == subject {
-        return true;
-    }
-    let package_scoped = matches!(f.language, Language::Java | Language::Go);
-    let subject_dir = Path::new(subject).parent();
-    if package_scoped && Path::new(&f.file_path).parent() == subject_dir {
-        return true;
-    }
-    // ponytail: last path segment only; collides if one service has two same-named packages.
-    let package = subject_dir
-        .and_then(Path::file_name)
-        .and_then(|n| n.to_str());
-    if f.language == Language::Go
-        && let Some(package) = package
-        && f.imports
-            .iter()
-            .any(|i| i.orig_module.rsplit('/').next() == Some(package))
-    {
-        return true;
-    }
-    let subject_dir_str = subject_dir.map_or(String::new(), |d| d.to_string_lossy().into_owned());
-    if f.language == Language::Java
-        && f.imports.iter().any(|i| {
-            i.orig_name == "*"
-                && subject_dir_str.ends_with(&format!("/{}", i.orig_module.replace('.', "/")))
+    f.file_path == subject
+        || rules(f.language).sees_without_file_import(f, subject)
+        || f.imports.iter().any(|i| {
+            ctx.project_ir
+                .import_graph
+                .lookup(&f.file_path, &i.codeword)
+                .is_some_and(|r| r.source_file == subject)
         })
-    {
-        return true;
-    }
-    f.imports.iter().any(|i| {
-        ctx.project_ir
-            .import_graph
-            .lookup(&f.file_path, &i.codeword)
-            .is_some_and(|r| r.source_file == subject)
-    })
 }
 
 /// Body lines of the function enclosing call `c`; empty without a span.
@@ -172,7 +118,7 @@ fn render_args(args: &[Argument]) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::{Action, Explored, fetch};
-    use super::{bare_name, shape};
+    use super::shape;
     use crate::pipeline::facts::test_fixtures::{ORIGIN, World, file, world};
     use models::ir::language::Language;
 
@@ -263,15 +209,22 @@ mod tests {
         assert_eq!(lines[5], "... 2 more call sites");
     }
 
+    /// Same rule as the interaction classifier: `conftest.py` is test code.
     #[test]
-    fn bare_name_of_each_header_form() {
-        assert_eq!(
-            bare_name("Response doPreserve(String url, HttpEntity p)"),
-            "doPreserve"
-        );
-        assert_eq!(bare_name("<T> List<T> f(int a)"), "f");
-        assert_eq!(bare_name("fetch_case(self, case_id)"), "fetch_case");
-        assert_eq!(bare_name("fetch"), "fetch");
+    fn callers_use_the_shared_test_rule() {
+        let mut w = world();
+        let site = api_file(&mut w).call_statements[0].clone();
+        w.ir.files.retain(|f| f.file_path != "/proj/caller/api.py");
+        for path in ["/proj/caller/a_app/conftest.py", "/proj/caller/x_app/m.py"] {
+            let mut f = file(path, Language::Python);
+            f.call_statements.push(site.clone());
+            w.ir.files.push(f);
+            w.link(path, "client", ORIGIN);
+        }
+        let fact = fetch_callers(&w);
+        let heads: Vec<&str> = fact.lines().filter(|l| !l.starts_with(' ')).collect();
+        assert!(heads[0].contains("x_app/m.py"), "{fact}");
+        assert!(heads[1].contains("conftest.py"), "{fact}");
     }
 
     fn body(n: usize) -> String {

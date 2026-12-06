@@ -12,7 +12,8 @@ impl Language {
     /// Decide a file's language from its extension.
     ///
     /// The single home for this mapping -- adding a language means adding one
-    /// arm here and one arm in the synthesizer's test-path rules.
+    /// arm here, one in [`Language::is_test_path`], and a `LanguageRules` impl
+    /// in its extractor crate.
     pub fn from_path(file_path: &str) -> Self {
         let ext = std::path::Path::new(file_path)
             .extension()
@@ -25,6 +26,39 @@ impl Language {
             _ => Language::Unknown,
         }
     }
+
+    /// Is the file at `path` test code?
+    ///
+    /// Lives here, not in `LanguageRules`, because the synthesizer needs it and
+    /// depends on `models` only. A new language adds its conventions here, e.g.
+    /// TypeScript would match `*.spec.ts` and a `__tests__` segment. A language
+    /// whose arm has not been added yet still gets the convention-independent
+    /// part of the rule.
+    pub fn is_test_path(self, path: &str) -> bool {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        match self {
+            Language::Java => {
+                has_test_segment(path)
+                    || path.contains("/src/test/")
+                    || name.ends_with("Test.java")
+                    || name.ends_with("Tests.java")
+                    || name.ends_with("IT.java")
+            }
+            Language::Python => {
+                has_test_segment(path)
+                    || name == "conftest.py"
+                    || (name.starts_with("test_") && name.ends_with(".py"))
+                    || name.ends_with("_test.py")
+            }
+            Language::Go => has_test_segment(path) || name.ends_with("_test.go"),
+            Language::Unknown => has_test_segment(path),
+        }
+    }
+}
+
+/// A whole path segment equal to `test` or `tests` -- so `latest/` does not match.
+fn has_test_segment(path: &str) -> bool {
+    path.split('/').any(|seg| seg == "test" || seg == "tests")
 }
 
 impl Display for Language {
