@@ -74,6 +74,10 @@ pub fn analyze_python_impact(
 
     // --- optional call-graph phase ---
     let effective_timeout = options.pyan3_timeout.unwrap_or(Duration::ZERO);
+    // Scope pyan3 to the service root containing the changed files rather than the
+    // whole project root. Multi-service monorepos cause pyan3 to drop edges when
+    // given too many files; scoping to the relevant service preserves method-level nodes.
+    let pyan3_scope = find_python_scope(&project_root, &changed_elements);
     let (graph_suggested_tests, analysis_stage) = if effective_timeout.is_zero() {
         (
             vec![],
@@ -82,10 +86,6 @@ pub fn analyze_python_impact(
     } else {
         eprintln!("python_impact_phase=callgraph");
         let pyan3 = Pyan3Provider::new(effective_timeout);
-        // Scope pyan3 to the service root containing the changed files rather than the
-        // whole project root. Multi-service monorepos cause pyan3 to drop edges when
-        // given too many files; scoping to the relevant service preserves method-level nodes.
-        let pyan3_scope = find_python_scope(&project_root, &changed_elements);
         let result = pyan3.analyze_project(&pyan3_scope);
         let duration_ms = result.duration_ms;
         let (status, mut diag) = match result.status {
@@ -136,12 +136,11 @@ pub fn analyze_python_impact(
     {
         (vec![], vec![], false, PythonSelectionMode::NoChanges)
     } else {
-        // Use CallGraphPrecise when pyan3 succeeded and the graph actually excludes
-        // some tests (strict subset reachable). This is safe even when some changed
-        // elements are module-level (e.g. a new import or logger declaration) because
-        // pyan3 does not model module-level data flow; the caller graph is still the
-        // right signal for which test classes transitively exercise the changed callables.
+        // Use CallGraphPrecise only when pyan3 succeeded, every changed element has a
+        // callable target (pyan3 cannot see module-level changes), and the graph excludes
+        // at least one test (strict subset reachable).
         let can_use_graph = matches!(analysis_stage.status, PythonStageStatus::Ok)
+            && changed_elements.iter().all(|e| e.target.is_some())
             && !graph_suggested_tests.is_empty()
             && graph_suggested_tests.len() < discovered_tests.len();
 
@@ -150,31 +149,40 @@ pub fn analyze_python_impact(
                 .iter()
                 .map(|s| &s.test.qualified_name)
                 .collect();
-            let selected = graph_suggested_tests
-                .iter()
-                .map(|s| {
-                    let reasons = s
+            let out_of_scope_diag =
+                "test file outside pyan3 scope; conservative fallback".to_string();
+            let mut selected = vec![];
+            let mut unselected = vec![];
+            for t in &discovered_tests {
+                // Tests outside the pyan3 scope are never in the graph; select them
+                // conservatively rather than incorrectly excluding them.
+                let in_scope = project_root.join(&t.source_path).starts_with(&pyan3_scope);
+                if !in_scope {
+                    selected.push(PythonSelectedTest {
+                        test: t.clone(),
+                        reasons: vec![PythonSelectionReason::ConservativeFallback {
+                            diagnostic: out_of_scope_diag.clone(),
+                        }],
+                    });
+                } else if suggested_set.contains(&t.qualified_name) {
+                    let suggestion =
+                        graph_suggested_tests.iter().find(|s| s.test == *t).unwrap();
+                    let reasons = suggestion
                         .changed_targets
                         .iter()
-                        .map(|t| PythonSelectionReason::ChangedCallable { target: t.clone() })
+                        .map(|target| PythonSelectionReason::ChangedCallable {
+                            target: target.clone(),
+                        })
                         .collect();
-                    PythonSelectedTest {
-                        test: s.test.clone(),
+                    selected.push(PythonSelectedTest {
+                        test: t.clone(),
                         reasons,
-                    }
-                })
-                .collect();
-            let unselected = discovered_tests
-                .iter()
-                .filter(|t| !suggested_set.contains(&t.qualified_name))
-                .cloned()
-                .collect();
-            (
-                selected,
-                unselected,
-                false,
-                PythonSelectionMode::CallGraphPrecise,
-            )
+                    });
+                } else {
+                    unselected.push(t.clone());
+                }
+            }
+            (selected, unselected, false, PythonSelectionMode::CallGraphPrecise)
         } else {
             let conservative_diag =
                 "Python coverage is conservative; run every discovered test".to_string();
@@ -294,15 +302,17 @@ fn find_python_scope(project_root: &Path, changed_elements: &[PythonChangedEleme
     const MARKERS: &[&str] = &["manage.py", "setup.py", "pyproject.toml", "setup.cfg"];
 
     // Collect the directories of all changed source files.
+    // Root-level files (no '/') map to project_root itself.
+    // The is_dir() check is intentionally omitted: a whole directory can be deleted, and
+    // we still want it to influence the common-ancestor computation.
     let dirs: Vec<PathBuf> = changed_elements
         .iter()
-        .filter_map(|e| {
+        .map(|e| {
             let path = e.source_path.as_str();
-            path.rsplit_once('/').map(|(d, _)| d.to_owned())
-        })
-        .filter_map(|d| {
-            let abs = project_root.join(&d);
-            if abs.is_dir() { Some(abs) } else { None }
+            match path.rsplit_once('/') {
+                Some((d, _)) => project_root.join(d),
+                None => project_root.to_path_buf(),
+            }
         })
         .collect::<std::collections::HashSet<_>>()
         .into_iter()

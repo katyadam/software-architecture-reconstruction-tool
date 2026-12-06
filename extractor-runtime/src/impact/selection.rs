@@ -369,14 +369,17 @@ fn callable_signature_matches(graph_signature: &str, changed_signature: &str) ->
     if graph_signature == changed_signature {
         return true;
     }
-    let (class_name, method_name) = if let Some((cn, rest)) = changed_signature.split_once('.') {
-        (cn, rest.split_once('(').map_or(rest, |(n, _)| n))
+    // Split on '(' first so that package-qualified parameter types (e.g. Order(java.util.List))
+    // don't confuse the owner/member split that follows.
+    let (class_name, method_name) = if let Some((name_part, _)) = changed_signature.split_once('(') {
+        if let Some((owner, member)) = name_part.rsplit_once('.') {
+            (owner, member)
+        } else {
+            // Constructor format "ClassName(params)": no dot, class name == constructor name.
+            (name_part, name_part)
+        }
     } else {
-        // Constructor format "ClassName(params)": in Java source the constructor name == class name.
-        let cn = changed_signature
-            .split_once('(')
-            .map_or(changed_signature, |(n, _)| n);
-        (cn, cn)
+        (changed_signature, changed_signature)
     };
     signature_belongs_to_class(graph_signature, class_name)
         && graph_signature
@@ -483,6 +486,22 @@ mod tests {
         assert!(callable_signature_matches(
             "class:Order/Order(String)",
             "Order(String)"
+        ));
+    }
+
+    #[test]
+    fn matches_constructor_with_qualified_param_to_extractor_signature() {
+        assert!(callable_signature_matches(
+            "class:Order/Order(java.util.List)",
+            "Order(java.util.List)"
+        ));
+    }
+
+    #[test]
+    fn matches_method_with_qualified_param_to_extractor_signature() {
+        assert!(callable_signature_matches(
+            "class:Svc/void process(java.util.List)",
+            "Svc.process(java.util.List)"
         ));
     }
 
