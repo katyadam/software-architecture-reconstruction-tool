@@ -24,7 +24,10 @@ pub use call_graph::ResolvedCallEdge;
 pub use callables::{Callable, Namespace, Parameter, ParsedCallable};
 pub use calls::{Argument, CallStatement};
 pub use common::HttpMethod;
-pub use communication::{CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole};
+pub use communication::{
+    CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
+    message_destinations_match, message_queue_matches,
+};
 pub use configuration::ConfigurationData;
 pub use endpoints::Endpoint;
 pub use entities::{Entity, Field};

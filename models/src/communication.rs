@@ -50,12 +50,46 @@ pub struct MessageEdge {
 /// Strips the method component (`ServiceName/Method` -> `ServiceName`) and treats the
 /// `Service` suffix as optional: Go clients are often named `searchClient` (resolved to
 /// `search`) while the server registers as `SearchService`; this bridges that gap.
+/// Comparison is case-insensitive so `searchClient` -> `search` matches `Search` or `SearchService`.
 pub fn grpc_destinations_match(a: &str, b: &str) -> bool {
-    fn canonical(d: &str) -> &str {
+    fn canonical(d: &str) -> String {
         let base = d.split('/').next().unwrap_or_default();
-        base.strip_suffix("Service").unwrap_or(base)
+        base.strip_suffix("Service")
+            .unwrap_or(base)
+            .to_ascii_lowercase()
     }
     canonical(a) == canonical(b)
+}
+
+/// Checks whether a producer edge and a destination edge (consumer or binding) refer
+/// to the same transport destination. Includes a protocol equality check and `.is_some()`
+/// guards so that two edges with no resolved destination do not match each other.
+pub fn message_destinations_match(producer: &MessageEdge, destination: &MessageEdge) -> bool {
+    if producer.protocol != destination.protocol {
+        return false;
+    }
+    match &producer.destination_kind {
+        MessageDestinationKind::Topic => {
+            producer.topic.is_some() && producer.topic == destination.topic
+        }
+        MessageDestinationKind::Queue => {
+            producer.queue.is_some() && producer.queue == destination.queue
+        }
+        MessageDestinationKind::ExchangeRoutingKey => {
+            producer.exchange.is_some()
+                && producer.exchange == destination.exchange
+                && producer.routing_key == destination.routing_key
+        }
+        MessageDestinationKind::GrpcService => {
+            grpc_destinations_match(&producer.destination, &destination.destination)
+        }
+        MessageDestinationKind::Unknown => false,
+    }
+}
+
+/// Checks whether a RabbitMQ binding edge routes to the given consumer queue.
+pub fn message_queue_matches(binding: &MessageEdge, consumer: &MessageEdge) -> bool {
+    binding.queue.is_some() && binding.queue == consumer.queue
 }
 
 impl MessageEdge {

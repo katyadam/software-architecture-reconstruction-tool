@@ -583,7 +583,7 @@ fn kafka_producer_change_selects_consumer_service_tests() {
         "messaging destination must match Kafka topic"
     );
     assert_eq!(
-        messaging_reason["messaging_consumer"]["protocol"], "kafka",
-        "messaging protocol must be kafka"
+        messaging_reason["messaging_consumer"]["protocol"], "Kafka",
+        "messaging protocol must be Kafka"
     );
 }

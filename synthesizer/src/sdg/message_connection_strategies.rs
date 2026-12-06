@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use models::{
-    CommunicationProtocol, MessageDestinationKind, MessageRole,
-    communication::grpc_destinations_match,
+    CommunicationProtocol, MessageRole,
+    communication::{message_destinations_match, message_queue_matches},
 };
 
 use super::model::{AssignedMessageEdge, MessageConnection, MessageRequest};
@@ -58,11 +58,11 @@ impl MessageConnectionStrategy for RabbitMqTopologyStrategy {
         for producer in producers {
             for binding in bindings
                 .clone()
-                .filter(|binding| matches(producer, binding))
+                .filter(|binding| message_destinations_match(&producer.data, &binding.data))
             {
                 for consumer in consumers
                     .clone()
-                    .filter(|consumer| queue_matches(binding, consumer))
+                    .filter(|consumer| message_queue_matches(&binding.data, &consumer.data))
                 {
                     if producer.service.name != consumer.service.name {
                         pairs.push((producer, consumer));
@@ -89,8 +89,9 @@ impl MessageConnectionStrategy for DirectMessageConnectionStrategy {
             .filter(|edge| edge.data.role == MessageRole::Producer)
             .flat_map(|producer| {
                 consumers.iter().filter_map(move |consumer| {
-                    (producer.service.name != consumer.service.name && matches(producer, consumer))
-                        .then_some((producer, *consumer))
+                    (producer.service.name != consumer.service.name
+                        && message_destinations_match(&producer.data, &consumer.data))
+                    .then_some((producer, *consumer))
                 })
             })
             .collect()
@@ -118,10 +119,10 @@ impl MessageConnectionStrategy for BindingFallbackStrategy {
                 let consumers = consumers.clone();
                 bindings.iter().filter_map(move |binding| {
                     (producer.service.name != binding.service.name
-                        && matches(producer, binding)
+                        && message_destinations_match(&producer.data, &binding.data)
                         && !consumers
                             .iter()
-                            .any(|consumer| queue_matches(binding, consumer)))
+                            .any(|consumer| message_queue_matches(&binding.data, &consumer.data)))
                     .then_some((producer, *binding))
                 })
             })
@@ -156,34 +157,5 @@ fn insert(
     };
     if !connection.messages.contains(&request) {
         connection.messages.push(request);
-    }
-}
-
-/// Checks that a binding queue and consumer queue are the same static value.
-fn queue_matches(binding: &AssignedMessageEdge, consumer: &AssignedMessageEdge) -> bool {
-    binding.data.queue.as_ref().is_some_and(|queue| {
-        consumer
-            .data
-            .queue
-            .as_ref()
-            .is_some_and(|consumer_queue| consumer_queue == queue)
-    })
-}
-
-/// Compares protocol destinations, including fanout exchanges without routing keys.
-fn matches(producer: &AssignedMessageEdge, destination: &AssignedMessageEdge) -> bool {
-    let producer = &producer.data;
-    let destination = &destination.data;
-    match producer.destination_kind {
-        MessageDestinationKind::Topic => producer.topic == destination.topic,
-        MessageDestinationKind::Queue => producer.queue == destination.queue,
-        MessageDestinationKind::ExchangeRoutingKey => {
-            producer.exchange == destination.exchange
-                && producer.routing_key == destination.routing_key
-        }
-        MessageDestinationKind::GrpcService => {
-            grpc_destinations_match(&producer.destination, &destination.destination)
-        }
-        MessageDestinationKind::Unknown => false,
     }
 }

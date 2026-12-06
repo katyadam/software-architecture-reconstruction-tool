@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::CommunicationProtocol;
+
 /// Classifies the granularity at which a Git change can be mapped safely.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,7 +49,7 @@ pub enum SelectionReason {
     /// A changed producer file has a cross-module messaging link to a consumer in this module.
     MessagingConsumer {
         destination: String,
-        protocol: String,
+        protocol: CommunicationProtocol,
         producer_file: String,
     },
 }

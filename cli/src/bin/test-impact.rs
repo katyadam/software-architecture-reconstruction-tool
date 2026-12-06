@@ -609,8 +609,7 @@ fn callgraph_targets(
                     if let Some(sig) = change.callable_signature.as_deref() {
                         let name_part = sig.split_once('(').map_or(sig, |(n, _)| n);
                         if let Some((owner, member)) = name_part.rsplit_once('.') {
-                            owner == class
-                                && callable_method_name(&callable.name) == Some(member)
+                            owner == class && callable_method_name(&callable.name) == Some(member)
                         } else {
                             name_part == class && callable.is_constructor
                         }
@@ -618,9 +617,7 @@ fn callgraph_targets(
                         false
                     }
                 }
-                ChangedElementKind::Class => {
-                    change.callable_signature.as_deref() == Some(class)
-                }
+                ChangedElementKind::Class => change.callable_signature.as_deref() == Some(class),
                 ChangedElementKind::Module => false,
             };
             if !matches_change {

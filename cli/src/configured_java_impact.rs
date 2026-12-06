@@ -380,14 +380,12 @@ fn select_messaging_consumer(
 ) {
     let reason = SelectionReason::MessagingConsumer {
         destination: link.destination.clone(),
-        protocol: link.protocol_label().into(),
+        protocol: link.protocol.clone(),
         producer_file: link.producer_file.clone(),
     };
     let diagnostic = format!(
-        "messaging consumer: {} ({}) -> {}",
-        link.destination,
-        link.protocol_label(),
-        link.consumer_file
+        "messaging consumer: {} ({:?}) -> {}",
+        link.destination, link.protocol, link.consumer_file
     );
     result.diagnostics.push(diagnostic);
     result
