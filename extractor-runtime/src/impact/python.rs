@@ -89,7 +89,9 @@ pub fn analyze_python_impact(
 
     // --- optional call-graph phase ---
     // Try PyCG first when configured; fall back to pyan3 on failure or not-installed.
-    let pycg_success: Option<(Vec<_>, PythonStageReport)> =
+    // `pycg_fallback_diag` carries PyCG's diagnostics into the pyan3/skipped stage so the
+    // report always shows what PyCG did (or why it was skipped) when it doesn't take effect.
+    let (pycg_success, pycg_fallback_diag): (Option<(Vec<_>, PythonStageReport)>, Vec<String>) =
         if let Some(t) = options.pycg_timeout.filter(|t| !t.is_zero()) {
             eprintln!("python_impact_phase=callgraph_pycg");
             let scope = find_python_scope(&project_root, &changed_elements);
@@ -113,19 +115,29 @@ pub fn analyze_python_impact(
                     (vec![], res.diagnostics)
                 };
                 diag.push(format!("analysis_duration_ms={duration_ms}"));
-                Some((
-                    suggestions,
-                    PythonStageReport {
-                        status: PythonStageStatus::Ok,
-                        diagnostics: diag,
-                        duration_ms,
-                    },
-                ))
+                (
+                    Some((
+                        suggestions,
+                        PythonStageReport {
+                            status: PythonStageStatus::Ok,
+                            diagnostics: diag,
+                            duration_ms,
+                        },
+                    )),
+                    vec![],
+                )
             } else {
-                None
+                let reason = match res.status {
+                    PyCGStatus::NotInstalled => "pycg not installed; falling back to pyan3",
+                    PyCGStatus::Failed => "pycg failed; falling back to pyan3",
+                    PyCGStatus::Ok => "pycg returned empty graph; falling back to pyan3",
+                };
+                let mut d = res.diagnostics;
+                d.insert(0, reason.into());
+                (None, d)
             }
         } else {
-            None
+            (None, vec![])
         };
 
     let (graph_suggested_tests, analysis_stage) = if let Some(r) = pycg_success {
@@ -133,9 +145,15 @@ pub fn analyze_python_impact(
     } else {
         let effective_timeout = options.pyan3_timeout.unwrap_or(Duration::ZERO);
         if effective_timeout.is_zero() {
+            let mut diag = pycg_fallback_diag;
+            diag.push("pyan3 call-graph phase skipped (timeout=0 or not configured)".into());
             (
                 vec![],
-                skipped_stage("pyan3 call-graph phase skipped (timeout=0 or not configured)"),
+                PythonStageReport {
+                    status: PythonStageStatus::Skipped,
+                    diagnostics: diag,
+                    duration_ms: 0,
+                },
             )
         } else {
             eprintln!("python_impact_phase=callgraph");
@@ -159,6 +177,10 @@ pub fn analyze_python_impact(
                     (PythonStageStatus::Failed, d)
                 }
             };
+            // Prepend any PyCG fallback diagnostics so the report shows what PyCG did.
+            for (i, d) in pycg_fallback_diag.into_iter().enumerate() {
+                diag.insert(i, d);
+            }
             let targets: Vec<&str> = changed_elements
                 .iter()
                 .filter_map(|e| e.target.as_deref())

@@ -956,7 +956,7 @@ fn call_graph_precise_selects_only_reachable_test() {
 ///   TestPaymentServiceIdempotency::{test_new_payment_is_created, test_db_duplicate_returns_existing}
 ///   TestDbIdempotency::test_duplicate_key_returns_existing_without_insert
 ///
-/// PyCG models `PaymentService` class instantiation → method dispatch (not `[U] PaymentService`
+/// PyCG models `PaymentService` class instantiation -> method dispatch (not `[U] PaymentService`
 /// like pyan3), so this test validates the class-instantiation bridging logic: when the changed
 /// target is `ClassName.method`, the BFS also starts from the bare `ClassName` callee references.
 ///

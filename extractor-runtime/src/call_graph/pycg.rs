@@ -1,3 +1,4 @@
+use super::adapter_process;
 use std::{
     collections::HashMap,
     fs,
@@ -50,10 +51,9 @@ impl PyCGProvider {
         let mut cmd = Command::new("pycg");
         cmd.args(&files);
         // Add --package when the root is a Python package (has __init__.py).
+        // Pass "." — with current_dir(source_root), that resolves to the package directory itself.
         if source_root.join("__init__.py").exists() {
-            if let Some(name) = source_root.file_name().and_then(|n| n.to_str()) {
-                cmd.arg("--package").arg(name);
-            }
+            cmd.arg("--package").arg(".");
         }
         cmd.arg("-o")
             .arg(&tmp_path)
@@ -61,6 +61,7 @@ impl PyCGProvider {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        adapter_process::isolate_process_group(&mut cmd);
 
         let child = match cmd.spawn() {
             Ok(c) => c,
@@ -82,7 +83,7 @@ impl PyCGProvider {
             }
         };
 
-        let output = wait_with_timeout(child, self.timeout);
+        let output = adapter_process::wait_for_output(child, self.timeout, "pycg");
         let duration_ms = start.elapsed().as_millis() as u64;
 
         let out = match output {
@@ -247,24 +248,6 @@ fn tail(text: &str) -> &str {
     &text[s..]
 }
 
-fn wait_with_timeout(
-    mut child: std::process::Child,
-    timeout: Duration,
-) -> Result<std::process::Output, String> {
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(_) => return child.wait_with_output().map_err(|e| e.to_string()),
-            None if std::time::Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("pycg timed out after {}s", timeout.as_secs()));
-            }
-            None => std::thread::sleep(Duration::from_millis(100)),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,7 +271,7 @@ mod tests {
 
     #[test]
     fn parse_pycg_v2_multiple_call_sites_deduplicated() {
-        // Same callee referenced from two call sites → deduplicated to one edge entry.
+        // Same callee referenced from two call sites -- deduplicated to one edge entry.
         let json = r#"{"calls": {"a.b": [{"callees": ["c.d"], "line": 1}, {"callees": ["c.d", "e.f"], "line": 2}]}, "format": "pycg/1"}"#;
         let edges = parse_pycg_output(json);
         assert!(edges.contains_key("c.d"), "c.d must be a key");
