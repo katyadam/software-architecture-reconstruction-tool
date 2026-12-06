@@ -47,7 +47,7 @@ pub struct MessageEdge {
 }
 
 /// Checks whether two gRPC destination strings refer to the same service.
-/// Strips the method component (`ServiceName/Method` → `ServiceName`) and treats the
+/// Strips the method component (`ServiceName/Method` -> `ServiceName`) and treats the
 /// `Service` suffix as optional: Go clients are often named `searchClient` (resolved to
 /// `search`) while the server registers as `SearchService`; this bridges that gap.
 pub fn grpc_destinations_match(a: &str, b: &str) -> bool {

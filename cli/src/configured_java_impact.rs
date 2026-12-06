@@ -220,17 +220,17 @@ pub fn analyze_configured_impact(
             })
             .cloned()
             .collect();
-        // Messaging propagation: if any changed file is a producer whose consumer
-        // belongs to this module, select all tests in the consumer module.
+        // Find messaging link for this consumer module unconditionally so that
+        // messaging consumers are promoted even when the module also has direct changes.
+        let messaging_link = messaging_links.iter().find(|link| {
+            changed_files.contains(&link.producer_file) && link.consumer_module == module
+        });
         if relevant.is_empty() {
-            if let Some(link) = messaging_links.iter().find(|link| {
-                changed_files.contains(&link.producer_file)
-                    && project.join(&link.consumer_file).starts_with(&module)
-            }) {
+            if let Some(link) = messaging_link {
                 select_messaging_consumer(&mut result, tests, link);
-                continue;
+            } else {
+                result.unselected_tests.extend(tests);
             }
-            result.unselected_tests.extend(tests);
             continue;
         }
         if relevant
@@ -349,8 +349,13 @@ pub fn analyze_configured_impact(
             &resolution.reachable_tests_by_callable,
         );
         result.selected_tests.extend(selected.selected_tests);
-        result.unselected_tests.extend(selected.unselected_tests);
         result.diagnostics.extend(selected.diagnostics);
+        // Also promote messaging consumers not reached by the call graph.
+        if let Some(link) = messaging_link {
+            select_messaging_consumer(&mut result, selected.unselected_tests, link);
+        } else {
+            result.unselected_tests.extend(selected.unselected_tests);
+        }
     }
     apply_configured_execution_scope(&mut result, inputs, true);
     Ok(result)
@@ -379,7 +384,7 @@ fn select_messaging_consumer(
         producer_file: link.producer_file.clone(),
     };
     let diagnostic = format!(
-        "messaging consumer: {} ({}) → {}",
+        "messaging consumer: {} ({}) -> {}",
         link.destination,
         link.protocol_label(),
         link.consumer_file

@@ -18,6 +18,8 @@ pub struct MessagingLink {
     pub producer_file: String,
     /// Source-relative path of the consumer file.
     pub consumer_file: String,
+    /// Absolute path of the Maven module that owns the consumer file.
+    pub consumer_module: PathBuf,
     /// Resolved topic / queue / exchange name.
     pub destination: String,
     /// Transport protocol.
@@ -36,40 +38,47 @@ impl MessagingLink {
 
 /// Extracts all cross-module messaging links for `project_dir`.
 ///
-/// Runs Pass 1–3 on all source files under `project_dir`, then matches
+/// Runs Pass 1-3 on all source files under `project_dir`, then matches
 /// producer edges to consumer edges across different `module_roots`.
 /// Returns only pairs where producer and consumer belong to different modules.
 ///
-/// Returns an empty list (not an error) if no source files are found or if
-/// extraction fails for a file.
+/// Returns an empty list if no source files are found or extraction fails.
+///
+/// # Known gap
+/// Links are built from the candidate tree only. A change that renames or removes
+/// a topic send will not select the now-broken consumer because the old producer
+/// edge is gone. For safety-critical coverage, baseline extraction should be unioned.
 pub fn extract_messaging_links(
     project_dir: &Path,
     module_roots: &[PathBuf],
-) -> anyhow::Result<Vec<MessagingLink>> {
+    quiet: bool,
+) -> Vec<MessagingLink> {
     if module_roots.len() < 2 {
-        return Ok(vec![]);
+        return vec![];
     }
     let started = Instant::now();
-    let edges = extract_all_message_edges(project_dir)?;
+    let edges = extract_all_message_edges(project_dir);
     let links = match_cross_module_links(&edges, project_dir, module_roots);
-    eprintln!(
-        "[tia] messaging extraction: {} msg-edges → {} cross-module links in {}ms",
-        edges.len(),
-        links.len(),
-        started.elapsed().as_millis()
-    );
-    Ok(links)
+    if !quiet {
+        eprintln!(
+            "[tia] messaging extraction: {} msg-edges -> {} cross-module links in {}ms",
+            edges.len(),
+            links.len(),
+            started.elapsed().as_millis()
+        );
+    }
+    links
 }
 
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-fn extract_all_message_edges(project_dir: &Path) -> anyhow::Result<Vec<MessageEdge>> {
+fn extract_all_message_edges(project_dir: &Path) -> Vec<MessageEdge> {
     let mut file_records = Vec::new();
     collect_source_files(project_dir, project_dir, &mut file_records);
     if file_records.is_empty() {
-        return Ok(vec![]);
+        return vec![];
     }
     let project_ir = build_project_ir(file_records);
     let ir = evaluate(
@@ -78,7 +87,7 @@ fn extract_all_message_edges(project_dir: &Path) -> anyhow::Result<Vec<MessageEd
         &HashMap::new(),
         &HashMap::new(),
     );
-    Ok(ir.message_edges)
+    ir.message_edges
 }
 
 /// Recursively collects all extractable source files, skipping hidden dirs, build
@@ -160,13 +169,15 @@ fn match_cross_module_links(
         for consumer in &consumers {
             if edge_destinations_match(producer, consumer) {
                 let cons_module = module_for_file(&consumer.file_path, project_dir, module_roots);
-                if prod_module != cons_module {
-                    push_link(&mut links, producer, consumer);
+                if let (Some(pm), Some(cm)) = (prod_module, cons_module) {
+                    if pm != cm {
+                        push_link(&mut links, producer, consumer, cm);
+                    }
                 }
             }
         }
 
-        // RabbitMQ topology: producer → binding → consumer
+        // RabbitMQ topology: producer -> binding -> consumer
         if producer.protocol == CommunicationProtocol::RabbitMq {
             for binding in &bindings {
                 if !rabbitmq_producer_matches_binding(producer, binding) {
@@ -178,8 +189,10 @@ fn match_cross_module_links(
                     {
                         let cons_module =
                             module_for_file(&consumer.file_path, project_dir, module_roots);
-                        if prod_module != cons_module {
-                            push_link(&mut links, producer, consumer);
+                        if let (Some(pm), Some(cm)) = (prod_module, cons_module) {
+                            if pm != cm {
+                                push_link(&mut links, producer, consumer, cm);
+                            }
                         }
                     }
                 }
@@ -237,10 +250,16 @@ fn module_for_file<'a>(
         .max_by_key(|m| m.components().count())
 }
 
-fn push_link(links: &mut Vec<MessagingLink>, producer: &MessageEdge, consumer: &MessageEdge) {
+fn push_link(
+    links: &mut Vec<MessagingLink>,
+    producer: &MessageEdge,
+    consumer: &MessageEdge,
+    consumer_module: &PathBuf,
+) {
     links.push(MessagingLink {
         producer_file: producer.file_path.clone(),
         consumer_file: consumer.file_path.clone(),
+        consumer_module: consumer_module.clone(),
         destination: producer.destination.clone(),
         protocol: producer.protocol.clone(),
     });
