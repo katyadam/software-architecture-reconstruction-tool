@@ -12,6 +12,10 @@ pub fn callgraph_targets_in_roots(
 ) -> Vec<String> {
     let mut targets = BTreeSet::new();
     for change in changes {
+        let method = change
+            .callable_signature
+            .as_deref()
+            .and_then(|s| s.split_once('.'));
         for callable in callables {
             let path = Path::new(&callable.file_path);
             if !path.ends_with(Path::new(&change.source_path))
@@ -195,6 +199,7 @@ mod tests {
             callgraph_targets_in_roots(&[root], &[change], &callables),
             ["La/Service$Inner#run/0"]
         );
+    }
     }
 
     #[test]
