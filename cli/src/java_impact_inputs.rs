@@ -200,7 +200,6 @@ mod tests {
             ["La/Service$Inner#run/0"]
         );
     }
-    }
 
     #[test]
     fn configured_java_roots_matches_method_with_param_types() {
