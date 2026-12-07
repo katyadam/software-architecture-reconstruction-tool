@@ -11,6 +11,7 @@
 //! 2. **pyan3** — import-graph heuristic; fallback when PyCG is not installed or fails.
 
 use super::{
+    git_diff::parse_hunk_side,
     python_changes::{PythonFileDiff, PythonHunk, map_python_changes},
     python_graph::graph_suggestions,
     python_tests::discover_python_tests,
@@ -87,6 +88,10 @@ pub fn analyze_python_impact(
     let changed_elements = map_python_changes(&project_root, &files);
     let map_ms = map_start.elapsed().as_millis() as u64;
 
+    // Computed once; used by both PyCG and pyan3 to scope analysis to the relevant service,
+    // and by the selection phase to detect tests outside the graph's coverage area.
+    let graph_scope = find_python_scope(&project_root, &changed_elements);
+
     // --- optional call-graph phase ---
     // Try PyCG first when configured; fall back to pyan3 on failure or not-installed.
     // `pycg_fallback_diag` carries PyCG's diagnostics into the pyan3/skipped stage so the
@@ -94,8 +99,7 @@ pub fn analyze_python_impact(
     let (pycg_success, pycg_fallback_diag): (Option<(Vec<_>, PythonStageReport)>, Vec<String>) =
         if let Some(t) = options.pycg_timeout.filter(|t| !t.is_zero()) {
             eprintln!("python_impact_phase=callgraph_pycg");
-            let scope = find_python_scope(&project_root, &changed_elements);
-            let res = PyCGProvider::new(t).analyze_project(&scope);
+            let res = PyCGProvider::new(t).analyze_project(&graph_scope);
             let duration_ms = res.duration_ms;
             if matches!(res.status, PyCGStatus::Ok) && !res.edges.is_empty() {
                 let targets: Vec<&str> = changed_elements
@@ -158,11 +162,7 @@ pub fn analyze_python_impact(
         } else {
             eprintln!("python_impact_phase=callgraph");
             let pyan3 = Pyan3Provider::new(effective_timeout);
-            // Scope pyan3 to the service root containing the changed files rather than the
-            // whole project root. Multi-service monorepos cause pyan3 to drop edges when
-            // given too many files; scoping to the relevant service preserves method-level nodes.
-            let pyan3_scope = find_python_scope(&project_root, &changed_elements);
-            let result = pyan3.analyze_project(&pyan3_scope);
+            let result = pyan3.analyze_project(&graph_scope);
             let duration_ms = result.duration_ms;
             let (status, mut diag) = match result.status {
                 Pyan3Status::Ok => (PythonStageStatus::Ok, result.diagnostics),
@@ -228,13 +228,13 @@ pub fn analyze_python_impact(
                 .map(|s| &s.test.qualified_name)
                 .collect();
             let out_of_scope_diag =
-                "test file outside pyan3 scope; conservative fallback".to_string();
+                "test file outside graph scope; conservative fallback".to_string();
             let mut selected = vec![];
             let mut unselected = vec![];
             for t in &discovered_tests {
-                // Tests outside the pyan3 scope are never in the graph; select them
+                // Tests outside the graph scope are never in the graph; select them
                 // conservatively rather than incorrectly excluding them.
-                let in_scope = project_root.join(&t.source_path).starts_with(&pyan3_scope);
+                let in_scope = project_root.join(&t.source_path).starts_with(&graph_scope);
                 if !in_scope {
                     selected.push(PythonSelectedTest {
                         test: t.clone(),
