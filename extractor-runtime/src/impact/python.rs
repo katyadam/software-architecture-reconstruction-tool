@@ -20,10 +20,7 @@ use crate::call_graph::{
     pyan3::{Pyan3Provider, Pyan3Status},
     pycg::{PyCGProvider, PyCGStatus},
 };
-use models::{
-    call_graph::Language,
-    python_impact::*,
-};
+use models::{call_graph::Language, python_impact::*};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -173,7 +170,10 @@ pub fn analyze_python_impact(
                 }
                 Pyan3Status::Failed => {
                     let mut d = result.diagnostics;
-                    d.insert(0, "pyan3 failed; falling back to conservative selection".into());
+                    d.insert(
+                        0,
+                        "pyan3 failed; falling back to conservative selection".into(),
+                    );
                     (PythonStageStatus::Failed, d)
                 }
             };
@@ -271,10 +271,9 @@ pub fn analyze_python_impact(
             let selected = discovered_tests
                 .iter()
                 .map(|t| {
-                    let mut reasons =
-                        vec![PythonSelectionReason::ConservativeFallback {
-                            diagnostic: conservative_diag.clone(),
-                        }];
+                    let mut reasons = vec![PythonSelectionReason::ConservativeFallback {
+                        diagnostic: conservative_diag.clone(),
+                    }];
                     // Annotate with graph-suggested changed callables (advisory).
                     if let Some(suggestion) = graph_suggested_tests.iter().find(|s| &s.test == t) {
                         for target in &suggestion.changed_targets {
@@ -516,8 +515,14 @@ fn read_python_diff(
                 .filter(|l| l.starts_with("@@ "))
             {
                 let parts: Vec<_> = line.split(' ').collect();
-                let old = parts.get(1).and_then(|s| s.strip_prefix('-')).and_then(parse_hunk_side);
-                let new = parts.get(2).and_then(|s| s.strip_prefix('+')).and_then(parse_hunk_side);
+                let old = parts
+                    .get(1)
+                    .and_then(|s| s.strip_prefix('-'))
+                    .and_then(parse_hunk_side);
+                let new = parts
+                    .get(2)
+                    .and_then(|s| s.strip_prefix('+'))
+                    .and_then(parse_hunk_side);
                 if let (Some((os, oc)), Some((ns, nc))) = (old, new) {
                     hunks.push(PythonHunk {
                         old_start: os,
