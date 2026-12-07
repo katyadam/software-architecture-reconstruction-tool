@@ -214,14 +214,14 @@ pub fn analyze_python_impact(
     {
         (vec![], vec![], false, PythonSelectionMode::NoChanges)
     } else {
-        // Use CallGraphPrecise when pyan3 succeeded and the graph actually excludes
-        // some tests (strict subset reachable). This is safe even when some changed
-        // elements are module-level (e.g. a new import or logger declaration) because
-        // pyan3 does not model module-level data flow; the caller graph is still the
-        // right signal for which test classes transitively exercise the changed callables.
+        // Use CallGraphPrecise only when every changed element has a callable target.
+        // Module-level changes (e.g. new imports, module-level statements) have no
+        // target and pyan3 does not model module-level data flow; fall back to
+        // ConservativeAll in that case.
         let can_use_graph = matches!(analysis_stage.status, PythonStageStatus::Ok)
             && !graph_suggested_tests.is_empty()
-            && graph_suggested_tests.len() < discovered_tests.len();
+            && graph_suggested_tests.len() < discovered_tests.len()
+            && changed_elements.iter().all(|e| e.target.is_some());
 
         if can_use_graph {
             let suggested_set: std::collections::HashSet<_> = graph_suggested_tests
