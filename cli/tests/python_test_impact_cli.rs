@@ -1298,7 +1298,12 @@ fn benchmark_textproc_tokenizer_change_selects_24_tests_with_call_graph_precise(
     let selected = v["selected_tests"].as_array().unwrap();
     let unselected = v["unselected_tests"].as_array().unwrap();
 
-    // 24 tests reach Tokenizer.process via PyCG's precise inter-procedural call graph.
+    // PyCG selects 24 tests (down from 30 with pyan3). The 6 missing tests are
+    // TestGRPCServer (6 methods) and TestGRPCMain (2 methods), which start the gRPC
+    // servicer in-process and exercise Tokenizer.process through the generated gRPC
+    // dispatch layer. PyCG does not trace through that dynamic in-process dispatch,
+    // so those tests are a known PyCG miss rather than a correct exclusion — a broken
+    // Tokenizer.process would not be caught by this selection.
     assert_eq!(
         selected.len(),
         24,
