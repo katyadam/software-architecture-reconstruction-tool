@@ -1,11 +1,9 @@
-use extractor_runtime::pipeline::{build_project_ir, dispatch_syntactic, evaluate};
 use models::{
     CommunicationProtocol, Endpoint, HttpMethod, MessageDestinationKind, MessageEdge, MessageRole,
     RestCall,
 };
 use std::{
     collections::HashMap,
-    fs,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -18,6 +16,8 @@ pub struct MessagingLink {
     pub producer_file: String,
     /// Source-relative path of the consumer file.
     pub consumer_file: String,
+    /// Absolute path of the Maven module that owns the consumer file.
+    pub consumer_module: PathBuf,
     /// Resolved topic / queue / exchange name.
     pub destination: String,
     /// Transport protocol.
@@ -37,25 +37,37 @@ impl MessagingLink {
 
 /// Extracts all cross-module messaging links for `project_dir`.
 ///
-/// Runs Pass 1–3 on all source files under `project_dir`, then matches
-/// producer edges to consumer edges across different `module_roots`.
+/// Runs the full extraction pipeline (Passes 1-3, attribute and module resolution)
+/// on all source files under `project_dir`, then matches producer edges to consumer
+/// edges across different `module_roots`.
 /// Returns only pairs where producer and consumer belong to different modules.
 ///
-/// Returns an empty list (not an error) if no source files are found or if
-/// extraction fails for a file.
+/// Returns an empty list (not an error) if no source files are found, extraction
+/// fails, or fewer than two modules are given.
 pub fn extract_messaging_links(
     project_dir: &Path,
     module_roots: &[PathBuf],
-) -> anyhow::Result<Vec<MessagingLink>> {
+    quiet: bool,
+) -> Vec<MessagingLink> {
     if module_roots.len() < 2 {
-        return Ok(vec![]);
+        return vec![];
     }
     let started = Instant::now();
-    let edges = extract_all_edges(project_dir)?;
-    let mut links = match_cross_module_links(&edges.message_edges, project_dir, module_roots);
+    let agg = match crate::get_all_code_elements_with_progress(
+        &project_dir.to_path_buf(),
+        &HashMap::new(),
+        false,
+    ) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("[tia] messaging link extraction failed: {e}");
+            return vec![];
+        }
+    };
+    let mut links = match_cross_module_links(&agg.message_edges, project_dir, module_roots);
     links.extend(match_rest_links(
-        &edges.restcalls,
-        &edges.endpoints,
+        &agg.restcalls,
+        &agg.endpoints,
         project_dir,
         module_roots,
     ));
@@ -71,101 +83,21 @@ pub fn extract_messaging_links(
             && a.consumer_file == b.consumer_file
             && a.destination == b.destination
     });
-    eprintln!(
-        "[tia] messaging extraction: {} msg-edges + {} rest-calls → {} cross-module links in {}ms",
-        edges.message_edges.len(),
-        edges.restcalls.len(),
-        links.len(),
-        started.elapsed().as_millis()
-    );
-    Ok(links)
+    if !quiet {
+        eprintln!(
+            "[tia] messaging extraction: {} msg-edges + {} rest-calls -> {} cross-module links in {}ms",
+            agg.message_edges.len(),
+            agg.restcalls.len(),
+            links.len(),
+            started.elapsed().as_millis()
+        );
+    }
+    links
 }
 
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
-
-struct AllEdges {
-    message_edges: Vec<MessageEdge>,
-    restcalls: Vec<RestCall>,
-    endpoints: Vec<Endpoint>,
-}
-
-fn extract_all_edges(project_dir: &Path) -> anyhow::Result<AllEdges> {
-    let mut file_records = Vec::new();
-    collect_source_files(project_dir, project_dir, &mut file_records);
-    if file_records.is_empty() {
-        return Ok(AllEdges {
-            message_edges: vec![],
-            restcalls: vec![],
-            endpoints: vec![],
-        });
-    }
-    let project_ir = build_project_ir(file_records);
-    let ir = evaluate(
-        project_ir,
-        &HashMap::new(),
-        &HashMap::new(),
-        &HashMap::new(),
-    );
-    Ok(AllEdges {
-        message_edges: ir.message_edges,
-        restcalls: ir.restcalls,
-        endpoints: ir.endpoints,
-    })
-}
-
-/// Recursively collects all extractable source files, skipping hidden dirs, build
-/// output dirs, and other noise.
-fn collect_source_files(
-    project_dir: &Path,
-    dir: &Path,
-    out: &mut Vec<models::ir::syntax::FileRecord>,
-) {
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = match entry.file_name().into_string() {
-            Ok(n) => n,
-            Err(_) => continue,
-        };
-        if path.is_dir() {
-            if should_skip_dir(&name) {
-                continue;
-            }
-            collect_source_files(project_dir, &path, out);
-        } else if is_extractable(&name) {
-            let rel = match path.strip_prefix(project_dir) {
-                Ok(r) => r.to_string_lossy().replace('\\', "/"),
-                Err(_) => continue,
-            };
-            let text = match fs::read_to_string(&path) {
-                Ok(t) => t,
-                Err(_) => continue,
-            };
-            if let Ok(Some(record)) = dispatch_syntactic(&text, &rel) {
-                out.push(record);
-            }
-        }
-    }
-}
-
-fn should_skip_dir(name: &str) -> bool {
-    matches!(
-        name,
-        "target" | "build" | "out" | "dist" | "node_modules" | ".git" | "__pycache__"
-    ) || name.starts_with('.')
-}
-
-fn is_extractable(name: &str) -> bool {
-    matches!(
-        name.rsplit('.').next().unwrap_or(""),
-        "java" | "py" | "go" | "yml" | "yaml" | "properties"
-    )
-}
 
 fn match_rest_links(
     restcalls: &[RestCall],
@@ -174,23 +106,27 @@ fn match_rest_links(
     module_roots: &[PathBuf],
 ) -> Vec<MessagingLink> {
     let mut links: Vec<MessagingLink> = Vec::new();
-    for restcall in restcalls {
-        let caller_module = module_for_file(&restcall.file_path, project_dir, module_roots);
-        for endpoint in endpoints {
+    for endpoint in endpoints {
+        let endpoint_module = module_for_file(&endpoint.file_path, project_dir, module_roots);
+        for restcall in restcalls {
             if !http_methods_match(restcall.http_method, endpoint.http_method) {
                 continue;
             }
             if !rest_uris_match(&restcall.target_uri, &endpoint.uri) {
                 continue;
             }
-            let endpoint_module = module_for_file(&endpoint.file_path, project_dir, module_roots);
-            if caller_module != endpoint_module {
-                links.push(MessagingLink {
-                    producer_file: restcall.file_path.clone(),
-                    consumer_file: endpoint.file_path.clone(),
-                    destination: endpoint.uri.clone(),
-                    protocol: CommunicationProtocol::Http,
-                });
+            let caller_module = module_for_file(&restcall.file_path, project_dir, module_roots);
+            if endpoint_module != caller_module {
+                if let Some(cm) = caller_module {
+                    let rel = |path: &str| relativize(path, project_dir);
+                    links.push(MessagingLink {
+                        producer_file: rel(&endpoint.file_path),
+                        consumer_file: rel(&restcall.file_path),
+                        consumer_module: cm.clone(),
+                        destination: endpoint.uri.clone(),
+                        protocol: CommunicationProtocol::Http,
+                    });
+                }
             }
         }
     }
@@ -212,8 +148,8 @@ fn rest_uris_match(caller_uri: &str, endpoint_uri: &str) -> bool {
 }
 
 /// Strips scheme and authority from a full URL, returning the path component.
-/// `"http://svc:8080/api/orders"` → `"/api/orders"`
-/// `"/api/orders"` → `"/api/orders"`
+/// `"http://svc:8080/api/orders"` -> `"/api/orders"`
+/// `"/api/orders"` -> `"/api/orders"`
 fn extract_uri_path(uri: &str) -> &str {
     let after_scheme = uri
         .strip_prefix("https://")
@@ -235,7 +171,7 @@ fn normalize_path(path: &str) -> String {
     }
 }
 
-/// Returns true when `template` path segments match `actual`, treating `{…}` segments as
+/// Returns true when `template` path segments match `actual`, treating `{...}` segments as
 /// wildcards. Both inputs may optionally start with `/`.
 fn path_template_matches(template: &str, actual: &str) -> bool {
     let t_segs: Vec<_> = template.trim_matches('/').split('/').collect();
@@ -277,12 +213,14 @@ fn match_cross_module_links(
             if edge_destinations_match(producer, consumer) {
                 let cons_module = module_for_file(&consumer.file_path, project_dir, module_roots);
                 if prod_module != cons_module {
-                    push_link(&mut links, producer, consumer);
+                    if let Some(cm) = cons_module {
+                        push_link(&mut links, producer, consumer, cm, project_dir);
+                    }
                 }
             }
         }
 
-        // RabbitMQ topology: producer → binding → consumer
+        // RabbitMQ topology: producer -> binding -> consumer
         if producer.protocol == CommunicationProtocol::RabbitMq {
             for binding in &bindings {
                 if !rabbitmq_producer_matches_binding(producer, binding) {
@@ -295,7 +233,9 @@ fn match_cross_module_links(
                         let cons_module =
                             module_for_file(&consumer.file_path, project_dir, module_roots);
                         if prod_module != cons_module {
-                            push_link(&mut links, producer, consumer);
+                            if let Some(cm) = cons_module {
+                                push_link(&mut links, producer, consumer, cm, project_dir);
+                            }
                         }
                     }
                 }
@@ -342,7 +282,8 @@ fn rabbitmq_binding_matches_consumer(binding: &MessageEdge, consumer: &MessageEd
 }
 
 fn grpc_service_matches(a: &str, b: &str) -> bool {
-    a.split('/').next().unwrap_or_default() == b.split('/').next().unwrap_or_default()
+    let sa = a.split('/').next().unwrap_or_default();
+    !sa.is_empty() && sa == b.split('/').next().unwrap_or_default()
 }
 
 fn module_for_file<'a>(
@@ -357,14 +298,31 @@ fn module_for_file<'a>(
         .max_by_key(|m| m.components().count())
 }
 
-fn push_link(links: &mut Vec<MessagingLink>, producer: &MessageEdge, consumer: &MessageEdge) {
+/// Strips `project_dir` prefix and normalizes path separators to `/`.
+fn relativize(file_path: &str, project_dir: &Path) -> String {
+    Path::new(file_path)
+        .strip_prefix(project_dir)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| file_path.replace('\\', "/"))
+}
+
+fn push_link(
+    links: &mut Vec<MessagingLink>,
+    producer: &MessageEdge,
+    consumer: &MessageEdge,
+    consumer_module: &PathBuf,
+    project_dir: &Path,
+) {
+    let rel = |path: &str| relativize(path, project_dir);
     links.push(MessagingLink {
-        producer_file: producer.file_path.clone(),
-        consumer_file: consumer.file_path.clone(),
+        producer_file: rel(&producer.file_path),
+        consumer_file: rel(&consumer.file_path),
+        consumer_module: consumer_module.clone(),
         destination: producer.destination.clone(),
         protocol: producer.protocol.clone(),
     });
 }
+
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -651,9 +609,18 @@ mod tests {
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].protocol, CommunicationProtocol::Http);
         assert_eq!(links[0].destination, "/api/payments");
+        // Endpoint is the producer: a change to the endpoint selects the caller module's tests.
         assert_eq!(
             links[0].producer_file,
+            "payment-service/src/main/java/PaymentController.java"
+        );
+        assert_eq!(
+            links[0].consumer_file,
             "order-service/src/main/java/OrderClient.java"
+        );
+        assert_eq!(
+            links[0].consumer_module,
+            PathBuf::from("/project/order-service")
         );
     }
 
@@ -769,7 +736,6 @@ mod tests {
 
     #[test]
     fn grpc_service_names_differing_only_by_suffix_do_not_match() {
-        // "FooService/Method" and "Foo/Method" must NOT match after the suffix-strip removal.
         assert!(
             !grpc_service_matches("FooService/Method", "Foo/Method"),
             "FooService and Foo are different services"
@@ -777,6 +743,10 @@ mod tests {
         assert!(
             grpc_service_matches("OrderService/Get", "OrderService/Create"),
             "same service, different methods must match"
+        );
+        assert!(
+            !grpc_service_matches("", ""),
+            "unresolved (empty) gRPC destinations must not match"
         );
     }
 }
