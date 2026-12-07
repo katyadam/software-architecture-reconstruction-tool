@@ -92,11 +92,7 @@ fn run(arguments: Arguments) -> Result<()> {
         {
             vec![]
         } else {
-            cli::messaging_links::extract_messaging_links(
-                &project,
-                &module_roots,
-                arguments.quiet,
-            )
+            cli::messaging_links::extract_messaging_links(&project, &module_roots, arguments.quiet)
         };
         let result = cli::configured_java_impact::analyze_configured_impact(
             &project,
