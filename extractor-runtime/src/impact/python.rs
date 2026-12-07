@@ -214,39 +214,51 @@ pub fn analyze_python_impact(
     {
         (vec![], vec![], false, PythonSelectionMode::NoChanges)
     } else {
-        // Use CallGraphPrecise only when every changed element has a callable target.
-        // Module-level changes (e.g. new imports, module-level statements) have no
-        // target and pyan3 does not model module-level data flow; fall back to
-        // ConservativeAll in that case.
+        // Use CallGraphPrecise only when pyan3 succeeded, every changed element has a
+        // callable target (pyan3 cannot see module-level changes), and the graph excludes
+        // at least one test (strict subset reachable).
         let can_use_graph = matches!(analysis_stage.status, PythonStageStatus::Ok)
+            && changed_elements.iter().all(|e| e.target.is_some())
             && !graph_suggested_tests.is_empty()
-            && graph_suggested_tests.len() < discovered_tests.len()
-            && changed_elements.iter().all(|e| e.target.is_some());
+            && graph_suggested_tests.len() < discovered_tests.len();
 
         if can_use_graph {
             let suggested_set: std::collections::HashSet<_> = graph_suggested_tests
                 .iter()
                 .map(|s| &s.test.qualified_name)
                 .collect();
-            let selected = graph_suggested_tests
-                .iter()
-                .map(|s| {
-                    let reasons = s
+            let out_of_scope_diag =
+                "test file outside pyan3 scope; conservative fallback".to_string();
+            let mut selected = vec![];
+            let mut unselected = vec![];
+            for t in &discovered_tests {
+                // Tests outside the pyan3 scope are never in the graph; select them
+                // conservatively rather than incorrectly excluding them.
+                let in_scope = project_root.join(&t.source_path).starts_with(&pyan3_scope);
+                if !in_scope {
+                    selected.push(PythonSelectedTest {
+                        test: t.clone(),
+                        reasons: vec![PythonSelectionReason::ConservativeFallback {
+                            diagnostic: out_of_scope_diag.clone(),
+                        }],
+                    });
+                } else if suggested_set.contains(&t.qualified_name) {
+                    let suggestion = graph_suggested_tests.iter().find(|s| s.test == *t).unwrap();
+                    let reasons = suggestion
                         .changed_targets
                         .iter()
-                        .map(|t| PythonSelectionReason::ChangedCallable { target: t.clone() })
+                        .map(|target| PythonSelectionReason::ChangedCallable {
+                            target: target.clone(),
+                        })
                         .collect();
-                    PythonSelectedTest {
-                        test: s.test.clone(),
+                    selected.push(PythonSelectedTest {
+                        test: t.clone(),
                         reasons,
-                    }
-                })
-                .collect();
-            let unselected = discovered_tests
-                .iter()
-                .filter(|t| !suggested_set.contains(&t.qualified_name))
-                .cloned()
-                .collect();
+                    });
+                } else {
+                    unselected.push(t.clone());
+                }
+            }
             (
                 selected,
                 unselected,
@@ -373,15 +385,17 @@ fn find_python_scope(project_root: &Path, changed_elements: &[PythonChangedEleme
     const MARKERS: &[&str] = &["manage.py", "setup.py", "pyproject.toml", "setup.cfg"];
 
     // Collect the directories of all changed source files.
+    // Root-level files (no '/') map to project_root itself.
+    // The is_dir() check is intentionally omitted: a whole directory can be deleted, and
+    // we still want it to influence the common-ancestor computation.
     let dirs: Vec<PathBuf> = changed_elements
         .iter()
-        .filter_map(|e| {
+        .map(|e| {
             let path = e.source_path.as_str();
-            path.rsplit_once('/').map(|(d, _)| d.to_owned())
-        })
-        .filter_map(|d| {
-            let abs = project_root.join(&d);
-            if abs.is_dir() { Some(abs) } else { None }
+            match path.rsplit_once('/') {
+                Some((d, _)) => project_root.join(d),
+                None => project_root.to_path_buf(),
+            }
         })
         .collect::<std::collections::HashSet<_>>()
         .into_iter()
@@ -416,13 +430,8 @@ fn find_python_scope(project_root: &Path, changed_elements: &[PythonChangedEleme
         }
     }
 
-    // No marker found — check if project_root itself has a marker.
-    if MARKERS.iter().any(|m| project_root.join(m).exists()) {
-        return project_root.to_path_buf();
-    }
-
-    // Last resort: use the common ancestor directory directly.
-    common.to_path_buf()
+    // No marker found anywhere — fall back to project_root so pyan3 sees the full project.
+    project_root.to_path_buf()
 }
 
 fn resolve_revision(root: &Path, rev: &str) -> Result<String, PythonImpactError> {

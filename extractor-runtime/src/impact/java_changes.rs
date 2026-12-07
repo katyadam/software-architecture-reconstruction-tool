@@ -220,7 +220,6 @@ mod tests {
             method_signature(node, code).unwrap(),
             "Svc.process(String, int)"
         );
-
     }
 
     #[test]
@@ -232,7 +231,6 @@ mod tests {
             method_signature(node, code).unwrap(),
             "Svc.log(String, Object...)"
         );
-
     }
 
     #[test]
@@ -245,7 +243,6 @@ mod tests {
             constructor_signature(node, code).unwrap(),
             "Order(String, int)"
         );
-
         // smallest_owner must pick up constructor_declaration
         let line = node.start_position().row;
         let owner = smallest_owner(tree.root_node(), line).unwrap();
