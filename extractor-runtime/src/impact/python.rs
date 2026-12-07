@@ -74,6 +74,10 @@ pub fn analyze_python_impact(
 
     // --- optional call-graph phase ---
     let effective_timeout = options.pyan3_timeout.unwrap_or(Duration::ZERO);
+    // Scope pyan3 to the service root containing the changed files rather than the
+    // whole project root. Multi-service monorepos cause pyan3 to drop edges when
+    // given too many files; scoping to the relevant service preserves method-level nodes.
+    let pyan3_scope = find_python_scope(&project_root, &changed_elements);
     let (graph_suggested_tests, analysis_stage) = if effective_timeout.is_zero() {
         (
             vec![],
@@ -82,7 +86,7 @@ pub fn analyze_python_impact(
     } else {
         eprintln!("python_impact_phase=callgraph");
         let pyan3 = Pyan3Provider::new(effective_timeout);
-        let result = pyan3.analyze_project(&project_root);
+        let result = pyan3.analyze_project(&pyan3_scope);
         let duration_ms = result.duration_ms;
         let (status, mut diag) = match result.status {
             Pyan3Status::Ok => (PythonStageStatus::Ok, result.diagnostics),
@@ -132,39 +136,51 @@ pub fn analyze_python_impact(
     {
         (vec![], vec![], false, PythonSelectionMode::NoChanges)
     } else {
-        // Use CallGraphPrecise only when every changed element has a callable target.
-        // Module-level changes (e.g. new imports, module-level statements) have no
-        // target and pyan3 does not model module-level data flow; fall back to
-        // ConservativeAll in that case.
+        // Use CallGraphPrecise only when pyan3 succeeded, every changed element has a
+        // callable target (pyan3 cannot see module-level changes), and the graph excludes
+        // at least one test (strict subset reachable).
         let can_use_graph = matches!(analysis_stage.status, PythonStageStatus::Ok)
+            && changed_elements.iter().all(|e| e.target.is_some())
             && !graph_suggested_tests.is_empty()
-            && graph_suggested_tests.len() < discovered_tests.len()
-            && changed_elements.iter().all(|e| e.target.is_some());
+            && graph_suggested_tests.len() < discovered_tests.len();
 
         if can_use_graph {
             let suggested_set: std::collections::HashSet<_> = graph_suggested_tests
                 .iter()
                 .map(|s| &s.test.qualified_name)
                 .collect();
-            let selected = graph_suggested_tests
-                .iter()
-                .map(|s| {
-                    let reasons = s
+            let out_of_scope_diag =
+                "test file outside pyan3 scope; conservative fallback".to_string();
+            let mut selected = vec![];
+            let mut unselected = vec![];
+            for t in &discovered_tests {
+                // Tests outside the pyan3 scope are never in the graph; select them
+                // conservatively rather than incorrectly excluding them.
+                let in_scope = project_root.join(&t.source_path).starts_with(&pyan3_scope);
+                if !in_scope {
+                    selected.push(PythonSelectedTest {
+                        test: t.clone(),
+                        reasons: vec![PythonSelectionReason::ConservativeFallback {
+                            diagnostic: out_of_scope_diag.clone(),
+                        }],
+                    });
+                } else if suggested_set.contains(&t.qualified_name) {
+                    let suggestion = graph_suggested_tests.iter().find(|s| s.test == *t).unwrap();
+                    let reasons = suggestion
                         .changed_targets
                         .iter()
-                        .map(|t| PythonSelectionReason::ChangedCallable { target: t.clone() })
+                        .map(|target| PythonSelectionReason::ChangedCallable {
+                            target: target.clone(),
+                        })
                         .collect();
-                    PythonSelectedTest {
-                        test: s.test.clone(),
+                    selected.push(PythonSelectedTest {
+                        test: t.clone(),
                         reasons,
-                    }
-                })
-                .collect();
-            let unselected = discovered_tests
-                .iter()
-                .filter(|t| !suggested_set.contains(&t.qualified_name))
-                .cloned()
-                .collect();
+                    });
+                } else {
+                    unselected.push(t.clone());
+                }
+            }
             (
                 selected,
                 unselected,
@@ -278,6 +294,65 @@ fn skipped_stage(why: &str) -> PythonStageReport {
         diagnostics: vec![why.into()],
         duration_ms: 0,
     }
+}
+
+/// Finds the narrowest directory containing all changed Python files that also looks like
+/// a Python project root (has `manage.py`, `setup.py`, `pyproject.toml`, or `setup.cfg`).
+///
+/// Falls back to `project_root` if no marker is found or the changed elements have no
+/// source paths. This scopes pyan3 to a single service in a monorepo and prevents
+/// edge degradation from passing too many unrelated files.
+fn find_python_scope(project_root: &Path, changed_elements: &[PythonChangedElement]) -> PathBuf {
+    const MARKERS: &[&str] = &["manage.py", "setup.py", "pyproject.toml", "setup.cfg"];
+
+    // Collect the directories of all changed source files.
+    // Root-level files (no '/') map to project_root itself.
+    // The is_dir() check is intentionally omitted: a whole directory can be deleted, and
+    // we still want it to influence the common-ancestor computation.
+    let dirs: Vec<PathBuf> = changed_elements
+        .iter()
+        .map(|e| {
+            let path = e.source_path.as_str();
+            match path.rsplit_once('/') {
+                Some((d, _)) => project_root.join(d),
+                None => project_root.to_path_buf(),
+            }
+        })
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .collect();
+
+    if dirs.is_empty() {
+        return project_root.to_path_buf();
+    }
+
+    // Find the deepest common ancestor of all change directories.
+    let mut common: &Path = dirs[0].as_path();
+    for d in &dirs[1..] {
+        while !d.starts_with(common) {
+            match common.parent() {
+                Some(p) if p != common => common = p,
+                _ => return project_root.to_path_buf(),
+            }
+        }
+    }
+
+    // Walk from the common ancestor up to project_root, stopping at the first Python root marker.
+    let mut candidate = common;
+    loop {
+        if MARKERS.iter().any(|m| candidate.join(m).exists()) {
+            return candidate.to_path_buf();
+        }
+        match candidate.parent() {
+            Some(p) if p != candidate && p.starts_with(project_root) => {
+                candidate = p;
+            }
+            _ => break,
+        }
+    }
+
+    // No marker found anywhere — fall back to project_root so pyan3 sees the full project.
+    project_root.to_path_buf()
 }
 
 fn resolve_revision(root: &Path, rev: &str) -> Result<String, PythonImpactError> {

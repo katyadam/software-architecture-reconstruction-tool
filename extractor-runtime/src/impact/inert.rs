@@ -4,24 +4,24 @@
 /// Changes to inert paths produce no `ChangedElement` and never trigger a conservative
 /// fallback.  The criteria are:
 ///
-/// * **Documentation extensions** — `.md`, `.rst`, `.adoc` are treated as inert only when
-///   at the repo root (no path separator) or directly under a top-level `docs/` directory.
-///   Files deeper in the tree are not inert because:
-///   - `.rst` files under `tests/` may be doctest sources executed by pytest.
-///   - `.md` files under `src/main/resources/` are loaded from the Java classpath.
-///   - `README.rst` read by `setup.py` affects build metadata.
-/// * **Known-inert stems** — `LICENSE`, `NOTICE`, `CHANGELOG`, `AUTHORS`, `CONTRIBUTORS`
-///   (with any extension, e.g. `LICENSE.txt`).
-/// * **Known-inert dotfiles** — `.gitignore`, `.gitattributes`, `.mailmap`, `CODEOWNERS`,
-///   `.editorconfig`.
 /// * **AI/agent tooling directories** — `.claude/`, `.codex/`, `.cursor/`, `.amazonq/`,
 ///   `.codeium/`, `.continue/`, `.aider/`, `.mentat/`.  These directories may contain
 ///   `.py`, `.ts`, or `.js` files that are development helpers, not production code.
 /// * **IDE directories** — `.idea/`, `.vscode/`.
 /// * **GitHub CI/meta** — `.github/`.  Workflow YAML and repo-management files here are
 ///   never loaded by the application test runtime.
+/// * **Documentation extensions** — `.md`, `.adoc`, and `.rst` are inert only at the
+///   repo root or directly under a top-level `docs/` directory.  Files deeper in the tree
+///   are excluded: `.md` files may be classpath resources or Markdown doctests, `.adoc`
+///   files may be included with `include::`, and `.rst` files under `tests/` may be
+///   doctest sources executed by pytest or used by `setup.py`.
+/// * **Known-inert stems** — `LICENSE`, `NOTICE`, `CHANGELOG`, `AUTHORS`, `CONTRIBUTORS`
+///   (with any extension, e.g. `LICENSE.txt`).
+/// * **Known-inert dotfiles** — `.gitignore`, `.gitattributes`, `.mailmap`, `CODEOWNERS`,
+///   `.editorconfig`.
 pub(super) fn is_inert_path(path: &str) -> bool {
-    // Directory prefix checks first: these override everything else.
+    // Directory prefix check runs first so that extension rules do not misclassify files
+    // inside these directories (e.g. a .rst file under .github/ is always inert).
     if [
         ".claude/",
         ".codex/",
@@ -47,13 +47,9 @@ pub(super) fn is_inert_path(path: &str) -> bool {
         .unwrap_or("");
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
 
-    if matches!(ext, "md" | "rst" | "adoc") {
-        // Inert only at the repo root (no `/`) or inside the top-level docs/ directory.
-        // Anything deeper may be a doctest source, a classpath resource, or a setup.py
-        // long-description that affects build/test output.
-        let is_root_file = !path.contains('/');
-        let is_in_docs = path.starts_with("docs/");
-        return is_root_file || is_in_docs;
+    // .md, .adoc, and .rst are inert only at the repo root or under a top-level docs/ folder.
+    if matches!(ext, "md" | "adoc" | "rst") {
+        return !path.contains('/') || path.starts_with("docs/");
     }
 
     if matches!(
@@ -74,26 +70,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn documentation_extensions_are_inert_at_root_and_docs() {
+    fn documentation_extensions_are_inert() {
         assert!(is_inert_path("README.md"));
-        assert!(is_inert_path("CONTRIBUTING.rst"));
-        assert!(is_inert_path("spec.adoc"));
         assert!(is_inert_path("docs/ARCHITECTURE.md"));
+        assert!(is_inert_path("docs/specs/api.adoc"));
+        assert!(is_inert_path("spec.adoc"));
+        // .rst inert only at root or top-level docs/
+        assert!(is_inert_path("CONTRIBUTING.rst"));
         assert!(is_inert_path("docs/guides/api.rst"));
     }
 
     #[test]
-    fn doc_extensions_outside_root_and_docs_are_not_inert() {
-        // Classpath resources
-        assert!(!is_inert_path("src/main/resources/templates/email.md"));
-        assert!(!is_inert_path("service/src/docs/guide.rst"));
-        assert!(!is_inert_path("src/README.md"));
-        // Service-level docs are NOT the repo root
+    fn rst_deeper_than_root_or_docs_is_not_inert() {
         assert!(!is_inert_path("orders/docs/api.rst"));
-        assert!(!is_inert_path("service/README.md"));
-        // Doctest .rst files in test trees
-        assert!(!is_inert_path("tests/doctests/example.rst"));
         assert!(!is_inert_path("tests/example.rst"));
+        assert!(!is_inert_path("service/README.rst"));
+    }
+
+    #[test]
+    fn md_and_adoc_deeper_than_root_or_docs_is_not_inert() {
+        // These may be classpath resources, Markdown doctests, or include_str! targets.
+        assert!(!is_inert_path("orders/docs/api.md"));
+        assert!(!is_inert_path("src/main/resources/templates/email.md"));
+        assert!(!is_inert_path("service/README.md"));
+        assert!(!is_inert_path("orders/docs/api.adoc"));
+        assert!(!is_inert_path("service/spec.adoc"));
     }
 
     #[test]

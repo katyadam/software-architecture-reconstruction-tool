@@ -31,12 +31,11 @@ pub fn callgraph_targets_in_roots(
                     if let Some(sig) = change.callable_signature.as_deref() {
                         // sig: "ClassName.method(types...)" for methods,
                         //      "ClassName(types...)"        for constructors.
-                        // Split on first '(' to isolate the name part before params.
                         let name_part = sig.split_once('(').map_or(sig, |(n, _)| n);
                         if let Some((owner, member)) = name_part.rsplit_once('.') {
                             owner == class && name == Some(member)
                         } else {
-                            // No dot: constructor — name_part is the class name.
+                            // No dot: constructor format — name_part is the class name.
                             name_part == class && callable.is_constructor
                         }
                     } else {
@@ -214,7 +213,6 @@ mod tests {
             module_root: dir.path().to_string_lossy().into(),
             source_path: "source/java/pkg/Svc.java".into(),
             kind: ChangedElementKind::Callable,
-            // Signature format now includes parameter types.
             callable_signature: Some("Svc.process(String, int)".into()),
         };
         assert_eq!(
@@ -239,7 +237,6 @@ mod tests {
             module_root: dir.path().to_string_lossy().into(),
             source_path: "source/java/pkg/Order.java".into(),
             kind: ChangedElementKind::Callable,
-            // Constructor signature has no class prefix.
             callable_signature: Some("Order(String)".into()),
         };
         assert_eq!(
