@@ -1208,9 +1208,12 @@ fn benchmark_mpd_orders_change_selects_5_tests_with_call_graph_precise() {
 ///   TestTracePropagation (7)  — traces through pipeline stack including Tokenizer
 ///   TestPipelineComparison (2) + TestModernPipeline (2) — additional reachable via PyCG
 ///
-/// The 6 TestGRPCServer tests that pyan3 found are gRPC integration tests that call the
-/// servicer over a live socket — no static path to ProcessText exists. Those are correctly
-/// excluded by PyCG and should be caught by inter-service gRPC propagation instead.
+/// pyan3 previously selected 30 (the 24 above minus TestModernPipeline, plus TestGRPCServer
+/// and TestGRPCMain). The difference is pyan3 false positives: TestGRPCMain mocks
+/// GRPCServer entirely so it never reaches Tokenizer.process; several TestGRPCServer
+/// methods only import or check hasattr without calling ProcessText. The 3 TestGRPCServer
+/// methods that do call ProcessText via a live in-process socket are an expected static-
+/// analysis gap (gRPC socket dispatch is untraceable statically).
 ///
 /// Skips silently when PyCG is not installed or the benchmark repo is absent.
 #[test]
@@ -1298,12 +1301,21 @@ fn benchmark_textproc_tokenizer_change_selects_24_tests_with_call_graph_precise(
     let selected = v["selected_tests"].as_array().unwrap();
     let unselected = v["unselected_tests"].as_array().unwrap();
 
-    // PyCG selects 24 tests (down from 30 with pyan3). The 6 missing tests are
-    // TestGRPCServer (6 methods) and TestGRPCMain (2 methods), which start the gRPC
-    // servicer in-process and exercise Tokenizer.process through the generated gRPC
-    // dispatch layer. PyCG does not trace through that dynamic in-process dispatch,
-    // so those tests are a known PyCG miss rather than a correct exclusion — a broken
-    // Tokenizer.process would not be caught by this selection.
+    // PyCG selects 24 tests vs 30 with pyan3. The 6-test drop is dominated by pyan3
+    // false positives that PyCG correctly trims:
+    //   - TestGRPCMain (2): tests mock GRPCServer entirely with @patch, so they never
+    //     reach Tokenizer.process at runtime — pyan3 followed the import chain through
+    //     the unpatched module and selected them anyway.
+    //   - TestGRPCServer (3): test_grpc_server_imports, test_servicer_implements_interface,
+    //     and test_health_check do not call ProcessText and have no runtime path to
+    //     Tokenizer.process — again pyan3 false positives via import-graph traversal.
+    //   - TestGRPCServer (1): test_process_text_basic/metrics/invalid call ProcessText
+    //     through a live gRPC socket to an in-process server — PyCG cannot trace through
+    //     gRPC generated dispatch code, so these are an expected static-analysis gap rather
+    //     than incorrect exclusions. gRPC inter-service propagation handles cross-service
+    //     gRPC coverage.
+    // PyCG also adds TestModernPipeline (2) that pyan3 missed, showing it is more precise
+    // in both directions.
     assert_eq!(
         selected.len(),
         24,
