@@ -98,7 +98,7 @@ fn match_cross_module_links(
                 let cons_module = module_for_file(&consumer.file_path, project_dir, module_roots);
                 if let (Some(pm), Some(cm)) = (prod_module, cons_module) {
                     if pm != cm {
-                        push_link(&mut links, producer, consumer, cm);
+                        push_link(&mut links, producer, consumer, cm, project_dir);
                     }
                 }
             }
@@ -118,7 +118,7 @@ fn match_cross_module_links(
                             module_for_file(&consumer.file_path, project_dir, module_roots);
                         if let (Some(pm), Some(cm)) = (prod_module, cons_module) {
                             if pm != cm {
-                                push_link(&mut links, producer, consumer, cm);
+                                push_link(&mut links, producer, consumer, cm, project_dir);
                             }
                         }
                     }
@@ -142,15 +142,23 @@ fn module_for_file<'a>(
         .max_by_key(|m| m.components().count())
 }
 
+fn relativize(file_path: &str, project_dir: &Path) -> String {
+    Path::new(file_path)
+        .strip_prefix(project_dir)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| file_path.replace('\\', "/"))
+}
+
 fn push_link(
     links: &mut Vec<MessagingLink>,
     producer: &MessageEdge,
     consumer: &MessageEdge,
     consumer_module: &PathBuf,
+    project_dir: &Path,
 ) {
     links.push(MessagingLink {
-        producer_file: producer.file_path.clone(),
-        consumer_file: consumer.file_path.clone(),
+        producer_file: relativize(&producer.file_path, project_dir),
+        consumer_file: relativize(&consumer.file_path, project_dir),
         consumer_module: consumer_module.clone(),
         destination: producer.destination.clone(),
         protocol: producer.protocol.clone(),
