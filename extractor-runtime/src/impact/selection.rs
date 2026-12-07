@@ -371,7 +371,8 @@ fn callable_signature_matches(graph_signature: &str, changed_signature: &str) ->
     }
     // Split on '(' first so that package-qualified parameter types (e.g. Order(java.util.List))
     // don't confuse the owner/member split that follows.
-    let (class_name, method_name) = if let Some((name_part, _)) = changed_signature.split_once('(') {
+    let (class_name, method_name) = if let Some((name_part, _)) = changed_signature.split_once('(')
+    {
         if let Some((owner, member)) = name_part.rsplit_once('.') {
             (owner, member)
         } else {

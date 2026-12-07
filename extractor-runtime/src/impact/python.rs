@@ -165,8 +165,7 @@ pub fn analyze_python_impact(
                         }],
                     });
                 } else if suggested_set.contains(&t.qualified_name) {
-                    let suggestion =
-                        graph_suggested_tests.iter().find(|s| s.test == *t).unwrap();
+                    let suggestion = graph_suggested_tests.iter().find(|s| s.test == *t).unwrap();
                     let reasons = suggestion
                         .changed_targets
                         .iter()
@@ -182,7 +181,12 @@ pub fn analyze_python_impact(
                     unselected.push(t.clone());
                 }
             }
-            (selected, unselected, false, PythonSelectionMode::CallGraphPrecise)
+            (
+                selected,
+                unselected,
+                false,
+                PythonSelectionMode::CallGraphPrecise,
+            )
         } else {
             let conservative_diag =
                 "Python coverage is conservative; run every discovered test".to_string();
