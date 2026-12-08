@@ -44,6 +44,12 @@ pub enum SelectionReason {
     ModuleFallback { diagnostic: String },
     /// A failed external analysis selected every test in the affected Maven module.
     AnalysisFailure { diagnostic: String },
+    /// A test in a messaging consumer module was selected because a producer in another module changed.
+    MessagingConsumer {
+        destination: String,
+        protocol: String,
+        producer_file: String,
+    },
 }
 
 /// Couples one selected test with every independent reason that selected it.
