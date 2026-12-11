@@ -110,7 +110,7 @@ fn http_method_from_annotation(annot: &str) -> Option<HttpMethod> {
 }
 
 /// Top-level arguments of `annot`: `@A(x, y = z)` -> `["x", "y = z"]`.
-fn annotation_args(annot: &str) -> Vec<&str> {
+pub(crate) fn annotation_args(annot: &str) -> Vec<&str> {
     let Some(start) = annot.find('(') else {
         return vec![];
     };
@@ -189,7 +189,7 @@ fn split_top_level_args(inside: &str) -> Vec<&str> {
 }
 
 /// `name = value` -> `Some((name, value))` when `name` is an identifier.
-fn named_arg(arg: &str) -> Option<(&str, &str)> {
+pub(crate) fn named_arg(arg: &str) -> Option<(&str, &str)> {
     let (name, value) = arg.split_once('=')?;
     let name = name.trim();
     (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))

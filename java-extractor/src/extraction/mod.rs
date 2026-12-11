@@ -17,7 +17,8 @@ use crate::extraction::{
     message_edges::kafka::KafkaIdentificationStrategy,
     message_edges::rabbitmq::RabbitMqIdentificationStrategy,
     restcalls::identification::{
-        spring::SpringIdentificationStrategy, strategy::IdentificationStrategy,
+        feign::identify_feign_calls, spring::SpringIdentificationStrategy,
+        strategy::IdentificationStrategy,
     },
 };
 pub mod assignments;
@@ -125,10 +126,12 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         assignments,
         enums: vec![],
         raw_message_edges,
+        raw_restcalls: identify_feign_calls(code, &tree, file_name),
     })
 }
 
-/// Pass 2: identify Spring REST calls from type-resolved call statements.
+/// Pass 2: identify Spring REST calls from type-resolved call statements,
+/// after the Pass 1 (Feign) ones.
 ///
 /// `SpringIdentificationStrategy` requires `CallStatement::invoked_on`, which is
 /// populated by `calls::evaluator::evaluate_invocations` during Pass 2. Running
@@ -140,5 +143,5 @@ pub fn identify(file: &mut TypedFileRecord) {
         .iter()
         .filter_map(|call| strategy.identify_restcall(&call.metadata, &file.file_path))
         .collect();
-    file.raw_restcalls = identified;
+    file.raw_restcalls.extend(identified);
 }

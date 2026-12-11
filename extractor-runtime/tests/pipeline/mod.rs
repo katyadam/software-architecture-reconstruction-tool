@@ -8,4 +8,5 @@ mod framework_endpoints;
 mod identification;
 mod module_resolution;
 mod pass3_evaluation;
+mod rest_client_identification;
 mod type_inference;

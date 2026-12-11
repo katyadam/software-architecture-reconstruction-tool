@@ -64,6 +64,21 @@ pub const ENDPOINTS_QUERY: &str = r#"
 ) @callable
 "#;
 
+/// Mapping-annotated methods declared directly in an annotated interface (Feign clients).
+pub const FEIGN_METHODS_QUERY: &str = r#"
+(interface_declaration
+    (modifiers) @type_modifiers
+    body: (interface_body
+        (method_declaration
+            (modifiers [(annotation) (marker_annotation)]) @modifiers
+            type: (_) @return_type
+            name: (_) @callable_name
+            parameters: (_) @callable_params
+        ) @callable
+    )
+)
+"#;
+
 pub const CALLABLES_QUERY: &str = r#"
 [
     (method_declaration
