@@ -2,13 +2,14 @@ use std::collections::HashMap;
 
 use crate::{
     Assignment, AssignmentKey, Endpoint, Entity, Import, MessageEdge, ParsedCallStatement,
-    ParsedCallable, enums::EnumDefinition, ir::language::Language,
+    ParsedCallable, RestCall, enums::EnumDefinition, ir::language::Language,
 };
 
 /// Pass 1 output: one per source file.
 ///
-/// Carries syntax only. REST calls and message edges are identified in Pass 2,
-/// once types are resolved, and live on `TypedFileRecord`.
+/// Carries syntax, plus REST calls and message edges that only the syntax
+/// tree can reveal (annotation-declared clients). Call-based ones are
+/// identified in Pass 2, once types are resolved, and live on `TypedFileRecord`.
 pub struct FileRecord {
     pub file_path: String,
     pub language: Language,
@@ -27,6 +28,9 @@ pub struct FileRecord {
     // Java message extraction currently includes annotation- and interface-based
     // candidates that require the source tree and therefore remain Pass 1 data.
     pub raw_message_edges: Vec<MessageEdge>,
+
+    // Declaration-based REST calls (Java Feign clients); Pass 2 appends call-based ones.
+    pub raw_restcalls: Vec<RestCall>,
 }
 
 pub struct SyntacticIR {

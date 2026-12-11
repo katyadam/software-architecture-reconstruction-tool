@@ -113,6 +113,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         assignments,
         enums,
         raw_message_edges: vec![],
+        raw_restcalls: vec![],
     })
 }
 
@@ -144,6 +145,6 @@ pub fn identify(file: &mut TypedFileRecord) {
         }),
     );
 
-    file.raw_restcalls = restcalls;
+    file.raw_restcalls.extend(restcalls);
     file.raw_message_edges = message_edges;
 }

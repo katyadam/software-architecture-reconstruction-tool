@@ -1,11 +1,15 @@
-use std::str::FromStr;
-
-use models::{Argument, CallStatement, HttpMethod, RestCall};
+use models::{CallStatement, HttpMethod, RestCall};
 
 use crate::extraction::restcalls::identification::{
-    HTTP_METHODS, strategy::IdentificationStrategy,
+    rest_template, strategy::IdentificationStrategy, web_client,
 };
 
+/// One client library: the HTTP method and URL template of a call it recognises.
+type CallAdapter = fn(&CallStatement) -> Option<(HttpMethod, String)>;
+
+const CALL_ADAPTERS: &[CallAdapter] = &[rest_template::match_call, web_client::match_call];
+
+/// Shared matcher: the first adapter that recognises a call turns it into a `RestCall`.
 #[derive(Default)]
 pub struct SpringIdentificationStrategy {}
 
@@ -15,38 +19,9 @@ impl SpringIdentificationStrategy {
     }
 }
 
-impl SpringIdentificationStrategy {
-    fn identify_http_method(&self, call_args: &[Argument]) -> Option<HttpMethod> {
-        let arg = call_args.get(1)?;
-
-        HTTP_METHODS
-            .iter()
-            .find(|m| {
-                arg.value.to_ascii_lowercase().contains(*m)
-                    || arg
-                        .datatype
-                        .as_deref()
-                        .unwrap_or("")
-                        .to_ascii_lowercase()
-                        .contains(*m)
-            })
-            .and_then(|m| HttpMethod::from_str(m).ok())
-    }
-
-    fn identify_target_uri(&self, call_args: &[Argument]) -> Option<String> {
-        call_args.first().map(|uri| uri.value.clone())
-    }
-}
-
 impl IdentificationStrategy for SpringIdentificationStrategy {
     fn identify_restcall(&self, call: &CallStatement, file_path: &str) -> Option<RestCall> {
-        let http_method = self.identify_http_method(&call.arguments)?;
-        let target_uri = self.identify_target_uri(&call.arguments)?;
-
-        let invoked_on = call.invoked_on.clone()?;
-        if invoked_on != "RestTemplate" {
-            return None;
-        }
+        let (http_method, target_uri) = CALL_ADAPTERS.iter().find_map(|adapter| adapter(call))?;
 
         Some(RestCall {
             function_name: call.enclosing_function_name.clone().unwrap_or_default(),
