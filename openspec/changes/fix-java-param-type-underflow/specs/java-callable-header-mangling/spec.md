@@ -34,3 +34,14 @@ Java URI resolution SHALL NOT panic when a `+`-separated part of a target templa
 #### Scenario: Literal containing a plus sign
 - **WHEN** the target template is `"a+" + x`
 - **THEN** URI resolution returns exactly one URI
+
+### Requirement: Cyclic Python assignment chains do not hang type inference
+Python argument type inference SHALL terminate when following assignments revisits a variable name; when no declared type is found on the way, the type SHALL stay unresolved.
+
+#### Scenario: Self-assignment
+- **WHEN** the only assignment for `x` is `x = x` with no type
+- **THEN** type resolution for `x` returns no type
+
+#### Scenario: Two-variable cycle
+- **WHEN** the assignments are `a = b` and `b = a`, both untyped
+- **THEN** type resolution for `a` returns no type

@@ -7,6 +7,7 @@
 - [x] 1.3 Replace the slice in `extract_param_type` with `split_last()`; verify tests pass
 - [x] 1.4 Audit `len() - 1` slices in statix, java-extractor and python-extractor; add `part.len() >= 2` in Java `get_resolved_parts` with tests (lone-quote test fails before)
 - [x] 1.5 Guard reversed brackets in `extract_inner_generic_type` (second datahub crash) with a test that fails before
+- [x] 1.6 Guard assignment cycles in Python `resolve_type` (datahub hang in pass 2) with tests that hang before
 
 ## 2. Verify
 

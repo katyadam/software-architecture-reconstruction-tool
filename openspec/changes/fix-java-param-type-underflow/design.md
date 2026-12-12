@@ -17,6 +17,7 @@
 
 - `extract_param_type` uses `tokens.split_last()`: `None` gives `""`, a single token gives `""` (only a name, no type), otherwise the type tokens joined. No `unwrap`.
 - `extract_inner_generic_type` adds `start_index < end_index` to its `if let` chain; otherwise the datatype is returned as is (same as when no brackets are found).
+- Python `resolve_type` keeps a `HashSet` of followed names and stops at the first repeat; a cycle with no declared type yields `None`, as an unresolved chain already did.
 - Java `get_resolved_parts` adds `part.len() >= 2`, mirroring the Python fix from #56.
 - Audit of other `len() - 1` slices: `statix/src/strings.rs` (`strip_quotes`, `strip_outer_delimiters`), `statix/src/expr.rs`, `java-extractor` `annotations.rs` and `parsing/parameters.rs`, `python-extractor` `uri_generator.rs` and `assignment.rs` are already guarded; `java-extractor` `kafka.rs::placeholder_key` (prefix `${`, suffix `}`) and `python-extractor` `kafka.rs::clean_topics` (`[`/`]`) cannot match a string shorter than the slice needs.
 
