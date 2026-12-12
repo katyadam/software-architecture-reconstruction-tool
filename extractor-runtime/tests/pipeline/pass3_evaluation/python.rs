@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use extractor_runtime::pipeline::{build_project_ir, evaluate};
+use extractor_runtime::pipeline::{
+    build_project_ir, evaluate, pass3::pass_module::PerFileModuleConsts,
+};
 use python_extractor::extraction::parse::extract_syntactic as python_extract;
 
 #[test]
@@ -22,7 +24,7 @@ def fetch_by_status(status: Status):
         project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -67,7 +69,7 @@ def fetch_items():
         project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -102,7 +104,7 @@ def fetch_items():
         project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -135,7 +137,7 @@ def helper():
         project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -171,7 +173,7 @@ def fetch():
         project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -205,7 +207,7 @@ def keyword_url():
         build_project_ir(vec![record]),
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
     let target = |function: &str| -> String {
         let targets: Vec<&str> = evaluated

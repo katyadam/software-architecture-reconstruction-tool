@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use extractor_runtime::pipeline::{build_project_ir, evaluate};
+use extractor_runtime::pipeline::{
+    build_project_ir, evaluate, pass3::pass_module::PerFileModuleConsts,
+};
 use java_extractor::extraction::extract_syntactic as java_extract;
 
 use super::java_restcall;
@@ -30,7 +32,7 @@ class UserClient {
         project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -77,7 +79,7 @@ class UserClient {
         project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -131,7 +133,7 @@ class LocalClient {
         project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(

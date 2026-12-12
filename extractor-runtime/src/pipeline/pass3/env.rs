@@ -27,7 +27,9 @@ pub(super) fn build_file_env(
 
     // Same-file module globals (e.g. `aaa_url = settings.x`) are visible to
     // every function in the file without an explicit import.
-    if let Some(own_consts) = per_file_module_consts.get(&file.file_path) {
+    // Only new or changed bindings are stored: the rest of the file's module
+    // consts come from the same constants + attrs seed that `env` holds already.
+    if let Some(own_consts) = per_file_module_consts.own_changed(&file.file_path) {
         for (name, value) in own_consts {
             env.entry(name.clone())
                 .or_insert_with(|| (Some("String".to_string()), Expr::Literal(value.clone())));
@@ -68,11 +70,13 @@ fn fill_env_with_imported_constants(
             continue;
         }
 
-        if let Some(source_consts) = per_file_module_consts.get(&resolved.source_file)
-            && let Some(value) = source_consts.get(&resolved.fully_qualified_name)
-        {
+        if let Some(value) = per_file_module_consts.get(
+            &resolved.source_file,
+            &resolved.fully_qualified_name,
+            per_file_attrs,
+        ) {
             env.entry(import.codeword.clone())
-                .or_insert_with(|| (Some("String".to_string()), Expr::Literal(value.clone())));
+                .or_insert_with(|| (Some("String".to_string()), Expr::Literal(value.to_string())));
         }
 
         if let Some(source_attrs) = per_file_attrs.get(&resolved.source_file) {
