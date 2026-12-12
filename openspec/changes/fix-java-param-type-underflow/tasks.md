@@ -13,4 +13,4 @@
 
 - [x] 2.1 `cargo test --workspace` (excluding `manager`/`constant-scanner`, which need libpq to link), `cargo clippy`, `cargo fmt --check`
 - [x] 2.2 train-ticket SDG/IMCG/context map canonically identical before/after
-- [ ] 2.3 datahub run completes and writes an SDG
+- [ ] 2.3 datahub run completes and writes an SDG: blocked. Extraction and pass 2 now finish with no panic or hang, but pass 3 (`evaluate_module` clones the whole global callable map per file) ran > 90 min and grew past 6 GB; a second run was OOM-killed at 8 GB. Separate scalability issue, out of scope here.
