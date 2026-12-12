@@ -8,7 +8,10 @@ use models::{
         project::TypedFileRecord,
     },
 };
-use statix::symbolic_evaluation_with_env;
+use statix::{
+    callables::{CallableLookup, LayeredCallables},
+    symbolic_evaluation_with_env,
+};
 
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
@@ -21,11 +24,14 @@ use crate::pipeline::{
 /// for cross-call resolution) and once under its unique hash (used for direct
 /// restcall evaluation to avoid collisions between anonymous functions with identical
 /// signatures, e.g. multiple `_` route handlers in the same file).
-pub(crate) fn build_file_local_callables(
+///
+/// The global map is borrowed, not cloned: only the file's own callables are copied
+/// into the local layer, so the cost is proportional to the file, not the project.
+pub(crate) fn build_file_local_callables<'a>(
     file: &TypedFileRecord,
-    global_callables: &HashMap<String, ParsedCallable>,
-) -> HashMap<String, ParsedCallable> {
-    let mut map = global_callables.clone();
+    global_callables: &'a HashMap<String, ParsedCallable>,
+) -> LayeredCallables<'a> {
+    let mut map = LayeredCallables::new(global_callables);
     for pc in &file.callables {
         let mangled = mangle_callable_name(&pc.metadata.name, file.language);
         map.insert(mangled, pc.clone());
@@ -53,7 +59,7 @@ pub(crate) fn build_merged_enums(files: &[TypedFileRecord]) -> HashMap<String, V
 /// (with the constants env) to populate a map from inner callable key -> captured Env.
 pub(super) fn build_captured_scopes<'a>(
     callables: impl Iterator<Item = (&'a str, &'a CallableAst)>,
-    callables_map: &HashMap<String, ParsedCallable>,
+    callables_map: &dyn CallableLookup,
     evaluator: &dyn LanguageSpecificEvaluator,
     constants_env: &Env,
     language: Language,

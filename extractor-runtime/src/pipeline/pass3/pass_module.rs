@@ -16,7 +16,7 @@ use models::{
         project::ProjectIR,
     },
 };
-use statix::symbolic_evaluation_with_env;
+use statix::{callables::LayeredCallables, symbolic_evaluation_with_env};
 
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
@@ -95,11 +95,18 @@ fn evaluate_module(
     base_env: &Env,
     file_attrs: Option<&HashMap<String, String>>,
 ) -> Option<HashMap<String, String>> {
+    let mangled = mangle_callable_name(MODULE_CALLABLE_NAME, file.language);
+    // Check before building the callable map: Java/Go files never carry a module
+    // callable. `rev()` matches the last-insert-wins order of the local layer.
+    let module_pc = file
+        .callables
+        .iter()
+        .rev()
+        .find(|pc| mangle_callable_name(&pc.metadata.name, file.language) == mangled)?
+        .clone();
+
     let mut callables = build_file_local_callables(file, global_callables);
     let evaluator = evaluation_for(file.language);
-    let mangled = mangle_callable_name(MODULE_CALLABLE_NAME, file.language);
-
-    let module_pc = callables.remove(&mangled)?;
     let seed_env = build_seed_env(base_env, file_attrs);
     let final_env = run_statements(&mut callables, &mangled, module_pc, evaluator, seed_env);
     Some(harvest_literals(final_env))
@@ -124,7 +131,7 @@ fn build_seed_env(base_env: &Env, file_attrs: Option<&HashMap<String, String>>) 
 /// TODO: Create a better solution to handle errors in symbolic analysis,
 /// so symbolic evaluation can evaluate statements on module-level together without halting on error
 fn run_statements(
-    callables: &mut HashMap<String, ParsedCallable>,
+    callables: &mut LayeredCallables<'_>,
     mangled: &str,
     module_pc: ParsedCallable,
     evaluator: &dyn crate::pipeline::pass3::language_backend::LanguageSpecificEvaluator,
@@ -142,7 +149,7 @@ fn run_statements(
             },
         );
         if let Ok(analysis) =
-            symbolic_evaluation_with_env(callables, mangled, evaluator.matcher(), &env)
+            symbolic_evaluation_with_env(&*callables, mangled, evaluator.matcher(), &env)
         {
             env = analysis.final_env;
         }
