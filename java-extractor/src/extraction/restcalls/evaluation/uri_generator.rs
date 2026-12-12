@@ -38,7 +38,7 @@ fn get_resolved_parts(template: &str, analysis_result: &AnalysisResult) -> Vec<R
             let part = part.trim(); // Handle potential whitespace around '+'
             let expr = analysis_result.final_env.get(part);
             // If it's a literal quote "value", strip the quotes
-            if part.starts_with('"') && part.ends_with('"') {
+            if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
                 return vec![part[1..part.len() - 1].to_string()];
             }
             // Otherwise, treat it as a variable and look it up in the environment
@@ -59,4 +59,31 @@ fn get_resolved_parts(template: &str, analysis_result: &AnalysisResult) -> Vec<R
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    fn empty_result() -> AnalysisResult {
+        AnalysisResult {
+            return_value: Expr::Literal(String::new()),
+            final_env: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn lone_quote_part_does_not_panic() {
+        // `"a+" + x` splits on `+` into `"a`, `"` and `x`; the lone `"` used to panic.
+        let uris = generate_target_uris("\"a+\" + x", &empty_result());
+        assert_eq!(uris, vec!["\"a\"x".to_string()]);
+    }
+
+    #[test]
+    fn empty_literal_part_resolves_to_empty_string() {
+        let uris = generate_target_uris("\"\" + \"/api\"", &empty_result());
+        assert_eq!(uris, vec!["/api".to_string()]);
+    }
 }
