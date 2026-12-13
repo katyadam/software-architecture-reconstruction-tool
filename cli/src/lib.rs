@@ -3,6 +3,7 @@ pub mod configured_java_impact;
 pub mod go_impact_output;
 pub mod java_impact_inputs;
 use clients::typesafe::TypeSafeClient;
+pub mod messaging_links;
 use extractor_runtime::call_graph::{CallGraphProvider, resolve_edges, wala::WalaJavaProvider};
 use extractor_runtime::pipeline::collect_files;
 use extractor_runtime::pipeline::pass3::{Resolver, evaluate_with_llm, pass_attr, pass_module};
