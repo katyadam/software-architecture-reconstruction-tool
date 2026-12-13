@@ -12,6 +12,7 @@ mod services;
 
 use agentic_models::Matches;
 use models::ConfigurationData;
+use models::configuration::Attribution;
 use models::ir::evaluted::EvaluatedIR;
 
 pub use http::MatchTag;
@@ -22,9 +23,10 @@ pub use plan::{Pending, Plan, plan};
 pub fn match_static(
     ir: &EvaluatedIR,
     config: &ConfigurationData,
+    attribution: &Attribution,
     constants: &[(String, String)],
 ) -> Result<(Matches, Metrics), regex::Error> {
-    Ok(plan(ir, config, constants, false)?.finish(vec![], vec![], vec![]))
+    Ok(plan(ir, config, attribution, constants, false)?.finish(vec![], vec![], vec![]))
 }
 
 #[cfg(test)]
@@ -58,7 +60,13 @@ mod tests {
             service_descriptions: vec![svc("mds", "p/mds1"), svc("mds", "p/mds2")],
         };
         let eps = vec![ep("p/mds1/a.py"), ep("p/mds2/b.py"), ep("p/tools/c.py")];
-        let (m, metrics) = match_static(&ir(eps, vec![], vec![]), &config, &[]).expect("matches");
+        let (m, metrics) = match_static(
+            &ir(eps, vec![], vec![]),
+            &config,
+            &Attribution::default(),
+            &[],
+        )
+        .expect("matches");
         let got: Vec<_> = m
             .sdg
             .services
@@ -80,8 +88,13 @@ mod tests {
             MessageRole::Producer,
             "orders",
         );
-        let (m, metrics) =
-            match_static(&ir(vec![], vec![], vec![producer]), &config, &[]).expect("matches");
+        let (m, metrics) = match_static(
+            &ir(vec![], vec![], vec![producer]),
+            &config,
+            &Attribution::default(),
+            &[],
+        )
+        .expect("matches");
         assert_eq!(m.unmatched.len(), 1);
         assert_eq!(m.unmatched[0].reason, UnmatchedReason::NoCandidate);
         assert_eq!(m.unmatched[0].note, "no rules for Kafka");
@@ -127,7 +140,14 @@ mod tests {
             MessageRole::Producer,
             "orders",
         );
-        let p = plan(&ir(eps, calls, vec![kafka]), &config, &[], true).expect("plan");
+        let p = plan(
+            &ir(eps, calls, vec![kafka]),
+            &config,
+            &Attribution::default(),
+            &[],
+            true,
+        )
+        .expect("plan");
         let pending: Vec<_> = p
             .pending
             .iter()

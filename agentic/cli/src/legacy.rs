@@ -114,7 +114,8 @@ mod tests {
             restcalls: vec![call],
             ..Default::default()
         };
-        let (matches, _) = match_static(&ir, &config, &constants).expect("matches");
+        let (matches, _) =
+            match_static(&ir, &config, &Default::default(), &constants).expect("matches");
         let v = serde_json::to_value(legacy(&matches.sdg)).expect("serializes");
         let conn = &v["connections"][0];
         assert_eq!(

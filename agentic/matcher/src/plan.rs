@@ -8,7 +8,7 @@ use agentic_models::{
     ServiceId, Unmatched, UnmatchedReason,
 };
 use models::ConfigurationData;
-use models::configuration::ServiceDescription;
+use models::configuration::{Attribution, ServiceDescription};
 use models::ir::evaluted::EvaluatedIR;
 use models::substitute::Substituter;
 
@@ -41,13 +41,18 @@ pub struct Plan {
 pub fn plan(
     ir: &EvaluatedIR,
     config: &ConfigurationData,
+    attribution: &Attribution,
     constants: &[(String, String)],
     jev: bool,
 ) -> Result<Plan, regex::Error> {
     let config = &config.service_descriptions;
     let substituter = Substituter::new(constants)?;
     let mut metrics = Metrics::default();
-    let points = points::build(ir, config, &substituter, &mut metrics);
+    let owners = points::Owners {
+        services: config,
+        attribution,
+    };
+    let points = points::build(ir, &owners, &substituter, &mut metrics);
     let mut out = Out::default();
     {
         let mut by_protocol: BTreeMap<Protocol, Vec<&ConnectionPoint>> = BTreeMap::new();

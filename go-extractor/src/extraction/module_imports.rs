@@ -1,0 +1,186 @@
+//! Go imports resolved to project files through the nearest `go.mod`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use models::ir::language_rules::{ImportEdge, ProjectFiles};
+use models::ir::project::TypedFileRecord;
+
+/// Edges from each file to every file of each module-internal package it imports.
+/// `read` gives a file's text; `go.mod` files are read once per directory.
+pub fn import_edges(
+    files: &[&TypedFileRecord],
+    project: &ProjectFiles,
+    read: impl Fn(&Path) -> Option<String>,
+) -> Vec<ImportEdge> {
+    let mut modules = Modules {
+        read,
+        by_dir: HashMap::new(),
+    };
+    let mut edges = Vec::new();
+    for file in files {
+        let Some(dir) = Path::new(&file.file_path).parent() else {
+            continue;
+        };
+        let Some((root, module)) = modules.nearest(dir) else {
+            continue;
+        };
+        for import in &file.imports {
+            let Some(package) = package_dir(&import.orig_module, &root, &module) else {
+                continue;
+            };
+            edges.extend(
+                project
+                    .in_dir(&package)
+                    .iter()
+                    .map(|to| (file.file_path.clone(), to.clone())),
+            );
+        }
+    }
+    edges
+}
+
+/// The directory of `import` when it lies in `module`, rooted at `root`.
+fn package_dir(import: &str, root: &Path, module: &str) -> Option<PathBuf> {
+    if import == module {
+        return Some(root.to_path_buf());
+    }
+    let rest = import.strip_prefix(module)?.strip_prefix('/')?;
+    Some(root.join(rest))
+}
+
+/// The `module` directive of a `go.mod` text.
+fn module_path(go_mod: &str) -> Option<String> {
+    go_mod.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("module")?;
+        if !rest.starts_with([' ', '\t', '"']) {
+            return None;
+        }
+        let path = rest
+            .split("//")
+            .next()
+            .unwrap_or(rest)
+            .trim()
+            .trim_matches('"');
+        (!path.is_empty()).then(|| path.to_string())
+    })
+}
+
+/// Module root and path of the nearest `go.mod`, memoized by directory.
+struct Modules<F> {
+    read: F,
+    by_dir: HashMap<PathBuf, Option<(PathBuf, String)>>,
+}
+
+impl<F: Fn(&Path) -> Option<String>> Modules<F> {
+    fn nearest(&mut self, dir: &Path) -> Option<(PathBuf, String)> {
+        if let Some(found) = self.by_dir.get(dir) {
+            return found.clone();
+        }
+        let here = (self.read)(&dir.join("go.mod"))
+            .as_deref()
+            .and_then(module_path)
+            .map(|m| (dir.to_path_buf(), m));
+        let found = match here {
+            Some(m) => Some(m),
+            None => dir.parent().and_then(|p| self.nearest(p)),
+        };
+        self.by_dir.insert(dir.to_path_buf(), found.clone());
+        found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use models::Import;
+    use models::ir::language::Language;
+
+    fn go_file(path: &str, imports: &[&str]) -> TypedFileRecord {
+        TypedFileRecord {
+            file_path: path.to_string(),
+            language: Language::Go,
+            imports: imports
+                .iter()
+                .map(|i| Import::from_parts(i, "", "", "", ""))
+                .collect(),
+            entities: vec![],
+            endpoints: vec![],
+            callables: vec![],
+            call_statements: vec![],
+            assignments: HashMap::new(),
+            enums: vec![],
+            raw_restcalls: vec![],
+            raw_message_edges: vec![],
+        }
+    }
+
+    fn edges(files: &[TypedFileRecord], go_mods: &[(&str, &str)]) -> Vec<ImportEdge> {
+        let project = ProjectFiles::new(files.iter().map(|f| f.file_path.as_str()));
+        let refs: Vec<&TypedFileRecord> = files.iter().collect();
+        let mods: HashMap<PathBuf, String> = go_mods
+            .iter()
+            .map(|(p, t)| (PathBuf::from(p), t.to_string()))
+            .collect();
+        import_edges(&refs, &project, |p| mods.get(p).cloned())
+    }
+
+    const MODULE: &str = "github.com/thangchung/go-coffeeshop";
+
+    #[test]
+    fn module_internal_import_reaches_package_files() {
+        let files = [
+            go_file(
+                "../shop/cmd/counter/main.go",
+                &[
+                    &format!("{MODULE}/internal/counter/app"),
+                    "google.golang.org/grpc",
+                ],
+            ),
+            go_file("../shop/internal/counter/app/app.go", &[]),
+            go_file("../shop/internal/counter/app/wire.go", &[]),
+            go_file("../shop/internal/counter/app/router/r.go", &[]),
+        ];
+        let got = edges(
+            &files,
+            &[(
+                "../shop/go.mod",
+                "module github.com/thangchung/go-coffeeshop\n\ngo 1.19\n",
+            )],
+        );
+        let main = "../shop/cmd/counter/main.go".to_string();
+        assert_eq!(
+            got,
+            [
+                (
+                    main.clone(),
+                    "../shop/internal/counter/app/app.go".to_string()
+                ),
+                (main, "../shop/internal/counter/app/wire.go".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_go_mod_gives_no_edges() {
+        let files = [
+            go_file("../shop/cmd/a/main.go", &[&format!("{MODULE}/pkg/x")]),
+            go_file("../shop/pkg/x/x.go", &[]),
+        ];
+        assert!(edges(&files, &[]).is_empty());
+    }
+
+    #[test]
+    fn module_directive_forms() {
+        assert_eq!(
+            module_path("// c\nmodule \"a.b/c\" // note\n").as_deref(),
+            Some("a.b/c")
+        );
+        assert_eq!(module_path("modules x\n"), None);
+        assert_eq!(package_dir("a.b/cx", Path::new("r"), "a.b/c"), None);
+        assert_eq!(
+            package_dir("a.b/c", Path::new("r"), "a.b/c"),
+            Some(PathBuf::from("r"))
+        );
+    }
+}
