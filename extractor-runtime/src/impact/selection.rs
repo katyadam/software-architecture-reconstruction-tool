@@ -369,16 +369,28 @@ fn callable_signature_matches(graph_signature: &str, changed_signature: &str) ->
     if graph_signature == changed_signature {
         return true;
     }
-    let Some((class_name, method_with_parentheses)) = changed_signature.split_once('.') else {
-        return false;
-    };
-    let Some(method_name) = method_with_parentheses.strip_suffix("()") else {
-        return false;
+    // Split on '(' first so that package-qualified parameter types (e.g. Order(java.util.List))
+    // don't confuse the owner/member split that follows.
+    let (class_name, method_name) = if let Some((name_part, _)) = changed_signature.split_once('(')
+    {
+        if let Some((owner, member)) = name_part.rsplit_once('.') {
+            (owner, member)
+        } else {
+            // Constructor format "ClassName(params)": no dot, class name == constructor name.
+            (name_part, name_part)
+        }
+    } else {
+        (changed_signature, changed_signature)
     };
     signature_belongs_to_class(graph_signature, class_name)
         && graph_signature
             .split_once('/')
-            .is_some_and(|(_, declaration)| declaration.contains(&format!(" {method_name}(")))
+            .is_some_and(|(_, declaration)| {
+                let call = format!("{method_name}(");
+                // Methods: "void changed()" — space before name from return type.
+                // Constructors: "Order(String)" — name at start, no return type.
+                declaration.contains(&format!(" {call}")) || declaration.starts_with(&call)
+            })
 }
 
 /// Matches resolved callable IDs and JVM test identities emitted by JUnit source discovery.
@@ -467,6 +479,30 @@ mod tests {
         assert!(callable_signature_matches(
             "class:Service/void changed()",
             "Service.changed()"
+        ));
+    }
+
+    #[test]
+    fn matches_constructor_no_dot_format_to_extractor_signature() {
+        assert!(callable_signature_matches(
+            "class:Order/Order(String)",
+            "Order(String)"
+        ));
+    }
+
+    #[test]
+    fn matches_constructor_with_qualified_param_to_extractor_signature() {
+        assert!(callable_signature_matches(
+            "class:Order/Order(java.util.List)",
+            "Order(java.util.List)"
+        ));
+    }
+
+    #[test]
+    fn matches_method_with_qualified_param_to_extractor_signature() {
+        assert!(callable_signature_matches(
+            "class:Svc/void process(java.util.List)",
+            "Svc.process(java.util.List)"
         ));
     }
 

@@ -1,6 +1,6 @@
 use crate::extraction::callables::parser::parse_parameters;
 use models::{Argument, Assignment, AssignmentKey, Parameter, Scope};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Resolves the datatype of `arg` by walking the assignments map.
 /// First tries the local (function/class) scope, then falls back to global scope.
@@ -31,11 +31,15 @@ fn resolve_type(
     assignments_map: &HashMap<AssignmentKey, Assignment>,
 ) -> Option<String> {
     let mut current = start_value.to_string();
+    // Names already followed; stops `x = x` and `a = b; b = a` from looping forever.
+    let mut visited = HashSet::new();
 
-    while let Some(assignment) = assignments_map.get(&AssignmentKey {
-        scope: scope.clone(),
-        variable_name: current.clone(),
-    }) && !assignment.variable_name.is_empty()
+    while visited.insert(current.clone())
+        && let Some(assignment) = assignments_map.get(&AssignmentKey {
+            scope: scope.clone(),
+            variable_name: current.clone(),
+        })
+        && !assignment.variable_name.is_empty()
     {
         if !assignment.variable_type.is_empty() {
             return Some(assignment.variable_type.clone());
@@ -112,4 +116,49 @@ fn can_access_constructor(invoked_object: &str, assignment_key: &AssignmentKey) 
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assign(map: &mut HashMap<AssignmentKey, Assignment>, name: &str, ty: &str, value: &str) {
+        map.insert(
+            AssignmentKey {
+                scope: Scope::Global,
+                variable_name: name.to_string(),
+            },
+            Assignment {
+                variable_name: name.to_string(),
+                variable_type: ty.to_string(),
+                value: value.to_string(),
+            },
+        );
+    }
+
+    #[test]
+    fn follows_assignment_chain_to_type() {
+        let mut map = HashMap::new();
+        assign(&mut map, "a", "", "b");
+        assign(&mut map, "b", "User", "User()");
+        assert_eq!(
+            resolve_type("a", &Scope::Global, &map),
+            Some("User".to_string())
+        );
+    }
+
+    #[test]
+    fn self_assignment_terminates() {
+        let mut map = HashMap::new();
+        assign(&mut map, "x", "", "x");
+        assert_eq!(resolve_type("x", &Scope::Global, &map), None);
+    }
+
+    #[test]
+    fn assignment_cycle_terminates() {
+        let mut map = HashMap::new();
+        assign(&mut map, "a", "", "b");
+        assign(&mut map, "b", "", "a");
+        assert_eq!(resolve_type("a", &Scope::Global, &map), None);
+    }
 }

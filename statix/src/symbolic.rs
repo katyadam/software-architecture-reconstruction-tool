@@ -3,12 +3,10 @@ use std::{
     sync::Arc,
 };
 
-use models::{
-    ParsedCallable,
-    ir::ast::{Expr, Stmt},
-};
+use models::ir::ast::{Expr, Stmt};
 
 use crate::{
+    callables::CallableLookup,
     error::EvalError,
     expr::{concat_datatype, flatten_attr_to_dot_key, param_default_expr},
     matcher::CallableMatcher,
@@ -26,15 +24,12 @@ pub struct AnalysisResult {
 }
 
 pub struct AnalysisContext<'a> {
-    pub callables_map: &'a HashMap<String, ParsedCallable>,
+    pub callables_map: &'a dyn CallableLookup,
     pub matcher: Arc<dyn CallableMatcher>,
 }
 
 impl<'a> AnalysisContext<'a> {
-    pub fn new(
-        callables: &'a HashMap<String, ParsedCallable>,
-        matcher: Arc<dyn CallableMatcher>,
-    ) -> Self {
+    pub fn new(callables: &'a dyn CallableLookup, matcher: Arc<dyn CallableMatcher>) -> Self {
         Self {
             callables_map: callables,
             matcher,
@@ -324,7 +319,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                 .matcher
                 .find_closest_callable(self.ctx.callables_map, name, &arg_types);
         if let Some(m_name) = closest
-            && let Some(parsed_callable) = self.ctx.callables_map.get(&m_name)
+            && let Some(parsed_callable) = self.ctx.callables_map.get(m_name.as_str())
         {
             if self.visited.contains(&m_name) {
                 return Ok((parsed_callable.metadata.return_type.clone(), Expr::Empty));

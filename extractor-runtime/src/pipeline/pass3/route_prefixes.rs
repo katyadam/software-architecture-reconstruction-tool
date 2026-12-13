@@ -52,6 +52,7 @@ pub(super) fn evaluate_endpoints(
                 env,
                 f,
                 project_ir,
+                per_file_attrs,
                 per_file_module_consts,
                 &declared,
                 &by_path,
@@ -96,6 +97,7 @@ fn prefix_env(
     mut env: Env,
     file: &TypedFileRecord,
     project_ir: &ProjectIR,
+    per_file_attrs: &HashMap<String, HashMap<String, String>>,
     module_consts: &PerFileModuleConsts,
     declared: &HashMap<&str, HashSet<&str>>,
     by_path: &HashMap<&str, &TypedFileRecord>,
@@ -140,8 +142,12 @@ fn prefix_env(
                 return true;
             }
             let harvested = module_consts
-                .get(&import.source_file)
-                .is_some_and(|c| c.contains_key(&import.fully_qualified_name));
+                .get(
+                    &import.source_file,
+                    &import.fully_qualified_name,
+                    per_file_attrs,
+                )
+                .is_some();
             // Not harvested: `value` is a same-named constant from elsewhere.
             return harvested || constant.is_none();
         }
@@ -391,7 +397,7 @@ mod tests {
             .push(ep("/consigns", &[&[("svc/routes.py", "BASE_PATH")]]));
         let ir = project(vec![f], &[("BASE_PATH", "\"/api/v1/consignservice\"")]);
         assert_eq!(
-            uris(&ir, &HashMap::new()),
+            uris(&ir, &PerFileModuleConsts::default()),
             ["/api/v1/consignservice/consigns"]
         );
     }
@@ -418,13 +424,13 @@ mod tests {
                 kind: ImportKind::Constant,
             },
         );
-        let module_consts = HashMap::from([(
+        let module_consts = PerFileModuleConsts::from_literals(HashMap::from([(
             "svc/config.py".to_string(),
             HashMap::from([(
                 "BASE_PATH".to_string(),
                 "/api/v1/consignservice".to_string(),
             )]),
-        )]);
+        )]));
         assert_eq!(
             uris(&ir, &module_consts),
             ["/api/v1/consignservice/consigns"]
@@ -439,7 +445,10 @@ mod tests {
             &[&[("svc/app.py", "\"/v1\"")], &[("svc/app.py", "\"/v3\"")]],
         ));
         let ir = project(vec![f, rec("svc/app.py")], &[]);
-        assert_eq!(uris(&ir, &HashMap::new()), ["/v1/alive", "/v3/alive"]);
+        assert_eq!(
+            uris(&ir, &PerFileModuleConsts::default()),
+            ["/v1/alive", "/v3/alive"]
+        );
     }
 
     #[test]
@@ -450,7 +459,7 @@ mod tests {
             &[&[("svc/app.py", "\"/api\""), ("svc/app.py", "settings.base")]],
         ));
         let ir = project(vec![f], &[]);
-        assert_eq!(uris(&ir, &HashMap::new()), ["/x"]);
+        assert_eq!(uris(&ir, &PerFileModuleConsts::default()), ["/x"]);
     }
 
     #[test]
@@ -461,7 +470,7 @@ mod tests {
             &[&[("svc/app.py", "\"/v1\"")], &[("svc/app.py", "V1")]],
         ));
         let ir = project(vec![f], &[("V1", "\"/v1\"")]);
-        assert_eq!(uris(&ir, &HashMap::new()), ["/v1/x"]);
+        assert_eq!(uris(&ir, &PerFileModuleConsts::default()), ["/v1/x"]);
     }
 
     #[test]
@@ -470,6 +479,6 @@ mod tests {
         f.endpoints.push(ep("/a", &[]));
         f.endpoints.push(ep("/b", &[&[]]));
         let ir = project(vec![f], &[]);
-        assert_eq!(uris(&ir, &HashMap::new()), ["/a", "/b"]);
+        assert_eq!(uris(&ir, &PerFileModuleConsts::default()), ["/a", "/b"]);
     }
 }

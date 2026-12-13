@@ -2,7 +2,9 @@
 //! Pass 1 + Pass 2 identification + Pass 3 URL evaluation.
 use std::collections::HashMap;
 
-use extractor_runtime::pipeline::{build_project_ir, evaluate};
+use extractor_runtime::pipeline::{
+    build_project_ir, evaluate, pass3::pass_module::PerFileModuleConsts,
+};
 use java_extractor::extraction::extract_syntactic as java_extract;
 use models::HttpMethod::{self, *};
 
@@ -10,11 +12,16 @@ use models::HttpMethod::{self, *};
 fn rest_calls(code: &str) -> Vec<(HttpMethod, String)> {
     let record = java_extract(code, "svc/Client.java").expect("Java extraction should succeed");
     let ir = build_project_ir(vec![record]);
-    evaluate(&ir, &HashMap::new(), &HashMap::new(), &HashMap::new())
-        .restcalls
-        .into_iter()
-        .map(|rc| (rc.http_method, rc.target_uri))
-        .collect()
+    evaluate(
+        &ir,
+        &HashMap::new(),
+        &HashMap::new(),
+        &PerFileModuleConsts::default(),
+    )
+    .restcalls
+    .into_iter()
+    .map(|rc| (rc.http_method, rc.target_uri))
+    .collect()
 }
 
 /// `body` inside a class with field `<field_type> <field>`.

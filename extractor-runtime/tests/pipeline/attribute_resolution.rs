@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use extractor_runtime::pipeline::{build_project_ir, evaluate, pass3::pass_attr};
+use extractor_runtime::pipeline::{
+    build_project_ir, evaluate,
+    pass3::{pass_attr, pass_module::PerFileModuleConsts},
+};
 use python_extractor::extraction::parse::extract_syntactic as python_extract;
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -31,7 +34,7 @@ def fetch():
         &project_ir,
         &HashMap::new(),
         &per_file_attrs,
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -70,7 +73,7 @@ def fetch():
         &project_ir,
         &HashMap::new(),
         &per_file_attrs,
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -118,7 +121,7 @@ def fetch():
         &project_ir,
         &HashMap::new(),
         &per_file_attrs,
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -167,7 +170,7 @@ def fetch():
         &project_ir,
         &HashMap::new(),
         &per_file_attrs,
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
     // The restcall may or may not survive evaluation, but it must not resolve to
     // the empty string as a URI.
@@ -211,7 +214,7 @@ def fetch():
         &project_ir,
         &external_constants,
         &per_file_attrs,
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
 
     assert_eq!(
@@ -266,7 +269,7 @@ def get_logger():
         &project_ir,
         &HashMap::new(),
         &per_file_attrs,
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
     assert_eq!(
         evaluated.restcalls.len(),
@@ -340,7 +343,7 @@ def fetch_b():
         &project_ir,
         &HashMap::new(),
         &per_file_attrs,
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
     assert_eq!(
         evaluated.restcalls.len(),

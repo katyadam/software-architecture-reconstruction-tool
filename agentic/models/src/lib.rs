@@ -274,6 +274,7 @@ pub enum Protocol {
 impl From<&CommunicationProtocol> for Protocol {
     fn from(p: &CommunicationProtocol) -> Self {
         match p {
+            CommunicationProtocol::Http => Self::Http,
             CommunicationProtocol::Grpc => Self::Grpc,
             CommunicationProtocol::Kafka => Self::Kafka,
             CommunicationProtocol::RabbitMq => Self::RabbitMq,

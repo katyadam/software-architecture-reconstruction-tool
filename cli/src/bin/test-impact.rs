@@ -57,6 +57,9 @@ struct Arguments {
     /// Suppress source-extraction progress output while retaining diagnostics and JSON output.
     #[arg(long)]
     quiet: bool,
+    /// Skip cross-service messaging link extraction (disables MessagingConsumer propagation).
+    #[arg(long)]
+    no_messaging_analysis: bool,
 }
 
 /// Runs conservative TIA and writes a JSON result even when analysis must fall back broadly.
@@ -82,6 +85,15 @@ fn run(arguments: Arguments) -> Result<()> {
         } else {
             Some(select_provider(&arguments, provider_kind)?)
         };
+        let module_roots: Vec<PathBuf> = inputs.modules.keys().cloned().collect();
+        let messaging_links = if arguments.no_messaging_analysis
+            || changes.is_empty()
+            || inputs.requires_full_test_run()
+        {
+            vec![]
+        } else {
+            cli::messaging_links::extract_messaging_links(&project, &module_roots, arguments.quiet)
+        };
         let result = cli::configured_java_impact::analyze_configured_impact(
             &project,
             &arguments.baseline_revision,
@@ -90,6 +102,7 @@ fn run(arguments: Arguments) -> Result<()> {
             &inputs,
             provider.as_ref().map(SelectedJavaProvider::configured),
             arguments.quiet,
+            &messaging_links,
         )?;
         return write_result(&arguments.output, &result);
     }
@@ -587,10 +600,6 @@ fn callgraph_targets(
 ) -> Vec<String> {
     let mut targets = BTreeSet::new();
     for change in changes {
-        let method = change
-            .callable_signature
-            .as_deref()
-            .and_then(|signature| signature.split_once('.'));
         for callable in callables {
             if !callable.file_path.ends_with(&change.source_path) {
                 continue;
@@ -599,10 +608,18 @@ fn callgraph_targets(
                 continue;
             };
             let matches_change = match change.kind {
-                ChangedElementKind::Callable => method.is_some_and(|(owner, name)| {
-                    owner == class
-                        && callable_method_name(&callable.name) == Some(name.trim_end_matches("()"))
-                }),
+                ChangedElementKind::Callable => {
+                    if let Some(sig) = change.callable_signature.as_deref() {
+                        let name_part = sig.split_once('(').map_or(sig, |(n, _)| n);
+                        if let Some((owner, member)) = name_part.rsplit_once('.') {
+                            owner == class && callable_method_name(&callable.name) == Some(member)
+                        } else {
+                            name_part == class && callable.is_constructor
+                        }
+                    } else {
+                        false
+                    }
+                }
                 ChangedElementKind::Class => change.callable_signature.as_deref() == Some(class),
                 ChangedElementKind::Module => false,
             };

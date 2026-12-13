@@ -38,7 +38,7 @@ fn get_resolved_parts(template: &str, analysis_result: &AnalysisResult) -> Vec<R
             let part = part.trim(); // Handle potential whitespace around '+'
             let expr = analysis_result.final_env.get(part);
             // If it's a literal quote "value", strip the quotes
-            if part.starts_with('"') && part.ends_with('"') {
+            if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
                 return vec![part[1..part.len() - 1].to_string()];
             }
             // Otherwise, treat it as a variable and look it up in the environment
@@ -65,7 +65,6 @@ fn get_resolved_parts(template: &str, analysis_result: &AnalysisResult) -> Vec<R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use statix::symbolic::AnalysisResult;
 
     /// Mirrors the pass3 Err-branch path: no method env is available (default
     /// analysis), but a fully-literal URL must still resolve with its quotes
@@ -111,5 +110,19 @@ mod tests {
                     .to_string()
             ]
         );
+    }
+
+    #[test]
+    fn lone_quote_part_does_not_panic() {
+        // `"a+" + x` splits on `+` into `"a`, `"` and `x`; the lone `"` used to panic.
+        // None is a whole literal, so each becomes a hole.
+        let uris = generate_target_uris("\"a+\" + x", &AnalysisResult::default());
+        assert_eq!(uris, vec!["{\"a}{\"}{x}".to_string()]);
+    }
+
+    #[test]
+    fn empty_literal_part_resolves_to_empty_string() {
+        let uris = generate_target_uris("\"\" + \"/api\"", &AnalysisResult::default());
+        assert_eq!(uris, vec!["/api".to_string()]);
     }
 }

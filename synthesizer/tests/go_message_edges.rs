@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use extractor_runtime::pipeline::{build_project_ir, evaluate};
+use extractor_runtime::pipeline::{
+    build_project_ir, evaluate, pass3::pass_module::PerFileModuleConsts,
+};
 use go_extractor::extraction::extract_syntactic as go_extract;
 use models::{CodeElementsAggregate, ConfigurationData, configuration::ServiceDescription};
 use synthesizer::direct_sdg_build;
@@ -30,7 +32,7 @@ func serve(s *grpc.Server) {
         &project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     ));
     let configuration = ConfigurationData {
         service_descriptions: vec![
@@ -92,7 +94,7 @@ func serve(s *grpc.Server) {
         &project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     ));
     let configuration = ConfigurationData {
         service_descriptions: vec![
@@ -151,7 +153,7 @@ func subscribe() {
         &project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     );
     let elements = CodeElementsAggregate::from(evaluated);
     assert_eq!(
@@ -213,7 +215,7 @@ func bind(channel any) {
         &project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     ));
 
     let sdg = direct_sdg_build(&elements, &messaging_configuration(), &[]);
@@ -294,7 +296,7 @@ func receive(consumer *event.Consumer) {
         &project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     ));
     let configuration = ConfigurationData {
         service_descriptions: vec![
@@ -357,7 +359,7 @@ func Consume(channel any) {
         &project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     ));
     let configuration = ConfigurationData {
         service_descriptions: vec![
@@ -438,7 +440,7 @@ func consume(channel any) {
         &project_ir,
         &HashMap::new(),
         &HashMap::new(),
-        &HashMap::new(),
+        &PerFileModuleConsts::default(),
     ));
     let configuration = ConfigurationData {
         service_descriptions: vec![

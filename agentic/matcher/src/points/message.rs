@@ -1,4 +1,4 @@
-//! Message edge -> address: RPC for gRPC, channel for brokers.
+//! Message edge -> address: RPC for gRPC, channel for brokers, path for HTTP.
 
 use agentic_models::Address;
 use models::substitute::Substituter;
@@ -21,6 +21,11 @@ pub fn address(edge: &MessageEdge, substituter: &Substituter) -> Address {
                 method: method.to_string(),
             }
         }
+        CommunicationProtocol::Http => Address::Http {
+            method: None,
+            host: None,
+            path: raw.to_string(),
+        },
         CommunicationProtocol::Kafka | CommunicationProtocol::RabbitMq => Address::Channel {
             name: raw.to_string(),
             broker: edge.exchange.clone(),

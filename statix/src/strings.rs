@@ -97,6 +97,7 @@ pub fn extract_inner_generic_type(datatype: &str, open: char, close: char) -> &s
 
     if let Some(start_index) = d.find(open)
         && let Some(end_index) = d.rfind(close)
+        && start_index < end_index
     {
         let inner = d[start_index + 1..end_index].trim();
 
@@ -234,6 +235,20 @@ mod tests {
             "User"
         );
         assert_eq!(extract_inner_generic_type("String", '<', '>'), "String");
+    }
+
+    #[test]
+    fn test_extract_inner_generic_type_close_before_open_does_not_panic() {
+        // Garbled datatype seen on datahub (docstring text): the only `]` precedes the only `[`.
+        assert_eq!(
+            extract_inner_generic_type(
+                "str]): URL pointing to DataFlow.\n        tags (Set[str",
+                '[',
+                ']'
+            ),
+            "str]): URL pointing to DataFlow.\n        tags (Set[str"
+        );
+        assert_eq!(extract_inner_generic_type("a>b<c", '<', '>'), "a>b<c");
     }
 
     #[test]

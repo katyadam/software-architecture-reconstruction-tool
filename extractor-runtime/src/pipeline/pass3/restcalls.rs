@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use log::info;
 use models::{
-    ParsedCallable, RestCall,
+    RestCall,
     ir::{ast::Expr, language::Language, project::ProjectIR},
 };
-use statix::{symbolic::AnalysisResult, symbolic_evaluation_with_env};
+use statix::{callables::CallableLookup, symbolic::AnalysisResult, symbolic_evaluation_with_env};
 
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
@@ -98,7 +98,7 @@ fn evaluate_file_restcalls(
 
 fn evaluate_single_restcall(
     restcall: &RestCall,
-    callables: &HashMap<String, ParsedCallable>,
+    callables: &dyn CallableLookup,
     evaluator: &dyn LanguageSpecificEvaluator,
     captured_scopes: &HashMap<String, Env>,
     file_env: &Env,

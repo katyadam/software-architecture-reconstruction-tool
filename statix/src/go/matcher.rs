@@ -1,7 +1,4 @@
-use std::collections::HashMap;
-
-use models::ParsedCallable;
-
+use crate::callables::CallableLookup;
 use crate::{matcher::find_closest_callable_impl, symbolic::VarType};
 
 #[derive(Clone, Default)]
@@ -16,7 +13,7 @@ impl GoCallableMatcher {
 impl crate::matcher::CallableMatcher for GoCallableMatcher {
     fn find_closest_callable(
         &self,
-        callables: &HashMap<String, ParsedCallable>,
+        callables: &dyn CallableLookup,
         name: &str,
         params: &[VarType],
     ) -> Option<String> {

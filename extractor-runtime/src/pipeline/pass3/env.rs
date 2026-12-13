@@ -39,7 +39,10 @@ pub(super) fn build_file_env(
         if !foreign || !matches!(key.scope, Scope::Global) {
             continue;
         }
-        match unquote(assignment.value.trim()) {
+        // Unchanged harvest values are not stored as own deltas, so look them up here.
+        let value = unquote(assignment.value.trim())
+            .or_else(|| per_file_module_consts.get(&file.file_path, name, per_file_attrs));
+        match value {
             Some(value) => bind_local(&mut env, &project_ir.constants, name, value),
             None => {
                 env.remove(name);
@@ -49,7 +52,9 @@ pub(super) fn build_file_env(
 
     // Same-file module globals (e.g. `aaa_url = settings.x`) are visible to
     // every function in the file without an explicit import.
-    if let Some(own_consts) = per_file_module_consts.get(&file.file_path) {
+    // Only new or changed bindings are stored: the rest of the file's module
+    // consts come from the same constants + attrs seed that `env` holds already.
+    if let Some(own_consts) = per_file_module_consts.own_changed(&file.file_path) {
         for (name, value) in own_consts {
             bind_local(&mut env, &project_ir.constants, name, value);
         }
@@ -113,9 +118,11 @@ fn fill_env_with_imported_constants(
             continue;
         }
 
-        if let Some(source_consts) = per_file_module_consts.get(&resolved.source_file)
-            && let Some(value) = source_consts.get(&resolved.fully_qualified_name)
-        {
+        if let Some(value) = per_file_module_consts.get(
+            &resolved.source_file,
+            &resolved.fully_qualified_name,
+            per_file_attrs,
+        ) {
             bind_local(env, constants, &import.codeword, value);
         }
 
@@ -167,6 +174,7 @@ mod tests {
     };
 
     use super::build_file_env;
+    use crate::pipeline::pass3::pass_module::PerFileModuleConsts;
 
     fn rec(path: &str) -> TypedFileRecord {
         TypedFileRecord {
@@ -240,12 +248,12 @@ mod tests {
         };
         let constants_env = super::build_constants_env(&ir.constants, &HashMap::new());
         // Harvest includes the seeded project value for files that do not rebind it.
-        let module_consts = consts(&[
+        let module_consts = PerFileModuleConsts::from_literals(consts(&[
             ("a/routes.py", "BASE_PATH", "/a"),
             ("b/routes.py", "BASE_PATH", "/b"),
             ("c/routes.py", "BASE_PATH", "/a"),
             ("c/config.py", "BASE_PATH", "/c"),
-        ]);
+        ]));
         let attrs = consts(&[("a/routes.py", "BASE_PATH", "/attr")]);
         let env_of = |i: usize| {
             super::build_file_env(&ir.files[i], &ir, &constants_env, &attrs, &module_consts)
@@ -255,7 +263,7 @@ mod tests {
         assert_eq!(value(&env_of(2), "BASE_PATH"), "/c");
 
         // Attrs alone do not override a project constant.
-        let no_module = HashMap::new();
+        let no_module = PerFileModuleConsts::default();
         let env = build_file_env(&ir.files[0], &ir, &constants_env, &attrs, &no_module);
         assert_eq!(value(&env, "BASE_PATH"), "/a");
     }

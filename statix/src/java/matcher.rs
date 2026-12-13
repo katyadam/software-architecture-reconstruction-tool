@@ -1,7 +1,4 @@
-use std::collections::HashMap;
-
-use models::ParsedCallable;
-
+use crate::callables::CallableLookup;
 use crate::{matcher::find_closest_callable_impl, symbolic::VarType};
 
 #[derive(Clone, Default)]
@@ -16,7 +13,7 @@ impl JavaCallableMatcher {
 impl crate::matcher::CallableMatcher for JavaCallableMatcher {
     fn find_closest_callable(
         &self,
-        callables: &HashMap<String, ParsedCallable>,
+        callables: &dyn CallableLookup,
         name: &str,
         params: &[VarType],
     ) -> Option<String> {
@@ -77,6 +74,56 @@ fn extract_param_type(param: &str) -> String {
         .filter(|t| !t.starts_with('@') && *t != "final")
         .collect();
 
-    // Last token is parameter name
-    tokens[..tokens.len() - 1].join(" ")
+    // Last token is parameter name; a piece with no tokens left (empty, or only
+    // annotations / `final`, e.g. from a comma inside an annotation string) has no type.
+    match tokens.split_last() {
+        Some((_name, type_tokens)) => type_tokens.join(" "),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_param_yields_empty_type() {
+        assert_eq!(extract_param_type(""), "");
+        assert_eq!(extract_param_type("   "), "");
+    }
+
+    #[test]
+    fn annotation_only_param_yields_empty_type() {
+        assert_eq!(extract_param_type("@Nonnull"), "");
+        assert_eq!(extract_param_type("@Nonnull @Value(\"x\")"), "");
+    }
+
+    #[test]
+    fn final_only_param_yields_empty_type() {
+        assert_eq!(extract_param_type("final"), "");
+        assert_eq!(extract_param_type("@Nonnull final"), "");
+    }
+
+    #[test]
+    fn single_remaining_token_yields_empty_type() {
+        assert_eq!(extract_param_type("@Nonnull final name"), "");
+    }
+
+    #[test]
+    fn regular_param_keeps_type() {
+        assert_eq!(
+            extract_param_type("@Nonnull final List<String> names"),
+            "List<String>"
+        );
+    }
+
+    #[test]
+    fn comma_inside_annotation_string_does_not_panic() {
+        // Shape of datahub's PlatformEventGeneratorHook constructor: the comma
+        // inside the SpEL literal makes split_params yield an annotation-only piece.
+        let header = "PlatformEventGeneratorHook( @Nonnull @Value(\"#{'${entityChangeEvents.entityExclusions}'.split(',')}\") List<String> entityExclusions, @Value(\"${entityService.syncIngestStamping:false}\") final boolean syncIngestStampingEnabled)";
+        let mangled = java_convert_full_header_to_mangled_name(header);
+        assert!(mangled.starts_with("PlatformEventGeneratorHook("));
+        assert!(mangled.ends_with(",boolean)"));
+    }
 }
