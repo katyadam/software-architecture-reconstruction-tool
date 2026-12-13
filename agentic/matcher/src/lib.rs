@@ -1,7 +1,9 @@
 //! Static matcher: initiators -> receivers into `Matches`, no model.
-//! Points come from every protocol; only HTTP has matching rules so far.
+//! Points come from every protocol; HTTP and broker channels have matching
+//! rules, RPC not yet.
 //! Without Jev, every HTTP candidate becomes a link, as the baseline does.
 
+mod channel;
 mod group;
 mod http;
 pub mod jev;
@@ -71,21 +73,21 @@ mod tests {
     }
 
     #[test]
-    fn message_without_rules_is_unmatched() {
+    fn rpc_without_rules_is_unmatched() {
         let config = ConfigurationData {
             service_descriptions: vec![svc("a", "a")],
         };
-        let producer = edge(
-            CommunicationProtocol::Kafka,
+        let client = edge(
+            CommunicationProtocol::Grpc,
             MessageRole::Producer,
-            "orders",
+            "Orders/Get",
         );
         let (m, metrics) =
-            match_static(&ir(vec![], vec![], vec![producer]), &config, &[]).expect("matches");
+            match_static(&ir(vec![], vec![], vec![client]), &config, &[]).expect("matches");
         assert_eq!(m.unmatched.len(), 1);
         assert_eq!(m.unmatched[0].reason, UnmatchedReason::NoCandidate);
-        assert_eq!(m.unmatched[0].note, "no rules for Kafka");
-        assert_eq!(metrics.protocols[&Protocol::Kafka].no_rules, 1);
+        assert_eq!(m.unmatched[0].note, "no rules for Grpc");
+        assert_eq!(metrics.protocols[&Protocol::Grpc].no_rules, 1);
         assert!(m.sdg.dependencies.is_empty());
     }
 

@@ -1,15 +1,29 @@
-//! HTTP dependencies of `Matches` in the synthesizer's SDG JSON shape, which score.py reads.
+//! HTTP and channel dependencies of `Matches` in the synthesizer's SDG JSON
+//! shape, which score.py reads.
 
 use agentic_models::{CodeElement, ConnectionPoint, InteractionKind, Protocol, Sdg};
-use models::{Endpoint, RestCall};
+use models::{Endpoint, MessageEdge, RestCall};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
 pub struct LegacySdg {
     pub services: Vec<agentic_models::Service>,
     pub connections: Vec<Connection>,
-    /// REST only for now; kept so the shape matches.
-    pub message_connections: Vec<serde_json::Value>,
+    /// Kafka and RabbitMQ dependencies.
+    pub message_connections: Vec<MessageConnection>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MessageConnection {
+    pub source_id: String,
+    pub target_id: String,
+    pub messages: Vec<MessageRequest>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MessageRequest {
+    pub producer: MessageEdge,
+    pub consumer: MessageEdge,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,7 +70,35 @@ pub fn legacy(sdg: &Sdg) -> LegacySdg {
     LegacySdg {
         services: sdg.services.clone(),
         connections,
-        message_connections: vec![],
+        message_connections: message_connections(sdg),
+    }
+}
+
+fn message_connections(sdg: &Sdg) -> Vec<MessageConnection> {
+    sdg.dependencies
+        .iter()
+        .filter(|d| matches!(d.protocol, Protocol::Kafka | Protocol::RabbitMq))
+        .map(|d| MessageConnection {
+            source_id: d.source.0.clone(),
+            target_id: d.target.0.clone(),
+            messages: d
+                .links
+                .iter()
+                .filter_map(|l| {
+                    Some(MessageRequest {
+                        producer: message(&l.initiator)?,
+                        consumer: message(l.receiver.as_ref()?)?,
+                    })
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+fn message(p: &ConnectionPoint) -> Option<MessageEdge> {
+    match &p.element {
+        CodeElement::Message(m) => Some(m.clone()),
+        _ => None,
     }
 }
 
@@ -80,7 +122,9 @@ mod tests {
     use agentic_matcher::match_static;
     use models::configuration::ServiceDescription;
     use models::ir::evaluted::EvaluatedIR;
-    use models::{ConfigurationData, HttpMethod};
+    use models::{
+        CommunicationProtocol, ConfigurationData, HttpMethod, MessageDestinationKind, MessageRole,
+    };
 
     fn svc(name: &str) -> ServiceDescription {
         ServiceDescription {
@@ -127,6 +171,9 @@ mod tests {
         assert_eq!(req["restcall"]["target_uri"], "{MDS}/v3/cases");
         assert_eq!(req["endpoint"]["uri"], "/v3/cases");
         assert_eq!(v["message_connections"], serde_json::json!([]));
+        let mut sdg = matches.sdg.clone();
+        sdg.dependencies.clear();
+        assert!(legacy(&sdg).message_connections.is_empty());
         let mut sdg = matches.sdg;
         sdg.dependencies[0].links[0].receiver = None;
         let v = serde_json::to_value(legacy(&sdg)).expect("serializes");
@@ -134,5 +181,45 @@ mod tests {
             .as_object()
             .expect("request");
         assert!(!req.contains_key("endpoint"));
+    }
+
+    fn topic_edge(role: MessageRole, file: &str) -> MessageEdge {
+        MessageEdge {
+            protocol: CommunicationProtocol::Kafka,
+            role,
+            destination_kind: MessageDestinationKind::Topic,
+            destination: "t".into(),
+            exchange: None,
+            routing_key: None,
+            queue: None,
+            topic: Some("t".into()),
+            handler: None,
+            function_name: String::new(),
+            function_hash: String::new(),
+            call_arguments: vec![],
+            file_path: file.into(),
+        }
+    }
+
+    #[test]
+    fn channel_link_becomes_message_connection() {
+        let config = ConfigurationData {
+            service_descriptions: vec![svc("order"), svc("stock")],
+        };
+        let ir = EvaluatedIR {
+            message_edges: vec![
+                topic_edge(MessageRole::Producer, "order/P.java"),
+                topic_edge(MessageRole::Consumer, "stock/C.java"),
+            ],
+            ..Default::default()
+        };
+        let (matches, _) = match_static(&ir, &config, &[]).expect("matches");
+        let v = serde_json::to_value(legacy(&matches.sdg)).expect("serializes");
+        let conn = &v["message_connections"][0];
+        assert_eq!(conn["source_id"], "order");
+        assert_eq!(conn["target_id"], "stock");
+        assert_eq!(conn["messages"][0]["producer"]["file_path"], "order/P.java");
+        assert_eq!(conn["messages"][0]["consumer"]["file_path"], "stock/C.java");
+        assert_eq!(v["connections"], serde_json::json!([]));
     }
 }

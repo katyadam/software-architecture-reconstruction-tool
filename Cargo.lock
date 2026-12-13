@@ -2498,6 +2498,8 @@ dependencies = [
  "once_cell",
  "rayon",
  "regex",
+ "serde",
+ "serde_yaml",
  "statix",
  "tokio",
  "tree-sitter",

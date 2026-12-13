@@ -31,8 +31,10 @@ pub mod entities;
 pub mod extractor;
 pub mod imports;
 pub mod message_edges;
+pub mod properties;
 mod queries;
 pub mod restcalls;
+pub mod spring_values;
 
 /// Rejects trees the recursive Java walks would overflow the stack on.
 pub(crate) fn reject_deep_tree(tree: &tree_sitter::Tree) -> Result<(), ExtractionError> {

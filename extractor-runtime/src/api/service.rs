@@ -159,12 +159,19 @@ fn run_extraction_pipeline(collected: &[(String, String, i64)]) -> EvaluatedIR {
     let per_file_attrs = pass_attr::resolve_all(&project_ir, &external_constants);
     let per_file_module_consts =
         pass_module::resolve_all(&project_ir, &external_constants, &per_file_attrs);
-    pipeline::evaluate(
+    let mut ir = pipeline::evaluate(
         &project_ir,
         &external_constants,
         &per_file_attrs,
         &per_file_module_consts,
-    )
+    );
+    let texts: Vec<(String, String)> = collected
+        .iter()
+        .map(|(name, text, _)| (name.clone(), text.clone()))
+        .collect();
+    let scopes = pipeline::placeholders::scopes_in_memory(&texts);
+    pipeline::placeholders::resolve_message_edges(&mut ir, &scopes);
+    ir
 }
 
 impl ExtractorRuntimeServiceImpl {
