@@ -965,3 +965,87 @@ func routes() {
     assert_eq!(record.endpoints.len(), 1);
     assert_eq!(record.endpoints[0].uri, "/items");
 }
+
+fn resolved_rest_uris(code: &str) -> Vec<String> {
+    let record = extract_syntactic(code, "client.go").expect("Go extraction should succeed");
+    let mut typed = models::ir::project::TypedFileRecord::from(record);
+    identify(&mut typed);
+    typed
+        .raw_restcalls
+        .iter()
+        .map(|call| call.target_uri.clone())
+        .collect()
+}
+
+#[test]
+fn terminates_on_self_recursive_url_helper() {
+    let code = r#"
+package main
+
+import "net/http"
+
+func buildURL(path string) string {
+    return buildURL(path)
+}
+
+func call() {
+    url := buildURL("/users")
+    _, _ = http.Get(url)
+}
+"#;
+
+    let uris = resolved_rest_uris(code);
+    assert_eq!(uris.len(), 1, "resolved URIs: {uris:?}");
+}
+
+#[test]
+fn terminates_on_mutually_recursive_url_helpers() {
+    let code = r#"
+package main
+
+import "net/http"
+
+func ping(path string) string {
+    return pong(path)
+}
+
+func pong(path string) string {
+    return ping(path)
+}
+
+func call() {
+    url := ping("/users")
+    _, _ = http.Get(url)
+}
+"#;
+
+    let uris = resolved_rest_uris(code);
+    assert_eq!(uris.len(), 1, "resolved URIs: {uris:?}");
+}
+
+#[test]
+fn terminates_on_selector_bound_to_its_own_suffix() {
+    // mongo-driver's find_and_modify.go: `famr.Value` is bound to text that
+    // contains `element.Value`, which the `.Value` suffix lookup maps back
+    // onto the same binding (issue #138).
+    let code = r#"
+package main
+
+func parse(element Element) {
+    famr.Value, ok = element.Value().DocumentOK()
+    valDoc, ok := element.Value().DocumentOK()
+    use(valDoc)
+}
+"#;
+
+    let record =
+        extract_syntactic(code, "find_and_modify.go").expect("Go extraction should succeed");
+    assert!(
+        record
+            .call_statements
+            .iter()
+            .any(|call| call.function_name == "use"),
+        "calls: {:?}",
+        record.call_statements
+    );
+}

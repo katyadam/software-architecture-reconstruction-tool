@@ -21,6 +21,9 @@ const HANDLER_METHOD_HINTS: &[(HttpMethod, &[&str])] = &[
     (HttpMethod::PATCH, &["Patch"]),
 ];
 pub(super) const SYNTHETIC_HANDLER_PREFIX: &str = "handler ";
+/// Upper bound on nested expansions in `evaluate_expression_text`. Real
+/// constant chains in Go services are a handful of levels deep.
+const MAX_EXPANSION_DEPTH: usize = 16;
 
 pub(super) fn scope_bindings(
     assignments: &HashMap<AssignmentKey, Assignment>,
@@ -220,7 +223,11 @@ fn resolve_bound_value(expr: &str, value: &str, scope: &HashMap<String, String>)
     evaluate_expression_text(value, scope)
 }
 
-fn substitute_scope_tokens(expr: &str, scope: &HashMap<String, String>) -> String {
+fn substitute_scope_tokens(
+    expr: &str,
+    scope: &HashMap<String, String>,
+    seen: &mut HashSet<String>,
+) -> String {
     let mut result = String::new();
     let mut token = String::new();
 
@@ -230,24 +237,35 @@ fn substitute_scope_tokens(expr: &str, scope: &HashMap<String, String>) -> Strin
             continue;
         }
 
-        flush_scope_token(&mut result, &mut token, scope);
+        flush_scope_token(&mut result, &mut token, scope, seen);
         result.push(ch);
     }
 
-    flush_scope_token(&mut result, &mut token, scope);
+    flush_scope_token(&mut result, &mut token, scope, seen);
     result
 }
 
-fn flush_scope_token(result: &mut String, token: &mut String, scope: &HashMap<String, String>) {
+fn flush_scope_token(
+    result: &mut String,
+    token: &mut String,
+    scope: &HashMap<String, String>,
+    seen: &mut HashSet<String>,
+) {
     if token.is_empty() {
         return;
     }
 
+    // The expansion shares `seen` with the enclosing expression, so a binding
+    // that leads back to a value already being expanded (for example
+    // `famr.Value, ok = element.Value().DocumentOK()`, where the `.Value`
+    // suffix lookup maps `element.Value` back onto that same binding) keeps the
+    // token verbatim instead of recursing forever.
     if token.contains('.')
         && let Some(value) = resolve_scope_value(token, scope)
         && value.trim() != token.trim()
+        && !seen.contains(value.trim().trim_end_matches(','))
     {
-        result.push_str(&evaluate_expression_text(value, scope));
+        result.push_str(&evaluate_expression_text_inner(value, scope, seen));
     } else {
         result.push_str(token);
     }
@@ -260,7 +278,11 @@ fn evaluate_expression_text_inner(
     seen: &mut HashSet<String>,
 ) -> String {
     let trimmed = expr.trim().trim_end_matches(',');
-    if !seen.insert(trimmed.to_string()) {
+    // `seen` holds exactly the expressions on the current expansion path, so
+    // its size is the recursion depth. Expansions that keep producing new text
+    // (a binding that wraps itself, such as `x.y = f(x.y)`) never repeat a key,
+    // so the depth cap is what bounds them.
+    if seen.len() >= MAX_EXPANSION_DEPTH || !seen.insert(trimmed.to_string()) {
         return trimmed.to_string();
     }
 
@@ -324,7 +346,7 @@ fn evaluate_expression_text_inner(
             .cloned()
             .unwrap_or_else(|| trimmed.to_string())
     } else {
-        let substituted = substitute_scope_tokens(trimmed, scope);
+        let substituted = substitute_scope_tokens(trimmed, scope, seen);
         if substituted != trimmed {
             evaluate_expression_text_inner(&substituted, scope, seen)
         } else {

@@ -7,12 +7,29 @@ use models::{
 
 use super::shared::{apply_sprintf, evaluate_expression_text};
 
+/// Upper bound on nested call-text expansions. Real URL helpers in Go
+/// services nest a few calls deep at most.
+const MAX_CALL_TEXT_DEPTH: usize = 16;
+
+/// What is being expanded on the current evaluation path.
+///
+/// `callables` stops a function from reaching itself through its body.
+/// `expressions` stops call text from reaching itself through its arguments,
+/// which happens before any callable is entered: a self-referential
+/// accumulator such as `db.doc = AppendHeader(db.doc, bsontype.Array, key)`
+/// binds `db.doc` to call text that has `db.doc` as an argument again.
+#[derive(Default)]
+struct Visiting {
+    callables: HashSet<String>,
+    expressions: HashSet<String>,
+}
+
 pub(super) fn evaluate_call_text(
     expression: &str,
     callables: &[ParsedCallable],
     scope: &HashMap<String, String>,
 ) -> Option<String> {
-    let mut visiting = HashSet::new();
+    let mut visiting = Visiting::default();
     evaluate_call_text_inner(expression, callables, scope, &mut visiting)
         .or_else(|| evaluate_embedded_call(expression, callables, scope, &mut visiting))
 }
@@ -21,7 +38,7 @@ fn evaluate_embedded_call(
     expression: &str,
     callables: &[ParsedCallable],
     scope: &HashMap<String, String>,
-    visiting: &mut HashSet<String>,
+    visiting: &mut Visiting,
 ) -> Option<String> {
     for (open, character) in expression.char_indices() {
         if character != '(' {
@@ -81,16 +98,26 @@ fn evaluate_call_text_inner(
     expression: &str,
     callables: &[ParsedCallable],
     scope: &HashMap<String, String>,
-    visiting: &mut HashSet<String>,
+    visiting: &mut Visiting,
 ) -> Option<String> {
     let expression = expression.trim();
     let (name, arguments) = expression.split_once('(')?;
     let arguments = arguments.strip_suffix(')')?;
+    // `expressions` holds exactly the call texts on the current path, so its
+    // size is the nesting depth. Text that grows on every expansion never
+    // repeats a key, so the depth cap is what bounds it.
+    if visiting.expressions.len() >= MAX_CALL_TEXT_DEPTH
+        || !visiting.expressions.insert(expression.to_string())
+    {
+        return None;
+    }
     let args = split_arguments(arguments)
         .into_iter()
         .map(|argument| resolve_text(argument, callables, scope, visiting))
         .collect::<Vec<_>>();
-    evaluate_callable(name.trim(), &args, callables, scope, visiting)
+    let result = evaluate_callable(name.trim(), &args, callables, scope, visiting);
+    visiting.expressions.remove(expression);
+    result
 }
 
 fn evaluate_callable(
@@ -98,13 +125,13 @@ fn evaluate_callable(
     args: &[String],
     callables: &[ParsedCallable],
     scope: &HashMap<String, String>,
-    visiting: &mut HashSet<String>,
+    visiting: &mut Visiting,
 ) -> Option<String> {
     let mut matches = callables.iter().filter(|callable| {
         callable.metadata.name == name && callable.metadata.parameters.len() == args.len()
     });
     let callable = matches.next()?;
-    if matches.next().is_some() || !visiting.insert(callable.metadata.hash.clone()) {
+    if matches.next().is_some() || !visiting.callables.insert(callable.metadata.hash.clone()) {
         return None;
     }
 
@@ -113,7 +140,7 @@ fn evaluate_callable(
         env.insert(parameter.name.clone(), value.clone());
     }
     let result = evaluate_statements(&callable.ast.statements, callables, &mut env, visiting);
-    visiting.remove(&callable.metadata.hash);
+    visiting.callables.remove(&callable.metadata.hash);
     result
 }
 
@@ -121,7 +148,7 @@ fn evaluate_statements(
     statements: &[Stmt],
     callables: &[ParsedCallable],
     env: &mut HashMap<String, String>,
-    visiting: &mut HashSet<String>,
+    visiting: &mut Visiting,
 ) -> Option<String> {
     for statement in statements {
         match statement {
@@ -141,7 +168,7 @@ fn evaluate_expr(
     expression: &Expr,
     callables: &[ParsedCallable],
     env: &HashMap<String, String>,
-    visiting: &mut HashSet<String>,
+    visiting: &mut Visiting,
 ) -> Option<String> {
     match expression {
         Expr::Literal(value) => Some(value.clone()),
@@ -211,7 +238,7 @@ fn resolve_text(
     value: &str,
     callables: &[ParsedCallable],
     scope: &HashMap<String, String>,
-    visiting: &mut HashSet<String>,
+    visiting: &mut Visiting,
 ) -> String {
     let resolved = evaluate_expression_text(value, scope);
     evaluate_call_text_inner(&resolved, callables, scope, visiting).unwrap_or(resolved)
@@ -241,4 +268,33 @@ fn split_arguments(input: &str) -> Vec<&str> {
         parts.push(tail);
     }
     parts
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::evaluate_call_text;
+
+    #[test]
+    fn stops_on_call_text_that_reaches_itself_through_an_argument() {
+        // DeathStarBench vendors mongo-driver, whose document builder does
+        // `db.doc = AppendHeader(db.doc, bsontype.Array, key)` (issue #138).
+        let call = "AppendHeader(db.doc, bsontype.Array, key)";
+        let scope = HashMap::from([("db.doc".to_string(), call.to_string())]);
+
+        assert_eq!(evaluate_call_text(call, &[], &scope), None);
+    }
+
+    #[test]
+    fn stops_on_call_text_that_grows_on_every_expansion() {
+        // `x.y = wrap(x.y, 1)` and `v = wrap(x.y, 1)` keep producing new text,
+        // so only the depth cap ends the expansion.
+        let scope = HashMap::from([
+            ("x.y".to_string(), "wrap(x.y, 1)".to_string()),
+            ("v".to_string(), "wrap(wrap(x.y, 1), 1)".to_string()),
+        ]);
+
+        assert_eq!(evaluate_call_text("wrap(v, 1)", &[], &scope), None);
+    }
 }
