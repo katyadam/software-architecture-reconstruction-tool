@@ -1,13 +1,10 @@
-use std::collections::HashMap;
-
-use models::ParsedCallable;
-
+use crate::callables::CallableLookup;
 use crate::symbolic::VarType;
 
 pub trait CallableMatcher {
     fn find_closest_callable(
         &self,
-        callables: &HashMap<String, ParsedCallable>,
+        callables: &dyn CallableLookup,
         name: &str,
         params: &[VarType],
     ) -> Option<String>;
@@ -28,12 +25,12 @@ impl Clone for Box<dyn CallableMatcher> {
 /// matching types still counts, so zero-param callees resolve correctly.
 /// Ties go to the smallest key: `HashMap` order changes between runs (#62).
 pub fn find_closest_callable_impl(
-    callables: &HashMap<String, ParsedCallable>,
+    callables: &dyn CallableLookup,
     name: &str,
     params: &[VarType],
 ) -> Option<String> {
     let mut highest: usize = 0;
-    let mut winner: Option<&String> = None;
+    let mut winner: Option<&str> = None;
 
     for header in callables.keys() {
         let Some((cur_name, cur_params)) = parse_callable_header_manual(header) else {
@@ -53,7 +50,7 @@ pub fn find_closest_callable_impl(
         }
     }
 
-    winner.cloned()
+    winner.map(str::to_string)
 }
 
 /// Parse a callable header string into `(name, [param_types])`.

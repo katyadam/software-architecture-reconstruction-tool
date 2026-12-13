@@ -7,6 +7,7 @@ use models::{
 use tree_sitter::{Node, Tree};
 
 use crate::{
+    callables::CallableLookup,
     error::ParseError,
     java::parser::{find_method_nodes, parse_callable_parameters, parse_method},
     matcher::CallableMatcher,
@@ -20,6 +21,7 @@ use crate::{
     symbolic::{AnalysisContext, SymbolicEvaluator},
 };
 
+pub mod callables;
 pub mod class_hierarchy;
 pub mod error;
 pub mod expr;
@@ -176,7 +178,7 @@ pub fn parse_python(tree: &Tree, code: &str) -> HashMap<String, ParsedCallable> 
 }
 
 pub fn symbolic_evaluation(
-    callables_map: &HashMap<String, ParsedCallable>,
+    callables_map: &dyn CallableLookup,
     callable_signature: &str,
     matcher: Box<dyn CallableMatcher>,
 ) -> Result<symbolic::AnalysisResult, error::EvalError> {
@@ -188,7 +190,7 @@ pub fn symbolic_evaluation(
 /// before processing the callable's parameters. Use to define cross-file constants in the
 /// symbolic evaluation environment.
 pub fn symbolic_evaluation_with_env(
-    callables_map: &HashMap<String, ParsedCallable>,
+    callables_map: &dyn CallableLookup,
     callable_signature: &str,
     matcher: Box<dyn CallableMatcher>,
     initial_env: &HashMap<String, (Option<String>, Expr)>,
