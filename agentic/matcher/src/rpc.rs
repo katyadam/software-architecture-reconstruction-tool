@@ -41,8 +41,11 @@ fn same_service(a: &str, b: &str) -> bool {
     if a.contains('.') && b.contains('.') {
         return a == b;
     }
-    let last = |s: &str| s.rsplit('.').next().unwrap_or(s).to_string();
-    last(a) == last(b)
+    last_segment(a) == last_segment(b)
+}
+
+fn last_segment(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
 }
 
 /// `<Service>/<Method>` of `call`, the target named in facts.
