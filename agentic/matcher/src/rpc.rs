@@ -12,8 +12,8 @@ use crate::services::Services;
 /// The rule name in a static fact.
 const RULE: &str = "service";
 
-/// Receivers in other services serving `call`'s proto service, sorted by
-/// (service, point id).
+/// Receivers in other configured services serving `call`'s proto service,
+/// sorted by (service, point id). Unassigned (`""`) receivers never match.
 pub fn candidates<'a>(
     call: &ConnectionPoint,
     receivers: &[&'a ConnectionPoint],
@@ -24,7 +24,7 @@ pub fn candidates<'a>(
     let mut found: Vec<&ConnectionPoint> = receivers
         .iter()
         .copied()
-        .filter(|r| r.service != call.service)
+        .filter(|r| !r.service.0.is_empty() && r.service != call.service)
         .filter(
             |r| matches!(&r.address, Address::Rpc { service: s, .. } if same_service(service, s)),
         )
@@ -41,7 +41,15 @@ fn same_service(a: &str, b: &str) -> bool {
     if a.contains('.') && b.contains('.') {
         return a == b;
     }
-    last_segment(a) == last_segment(b)
+    canonical(last_segment(a)) == canonical(last_segment(b))
+}
+
+/// `Rate` of `RateService`: generated Go clients stored in a `rateClient`
+/// field name the service `RateService`, while `RegisterRateServer` names `Rate`.
+fn canonical(name: &str) -> &str {
+    name.strip_suffix("Service")
+        .filter(|n| !n.is_empty())
+        .unwrap_or(name)
 }
 
 fn last_segment(name: &str) -> &str {
@@ -131,6 +139,20 @@ mod tests {
     fn own_service_and_empty_names_skipped() {
         assert!(found("UserService/Verify", &[("gw", "UserService")]).is_empty());
         assert!(!same_service("", ""));
+    }
+
+    #[test]
+    fn service_suffix_is_optional() {
+        assert_eq!(
+            found("RateService/GetRates", &[("rate", "Rate")]),
+            vec!["rate"]
+        );
+        assert!(!same_service("Service", "S"));
+    }
+
+    #[test]
+    fn unassigned_receiver_skipped() {
+        assert!(found("EmailService/Send", &[("", "EmailService")]).is_empty());
     }
 
     #[test]

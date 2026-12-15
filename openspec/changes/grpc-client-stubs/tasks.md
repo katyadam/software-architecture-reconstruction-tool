@@ -14,3 +14,8 @@
 - [x] 3.1 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets`, `cargo test -p agentic-matcher -p agentic-cli`.
 - [x] 3.2 Static `agentic-cli` on go-gin-microservices-grpc @ 1ddee8d: 2 expected edges found.
 - [x] 3.3 `cli` and `agentic-cli` on empaia, train-ticket, train-ticket-polyglot: outputs identical to the branch base apart from new gRPC links (none expected).
+
+## 4. xbench scoring follow-up
+
+- [x] 4.1 Optional `Service` suffix in RPC name comparison (go-micro-services `RateService` -> `Rate`).
+- [x] 4.2 Skip unassigned (`""`) RPC receivers (sample-microservices `X -> ""` links).

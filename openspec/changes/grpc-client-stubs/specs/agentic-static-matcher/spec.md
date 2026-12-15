@@ -21,6 +21,17 @@ An RPC initiator's candidates SHALL be the RPC receivers, in a service other tha
 - **WHEN** the only `UserService` receiver is in the initiator's own service
 - **THEN** the call has no candidate
 
+### Requirement: RPC service suffix and unassigned receivers
+When comparing RPC service names, a trailing `Service` SHALL be optional, as in the synthesizer's gRPC matching. A receiver in no configured service (service `""`) SHALL NOT be an RPC candidate.
+
+#### Scenario: Field-named client
+- **WHEN** an initiator targets `RateService/GetRates` and a receiver in another service serves `Rate`
+- **THEN** the receiver is a candidate
+
+#### Scenario: Unassigned receiver
+- **WHEN** the only `EmailService` receiver lies outside every configured service
+- **THEN** the call has no candidate
+
 ### Requirement: HTTP candidates
 For an HTTP address, candidates SHALL be found with the synthesizer's candidate rules: same HTTP method, service scope by host, path segment unification, and dropping dominated and suffix candidates. There SHALL be no fuzzy fallback: a call that unifies with no endpoint has no candidate. Each candidate SHALL carry the rule that found it: `exact`, `template` or `suffix`.
 
