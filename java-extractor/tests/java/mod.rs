@@ -1,4 +1,5 @@
 mod assignments;
+mod call_receivers;
 mod callables;
 mod calls;
 mod endpoints;
