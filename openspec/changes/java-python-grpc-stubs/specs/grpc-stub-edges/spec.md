@@ -41,3 +41,28 @@ The Python extractor SHALL accept stubs built by `<S>Stub(...)` with `S` capital
 #### Scenario: Stub-named class without generated import
 - **WHEN** a file without a `*_pb2_grpc` import calls `mock.ServiceStub(None).Call(1)`
 - **THEN** no gRPC edge is emitted
+
+### Requirement: Java stub options are listed
+A Java stub option SHALL be one of grpc-java's `AbstractStub` methods (`withDeadline`, `withDeadlineAfter`, `withInterceptors`, `withWaitForReady`, ...). Any other method, `withdraw` included, SHALL be an RPC.
+
+#### Scenario: RPC named withdraw
+- **WHEN** `bank.withDeadlineAfter(1, SECONDS).withdraw(req)` is called on a `BankGrpc.BankBlockingStub` field
+- **THEN** there is one producer `Bank/withdraw`
+
+### Requirement: Member stubs are scoped to their class
+A member binding SHALL resolve only calls in the class it was assigned in. A binding whose class is unknown SHALL resolve calls in any class.
+
+#### Scenario: Same field name in two classes
+- **WHEN** class `Users` has a `UserService` stub field `stub` and class `Products` has a `ProductService` stub field `stub`
+- **THEN** `stub.get(req)` in `Users` is only `UserService/get`
+
+### Requirement: One consumer per server, none in tests
+gRPC consumers in test files (by `Language::is_test_path`) SHALL be dropped. A file SHALL yield at most one consumer per service.
+
+#### Scenario: Server found twice
+- **WHEN** a class extends `PriceServiceGrpc.PriceServiceImplBase` and calls `PriceServiceGrpc.bindService(this)`
+- **THEN** there is one consumer `PriceService`
+
+#### Scenario: Fake server in a test
+- **WHEN** `src/test/java/FakeUsers.java` extends `UserServiceGrpc.UserServiceImplBase`
+- **THEN** there is no consumer

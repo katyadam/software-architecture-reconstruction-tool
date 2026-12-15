@@ -8,6 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::assignments::{Assignment, AssignmentKey, Scope};
+use crate::ir::language::Language;
 use crate::{
     Argument, CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge,
     MessageRole,
@@ -47,11 +48,26 @@ pub fn edges(
     assignments: &HashMap<AssignmentKey, Assignment>,
     file_path: &str,
 ) -> Vec<MessageEdge> {
-    let bindings = Bindings::new(rules, assignments);
-    calls
+    let bindings = Bindings::new(rules, assignments, calls);
+    let found = calls
         .iter()
         .filter(|c| !c.is_decorator)
         .flat_map(|call| call_edges(rules, &bindings, call, file_path))
+        .collect();
+    finish(found)
+}
+
+/// Drops servers in test files (fakes, not deployed services) and keeps one
+/// consumer per (file, service), so a server found twice links once.
+pub fn finish(edges: Vec<MessageEdge>) -> Vec<MessageEdge> {
+    let mut seen = BTreeSet::new();
+    edges
+        .into_iter()
+        .filter(|e| {
+            e.role != MessageRole::Consumer
+                || (!Language::from_path(&e.file_path).is_test_path(&e.file_path)
+                    && seen.insert((e.file_path.clone(), e.destination.clone())))
+        })
         .collect()
 }
 
@@ -110,15 +126,27 @@ enum Kind {
     Member,
 }
 
-/// Receiver names bound to a stub service, per kind, name and scope.
+/// One stub binding: where it was assigned, its class if known, its service.
+struct Binding {
+    scope: Scope,
+    class: Option<String>,
+    service: String,
+}
+
+/// Receiver names bound to a stub service, per kind and name.
 struct Bindings {
-    by_name: HashMap<(Kind, String), Vec<(Scope, String)>>,
+    by_name: HashMap<(Kind, String), Vec<Binding>>,
     implicit_member: bool,
 }
 
 impl Bindings {
-    fn new(rules: &dyn GrpcStubRules, assignments: &HashMap<AssignmentKey, Assignment>) -> Self {
-        let mut by_name: HashMap<(Kind, String), Vec<(Scope, String)>> = HashMap::new();
+    fn new(
+        rules: &dyn GrpcStubRules,
+        assignments: &HashMap<AssignmentKey, Assignment>,
+        calls: &[CallStatement],
+    ) -> Self {
+        let classes = function_classes(calls);
+        let mut by_name: HashMap<(Kind, String), Vec<Binding>> = HashMap::new();
         for (key, a) in assignments {
             let service = rules
                 .constructor_service(&a.value)
@@ -129,8 +157,17 @@ impl Bindings {
                 (None, Scope::Class(_)) => (Kind::Member, key.variable_name.as_str()),
                 (None, _) => (Kind::Local, key.variable_name.as_str()),
             };
+            let class = match &key.scope {
+                Scope::Class(class) => Some(class.clone()),
+                Scope::Function(f) => classes.get(f).cloned().flatten(),
+                Scope::Global => None,
+            };
             let entry = by_name.entry((kind, name.to_string())).or_default();
-            entry.push((key.scope.clone(), service));
+            entry.push(Binding {
+                scope: key.scope.clone(),
+                class,
+                service,
+            });
         }
         let implicit_member = rules.implicit_member();
         Self {
@@ -139,35 +176,58 @@ impl Bindings {
         }
     }
 
-    /// A member: any of its bindings. A local: the call's own function, then
-    /// module scope, then (where fields are implicit) a member of that name.
+    /// A member: its bindings in the call's class (or of unknown class). A
+    /// local: the call's own function, then module scope, then (where fields
+    /// are implicit) a member of that name.
     fn lookup(&self, receiver: &str, call: &CallStatement) -> Vec<String> {
+        let class = call.enclosing_class_name.as_ref();
+        let same_class =
+            |b: &Binding| b.class.is_none() || class.is_none() || b.class.as_ref() == class;
         if let Some(name) = member(receiver) {
-            return self.services(Kind::Member, name, |_| true);
+            return self.services(Kind::Member, name, same_class);
         }
         let own = call.enclosing_function_name.clone().map(Scope::Function);
-        let local = self.services(Kind::Local, receiver, |s| Some(s) == own.as_ref());
+        let local = self.services(Kind::Local, receiver, |b| Some(&b.scope) == own.as_ref());
         if !local.is_empty() {
             return local;
         }
-        let global = self.services(Kind::Local, receiver, |s| *s == Scope::Global);
+        let global = self.services(Kind::Local, receiver, |b| b.scope == Scope::Global);
         if !global.is_empty() || !self.implicit_member {
             return global;
         }
-        self.services(Kind::Member, receiver, |_| true)
+        self.services(Kind::Member, receiver, same_class)
     }
 
-    fn services(&self, kind: Kind, name: &str, keep: impl Fn(&Scope) -> bool) -> Vec<String> {
+    fn services(&self, kind: Kind, name: &str, keep: impl Fn(&Binding) -> bool) -> Vec<String> {
         let Some(found) = self.by_name.get(&(kind, name.to_string())) else {
             return vec![];
         };
         let unique: BTreeSet<&String> = found
             .iter()
-            .filter(|(s, _)| keep(s))
-            .map(|(_, v)| v)
+            .filter(|b| keep(b))
+            .map(|b| &b.service)
             .collect();
         unique.into_iter().cloned().collect()
     }
+}
+
+/// The class of each function in `calls`; `None` when two classes share a name.
+fn function_classes(calls: &[CallStatement]) -> HashMap<String, Option<String>> {
+    let mut classes: HashMap<String, Option<String>> = HashMap::new();
+    for c in calls {
+        let (Some(f), Some(class)) = (&c.enclosing_function_name, &c.enclosing_class_name) else {
+            continue;
+        };
+        classes
+            .entry(f.clone())
+            .and_modify(|known| {
+                if known.as_ref() != Some(class) {
+                    *known = None;
+                }
+            })
+            .or_insert_with(|| Some(class.clone()));
+    }
+    classes
 }
 
 /// `stub` of `this.stub` / `self.stub`; `None` for any other receiver.

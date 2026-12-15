@@ -3,8 +3,11 @@ use models::CommunicationProtocol;
 
 /// `Role destination` of every gRPC edge in `code`, sorted.
 fn grpc_edges(code: &str) -> Vec<String> {
-    let record = extract_syntactic(code, "gw/src/main/java/Gateway.java")
-        .expect("Java extraction should succeed");
+    grpc_edges_at(code, "gw/src/main/java/Gateway.java")
+}
+
+fn grpc_edges_at(code: &str, path: &str) -> Vec<String> {
+    let record = extract_syntactic(code, path).expect("Java extraction should succeed");
     let mut edges: Vec<_> = record
         .raw_message_edges
         .iter()
@@ -99,4 +102,59 @@ class Payments {
 }
 "#;
     assert!(grpc_edges(code).is_empty());
+}
+
+#[test]
+fn rpc_named_with_is_an_rpc_not_an_option() {
+    let code = r#"
+import com.acme.proto.BankGrpc;
+class Teller {
+    private BankGrpc.BankBlockingStub bank;
+    void pay() { bank.withDeadlineAfter(1, SECONDS).withdraw(req); bank.withdraw(req); }
+}
+"#;
+    assert_eq!(
+        grpc_edges(code),
+        vec!["Producer Bank/withdraw", "Producer Bank/withdraw"]
+    );
+}
+
+#[test]
+fn member_stub_belongs_to_its_class() {
+    let code = r#"
+import com.acme.proto.UserServiceGrpc;
+import com.acme.proto.ProductServiceGrpc;
+class Users {
+    private UserServiceGrpc.UserServiceBlockingStub stub;
+    void go() { stub.get(req); }
+}
+class Products {
+    private ProductServiceGrpc.ProductServiceBlockingStub stub;
+    void go2() { stub.list(req); }
+}
+"#;
+    assert_eq!(
+        grpc_edges(code),
+        vec!["Producer ProductService/list", "Producer UserService/get"]
+    );
+}
+
+#[test]
+fn server_found_twice_links_once() {
+    let code = r#"
+import com.acme.proto.PriceServiceGrpc;
+class Prices extends PriceServiceGrpc.PriceServiceImplBase {
+    void start() { server.addService(PriceServiceGrpc.bindService(this)); }
+}
+"#;
+    assert_eq!(grpc_edges(code), vec!["Consumer PriceService"]);
+}
+
+#[test]
+fn test_fake_server_is_no_consumer() {
+    let code = r#"
+import com.acme.proto.UserServiceGrpc;
+class FakeUsers extends UserServiceGrpc.UserServiceImplBase {}
+"#;
+    assert!(grpc_edges_at(code, "gw/src/test/java/FakeUsers.java").is_empty());
 }

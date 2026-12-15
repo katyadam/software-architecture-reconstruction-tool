@@ -159,3 +159,25 @@ fn split_and_strip_respect_brackets() {
     assert_eq!(split_member("a.b(x.y).c"), Some(("a.b(x.y)", "c")));
     assert_eq!(split_member("plain"), None);
 }
+
+#[test]
+fn member_binding_keeps_to_its_class() {
+    let assigns = vec![
+        assign(Scope::Class("A".into()), "stub", "UsersStub", ""),
+        assign(Scope::Class("B".into()), "stub", "OrdersStub", ""),
+    ];
+    let mut c = call("this.stub.Get", "go");
+    c.enclosing_class_name = Some("A".into());
+    assert_eq!(destinations(&[c], assigns), vec!["Producer Users/Get"]);
+}
+
+#[test]
+fn finish_drops_test_servers_and_duplicates() {
+    let server = |path: &str| call_edge(MessageRole::Consumer, "S".into(), &call("x", "f"), path);
+    let kept = finish(vec![
+        server("a/Main.java"),
+        server("a/Main.java"),
+        server("a/src/test/java/Fake.java"),
+    ]);
+    assert_eq!(kept.len(), 1);
+}

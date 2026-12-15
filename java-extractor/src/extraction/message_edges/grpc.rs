@@ -12,7 +12,22 @@ use regex::Regex;
 const GRPC_CLASS_SUFFIX: &str = "Grpc";
 const STUB_SUFFIXES: &[&str] = &["BlockingV2Stub", "BlockingStub", "FutureStub", "Stub"];
 const CONSTRUCTOR_PREFIX: &str = "new";
-const STUB_OPTION_PREFIX: &str = "with";
+/// grpc-java `AbstractStub` methods returning a configured stub.
+const STUB_OPTIONS: &[&str] = &[
+    "withCallCredentials",
+    "withChannel",
+    "withCompression",
+    "withDeadline",
+    "withDeadlineAfter",
+    "withExecutor",
+    "withInterceptors",
+    "withMaxInboundMessageSize",
+    "withMaxOutboundMessageSize",
+    "withOnReadyThreshold",
+    "withOption",
+    "withWaitForReady",
+    "withoutWaitForReady",
+];
 const SERVER_BASE_SUFFIX: &str = "ImplBase";
 const ASYNC_SERVICE: &str = "AsyncService";
 const BIND_SERVICE: &str = "bindService";
@@ -75,7 +90,7 @@ impl GrpcStubRules for JavaGrpcRules {
                 return None;
             }
             let (qualifier, method) = split_member(callee)?;
-            if method.starts_with(STUB_OPTION_PREFIX) {
+            if self.is_stub_option(method) {
                 expr = qualifier;
                 continue;
             }
@@ -108,7 +123,7 @@ impl GrpcStubRules for JavaGrpcRules {
     }
 
     fn is_stub_option(&self, method: &str) -> bool {
-        method.starts_with(STUB_OPTION_PREFIX)
+        STUB_OPTIONS.contains(&method)
     }
 
     fn implicit_member(&self) -> bool {
@@ -129,7 +144,7 @@ pub fn identify_message_edges(
     }
     let mut edges = grpc_stubs::edges(&rules, calls, assignments, file_path);
     edges.extend(server_edges(&rules, code, file_path));
-    edges
+    grpc_stubs::finish(edges)
 }
 
 /// One consumer per (class, service) whose header extends or implements a server base.
