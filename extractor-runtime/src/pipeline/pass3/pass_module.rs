@@ -16,7 +16,10 @@ use models::{
         project::ProjectIR,
     },
 };
-use statix::{callables::LayeredCallables, symbolic_evaluation_with_env};
+use statix::{
+    callables::{IndexedCallables, LayeredCallables},
+    symbolic_evaluation_with_env,
+};
 
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
@@ -114,12 +117,12 @@ pub fn resolve_all(
     per_file_attrs: &PerFileAttrMap,
 ) -> PerFileModuleConsts {
     let base_env = build_base_env(project_ir, external_constants);
+    let global_callables = IndexedCallables::new(&project_ir.callable_map);
     let mut files = HashMap::new();
 
     for file in &project_ir.files {
         let file_attrs = per_file_attrs.get(&file.file_path);
-        let Some(final_env) =
-            evaluate_module(file, &project_ir.callable_map, &base_env, file_attrs)
+        let Some(final_env) = evaluate_module(file, &global_callables, &base_env, file_attrs)
         else {
             continue;
         };
@@ -147,7 +150,7 @@ fn build_base_env(project_ir: &ProjectIR, external_constants: &HashMap<String, S
 /// file has none (e.g. Java).
 fn evaluate_module(
     file: &models::ir::project::TypedFileRecord,
-    global_callables: &HashMap<String, ParsedCallable>,
+    global_callables: &IndexedCallables<'_>,
     base_env: &Env,
     file_attrs: Option<&HashMap<String, String>>,
 ) -> Option<Env> {
