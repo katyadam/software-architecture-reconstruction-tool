@@ -1,0 +1,167 @@
+//! Java adapter for `models::grpc_stubs`: grpc-java generated stubs
+//! (`<S>Grpc.newBlockingStub(channel)`, `<S>Grpc.<S>BlockingStub` fields) and
+//! servers (`extends <S>Grpc.<S>ImplBase`, `<S>Grpc.AsyncService`, `bindService`).
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
+
+use models::grpc_stubs::{self, GrpcStubRules, split_member, strip_call};
+use models::{Assignment, AssignmentKey, CallStatement, MessageEdge, MessageRole};
+use regex::Regex;
+
+const GRPC_CLASS_SUFFIX: &str = "Grpc";
+const STUB_SUFFIXES: &[&str] = &["BlockingV2Stub", "BlockingStub", "FutureStub", "Stub"];
+const CONSTRUCTOR_PREFIX: &str = "new";
+const STUB_OPTION_PREFIX: &str = "with";
+const SERVER_BASE_SUFFIX: &str = "ImplBase";
+const ASYNC_SERVICE: &str = "AsyncService";
+const BIND_SERVICE: &str = "bindService";
+const GRPC_CLASS_PATTERN: &str = r"\b([A-Z][A-Za-z0-9_]*)Grpc\b";
+/// `class <Name> <header> {`: the header holds `extends` / `implements`.
+const CLASS_HEADER_PATTERN: &str = r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)([^{;]*)\{";
+const TYPE_TOKEN_PATTERN: &str = r"[A-Za-z_][A-Za-z0-9_.]*";
+
+struct JavaGrpcRules {
+    /// `S` of every `<S>Grpc` class named in the file (imports included).
+    grpc_classes: HashSet<String>,
+}
+
+impl JavaGrpcRules {
+    fn new(code: &str) -> Self {
+        let grpc_classes = regex(&GRPC_CLASS, GRPC_CLASS_PATTERN)
+            .captures_iter(code)
+            .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
+            .collect();
+        Self { grpc_classes }
+    }
+
+    /// `S` of `...<S>Grpc`.
+    fn grpc_class(qualifier: &str) -> Option<&str> {
+        let class = qualifier.rsplit('.').next()?;
+        class
+            .strip_suffix(GRPC_CLASS_SUFFIX)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// `S` of a stub class name `<S>BlockingStub` / `<S>Stub` / ...
+    fn stub_class(name: &str) -> Option<&str> {
+        STUB_SUFFIXES
+            .iter()
+            .find_map(|suffix| name.strip_suffix(suffix))
+            .filter(|s| !s.is_empty())
+    }
+
+    /// `S` of a superclass or interface implementing a server.
+    fn server_base(&self, base: &str) -> Option<String> {
+        let base = base.split('<').next()?.trim();
+        let (qualifier, name) = split_member(base).unwrap_or(("", base));
+        if let Some(service) = Self::grpc_class(qualifier) {
+            let own_base = name.strip_suffix(SERVER_BASE_SUFFIX) == Some(service);
+            return (own_base || name == ASYNC_SERVICE).then(|| service.to_string());
+        }
+        let service = name.strip_suffix(SERVER_BASE_SUFFIX)?;
+        self.grpc_classes
+            .contains(service)
+            .then(|| service.to_string())
+    }
+}
+
+impl GrpcStubRules for JavaGrpcRules {
+    fn constructor_service(&self, expr: &str) -> Option<String> {
+        let mut expr = expr.trim();
+        loop {
+            let callee = strip_call(expr);
+            if callee == expr {
+                return None;
+            }
+            let (qualifier, method) = split_member(callee)?;
+            if method.starts_with(STUB_OPTION_PREFIX) {
+                expr = qualifier;
+                continue;
+            }
+            let kind = method.strip_prefix(CONSTRUCTOR_PREFIX)?;
+            if !STUB_SUFFIXES.contains(&kind) {
+                return None;
+            }
+            return Self::grpc_class(qualifier).map(str::to_string);
+        }
+    }
+
+    fn type_service(&self, ty: &str) -> Option<String> {
+        let ty = ty.trim();
+        let (qualifier, name) = split_member(ty).unwrap_or(("", ty));
+        let stub_of = Self::stub_class(name)?;
+        match Self::grpc_class(qualifier) {
+            Some(service) => (stub_of == service).then(|| service.to_string()),
+            None => self
+                .grpc_classes
+                .contains(stub_of)
+                .then(|| stub_of.to_string()),
+        }
+    }
+
+    fn server_call_service(&self, callee: &str) -> Option<String> {
+        let (qualifier, method) = split_member(callee)?;
+        (method == BIND_SERVICE)
+            .then(|| Self::grpc_class(qualifier).map(str::to_string))
+            .flatten()
+    }
+
+    fn is_stub_option(&self, method: &str) -> bool {
+        method.starts_with(STUB_OPTION_PREFIX)
+    }
+
+    fn implicit_member(&self) -> bool {
+        true
+    }
+}
+
+/// gRPC producers and consumers of one Java file.
+pub fn identify_message_edges(
+    calls: &[CallStatement],
+    assignments: &HashMap<AssignmentKey, Assignment>,
+    code: &str,
+    file_path: &str,
+) -> Vec<MessageEdge> {
+    let rules = JavaGrpcRules::new(code);
+    if rules.grpc_classes.is_empty() {
+        return vec![];
+    }
+    let mut edges = grpc_stubs::edges(&rules, calls, assignments, file_path);
+    edges.extend(server_edges(&rules, code, file_path));
+    edges
+}
+
+/// One consumer per (class, service) whose header extends or implements a server base.
+fn server_edges(rules: &JavaGrpcRules, code: &str, file_path: &str) -> Vec<MessageEdge> {
+    let mut edges = Vec::new();
+    for class in regex(&CLASS_HEADER, CLASS_HEADER_PATTERN).captures_iter(code) {
+        let (Some(name), Some(header)) = (class.get(1), class.get(2)) else {
+            continue;
+        };
+        let services: BTreeSet<String> = regex(&TYPE_TOKEN, TYPE_TOKEN_PATTERN)
+            .find_iter(header.as_str())
+            .filter_map(|token| rules.server_base(token.as_str()))
+            .collect();
+        edges.extend(services.into_iter().map(|service| {
+            let class = name.as_str().to_string();
+            grpc_stubs::edge(
+                MessageRole::Consumer,
+                service,
+                class,
+                String::new(),
+                vec![],
+                file_path,
+            )
+        }));
+    }
+    edges
+}
+
+static GRPC_CLASS: OnceLock<Regex> = OnceLock::new();
+static CLASS_HEADER: OnceLock<Regex> = OnceLock::new();
+static TYPE_TOKEN: OnceLock<Regex> = OnceLock::new();
+
+fn regex(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
+    cell.get_or_init(|| Regex::new(pattern).expect("static gRPC pattern"))
+}

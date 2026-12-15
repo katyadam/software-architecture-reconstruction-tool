@@ -14,6 +14,7 @@ use crate::extraction::{
     entities::extractor::EntitiesExtractor,
     extractor::Extractor,
     imports::extractor::ImportsExtractor,
+    message_edges::grpc,
     message_edges::kafka::KafkaIdentificationStrategy,
     message_edges::rabbitmq::RabbitMqIdentificationStrategy,
     restcalls::identification::{
@@ -114,6 +115,12 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         file_name,
     ));
     raw_message_edges.extend(kafka_strategy.identify_from_annotations(code, &tree, file_name));
+    raw_message_edges.extend(grpc::identify_message_edges(
+        &plain_calls,
+        &assignments,
+        code,
+        file_name,
+    ));
 
     Ok(FileRecord {
         file_path: file_name.to_string(),
