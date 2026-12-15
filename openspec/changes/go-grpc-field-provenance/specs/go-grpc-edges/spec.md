@@ -19,3 +19,10 @@ After project-level resolution, a Go gRPC producer SHALL be kept only when its s
 #### Scenario: Field backed by a constructor kept
 - **WHEN** one file builds `&Handler{usersClient: pb.NewUsersServiceClient(conn)}` and another calls `u.usersClient.CreateUser(...)`
 - **THEN** the producer `UsersService/CreateUser` is kept
+
+### Requirement: Optional Service suffix in provenance
+The provenance check SHALL compare service names with a trailing `Service` removed, as in the synthesizer's gRPC matching.
+
+#### Scenario: Field named after the service
+- **WHEN** `s.rateClient.GetRates(...)` resolves to `RateService/GetRates` and the project constructs `rate.NewRateClient(conn)`
+- **THEN** the producer `RateService/GetRates` is kept

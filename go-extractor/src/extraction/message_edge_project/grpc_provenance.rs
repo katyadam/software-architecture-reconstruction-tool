@@ -15,7 +15,7 @@ pub(super) fn drop_unproven_producers(files: &mut [TypedFileRecord]) {
     let proven = proven_services(files);
     for file in files.iter_mut().filter(|f| f.language == Language::Go) {
         file.raw_message_edges
-            .retain(|edge| !is_grpc_producer(edge) || proven.contains(service_of(edge)));
+            .retain(|edge| !is_grpc_producer(edge) || proven.contains(canonical(service_of(edge))));
     }
 }
 
@@ -36,7 +36,17 @@ fn proven_services(files: &[TypedFileRecord]) -> HashSet<String> {
         .chain(called)
         .chain(assigned)
         .filter(|s| !s.is_empty())
+        .map(|s| canonical(&s).to_string())
         .collect()
+}
+
+/// `Rate` of `RateService`: the suffix is optional, as in the synthesizer's
+/// gRPC matching (`searchClient` field vs `RegisterSearchServer`).
+fn canonical(service: &str) -> &str {
+    service
+        .strip_suffix("Service")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(service)
 }
 
 fn is_grpc_producer(edge: &MessageEdge) -> bool {
@@ -132,5 +142,21 @@ func (u *Handler) Create(ctx context.Context) {
 "#;
         let mut files = [file(wiring, "gw/app/new.go"), file(handler, "gw/app/h.go")];
         assert_eq!(producers(&mut files), vec!["UsersService/CreateUser"]);
+    }
+
+    #[test]
+    fn service_suffix_is_optional() {
+        let search = r#"
+package search
+import rate "example/rate"
+func New(conn *Conn) *Server {
+    return &Server{rateClient: rate.NewRateClient(conn)}
+}
+func (s *Server) Nearby(ctx context.Context) {
+    s.rateClient.GetRates(ctx, req)
+}
+"#;
+        let mut files = [file(search, "search/search.go")];
+        assert_eq!(producers(&mut files), vec!["RateService/GetRates"]);
     }
 }
