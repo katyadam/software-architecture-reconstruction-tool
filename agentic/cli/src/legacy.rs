@@ -1,4 +1,5 @@
-//! HTTP and gRPC dependencies of `Matches` in the synthesizer's SDG JSON shape, which score.py reads.
+//! HTTP, gRPC and broker-channel dependencies of `Matches` in the synthesizer's
+//! SDG JSON shape, which score.py reads.
 
 use agentic_models::{CodeElement, ConnectionPoint, InteractionKind, Protocol, Sdg};
 use models::{Endpoint, MessageEdge, RestCall};
@@ -8,7 +9,7 @@ use serde::Serialize;
 pub struct LegacySdg {
     pub services: Vec<agentic_models::Service>,
     pub connections: Vec<Connection>,
-    /// gRPC only for now; brokers have no rules yet.
+    /// gRPC, Kafka and RabbitMQ dependencies.
     pub message_connections: Vec<MessageConnection>,
 }
 
@@ -74,11 +75,16 @@ pub fn legacy(sdg: &Sdg) -> LegacySdg {
     }
 }
 
-/// gRPC dependencies; links without a receiving edge are left out.
+/// gRPC and broker dependencies; links without a receiving edge are left out.
 fn message_connections(sdg: &Sdg) -> Vec<MessageConnection> {
     sdg.dependencies
         .iter()
-        .filter(|d| d.protocol == Protocol::Grpc)
+        .filter(|d| {
+            matches!(
+                d.protocol,
+                Protocol::Grpc | Protocol::Kafka | Protocol::RabbitMq
+            )
+        })
         .map(|d| MessageConnection {
             source_id: d.source.0.clone(),
             target_id: d.target.0.clone(),
@@ -173,6 +179,9 @@ mod tests {
         assert_eq!(req["restcall"]["target_uri"], "{MDS}/v3/cases");
         assert_eq!(req["endpoint"]["uri"], "/v3/cases");
         assert_eq!(v["message_connections"], serde_json::json!([]));
+        let mut sdg = matches.sdg.clone();
+        sdg.dependencies.clear();
+        assert!(legacy(&sdg).message_connections.is_empty());
         let mut sdg = matches.sdg;
         sdg.dependencies[0].links[0].receiver = None;
         let v = serde_json::to_value(legacy(&sdg)).expect("serializes");
@@ -180,6 +189,24 @@ mod tests {
             .as_object()
             .expect("request");
         assert!(!req.contains_key("endpoint"));
+    }
+
+    fn topic_edge(role: MessageRole, file: &str) -> MessageEdge {
+        MessageEdge {
+            protocol: CommunicationProtocol::Kafka,
+            role,
+            destination_kind: MessageDestinationKind::Topic,
+            destination: "t".into(),
+            exchange: None,
+            routing_key: None,
+            queue: None,
+            topic: Some("t".into()),
+            handler: None,
+            function_name: String::new(),
+            function_hash: String::new(),
+            call_arguments: vec![],
+            file_path: file.into(),
+        }
     }
 
     fn grpc(role: MessageRole, dest: &str, file: &str) -> MessageEdge {
@@ -198,6 +225,28 @@ mod tests {
             call_arguments: vec![],
             file_path: file.into(),
         }
+    }
+
+    #[test]
+    fn channel_link_becomes_message_connection() {
+        let config = ConfigurationData {
+            service_descriptions: vec![svc("order"), svc("stock")],
+        };
+        let ir = EvaluatedIR {
+            message_edges: vec![
+                topic_edge(MessageRole::Producer, "order/P.java"),
+                topic_edge(MessageRole::Consumer, "stock/C.java"),
+            ],
+            ..Default::default()
+        };
+        let (matches, _) = match_static(&ir, &config, &Default::default(), &[]).expect("matches");
+        let v = serde_json::to_value(legacy(&matches.sdg)).expect("serializes");
+        let conn = &v["message_connections"][0];
+        assert_eq!(conn["source_id"], "order");
+        assert_eq!(conn["target_id"], "stock");
+        assert_eq!(conn["messages"][0]["producer"]["file_path"], "order/P.java");
+        assert_eq!(conn["messages"][0]["consumer"]["file_path"], "stock/C.java");
+        assert_eq!(v["connections"], serde_json::json!([]));
     }
 
     #[test]

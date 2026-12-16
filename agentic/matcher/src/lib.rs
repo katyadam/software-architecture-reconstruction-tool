@@ -1,7 +1,9 @@
 //! Static matcher: initiators -> receivers into `Matches`, no model.
-//! Points come from every protocol; HTTP and RPC have matching rules so far.
+//! Points come from every protocol; HTTP, RPC and broker channels have
+//! matching rules.
 //! Without Jev, every HTTP candidate becomes a link, as the baseline does.
 
+mod channel;
 mod group;
 mod http;
 pub mod jev;
@@ -34,7 +36,7 @@ pub fn match_static(
 mod tests {
     use super::*;
     use crate::points::tests::{edge, ir};
-    use agentic_models::{Protocol, UnmatchedReason};
+    use agentic_models::Protocol;
     use models::configuration::ServiceDescription;
     use models::{CommunicationProtocol, Endpoint, MessageRole};
 
@@ -77,30 +79,6 @@ mod tests {
         assert_eq!(got, vec![("", 1), ("mds", 2)]);
         let http = &metrics.protocols[&Protocol::Http];
         assert_eq!((http.receivers, http.unassigned_receivers), (3, 1));
-    }
-
-    #[test]
-    fn message_without_rules_is_unmatched() {
-        let config = ConfigurationData {
-            service_descriptions: vec![svc("a", "a")],
-        };
-        let producer = edge(
-            CommunicationProtocol::Kafka,
-            MessageRole::Producer,
-            "orders",
-        );
-        let (m, metrics) = match_static(
-            &ir(vec![], vec![], vec![producer]),
-            &config,
-            &Attribution::default(),
-            &[],
-        )
-        .expect("matches");
-        assert_eq!(m.unmatched.len(), 1);
-        assert_eq!(m.unmatched[0].reason, UnmatchedReason::NoCandidate);
-        assert_eq!(m.unmatched[0].note, "no rules for Kafka");
-        assert_eq!(metrics.protocols[&Protocol::Kafka].no_rules, 1);
-        assert!(m.sdg.dependencies.is_empty());
     }
 
     #[test]

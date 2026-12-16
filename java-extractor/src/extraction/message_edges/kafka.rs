@@ -7,6 +7,7 @@ use regex::Regex;
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::extraction::enclosing_lookup::get_hashed_node_value;
+use crate::extraction::spring_values::value_placeholders;
 
 const KAFKA_LISTENER_QUERY: &str = r#"
 (method_declaration
@@ -39,7 +40,6 @@ const KAFKA_FILE_MARKERS: &[&str] = &[
 
 const KAFKA_STREAM_MARKERS: &[&str] = &[STREAMS_BUILDER_MARKER, KSTREAM_MARKER];
 const KAFKA_LISTENER_ANNOTATION: &str = "@KafkaListener";
-const VALUE_ANNOTATION_PATTERN: &str = r#"@Value\s*\(\s*"(?P<placeholder>\$\{[^"]+\})"\s*\)\s+(?:(?:private|public|protected|final)\s+)*(?:[\w<>?,\s]+\s+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)"#;
 const STREAM_OUTPUT_PATTERN: &str = r"\.to\s*\(\s*([A-Za-z_][A-Za-z0-9_\.]*)\s*\)";
 const STREAM_OUTPUT_METHOD: &str = "to";
 const STREAM_OUTPUT_LABEL: &str = "Kafka Streams .to";
@@ -50,8 +50,6 @@ const CAPTURE_RETURN_TYPE: &str = "return_type";
 const CAPTURE_METHOD_NAME: &str = "method_name";
 const CAPTURE_METHOD_PARAMS: &str = "method_params";
 const CAPTURE_METHOD: &str = "method";
-const CAPTURE_NAME_FIELD: &str = "name";
-const CAPTURE_PLACEHOLDER_FIELD: &str = "placeholder";
 
 const METHOD_SEND: &str = "send";
 const METHOD_SUBSCRIBE: &str = "subscribe";
@@ -70,8 +68,6 @@ const KAFKA_LISTENER_KEYS: &[&str] = &[
     KAFKA_LISTENER_TOPIC_KEY,
     KAFKA_LISTENER_VALUE_KEY,
 ];
-const JAVA_PLACEHOLDER_PREFIX: &str = "${";
-const JAVA_PLACEHOLDER_SUFFIX: char = '}';
 
 #[derive(Default)]
 pub struct KafkaIdentificationStrategy;
@@ -538,39 +534,11 @@ fn clean_java_value(raw: &str) -> String {
         .to_string()
 }
 
-fn value_placeholders(code: &str) -> HashMap<String, String> {
-    static VALUE_RE: OnceLock<Regex> = OnceLock::new();
-    let value_re =
-        VALUE_RE.get_or_init(|| Regex::new(VALUE_ANNOTATION_PATTERN).expect("valid @Value regex"));
-
-    value_re
-        .captures_iter(code)
-        .filter_map(|captures| {
-            let name = captures.name(CAPTURE_NAME_FIELD)?.as_str().to_string();
-            let placeholder = captures
-                .name(CAPTURE_PLACEHOLDER_FIELD)?
-                .as_str()
-                .to_string();
-            Some((name, placeholder_key(&placeholder)))
-        })
-        .collect()
-}
-
+/// The `@Value` placeholder of a field named `raw`, else `raw`; `${...}` stays
+/// marked for the property-scope step after Pass 3.
 fn resolve_placeholder_alias(raw: &str, placeholders: &HashMap<String, String>) -> String {
     let cleaned = clean_java_value(raw);
-    if let Some(value) = placeholders.get(&cleaned) {
-        return value.clone();
-    }
-    placeholder_key(&cleaned)
-}
-
-fn placeholder_key(value: &str) -> String {
-    let trimmed = clean_java_value(value);
-    if trimmed.starts_with(JAVA_PLACEHOLDER_PREFIX) && trimmed.ends_with(JAVA_PLACEHOLDER_SUFFIX) {
-        trimmed[JAVA_PLACEHOLDER_PREFIX.len()..trimmed.len() - 1].to_string()
-    } else {
-        trimmed
-    }
+    placeholders.get(&cleaned).cloned().unwrap_or(cleaned)
 }
 
 fn code_looks_like_topic_builder_target(function_name: &str) -> bool {

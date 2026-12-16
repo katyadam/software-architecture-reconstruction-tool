@@ -1,0 +1,171 @@
+//! `${key}` and `${key:default}` placeholders, resolved per module scope.
+//! Language-neutral: adapters supply the scopes, nothing here knows a framework.
+
+use std::collections::BTreeMap;
+
+/// Property key -> value.
+pub type Properties = BTreeMap<String, String>;
+
+const OPEN: &str = "${";
+/// Bounds nested and self-referencing placeholders.
+const MAX_DEPTH: usize = 8;
+
+/// Property scopes by module root; a file belongs to the deepest root above it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PropertyScopes {
+    scopes: Vec<(String, Properties)>,
+}
+
+impl PropertyScopes {
+    /// `root` is a directory, spelled as the file paths that will be resolved.
+    pub fn add(&mut self, root: &str, properties: Properties) {
+        let root = normalize(root).trim_end_matches('/').to_string();
+        self.scopes.push((root, properties));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.scopes.is_empty()
+    }
+
+    /// The deepest scope whose root contains `file`.
+    pub fn scope(&self, file: &str) -> Option<&Properties> {
+        let file = normalize(file);
+        self.scopes
+            .iter()
+            .filter(|(root, _)| {
+                file.strip_prefix(root.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|(root, _)| root.len())
+            .map(|(_, props)| props)
+    }
+
+    /// `raw` with every placeholder replaced in the scope of `file`.
+    pub fn resolve(&self, file: &str, raw: &str) -> String {
+        expand(raw, self.scope(file))
+    }
+}
+
+fn normalize(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
+/// Replaces each placeholder by its value, else its default, else its bare key.
+pub fn expand(raw: &str, properties: Option<&Properties>) -> String {
+    expand_at(raw, properties, 0)
+}
+
+fn expand_at(raw: &str, properties: Option<&Properties>, depth: usize) -> String {
+    if depth > MAX_DEPTH || !raw.contains(OPEN) {
+        return raw.to_string();
+    }
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find(OPEN) {
+        out.push_str(&rest[..start]);
+        let body = &rest[start + OPEN.len()..];
+        let Some(end) = closing(body) else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        out.push_str(&lookup(&body[..end], properties, depth));
+        rest = &body[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Byte offset of the `}` closing a placeholder body.
+fn closing(body: &str) -> Option<usize> {
+    let mut open = 0usize;
+    for (i, c) in body.char_indices() {
+        match c {
+            '{' => open += 1,
+            '}' if open == 0 => return Some(i),
+            '}' => open -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn lookup(body: &str, properties: Option<&Properties>, depth: usize) -> String {
+    let (key, default) = split_default(body);
+    let key = expand_at(key, properties, depth + 1);
+    match properties.and_then(|p| p.get(key.trim())) {
+        Some(value) => expand_at(value, properties, depth + 1),
+        None => match default {
+            Some(d) => expand_at(d, properties, depth + 1),
+            None => key.trim().to_string(),
+        },
+    }
+}
+
+/// `key:default` split at the first `:` outside nested braces.
+fn split_default(body: &str) -> (&str, Option<&str>) {
+    let mut open = 0usize;
+    for (i, c) in body.char_indices() {
+        match c {
+            '{' => open += 1,
+            '}' => open = open.saturating_sub(1),
+            ':' if open == 0 => return (&body[..i], Some(&body[i + 1..])),
+            _ => {}
+        }
+    }
+    (body, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn props(pairs: &[(&str, &str)]) -> Properties {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn value_found() {
+        let p = props(&[("topic.name.order", "t_order")]);
+        assert_eq!(expand("${topic.name.order}", Some(&p)), "t_order");
+    }
+
+    #[test]
+    fn default_and_bare_key() {
+        assert_eq!(expand("${missing:fallback}", None), "fallback");
+        assert_eq!(expand("${missing}", None), "missing");
+        assert_eq!(expand("${a:}", None), "");
+    }
+
+    #[test]
+    fn embedded_and_nested() {
+        let p = props(&[("env", "prod"), ("t", "orders-${env}")]);
+        assert_eq!(expand("app.${t}.v1", Some(&p)), "app.orders-prod.v1");
+        assert_eq!(expand("${x:${env}}", Some(&p)), "prod");
+    }
+
+    #[test]
+    fn plain_and_unclosed_kept() {
+        assert_eq!(expand("orders", None), "orders");
+        assert_eq!(expand("a${b", None), "a${b");
+    }
+
+    #[test]
+    fn self_reference_bounded() {
+        let p = props(&[("a", "${a}")]);
+        assert!(expand("${a}", Some(&p)).contains("${a}"));
+    }
+
+    #[test]
+    fn deepest_scope_wins() {
+        let mut s = PropertyScopes::default();
+        s.add("p", props(&[("k", "outer")]));
+        s.add("p/order/", props(&[("k", "inner")]));
+        assert_eq!(s.resolve("p/order/src/A.java", "${k}"), "inner");
+        assert_eq!(s.resolve("p/stock/src/A.java", "${k}"), "outer");
+        assert_eq!(s.resolve("p/orderx/A.java", "${k}"), "outer");
+        assert_eq!(s.resolve("q/A.java", "${k}"), "k");
+    }
+}

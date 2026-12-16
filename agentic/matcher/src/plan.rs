@@ -15,7 +15,7 @@ use models::substitute::Substituter;
 use crate::http::{self, MatchTag};
 use crate::metrics::Metrics;
 use crate::services::Services;
-use crate::{group, points, rpc};
+use crate::{channel, group, points, rpc};
 
 /// An HTTP initiator the static rules did not settle.
 #[derive(Debug, Clone)]
@@ -37,7 +37,7 @@ pub struct Plan {
 }
 
 /// Static pass. With `jev`, only strong matches are linked; other HTTP
-/// initiators go to `pending`.
+/// initiators go to `pending`. Channel matches are always strong.
 pub fn plan(
     ir: &EvaluatedIR,
     config: &ConfigurationData,
@@ -134,6 +134,9 @@ fn match_one(call: &ConnectionPoint, ctx: &Ctx, metrics: &mut Metrics, out: &mut
             let target = ctx.substituter.apply(&c.target_uri);
             http_one(call, target, ctx, metrics, out);
         }
+        (Address::Channel { .. }, CodeElement::Message(_)) => {
+            channel_one(call, ctx, metrics, out);
+        }
         (Address::Rpc { .. }, _) => rpc_one(call, ctx, metrics, out),
         (Address::Unresolved { .. }, _) => {
             metrics.unresolved(protocol);
@@ -147,6 +150,28 @@ fn match_one(call: &ConnectionPoint, ctx: &Ctx, metrics: &mut Metrics, out: &mut
             let reason = UnmatchedReason::NoCandidate;
             out.unmatched.push(group::unmatched(call, reason, note));
         }
+    }
+}
+
+/// Links every consumer the producer reaches; channel matches are exact, so
+/// they are links with or without `jev`.
+fn channel_one(call: &ConnectionPoint, ctx: &Ctx, metrics: &mut Metrics, out: &mut Out) {
+    let receivers = ctx
+        .by_protocol
+        .get(&call.protocol)
+        .map_or(&[][..], Vec::as_slice);
+    let found = channel::candidates(call, receivers, ctx.substituter);
+    metrics.record(call.protocol, &found);
+    if found.is_empty() {
+        let reason = UnmatchedReason::NoCandidate;
+        out.unmatched
+            .push(group::unmatched(call, reason, String::new()));
+        return;
+    }
+    let kind = channel::kind(call);
+    for r in found {
+        let link = group::link(call, r, kind, channel::fact(call, r));
+        out.links.push((r.service.clone(), link));
     }
 }
 

@@ -10,7 +10,9 @@ use extractor_runtime::attribution::attribute;
 use extractor_runtime::pipeline::pass3::{
     OperandBindings, evaluate_with_bindings, pass_attr, pass_module,
 };
-use extractor_runtime::pipeline::{build_project_ir, collect_files, collect_syntactic_records};
+use extractor_runtime::pipeline::{
+    build_project_ir, collect_files, collect_syntactic_records, placeholders,
+};
 use models::RestCall;
 use models::configuration::{Attribution, ServiceDescription};
 use models::ir::evaluted::EvaluatedIR;
@@ -29,12 +31,15 @@ pub fn extract(
     services: &[ServiceDescription],
     constants: &HashMap<String, String>,
 ) -> Result<Extracted> {
-    let records = collect_syntactic_records(collect_files(project)?, false)?;
+    let paths = collect_files(project)?;
+    let scopes = placeholders::scopes(&paths);
+    let records = collect_syntactic_records(paths, false)?;
     let project = build_project_ir(records);
     let attribution = attribute(&project, services);
     let attrs = pass_attr::resolve_all(&project, constants);
     let module_consts = pass_module::resolve_all(&project, constants, &attrs);
-    let (ir, bindings) = evaluate_with_bindings(&project, constants, &attrs, &module_consts);
+    let (mut ir, bindings) = evaluate_with_bindings(&project, constants, &attrs, &module_consts);
+    placeholders::resolve_message_edges(&mut ir, &scopes);
     let bindings = by_point(&ir.restcalls, bindings);
     Ok(Extracted {
         project,
