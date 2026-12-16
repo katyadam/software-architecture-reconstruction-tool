@@ -5,7 +5,11 @@ use models::{
     RestCall,
     ir::{ast::Expr, language::Language, project::ProjectIR},
 };
-use statix::{callables::CallableLookup, symbolic::AnalysisResult, symbolic_evaluation_with_env};
+use statix::{
+    callables::{CallableLookup, IndexedCallables},
+    symbolic::AnalysisResult,
+    symbolic_evaluation_with_env,
+};
 
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
@@ -32,6 +36,7 @@ pub(super) fn evaluate_restcalls(
 ) -> Vec<(RestCall, OperandBindings)> {
     let merged_enums = build_merged_enums(&project_ir.files);
     let constants_env = build_constants_env(&project_ir.constants, external_constants);
+    let global_callables = IndexedCallables::new(&project_ir.callable_map);
 
     project_ir
         .files
@@ -41,6 +46,7 @@ pub(super) fn evaluate_restcalls(
             evaluate_file_restcalls(
                 file,
                 project_ir,
+                &global_callables,
                 &merged_enums,
                 &constants_env,
                 per_file_attrs,
@@ -53,12 +59,13 @@ pub(super) fn evaluate_restcalls(
 fn evaluate_file_restcalls(
     file: &models::ir::project::TypedFileRecord,
     project_ir: &ProjectIR,
+    global_callables: &IndexedCallables<'_>,
     merged_enums: &HashMap<String, Vec<String>>,
     constants_env: &Env,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> Vec<(RestCall, OperandBindings)> {
-    let callables = build_file_local_callables(file, &project_ir.callable_map);
+    let callables = build_file_local_callables(file, global_callables);
     let Some(evaluator) = evaluation_for(file.language) else {
         return vec![];
     };

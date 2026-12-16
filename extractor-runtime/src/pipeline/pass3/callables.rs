@@ -1,15 +1,12 @@
 use std::collections::HashMap;
 
-use models::{
-    ParsedCallable,
-    ir::{
-        ast::{CallableAst, Expr},
-        language::Language,
-        project::TypedFileRecord,
-    },
+use models::ir::{
+    ast::{CallableAst, Expr},
+    language::Language,
+    project::TypedFileRecord,
 };
 use statix::{
-    callables::{CallableLookup, LayeredCallables},
+    callables::{CallableLookup, IndexedCallables, LayeredCallables},
     symbolic_evaluation_with_env,
 };
 
@@ -27,9 +24,10 @@ use crate::pipeline::{
 ///
 /// The global map is borrowed, not cloned: only the file's own callables are copied
 /// into the local layer, so the cost is proportional to the file, not the project.
+/// Build `global_callables` once per pass, since it holds the name index.
 pub(crate) fn build_file_local_callables<'a>(
     file: &TypedFileRecord,
-    global_callables: &'a HashMap<String, ParsedCallable>,
+    global_callables: &'a IndexedCallables<'a>,
 ) -> LayeredCallables<'a> {
     let mut map = LayeredCallables::new(global_callables);
     for pc in &file.callables {

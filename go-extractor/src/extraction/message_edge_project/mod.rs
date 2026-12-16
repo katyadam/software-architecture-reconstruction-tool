@@ -2,13 +2,20 @@ use std::collections::HashSet;
 
 use models::{CallStatement, MessageRole, ParsedCallable, ir::project::TypedFileRecord};
 
+mod grpc_provenance;
 mod resolution;
 mod values;
 
 use super::shared::package_path;
 
-/// Replaces Go message edges with concrete variants derived from project call sites.
+/// Replaces Go message edges with concrete variants derived from project call
+/// sites, then drops gRPC producers whose service the project never proves.
 pub(super) fn resolve_message_edges(files: &mut [TypedFileRecord]) {
+    resolve_variants(files);
+    grpc_provenance::drop_unproven_producers(files);
+}
+
+fn resolve_variants(files: &mut [TypedFileRecord]) {
     let snapshots = files
         .iter()
         .filter(|file| file.language == models::ir::language::Language::Go)

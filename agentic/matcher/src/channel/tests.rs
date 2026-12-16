@@ -63,7 +63,8 @@ fn kafka_topic_fan_out() {
         kafka(MessageRole::Consumer, "payment/B.java", "t_other"),
     ];
     let c = config(&["order", "stock", "payment"]);
-    let (m, metrics) = match_static(&ir(vec![], vec![], edges), &c, &[]).expect("matches");
+    let (m, metrics) =
+        match_static(&ir(vec![], vec![], edges), &c, &Default::default(), &[]).expect("matches");
     let want = vec![
         ("order".into(), "payment".into(), Protocol::Kafka, 1),
         ("order".into(), "stock".into(), Protocol::Kafka, 1),
@@ -85,7 +86,8 @@ fn same_service_and_unassigned_skipped() {
         kafka(MessageRole::Consumer, "tools/C.java", "t"),
     ];
     let c = config(&["order"]);
-    let (m, _) = match_static(&ir(vec![], vec![], edges), &c, &[]).expect("matches");
+    let (m, _) =
+        match_static(&ir(vec![], vec![], edges), &c, &Default::default(), &[]).expect("matches");
     assert!(m.sdg.dependencies.is_empty());
     assert_eq!(m.unmatched.len(), 1);
     assert_eq!(m.unmatched[0].reason, UnmatchedReason::NoCandidate);
@@ -99,7 +101,13 @@ fn rabbitmq_queue_and_constants() {
     ];
     let c = config(&["food", "delivery"]);
     let constants = [("Queues.queueName".to_string(), "email".to_string())];
-    let (m, _) = match_static(&ir(vec![], vec![], edges), &c, &constants).expect("matches");
+    let (m, _) = match_static(
+        &ir(vec![], vec![], edges),
+        &c,
+        &Default::default(),
+        &constants,
+    )
+    .expect("matches");
     let want = vec![("food".into(), "delivery".into(), Protocol::RabbitMq, 1)];
     assert_eq!(deps(&m), want);
 }
@@ -119,7 +127,8 @@ fn exchange_needs_routing_key() {
         exchange(MessageRole::Consumer, "notify/C.java", "k2"),
     ];
     let c = config(&["food", "delivery", "notify"]);
-    let (m, _) = match_static(&ir(vec![], vec![], edges), &c, &[]).expect("matches");
+    let (m, _) =
+        match_static(&ir(vec![], vec![], edges), &c, &Default::default(), &[]).expect("matches");
     let want = vec![("food".into(), "delivery".into(), Protocol::RabbitMq, 1)];
     assert_eq!(deps(&m), want);
 }
@@ -131,6 +140,7 @@ fn test_producer_is_test_origin() {
         kafka(MessageRole::Consumer, "stock/S.java", "t"),
     ];
     let c = config(&["order", "stock"]);
-    let (m, _) = match_static(&ir(vec![], vec![], edges), &c, &[]).expect("matches");
+    let (m, _) =
+        match_static(&ir(vec![], vec![], edges), &c, &Default::default(), &[]).expect("matches");
     assert_eq!(m.sdg.dependencies[0].kind, InteractionKind::TestOrigin);
 }

@@ -15,7 +15,9 @@ use crate::extraction::{
     enums::identification::EnumIdentificator,
     extractor::{ExtractParams, Extractor},
     imports::extractor::ImportsExtractor,
-    message_edges::{kafka::KafkaIdentificationStrategy, rabbitmq::RabbitMqIdentificationStrategy},
+    message_edges::{
+        grpc, kafka::KafkaIdentificationStrategy, rabbitmq::RabbitMqIdentificationStrategy,
+    },
     module::build_module_callable,
     restcalls::identification::{
         method_call::MethodCallIdentificationStrategy, strategy::IdentificationStrategy,
@@ -144,6 +146,8 @@ pub fn identify(file: &mut TypedFileRecord) {
             kafka_strategy.identify_message_edges(&call.metadata, &file.file_path)
         }),
     );
+
+    message_edges.extend(grpc::identify_message_edges(file));
 
     file.raw_restcalls.extend(restcalls);
     file.raw_message_edges = message_edges;

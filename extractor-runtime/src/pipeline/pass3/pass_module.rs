@@ -16,7 +16,10 @@ use models::{
         project::{ImportKind, ProjectIR, TypedFileRecord},
     },
 };
-use statix::{callables::LayeredCallables, symbolic_evaluation_with_env};
+use statix::{
+    callables::{IndexedCallables, LayeredCallables},
+    symbolic_evaluation_with_env,
+};
 
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
@@ -139,13 +142,19 @@ pub fn resolve_all(
     per_file_attrs: &PerFileAttrMap,
 ) -> PerFileModuleConsts {
     let base_env = build_constants_env(&project_ir.constants, external_constants);
+    let global_callables = IndexedCallables::new(&project_ir.callable_map);
     let mut files = HashMap::new();
 
     for file in &project_ir.files {
         let file_attrs = per_file_attrs.get(&file.file_path);
-        let Some(final_env) =
-            evaluate_module(file, project_ir, &base_env, file_attrs, &HashMap::new())
-        else {
+        let Some(final_env) = evaluate_module(
+            file,
+            project_ir,
+            &global_callables,
+            &base_env,
+            file_attrs,
+            &HashMap::new(),
+        ) else {
             continue;
         };
         let delta = literal_delta(&final_env, &base_env, file_attrs);
@@ -170,8 +179,14 @@ pub fn resolve_all(
                 return None;
             }
             let file_attrs = per_file_attrs.get(&file.file_path);
-            let final_env =
-                evaluate_module(file, project_ir, &result.base_env, file_attrs, &imported)?;
+            let final_env = evaluate_module(
+                file,
+                project_ir,
+                &global_callables,
+                &result.base_env,
+                file_attrs,
+                &imported,
+            )?;
             let delta = literal_delta(&final_env, &result.base_env, file_attrs);
             Some((file.file_path.clone(), delta))
         })
@@ -217,6 +232,7 @@ fn imported_constants(
 fn evaluate_module(
     file: &TypedFileRecord,
     project_ir: &ProjectIR,
+    global_callables: &IndexedCallables<'_>,
     base_env: &Env,
     file_attrs: Option<&HashMap<String, String>>,
     imported: &HashMap<String, String>,
@@ -232,7 +248,7 @@ fn evaluate_module(
         .clone();
 
     let evaluator = evaluation_for(file.language)?;
-    let mut callables = build_file_local_callables(file, &project_ir.callable_map);
+    let mut callables = build_file_local_callables(file, global_callables);
     let mut seed_env = build_seed_env(base_env, file_attrs);
     for key in file.assignments.keys() {
         if matches!(key.scope, Scope::Global)

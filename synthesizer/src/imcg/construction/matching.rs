@@ -15,7 +15,10 @@ fn match_arg_and_param_datatypes(
 
 pub(crate) fn get_score(callable: &ServiceCallable, call_stmt: &CallStatement) -> i32 {
     // 1. Function name must match
-    let callable_name = callable.callable.name.split('(').next().unwrap_or_default();
+    // Java callable names carry the return type (`List<X> getCountries(...)`),
+    // so keep only the last whitespace-separated token before the arguments.
+    let before_args = callable.callable.name.split('(').next().unwrap_or_default();
+    let callable_name = before_args.split_whitespace().last().unwrap_or_default();
 
     if callable_name != call_stmt.function_name {
         return 0;

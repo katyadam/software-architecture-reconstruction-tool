@@ -1,5 +1,5 @@
-//! HTTP and channel dependencies of `Matches` in the synthesizer's SDG JSON
-//! shape, which score.py reads.
+//! HTTP, gRPC and broker-channel dependencies of `Matches` in the synthesizer's
+//! SDG JSON shape, which score.py reads.
 
 use agentic_models::{CodeElement, ConnectionPoint, InteractionKind, Protocol, Sdg};
 use models::{Endpoint, MessageEdge, RestCall};
@@ -9,7 +9,7 @@ use serde::Serialize;
 pub struct LegacySdg {
     pub services: Vec<agentic_models::Service>,
     pub connections: Vec<Connection>,
-    /// Kafka and RabbitMQ dependencies.
+    /// gRPC, Kafka and RabbitMQ dependencies.
     pub message_connections: Vec<MessageConnection>,
 }
 
@@ -20,6 +20,7 @@ pub struct MessageConnection {
     pub messages: Vec<MessageRequest>,
 }
 
+/// The original producer and consumer edges of one link.
 #[derive(Debug, Serialize)]
 pub struct MessageRequest {
     pub producer: MessageEdge,
@@ -74,10 +75,16 @@ pub fn legacy(sdg: &Sdg) -> LegacySdg {
     }
 }
 
+/// gRPC and broker dependencies; links without a receiving edge are left out.
 fn message_connections(sdg: &Sdg) -> Vec<MessageConnection> {
     sdg.dependencies
         .iter()
-        .filter(|d| matches!(d.protocol, Protocol::Kafka | Protocol::RabbitMq))
+        .filter(|d| {
+            matches!(
+                d.protocol,
+                Protocol::Grpc | Protocol::Kafka | Protocol::RabbitMq
+            )
+        })
         .map(|d| MessageConnection {
             source_id: d.source.0.clone(),
             target_id: d.target.0.clone(),
@@ -158,7 +165,8 @@ mod tests {
             restcalls: vec![call],
             ..Default::default()
         };
-        let (matches, _) = match_static(&ir, &config, &constants).expect("matches");
+        let (matches, _) =
+            match_static(&ir, &config, &Default::default(), &constants).expect("matches");
         let v = serde_json::to_value(legacy(&matches.sdg)).expect("serializes");
         let conn = &v["connections"][0];
         assert_eq!(
@@ -201,6 +209,24 @@ mod tests {
         }
     }
 
+    fn grpc(role: MessageRole, dest: &str, file: &str) -> MessageEdge {
+        MessageEdge {
+            protocol: CommunicationProtocol::Grpc,
+            role,
+            destination_kind: MessageDestinationKind::GrpcService,
+            destination: dest.into(),
+            exchange: None,
+            routing_key: None,
+            queue: None,
+            topic: None,
+            handler: None,
+            function_name: "f".into(),
+            function_hash: "h".into(),
+            call_arguments: vec![],
+            file_path: file.into(),
+        }
+    }
+
     #[test]
     fn channel_link_becomes_message_connection() {
         let config = ConfigurationData {
@@ -213,7 +239,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let (matches, _) = match_static(&ir, &config, &[]).expect("matches");
+        let (matches, _) = match_static(&ir, &config, &Default::default(), &[]).expect("matches");
         let v = serde_json::to_value(legacy(&matches.sdg)).expect("serializes");
         let conn = &v["message_connections"][0];
         assert_eq!(conn["source_id"], "order");
@@ -221,5 +247,30 @@ mod tests {
         assert_eq!(conn["messages"][0]["producer"]["file_path"], "order/P.java");
         assert_eq!(conn["messages"][0]["consumer"]["file_path"], "stock/C.java");
         assert_eq!(v["connections"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn grpc_link_becomes_message_connection() {
+        let config = ConfigurationData {
+            service_descriptions: vec![svc("gw"), svc("auth")],
+        };
+        let ir = EvaluatedIR {
+            message_edges: vec![
+                grpc(MessageRole::Producer, "UserService/Register", "gw/h.go"),
+                grpc(MessageRole::Consumer, "UserService", "auth/main.go"),
+            ],
+            ..Default::default()
+        };
+        let (matches, _) = match_static(&ir, &config, &Default::default(), &[]).expect("matches");
+        let v = serde_json::to_value(legacy(&matches.sdg)).expect("serializes");
+        assert_eq!(v["connections"], serde_json::json!([]));
+        let mc = &v["message_connections"][0];
+        assert_eq!(
+            (mc["source_id"].as_str(), mc["target_id"].as_str()),
+            (Some("gw"), Some("auth"))
+        );
+        let m = &mc["messages"][0];
+        assert_eq!(m["producer"]["destination"], "UserService/Register");
+        assert_eq!(m["consumer"]["file_path"], "auth/main.go");
     }
 }
