@@ -112,11 +112,57 @@ fn build_splits_roles() {
     let substituter = Substituter::new(&[]).expect("no constants");
     let pts = build(
         &ir(vec![], vec![], edges),
-        &[svc("a", "a")],
+        &Owners {
+            services: &[svc("a", "a")],
+            attribution: &Attribution::default(),
+        },
         &substituter,
         &mut metrics,
     );
     assert_eq!((pts.initiators.len(), pts.receivers.len()), (1, 1));
     assert_eq!(pts.initiators[0].protocol, Protocol::RabbitMq);
     assert_eq!(metrics.of(Protocol::RabbitMq).topology, 1);
+}
+
+#[test]
+fn imported_file_points_per_owner() {
+    use CommunicationProtocol::RabbitMq;
+    use std::collections::HashMap;
+    let at = |file: &str| MessageEdge {
+        file_path: file.into(),
+        ..edge(RabbitMq, MessageRole::Producer, "q")
+    };
+    let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect();
+    let attribution = Attribution::new(HashMap::from([
+        ("pkg/pub.go".to_string(), names(&["counter", "barista"])),
+        ("internal/counter/p.go".to_string(), names(&["counter"])),
+    ]));
+    let owners = Owners {
+        services: &[svc("counter", "cmd/counter"), svc("barista", "cmd/barista")],
+        attribution: &attribution,
+    };
+    let substituter = Substituter::new(&[]).expect("no constants");
+    let edges = vec![
+        at("pkg/pub.go"),
+        at("internal/counter/p.go"),
+        at("tools/x.go"),
+    ];
+    let mut metrics = Metrics::default();
+    let pts = build(
+        &ir(vec![], vec![], edges),
+        &owners,
+        &substituter,
+        &mut metrics,
+    );
+    let got: Vec<(&str, bool)> = pts
+        .initiators
+        .iter()
+        .map(|p| (p.service.0.as_str(), p.id == p.element.point_id()))
+        .collect();
+    assert_eq!(
+        got,
+        [("counter", false), ("barista", false), ("counter", true)]
+    );
+    assert!(pts.initiators[1].id.0.ends_with("@barista"));
+    assert_eq!(metrics.of(Protocol::RabbitMq).unassigned_initiators, 1);
 }

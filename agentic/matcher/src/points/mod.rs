@@ -2,8 +2,8 @@
 
 mod message;
 
-use agentic_models::{Address, CodeElement, ConnectionPoint, Protocol, ServiceId, Side};
-use models::configuration::{ServiceDescription, assign_service};
+use agentic_models::{Address, CodeElement, ConnectionPoint, PointId, Protocol, ServiceId, Side};
+use models::configuration::{Attribution, ServiceDescription};
 use models::interaction_kind::host_of;
 use models::ir::evaluted::EvaluatedIR;
 use models::substitute::Substituter;
@@ -84,48 +84,48 @@ pub struct Points {
     pub receivers: Vec<ConnectionPoint>,
 }
 
-/// Every element of `ir` as a point. Unassigned initiators are dropped,
-/// unassigned receivers stay under the empty service; both are counted.
+/// Every element of `ir` as a point, one per owning service. Unassigned
+/// initiators are dropped, unassigned receivers stay under the empty service;
+/// both are counted.
 pub fn build(
     ir: &EvaluatedIR,
-    services: &[ServiceDescription],
+    owners: &Owners,
     substituter: &Substituter,
     metrics: &mut Metrics,
 ) -> Points {
     let mut out = Points::default();
     for c in &ir.restcalls {
-        let found = assigned(
+        let ids = assigned(
             &c.file_path,
             Protocol::Http,
             Side::Initiator,
-            services,
+            owners,
             metrics,
         );
-        if let Some(id) = found {
-            let target = substituter.apply(&c.target_uri);
-            out.initiators.push(rest_call(c.clone(), id, &target));
-        }
+        let target = substituter.apply(&c.target_uri);
+        out.initiators
+            .extend(per_owner(ids, |id| rest_call(c.clone(), id, &target)));
     }
     for e in &ir.endpoints {
-        let found = assigned(
+        let ids = assigned(
             &e.file_path,
             Protocol::Http,
             Side::Receiver,
-            services,
+            owners,
             metrics,
         );
         out.receivers
-            .push(endpoint(e.clone(), found.unwrap_or_default()));
+            .extend(per_owner(or_empty(ids), |id| endpoint(e.clone(), id)));
     }
     for m in &ir.message_edges {
-        add_message(m, services, substituter, metrics, &mut out);
+        add_message(m, owners, substituter, metrics, &mut out);
     }
     out
 }
 
 fn add_message(
     m: &MessageEdge,
-    services: &[ServiceDescription],
+    owners: &Owners,
     substituter: &Substituter,
     metrics: &mut Metrics,
     out: &mut Points,
@@ -135,32 +135,30 @@ fn add_message(
         metrics.of(protocol).topology += 1;
         return;
     };
-    match (
-        side,
-        assigned(&m.file_path, protocol, side, services, metrics),
-    ) {
-        (Side::Initiator, Some(id)) => {
-            out.initiators
-                .push(message(m.clone(), side, id, substituter))
-        }
-        (Side::Initiator, None) => {}
-        (Side::Receiver, id) => {
-            let p = message(m.clone(), side, id.unwrap_or_default(), substituter);
-            out.receivers.push(p);
-        }
+    let ids = assigned(&m.file_path, protocol, side, owners, metrics);
+    let make = |id| message(m.clone(), side, id, substituter);
+    match side {
+        Side::Initiator => out.initiators.extend(per_owner(ids, make)),
+        Side::Receiver => out.receivers.extend(per_owner(or_empty(ids), make)),
     }
 }
 
-/// The file's service; when there is none, logs it and counts it per protocol.
+/// The configured services and who owns which file.
+pub struct Owners<'a> {
+    pub services: &'a [ServiceDescription],
+    pub attribution: &'a Attribution,
+}
+
+/// The file's services; when there is none, logs it and counts it per protocol.
 fn assigned(
     file: &str,
     protocol: Protocol,
     side: Side,
-    services: &[ServiceDescription],
+    owners: &Owners,
     metrics: &mut Metrics,
-) -> Option<ServiceId> {
-    let found = assign_service(file, services);
-    if found.is_none() {
+) -> Vec<ServiceId> {
+    let found = owners.attribution.services_of(file, owners.services);
+    if found.is_empty() {
         eprintln!("[matcher] unassigned: {file}");
         let m = metrics.of(protocol);
         match side {
@@ -168,7 +166,32 @@ fn assigned(
             Side::Receiver => m.unassigned_receivers += 1,
         }
     }
-    found.map(|sd| ServiceId(sd.name.clone()))
+    found.iter().map(|sd| ServiceId(sd.name.clone())).collect()
+}
+
+/// The empty service for an unassigned receiver.
+fn or_empty(ids: Vec<ServiceId>) -> Vec<ServiceId> {
+    match ids.is_empty() {
+        true => vec![ServiceId::default()],
+        false => ids,
+    }
+}
+
+/// One point per service; copies of a shared element get `@service` ids.
+fn per_owner(
+    ids: Vec<ServiceId>,
+    make: impl Fn(ServiceId) -> ConnectionPoint,
+) -> Vec<ConnectionPoint> {
+    let shared = ids.len() > 1;
+    ids.into_iter()
+        .map(|id| {
+            let mut p = make(id);
+            if shared {
+                p.id = PointId(format!("{}@{}", p.id.0, p.service.0));
+            }
+            p
+        })
+        .collect()
 }
 
 /// `target` without scheme and authority; a relative target is kept whole.

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -36,6 +38,41 @@ pub fn assign_service<'s>(
     })
 }
 
+/// Services that own files outside every base directory, through imports.
+#[derive(Debug, Default, Clone)]
+pub struct Attribution {
+    /// File -> names of the services whose base-directory files import it.
+    imported_by: HashMap<String, Vec<String>>,
+}
+
+impl Attribution {
+    pub fn new(imported_by: HashMap<String, Vec<String>>) -> Self {
+        Self { imported_by }
+    }
+
+    /// The base-directory service of `file`; else each service importing it,
+    /// once per name, in configuration order.
+    pub fn services_of<'s>(
+        &self,
+        file: &str,
+        services: &'s [ServiceDescription],
+    ) -> Vec<&'s ServiceDescription> {
+        if let Some(sd) = assign_service(file, services) {
+            return vec![sd];
+        }
+        let Some(names) = self.imported_by.get(file) else {
+            return Vec::new();
+        };
+        let mut out: Vec<&ServiceDescription> = Vec::new();
+        for sd in services.iter().filter(|sd| names.contains(&sd.name)) {
+            if !out.iter().any(|o| o.name == sd.name) {
+                out.push(sd);
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +94,29 @@ mod tests {
         let got = assign_service("..\\empaia\\workbench-service\\wbs\\client.py", &services);
         assert_eq!(got.map(|s| s.name.as_str()), Some("wbs"));
         assert!(assign_service("../empaia/tools/x.py", &services).is_none());
+    }
+
+    #[test]
+    fn base_dir_wins_then_importers_in_config_order() {
+        let services = [
+            svc("counter", "shop/cmd/counter"),
+            svc("barista", "shop/cmd/barista"),
+        ];
+        let shared = "shop/pkg/pub/p.go";
+        let own = "shop/cmd/counter/main.go";
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect();
+        let a = Attribution::new(HashMap::from([
+            (shared.to_string(), names(&["barista", "counter"])),
+            (own.to_string(), names(&["barista"])),
+        ]));
+        let got = |f: &str| -> Vec<String> {
+            a.services_of(f, &services)
+                .iter()
+                .map(|s| s.name.clone())
+                .collect()
+        };
+        assert_eq!(got(shared), ["counter", "barista"]);
+        assert_eq!(got(own), ["counter"]);
+        assert!(got("shop/tools/x.go").is_empty());
     }
 }

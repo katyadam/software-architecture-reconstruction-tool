@@ -5,7 +5,13 @@
 //! default methods are the language-neutral fallback. The test-path rule is
 //! [`super::language::Language::is_test_path`], since the synthesizer needs it.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
 use super::project::TypedFileRecord;
+
+/// An import edge between project files: `(importer, imported)`.
+pub type ImportEdge = (String, String);
 
 pub trait LanguageRules: Sync {
     /// A callable's simple name from the header its extractor stores, e.g.
@@ -20,9 +26,63 @@ pub trait LanguageRules: Sync {
     fn sees_without_file_import(&self, _caller: &TypedFileRecord, _subject: &str) -> bool {
         false
     }
+
+    /// Edges from each of `files` (all of this language) to the project files
+    /// its code imports. Default: none, so only base directories attribute.
+    fn import_edges(
+        &self,
+        _files: &[&TypedFileRecord],
+        _project: &ProjectFiles,
+    ) -> Vec<ImportEdge> {
+        Vec::new()
+    }
+}
+
+/// Every project file path by directory, for import rules that resolve to packages.
+#[derive(Debug, Default)]
+pub struct ProjectFiles {
+    by_dir: HashMap<PathBuf, Vec<String>>,
+}
+
+impl ProjectFiles {
+    pub fn new<'a>(paths: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut by_dir: HashMap<PathBuf, Vec<String>> = HashMap::new();
+        for path in paths {
+            let dir = Path::new(path).parent().unwrap_or(Path::new(""));
+            by_dir
+                .entry(dir.to_path_buf())
+                .or_default()
+                .push(path.to_string());
+        }
+        Self { by_dir }
+    }
+
+    /// Files directly in `dir`, in input order.
+    pub fn in_dir(&self, dir: &Path) -> &[String] {
+        self.by_dir.get(dir).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// Both paths are in the same directory.
 pub fn same_dir(a: &str, b: &str) -> bool {
     std::path::Path::new(a).parent() == std::path::Path::new(b).parent()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_by_directory() {
+        let files = ProjectFiles::new(["../shop/a/x.go", "../shop/a/y.go", "../shop/a/b/z.go"]);
+        assert_eq!(
+            files.in_dir(Path::new("../shop/a")),
+            ["../shop/a/x.go", "../shop/a/y.go"]
+        );
+        assert_eq!(
+            files.in_dir(Path::new("../shop/./a/b")),
+            ["../shop/a/b/z.go"]
+        );
+        assert!(files.in_dir(Path::new("../shop")).is_empty());
+    }
 }
