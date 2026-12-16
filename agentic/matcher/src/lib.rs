@@ -1,5 +1,5 @@
 //! Static matcher: initiators -> receivers into `Matches`, no model.
-//! Points come from every protocol; only HTTP has matching rules so far.
+//! Points come from every protocol; HTTP and RPC have matching rules so far.
 //! Without Jev, every HTTP candidate becomes a link, as the baseline does.
 
 mod group;
@@ -8,6 +8,7 @@ pub mod jev;
 mod metrics;
 mod plan;
 mod points;
+mod rpc;
 mod services;
 
 use agentic_models::Matches;
@@ -87,6 +88,41 @@ mod tests {
         assert_eq!(m.unmatched[0].note, "no rules for Kafka");
         assert_eq!(metrics.protocols[&Protocol::Kafka].no_rules, 1);
         assert!(m.sdg.dependencies.is_empty());
+    }
+
+    #[test]
+    fn grpc_stub_links_statically_with_jev() {
+        let config = ConfigurationData {
+            service_descriptions: vec![svc("gw", "gw"), svc("auth", "auth")],
+        };
+        let mut producer = edge(
+            CommunicationProtocol::Grpc,
+            MessageRole::Producer,
+            "UserService/Register",
+        );
+        producer.file_path = "gw/handlers.go".into();
+        let mut consumer = edge(
+            CommunicationProtocol::Grpc,
+            MessageRole::Consumer,
+            "UserService",
+        );
+        consumer.file_path = "auth/main.go".into();
+        let p = plan(
+            &ir(vec![], vec![], vec![producer, consumer]),
+            &config,
+            &[],
+            true,
+        )
+        .expect("plan");
+        assert!(p.pending.is_empty());
+        let (m, metrics) = p.finish(vec![], vec![], vec![]);
+        let d = &m.sdg.dependencies[0];
+        let got = (d.source.0.as_str(), d.target.0.as_str(), d.protocol);
+        assert_eq!(got, ("gw", "auth", Protocol::Grpc));
+        assert_eq!(d.links[0].evidence[0].args, "service");
+        let grpc = &metrics.protocols[&Protocol::Grpc];
+        assert_eq!((grpc.single, grpc.no_rules, grpc.links), (1, 0, 1));
+        assert!(m.unmatched.is_empty());
     }
 
     fn call(file: &str, target: &str) -> models::RestCall {

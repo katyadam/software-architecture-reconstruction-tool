@@ -15,7 +15,7 @@ use models::substitute::Substituter;
 use crate::http::{self, MatchTag};
 use crate::metrics::Metrics;
 use crate::services::Services;
-use crate::{group, points};
+use crate::{group, points, rpc};
 
 /// An HTTP initiator the static rules did not settle.
 #[derive(Debug, Clone)]
@@ -129,6 +129,7 @@ fn match_one(call: &ConnectionPoint, ctx: &Ctx, metrics: &mut Metrics, out: &mut
             let target = ctx.substituter.apply(&c.target_uri);
             http_one(call, target, ctx, metrics, out);
         }
+        (Address::Rpc { .. }, _) => rpc_one(call, ctx, metrics, out),
         (Address::Unresolved { .. }, _) => {
             metrics.unresolved(protocol);
             let reason = UnmatchedReason::AddressUnresolved;
@@ -176,6 +177,29 @@ fn http_one(
     for (r, tag) in found {
         let kind = http::request_kind(call, &target, Some(r), ctx.services);
         let fact = http::static_fact(tag, r, &target);
+        out.links
+            .push((r.service.clone(), group::link(call, r, kind, fact)));
+    }
+}
+
+/// Links every RPC candidate, with or without `jev`: the proto service
+/// name is a strong key, and Jev decides HTTP only.
+fn rpc_one(call: &ConnectionPoint, ctx: &Ctx, metrics: &mut Metrics, out: &mut Out) {
+    let receivers = ctx
+        .by_protocol
+        .get(&call.protocol)
+        .map_or(&[][..], Vec::as_slice);
+    let found = rpc::candidates(call, receivers);
+    metrics.record(call.protocol, &found);
+    if found.is_empty() {
+        let reason = UnmatchedReason::NoCandidate;
+        out.unmatched
+            .push(group::unmatched(call, reason, String::new()));
+    }
+    let kind = rpc::request_kind(call, ctx.services);
+    let target = rpc::target(call);
+    for r in found {
+        let fact = rpc::static_fact(r, &target);
         out.links
             .push((r.service.clone(), group::link(call, r, kind, fact)));
     }
