@@ -212,7 +212,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let (matches, _) = match_static(&ir, &config, &[]).expect("matches");
+        let (matches, _) = match_static(&ir, &config, &Default::default(), &[]).expect("matches");
         let v = serde_json::to_value(legacy(&matches.sdg)).expect("serializes");
         assert_eq!(v["connections"], serde_json::json!([]));
         let mc = &v["message_connections"][0];

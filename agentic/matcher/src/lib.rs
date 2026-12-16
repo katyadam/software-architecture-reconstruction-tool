@@ -123,6 +123,7 @@ mod tests {
         let p = plan(
             &ir(vec![], vec![], vec![producer, consumer]),
             &config,
+            &Default::default(),
             &[],
             true,
         )
