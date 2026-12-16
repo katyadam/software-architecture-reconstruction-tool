@@ -6,8 +6,13 @@ use models::{
 use regex::Regex;
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
 
-use crate::extraction::enclosing_lookup::get_hashed_node_value;
-use crate::extraction::spring_values::value_placeholders;
+use crate::{
+    extraction::{
+        enclosing_lookup::{get_enclosing_node_by_kind, get_hashed_node_value},
+        spring_values::value_placeholders,
+    },
+    parsing::calls::split_receiver_and_name,
+};
 
 const KAFKA_LISTENER_QUERY: &str = r#"
 (method_declaration
@@ -39,6 +44,27 @@ const KAFKA_FILE_MARKERS: &[&str] = &[
 ];
 
 const KAFKA_STREAM_MARKERS: &[&str] = &[STREAMS_BUILDER_MARKER, KSTREAM_MARKER];
+
+/// Receiver types whose `send` publishes to Kafka, with the package their
+/// import must come from. A project class that merely shares the name (a
+/// `KafkaProducer` wrapper, say) has a different import and is rejected.
+const KAFKA_SENDER_TYPES: &[(&str, &str)] = &[
+    ("KafkaTemplate", SPRING_KAFKA_PACKAGE_MARKER),
+    ("ReplyingKafkaTemplate", SPRING_KAFKA_PACKAGE_MARKER),
+    ("KafkaProducer", APACHE_KAFKA_PACKAGE_MARKER),
+    ("Producer", APACHE_KAFKA_PACKAGE_MARKER),
+];
+const JAVA_THIS_PREFIX: &str = "this.";
+const JAVA_VAR_TYPE: &str = "var";
+const JAVA_IMPORT_NODE: &str = "import_declaration";
+const JAVA_FIELD_DECLARATION_NODE: &str = "field_declaration";
+const JAVA_LOCAL_VARIABLE_DECLARATION_NODE: &str = "local_variable_declaration";
+const JAVA_FORMAL_PARAMETER_NODE: &str = "formal_parameter";
+const JAVA_VARIABLE_DECLARATOR_NODE: &str = "variable_declarator";
+const JAVA_OBJECT_CREATION_NODE: &str = "object_creation_expression";
+/// Same order as the call extractor uses to find a call's enclosing function,
+/// so a declaration's scope hash matches `CallStatement::enclosing_function_hash`.
+const JAVA_FUNCTION_SCOPE_NODES: &[&str] = &["method_declaration", "constructor_declaration"];
 const KAFKA_LISTENER_ANNOTATION: &str = "@KafkaListener";
 const STREAM_OUTPUT_PATTERN: &str = r"\.to\s*\(\s*([A-Za-z_][A-Za-z0-9_\.]*)\s*\)";
 const STREAM_OUTPUT_METHOD: &str = "to";
@@ -86,12 +112,19 @@ impl KafkaIdentificationStrategy {
         let placeholders = value_placeholders(code);
         let kafka_file = contains_any_marker(code, KAFKA_FILE_MARKERS);
         let streams_file = contains_any_marker(code, KAFKA_STREAM_MARKERS);
+        let declared_types = OnceLock::new();
+        let ctx = CallContext {
+            file_path,
+            placeholders: &placeholders,
+            kafka_file,
+            streams_file,
+            code,
+            declared_types: &declared_types,
+        };
 
         calls
             .iter()
-            .filter_map(|call| {
-                self.identify_call(call, file_path, &placeholders, kafka_file, streams_file)
-            })
+            .filter_map(|call| self.identify_call(call, &ctx))
             .collect()
     }
 
@@ -216,17 +249,19 @@ impl KafkaIdentificationStrategy {
             .collect()
     }
 
-    fn identify_call(
-        &self,
-        call: &CallStatement,
-        file_path: &str,
-        placeholders: &HashMap<String, String>,
-        kafka_file: bool,
-        streams_file: bool,
-    ) -> Option<MessageEdge> {
+    fn identify_call(&self, call: &CallStatement, ctx: &CallContext) -> Option<MessageEdge> {
+        let CallContext {
+            file_path,
+            placeholders,
+            kafka_file,
+            streams_file,
+            ..
+        } = *ctx;
         let method = method_name(&call.function_name);
         match method.as_str() {
-            METHOD_SEND if kafka_file => self.identify_send(call, file_path, placeholders),
+            METHOD_SEND if kafka_file && ctx.is_kafka_sender(call) => {
+                self.identify_send(call, file_path, placeholders)
+            }
             PRODUCER_RECORD_MARKER if kafka_file => {
                 self.identify_producer_record(call, file_path, placeholders)
             }
@@ -410,6 +445,208 @@ impl KafkaIdentificationStrategy {
             file_path,
         ))
     }
+}
+
+/// What `identify_call` needs about the file beyond the call itself.
+struct CallContext<'a> {
+    file_path: &'a str,
+    placeholders: &'a HashMap<String, String>,
+    kafka_file: bool,
+    streams_file: bool,
+    code: &'a str,
+    /// Parsed on the first `send` only; most files have none.
+    declared_types: &'a OnceLock<DeclaredTypes>,
+}
+
+impl CallContext<'_> {
+    /// True when `send` is called on a Spring `KafkaTemplate` /
+    /// `ReplyingKafkaTemplate` or an Apache `KafkaProducer` / `Producer`.
+    ///
+    /// Uses the receiver type Pass 2 resolved when there is one, else the
+    /// type the receiver is declared with in this file. Either way the type
+    /// must resolve, through the file's imports, to a Kafka package.
+    fn is_kafka_sender(&self, call: &CallStatement) -> bool {
+        let declared = self
+            .declared_types
+            .get_or_init(|| DeclaredTypes::from_code(self.code));
+        match call.invoked_on.as_deref() {
+            Some(receiver_type) => declared.is_kafka_sender_type(receiver_type),
+            None => declared
+                .receiver_types(call)
+                .iter()
+                .any(|receiver_type| declared.is_kafka_sender_type(receiver_type)),
+        }
+    }
+}
+
+/// Imports and variable declarations of one Java file.
+#[derive(Default)]
+struct DeclaredTypes {
+    /// Imported names without `import`, `static` and `;`, e.g.
+    /// `org.springframework.kafka.core.KafkaTemplate` or `org.apache.kafka.clients.producer.*`.
+    imports: Vec<String>,
+    /// Variable name to its declarations: the enclosing function's hash
+    /// (`None` for fields) and the declared type.
+    variables: HashMap<String, Vec<(Option<String>, String)>>,
+}
+
+impl DeclaredTypes {
+    fn from_code(code: &str) -> Self {
+        let mut parser = tree_sitter::Parser::new();
+        if parser
+            .set_language(&tree_sitter_java::LANGUAGE.into())
+            .is_err()
+        {
+            return Self::default();
+        }
+        let Some(tree) = parser.parse(code, None) else {
+            return Self::default();
+        };
+        let mut declared = Self::default();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            declared.collect(node, code);
+            let mut cursor = node.walk();
+            stack.extend(node.named_children(&mut cursor));
+        }
+        declared
+    }
+
+    fn collect(&mut self, node: Node, code: &str) {
+        let text = |n: Node| code[n.start_byte()..n.end_byte()].to_string();
+        match node.kind() {
+            JAVA_IMPORT_NODE => {
+                let import = text(node);
+                let import = import
+                    .trim()
+                    .trim_start_matches("import")
+                    .trim_start()
+                    .trim_start_matches("static")
+                    .trim_end_matches(';');
+                self.imports
+                    .push(statix::strings::normalize_whitespace(import).replace(' ', ""));
+            }
+            JAVA_FIELD_DECLARATION_NODE | JAVA_LOCAL_VARIABLE_DECLARATION_NODE => {
+                let Some(type_node) = node.child_by_field_name("type") else {
+                    return;
+                };
+                let scope = (node.kind() == JAVA_LOCAL_VARIABLE_DECLARATION_NODE)
+                    .then(|| function_scope_hash(node, code))
+                    .flatten();
+                let mut cursor = node.walk();
+                for declarator in node
+                    .named_children(&mut cursor)
+                    .filter(|n| n.kind() == JAVA_VARIABLE_DECLARATOR_NODE)
+                {
+                    let Some(name) = declarator.child_by_field_name("name") else {
+                        continue;
+                    };
+                    let mut declared_type = text(type_node);
+                    if declared_type == JAVA_VAR_TYPE {
+                        // `var p = new KafkaProducer<>(props)`: take the constructed type.
+                        match declarator
+                            .child_by_field_name("value")
+                            .filter(|v| v.kind() == JAVA_OBJECT_CREATION_NODE)
+                            .and_then(|v| v.child_by_field_name("type"))
+                        {
+                            Some(created) => declared_type = text(created),
+                            None => continue,
+                        }
+                    }
+                    self.variables
+                        .entry(text(name))
+                        .or_default()
+                        .push((scope.clone(), declared_type));
+                }
+            }
+            JAVA_FORMAL_PARAMETER_NODE => {
+                if let (Some(type_node), Some(name)) = (
+                    node.child_by_field_name("type"),
+                    node.child_by_field_name("name"),
+                ) {
+                    self.variables
+                        .entry(text(name))
+                        .or_default()
+                        .push((function_scope_hash(node, code), text(type_node)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Types the call's receiver is declared with. Parameters and locals of
+    /// the enclosing function shadow fields; a receiver that is not a plain
+    /// variable (`a.b`, `get()`) has no declared type here.
+    fn receiver_types(&self, call: &CallStatement) -> Vec<&str> {
+        let Some((receiver, _)) = split_receiver_and_name(&call.function_name) else {
+            return Vec::new();
+        };
+        let receiver = receiver.strip_prefix(JAVA_THIS_PREFIX).unwrap_or(receiver);
+        let Some(declarations) = self.variables.get(receiver) else {
+            return Vec::new();
+        };
+        let in_scope = |scope: Option<&str>| -> Vec<&str> {
+            declarations
+                .iter()
+                .filter(|(s, _)| s.as_deref() == scope)
+                .map(|(_, t)| t.as_str())
+                .collect()
+        };
+        let local = match call.enclosing_function_hash.as_deref() {
+            Some(hash) => in_scope(Some(hash)),
+            None => Vec::new(),
+        };
+        if local.is_empty() {
+            in_scope(None)
+        } else {
+            local
+        }
+    }
+
+    /// True when `type_name` (simple or qualified, generics allowed) names one
+    /// of [`KAFKA_SENDER_TYPES`] from its Kafka package.
+    fn is_kafka_sender_type(&self, type_name: &str) -> bool {
+        let base = type_name.split('<').next().unwrap_or(type_name).trim();
+        let (qualifier, simple) = match base.rsplit_once('.') {
+            Some((qualifier, simple)) => (Some(qualifier), simple),
+            None => (None, base),
+        };
+        KAFKA_SENDER_TYPES
+            .iter()
+            .filter(|(name, _)| *name == simple)
+            .any(|(_, package)| match qualifier {
+                Some(qualifier) => qualifier.starts_with(package),
+                None => self.imports_from(simple, package),
+            })
+    }
+
+    /// True when the file's imports bind `simple` to a class under `package`:
+    /// an exact import from it, or a wildcard import of a package under it
+    /// with no exact import of `simple` from elsewhere.
+    fn imports_from(&self, simple: &str, package: &str) -> bool {
+        let suffix = format!(".{simple}");
+        let mut exact = self
+            .imports
+            .iter()
+            .filter_map(|import| import.strip_suffix(&suffix));
+        match exact.next() {
+            Some(first) => first.starts_with(package) || exact.any(|p| p.starts_with(package)),
+            None => self.imports.iter().any(|import| {
+                import
+                    .strip_suffix(".*")
+                    .is_some_and(|p| p.starts_with(package))
+            }),
+        }
+    }
+}
+
+/// Hash of the method (else constructor) enclosing `node`, matching how the
+/// call extractor computes `CallStatement::enclosing_function_hash`.
+fn function_scope_hash(node: Node, code: &str) -> Option<String> {
+    JAVA_FUNCTION_SCOPE_NODES
+        .iter()
+        .find_map(|kind| get_enclosing_node_by_kind(node, kind))
+        .map(|n| get_hashed_node_value(n, code))
 }
 
 fn contains_any_marker(code: &str, markers: &[&str]) -> bool {

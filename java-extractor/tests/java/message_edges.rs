@@ -169,3 +169,81 @@ class Streams {
             && edge.topic.as_deref() == Some("orderTopic")
     }));
 }
+
+#[test]
+fn java_kafka_send_requires_a_kafka_client_receiver() {
+    let strategy = KafkaIdentificationStrategy::new();
+    let producers = |code: &str, file: &str| -> Vec<String> {
+        let tree = get_tree(code);
+        let calls = CallStatementsExtractor.extract(code, &tree, file);
+        strategy
+            .identify_from_calls(&calls, code, file)
+            .into_iter()
+            .filter(|edge| edge.role == MessageRole::Producer)
+            .filter_map(|edge| edge.topic)
+            .collect()
+    };
+
+    // A project class named `KafkaProducer` wrapping the template: its
+    // `send(key, payload)` is not a Kafka send, the key is not a topic.
+    let wrapper_user = r#"
+package com.example.payment.service;
+
+import com.example.payment.producer.KafkaProducer;
+
+class OrderPaymentManagementService {
+    private final KafkaProducer kafkaProducer;
+
+    OrderPaymentManagementService(KafkaProducer kafkaProducer) {
+        this.kafkaProducer = kafkaProducer;
+    }
+
+    Order newOrder(Order order) {
+        kafkaProducer.send(order.getOrderNumber(), order);
+        return order;
+    }
+}
+"#;
+    assert!(producers(wrapper_user, "OrderPaymentManagementService.java").is_empty());
+
+    // The wrapper itself sends through Spring's `KafkaTemplate`.
+    let wrapper = r#"
+package com.example.payment.producer;
+
+import org.springframework.kafka.core.KafkaTemplate;
+
+public class KafkaProducer {
+    private final KafkaTemplate<String, Order> kafkaTemplate;
+
+    public KafkaProducer(KafkaTemplate<String, Order> kafkaTemplate) {
+        this.kafkaTemplate = kafkaTemplate;
+    }
+
+    public void send(String key, Order payload) {
+        kafkaTemplate.send("payment-orders", key, payload);
+    }
+}
+"#;
+    assert_eq!(
+        producers(wrapper, "KafkaProducer.java"),
+        vec!["payment-orders"]
+    );
+
+    // Apache client, typed or `var`, through a wildcard import; a
+    // `ProducerRecord` is still a producer edge on its own.
+    let apache = r#"
+import org.apache.kafka.clients.producer.*;
+
+class Audit {
+    void publish(Producer<String, String> producer) {
+        producer.send(auditRecord);
+        var client = new KafkaProducer<String, String>(props);
+        client.send(billingRecord);
+        Object record = new ProducerRecord("audit", "event");
+    }
+}
+"#;
+    let mut topics = producers(apache, "Audit.java");
+    topics.sort();
+    assert_eq!(topics, vec!["audit", "auditRecord", "billingRecord"]);
+}
