@@ -1,5 +1,6 @@
 #[macro_use]
 pub mod macros;
+pub mod attribution;
 pub mod call_graph;
 pub mod impact;
 pub mod java_analysis;

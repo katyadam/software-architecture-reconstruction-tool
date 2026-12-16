@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use std::io;
 
 use agent_loop::{Guard, Log, Outcome, Session, SessionKey, run_guarded_session};
-use agentic_models::{Excluded, Link, PointId, ServiceId, Unmatched, UnmatchedReason};
+use agentic_models::{
+    ConnectionPoint, Excluded, Link, PointId, ServiceId, Unmatched, UnmatchedReason,
+};
 use agentic_tools::{PointTools, ToolCtx};
 use extractor_runtime::pipeline::pass3::OperandBindings;
 
@@ -28,7 +30,14 @@ const BUDGET: usize = 6;
 
 pub struct JevCtx<'a> {
     pub tools: ToolCtx<'a>,
+    /// Keyed by the element's own id, shared by all its per-service copies.
     pub bindings: &'a HashMap<PointId, OperandBindings>,
+}
+
+impl JevCtx<'_> {
+    fn bindings_of(&self, call: &ConnectionPoint) -> Option<&OperandBindings> {
+        self.bindings.get(&call.element.point_id())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -50,7 +59,7 @@ pub async fn resolve<F: JevFactory>(
     let mut out = JevResult::default();
     for p in pending {
         out.metrics.initiators += 1;
-        let tools = PointTools::new(&ctx.tools, &p.call, ctx.bindings.get(&p.call.id));
+        let tools = PointTools::new(&ctx.tools, &p.call, ctx.bindings_of(&p.call));
         let resolved = match tools {
             Some(tools) => {
                 let run = Run {
@@ -84,7 +93,7 @@ async fn one<F: JevFactory>(
 ) -> io::Result<Resolved> {
     let p = run.p;
     let receivers = ctx.tools.receivers;
-    let task = task::service_task(p, ctx.bindings.get(&p.call.id), run.tools.call());
+    let task = task::service_task(p, ctx.bindings_of(&p.call), run.tools.call());
     let answers = answers::services(&p.call, &ctx.tools.config.service_descriptions, receivers);
     if answers.options.is_empty() {
         let note = format!("no service has {:?} receivers", p.call.protocol);

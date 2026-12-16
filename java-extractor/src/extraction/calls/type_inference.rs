@@ -89,15 +89,20 @@ pub(in crate::extraction) fn find_invoked_type(
     enclosing_class_name: &Option<String>,
     assignments_map: &HashMap<AssignmentKey, Assignment>,
 ) -> Option<String> {
-    // Find assignments that assign to invoked object variable
-    // Take only those, where the variable_name in assignment is the invoked_object
-    // and are either inside the same function or inside the same class (entity).
-    let assignments = assignments_map
-        .iter()
-        .filter(|(key, _)| {
-            key.variable_name == invoked_object
-                && (Scope::from_enclosing_function(enclosing_function_name.clone()) == key.scope
-                    || Scope::from_enclosing_class(enclosing_class_name.clone()) == key.scope)
+    // Find assignments to the invoked object variable, in the enclosing function first and
+    // then in the enclosing class: a parameter or local shadows a field of the same name.
+    // Direct key lookups keep the result independent of the map's iteration order.
+    let scopes = [
+        Scope::from_enclosing_function(enclosing_function_name.clone()),
+        Scope::from_enclosing_class(enclosing_class_name.clone()),
+    ];
+    let assignments = scopes
+        .into_iter()
+        .filter_map(|scope| {
+            assignments_map.get_key_value(&AssignmentKey {
+                scope,
+                variable_name: invoked_object.to_string(),
+            })
         })
         .collect::<Vec<(&AssignmentKey, &Assignment)>>();
 

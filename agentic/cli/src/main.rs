@@ -69,8 +69,14 @@ async fn main() -> Result<()> {
     };
     let external: HashMap<String, String> = constants.iter().cloned().collect();
 
-    let extracted = extract::extract(&args.project_dir, &external)?;
-    let plan = agentic_matcher::plan(&extracted.ir, &config, &constants, args.jev)?;
+    let extracted = extract::extract(&args.project_dir, &config.service_descriptions, &external)?;
+    let plan = agentic_matcher::plan(
+        &extracted.ir,
+        &config,
+        &extracted.attribution,
+        &constants,
+        args.jev,
+    )?;
     let r = match &client {
         Some(c) => jev::run(c, &plan, &extracted, &config, &external, &args.output_dir).await?,
         None => JevResult::default(),

@@ -128,7 +128,7 @@ class Messaging {
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
             && edge.role == MessageRole::Producer
-            && edge.topic.as_deref() == Some("topic.name.payment")
+            && edge.topic.as_deref() == Some("${topic.name.payment}")
     }));
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
@@ -138,7 +138,7 @@ class Messaging {
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
             && edge.role == MessageRole::Consumer
-            && edge.topic.as_deref() == Some("topic.name.payment")
+            && edge.topic.as_deref() == Some("${topic.name.payment}")
     }));
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka

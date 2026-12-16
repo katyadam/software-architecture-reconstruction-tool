@@ -7,7 +7,9 @@ use clients::typesafe::TypeSafeClient;
 use extractor_runtime::call_graph::{CallGraphProvider, resolve_edges, wala::WalaJavaProvider};
 use extractor_runtime::pipeline::collect_files;
 use extractor_runtime::pipeline::pass3::{Resolver, evaluate_with_llm, pass_attr, pass_module};
-use extractor_runtime::pipeline::{build_project_ir, collect_syntactic_records, evaluate};
+use extractor_runtime::pipeline::{
+    build_project_ir, collect_syntactic_records, evaluate, placeholders,
+};
 use models::{Callable, CodeElementsAggregate, ConfigurationData};
 use std::collections::HashMap;
 use std::fs;
@@ -26,13 +28,15 @@ pub async fn get_all_code_elements(
     let Some(resolver) = resolver else {
         return get_all_code_elements_with_progress(project_dir, external_constants, true);
     };
-    let file_records = collect_syntactic_records(collect_files(project_dir)?, true)?;
+    let paths = collect_files(project_dir)?;
+    let scopes = placeholders::scopes(&paths);
+    let file_records = collect_syntactic_records(paths, true)?;
     let project_ir = build_project_ir(file_records);
     let per_file_attrs = pass_attr::resolve_all(&project_ir, external_constants);
     let per_file_module_consts =
         pass_module::resolve_all(&project_ir, external_constants, &per_file_attrs);
     println!("Evaluating residuals with resolver...");
-    let evaluated_ir = evaluate_with_llm(
+    let mut evaluated_ir = evaluate_with_llm(
         project_ir,
         external_constants,
         &per_file_attrs,
@@ -42,6 +46,7 @@ pub async fn get_all_code_elements(
         typesafe_client,
     )
     .await;
+    placeholders::resolve_message_edges(&mut evaluated_ir, &scopes);
     Ok(CodeElementsAggregate::from(evaluated_ir))
 }
 
@@ -167,18 +172,20 @@ fn get_code_elements_from_paths_with_progress(
     external_constants: &HashMap<String, String>,
     report_progress: bool,
 ) -> Result<CodeElementsAggregate> {
+    let scopes = placeholders::scopes(&paths);
     let file_records = collect_syntactic_records(paths, report_progress)?;
     let project_ir = build_project_ir(file_records);
     let per_file_attrs = pass_attr::resolve_all(&project_ir, external_constants);
     let per_file_module_consts =
         pass_module::resolve_all(&project_ir, external_constants, &per_file_attrs);
 
-    let evaluated_ir = evaluate(
+    let mut evaluated_ir = evaluate(
         &project_ir,
         external_constants,
         &per_file_attrs,
         &per_file_module_consts,
     );
+    placeholders::resolve_message_edges(&mut evaluated_ir, &scopes);
 
     Ok(CodeElementsAggregate::from(evaluated_ir))
 }

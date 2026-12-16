@@ -1,8 +1,11 @@
 //! Go rules for shared extractor-runtime code.
 
+use std::fs;
 use std::path::Path;
 
-use models::ir::language_rules::{LanguageRules, same_dir};
+use crate::extraction::module_imports;
+
+use models::ir::language_rules::{ImportEdge, LanguageRules, ProjectFiles, same_dir};
 use models::ir::project::TypedFileRecord;
 
 /// Callable names are stored bare: the neutral simple name fits.
@@ -27,5 +30,10 @@ impl LanguageRules for GoRules {
                 .iter()
                 .any(|i| i.orig_module.rsplit('/').next() == Some(p))
         })
+    }
+
+    /// Module-internal package imports, resolved through the nearest `go.mod`.
+    fn import_edges(&self, files: &[&TypedFileRecord], project: &ProjectFiles) -> Vec<ImportEdge> {
+        module_imports::import_edges(files, project, |p| fs::read_to_string(p).ok())
     }
 }

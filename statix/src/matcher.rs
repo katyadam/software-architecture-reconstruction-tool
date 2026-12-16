@@ -30,27 +30,25 @@ pub fn find_closest_callable_impl(
     params: &[VarType],
 ) -> Option<String> {
     let mut highest: usize = 0;
-    let mut winner: Option<&str> = None;
+    let mut winner: Option<String> = None;
 
-    for header in callables.keys() {
-        let Some((cur_name, cur_params)) = parse_callable_header_manual(header) else {
-            continue;
-        };
-        if cur_name != name || cur_params.len() != params.len() {
-            continue;
+    callables.visit_candidates(name, &mut |header, cur_params| {
+        if cur_params.len() != params.len() {
+            return;
         }
         let matched = params
             .iter()
             .zip(cur_params.iter())
             .filter(|(a, b)| a == b)
             .count();
-        if winner.is_none_or(|w| matched > highest || (matched == highest && header < w)) {
+        let current = winner.as_deref();
+        if current.is_none_or(|w| matched > highest || (matched == highest && header < w)) {
             highest = matched;
-            winner = Some(header);
+            winner = Some(header.to_string());
         }
-    }
+    });
 
-    winner.map(str::to_string)
+    winner
 }
 
 /// Parse a callable header string into `(name, [param_types])`.
