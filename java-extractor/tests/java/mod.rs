@@ -4,6 +4,7 @@ mod callables;
 mod calls;
 mod endpoints;
 mod entities;
+mod grpc_edges;
 mod import_graph;
 mod imports;
 mod integration;

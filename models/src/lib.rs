@@ -11,6 +11,7 @@ pub mod entities;
 pub mod enums;
 pub mod go_impact;
 pub mod go_package_impact;
+pub mod grpc_stubs;
 pub mod impact;
 pub mod imports;
 pub mod interaction_kind;
