@@ -1,4 +1,5 @@
 use anyhow::Result;
+pub mod code_elements_export;
 pub mod configured_java_impact;
 pub mod go_impact_output;
 pub mod java_impact_inputs;
@@ -6,6 +7,7 @@ pub mod messaging_links;
 use extractor_runtime::call_graph::{CallGraphProvider, resolve_edges, wala::WalaJavaProvider};
 use extractor_runtime::pipeline::pass3::{pass_attr, pass_module};
 use extractor_runtime::pipeline::{build_project_ir, dispatch_syntactic, evaluate};
+use models::ir::project::ProjectIR;
 use models::{Callable, CodeElementsAggregate, ConfigurationData, ir::syntax::FileRecord};
 use std::collections::HashMap;
 use std::fs;
@@ -134,6 +136,12 @@ fn get_code_elements_with_progress(
         .filter(|path| include_path(path))
         .collect();
     get_code_elements_from_paths_with_progress(paths, external_constants, report_progress)
+}
+
+/// Runs Pass 1 and Pass 2 only: elements are identified but not evaluated or matched.
+pub fn get_raw_project_ir(project_dir: &PathBuf) -> Result<ProjectIR> {
+    let file_records = collect_syntactic_records(collect_files(project_dir)?, false)?;
+    Ok(build_project_ir(file_records))
 }
 
 fn get_code_elements_from_paths_with_progress(
