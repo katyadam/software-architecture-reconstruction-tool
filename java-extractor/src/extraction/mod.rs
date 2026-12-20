@@ -27,6 +27,7 @@ mod enclosing_lookup;
 pub mod endpoints;
 pub mod entities;
 pub mod extractor;
+pub mod gateway_routes;
 pub mod imports;
 pub mod message_edges;
 pub mod properties;

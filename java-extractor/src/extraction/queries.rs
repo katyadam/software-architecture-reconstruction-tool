@@ -79,6 +79,12 @@ pub const FEIGN_METHODS_QUERY: &str = r#"
 )
 "#;
 
+/// Names of every annotation, with or without arguments (gateway route markers).
+pub const ANNOTATION_NAMES_QUERY: &str = r#"
+[(marker_annotation name: (_) @name)
+ (annotation name: (_) @name)]
+"#;
+
 pub const CALLABLES_QUERY: &str = r#"
 [
     (method_declaration

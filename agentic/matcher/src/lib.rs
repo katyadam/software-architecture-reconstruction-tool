@@ -10,6 +10,7 @@ pub mod jev;
 mod metrics;
 mod plan;
 mod points;
+mod routes;
 mod rpc;
 mod services;
 

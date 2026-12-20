@@ -2,7 +2,7 @@
 //! SDG JSON shape, which score.py reads.
 
 use agentic_models::{CodeElement, ConnectionPoint, InteractionKind, Protocol, Sdg};
-use models::{Endpoint, MessageEdge, RestCall};
+use models::{ConfigRoute, Endpoint, MessageEdge, RestCall};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -42,7 +42,12 @@ pub struct Request {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<Endpoint>,
     /// The original element, so test-path detection sees the real file.
-    pub restcall: RestCall,
+    /// Left out for a config route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restcall: Option<RestCall>,
+    /// The config route behind a gateway link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<ConfigRoute>,
     pub kind: InteractionKind,
 }
 
@@ -59,9 +64,11 @@ pub fn legacy(sdg: &Sdg) -> LegacySdg {
                 .links
                 .iter()
                 .filter_map(|l| {
+                    let (restcall, route) = origin(&l.initiator)?;
                     Some(Request {
                         endpoint: l.receiver.as_ref().and_then(endpoint),
-                        restcall: rest_call(&l.initiator)?,
+                        restcall,
+                        route,
                         kind: l.kind,
                     })
                 })
@@ -116,9 +123,11 @@ fn endpoint(p: &ConnectionPoint) -> Option<Endpoint> {
     }
 }
 
-fn rest_call(p: &ConnectionPoint) -> Option<RestCall> {
+/// The REST call or config route an HTTP link starts at.
+fn origin(p: &ConnectionPoint) -> Option<(Option<RestCall>, Option<ConfigRoute>)> {
     match &p.element {
-        CodeElement::RestCall(c) => Some(c.clone()),
+        CodeElement::RestCall(c) => Some((Some(c.clone()), None)),
+        CodeElement::Route(r) => Some((None, Some(r.clone()))),
         _ => None,
     }
 }
@@ -140,6 +149,33 @@ mod tests {
             urls: vec![format!("http://{name}:8000")],
             java_analysis: None,
         }
+    }
+
+    #[test]
+    fn route_link_is_gateway_connection() {
+        let config = ConfigurationData {
+            service_descriptions: vec![svc("gw"), svc("order")],
+        };
+        let ir = EvaluatedIR {
+            config_routes: vec![ConfigRoute {
+                file_path: "gw/application.yml".into(),
+                owner_root: None,
+                path: Some("/orders/**".into()),
+                framework: "zuul".into(),
+                target: models::RouteTarget::ServiceId("order".into()),
+            }],
+            ..Default::default()
+        };
+        let (m, _) = match_static(&ir, &config, &Default::default(), &[]).expect("matches");
+        let json = serde_json::to_value(legacy(&m.sdg)).expect("json");
+        let conn = &json["connections"][0];
+        assert_eq!(
+            (conn["source_id"].as_str(), conn["target_id"].as_str()),
+            (Some("gw"), Some("order"))
+        );
+        assert_eq!(conn["kind"], "Gateway");
+        assert!(conn["requests"][0].get("restcall").is_none());
+        assert_eq!(conn["requests"][0]["route"]["framework"], "zuul");
     }
 
     #[test]

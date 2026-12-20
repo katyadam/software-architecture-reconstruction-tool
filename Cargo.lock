@@ -288,6 +288,7 @@ dependencies = [
  "anyhow",
  "clap",
  "clients",
+ "env-scraper",
  "extractor-runtime",
  "models",
  "serde",
@@ -1536,6 +1537,7 @@ name = "env-scraper"
 version = "0.1.0"
 dependencies = [
  "log",
+ "models",
  "serde",
  "serde_yaml",
  "statix",
@@ -1628,6 +1630,7 @@ dependencies = [
  "chrono",
  "clients",
  "dotenvy",
+ "env-scraper",
  "env_logger",
  "futures-util",
  "go-extractor",

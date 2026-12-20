@@ -4,6 +4,7 @@ pub mod pass1;
 pub mod pass2;
 pub mod pass3;
 pub mod placeholders;
+pub mod routes;
 
 pub use files::{collect_files, collect_syntactic_records};
 pub use pass1::dispatch_syntactic;

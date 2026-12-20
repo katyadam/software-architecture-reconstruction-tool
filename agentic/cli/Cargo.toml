@@ -9,6 +9,7 @@ agentic-matcher = { workspace = true }
 agentic-models = { workspace = true }
 agentic-tools = { workspace = true }
 clients = { workspace = true }
+env-scraper = { workspace = true }
 extractor-runtime = { workspace = true }
 models = { workspace = true }
 

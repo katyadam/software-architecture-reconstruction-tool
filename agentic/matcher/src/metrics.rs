@@ -10,6 +10,7 @@ pub struct Metrics {
     /// Only protocols with at least one extracted element.
     pub protocols: BTreeMap<Protocol, ProtocolMetrics>,
     pub dependencies: usize,
+    pub routes: RouteMetrics,
     /// Present only when Jev ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jev: Option<JevMetrics>,
@@ -34,6 +35,18 @@ pub struct JevMetrics {
     pub unmatched: BTreeMap<String, usize>,
     /// By reason name.
     pub excluded: BTreeMap<String, usize>,
+}
+
+/// Gateway and proxy routes from configuration.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RouteMetrics {
+    pub found: usize,
+    /// Explicit route links; implicit ones are counted in `implicit_links`.
+    pub linked: usize,
+    pub implicit_links: usize,
+    /// No configured service matches the target, or it is the gateway itself.
+    pub unresolved: usize,
+    pub unassigned: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

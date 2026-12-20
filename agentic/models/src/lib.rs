@@ -2,7 +2,7 @@
 //! take and return [`Matches`].
 
 use models::source_code::SourceSpan;
-use models::{CommunicationProtocol, Endpoint, HttpMethod, MessageEdge, RestCall};
+use models::{CommunicationProtocol, ConfigRoute, Endpoint, HttpMethod, MessageEdge, RestCall};
 use serde::{Deserialize, Serialize};
 
 pub use models::InteractionKind;
@@ -89,6 +89,13 @@ pub struct Link {
     pub match_source: MatchSource,
     pub confidence: Option<f64>,
     pub evidence: Vec<Fact>,
+}
+
+impl Link {
+    /// Starts at a config route, not at code.
+    pub fn is_route(&self) -> bool {
+        matches!(self.initiator.element, CodeElement::Route(_))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,13 +206,15 @@ pub enum CodeElement {
     RestCall(RestCall),
     Endpoint(Endpoint),
     Message(MessageEdge),
+    /// A gateway or proxy route from configuration.
+    Route(ConfigRoute),
 }
 
 impl CodeElement {
     /// gRPC arrives as a `MessageEdge`, so the protocol comes from the edge.
     pub fn protocol(&self) -> Protocol {
         match self {
-            Self::RestCall(_) | Self::Endpoint(_) => Protocol::Http,
+            Self::RestCall(_) | Self::Endpoint(_) | Self::Route(_) => Protocol::Http,
             Self::Message(edge) => Protocol::from(&edge.protocol),
         }
     }
@@ -221,6 +230,7 @@ impl CodeElement {
                 format!("{:?} {}", e.http_method, e.uri),
             ),
             Self::Message(m) => ("message", &m.function_hash, m.destination.clone()),
+            Self::Route(r) => ("route", &String::new(), route_raw(r)),
         };
         let Location { file, span } = self.location();
         let mut id = format!("{file}#{function_hash}#{kind}#{raw}");
@@ -239,6 +249,7 @@ impl CodeElement {
             ),
             Self::Endpoint(e) => (&e.file_path, None),
             Self::Message(m) => (&m.file_path, None),
+            Self::Route(r) => (&r.file_path, None),
         };
         Location {
             file: file.clone(),
@@ -251,6 +262,7 @@ impl CodeElement {
             Self::RestCall(c) => &c.file_path,
             Self::Endpoint(e) => &e.file_path,
             Self::Message(m) => &m.file_path,
+            Self::Route(r) => &r.file_path,
         }
     }
 
@@ -259,8 +271,14 @@ impl CodeElement {
             Self::RestCall(c) => &c.function_name,
             Self::Endpoint(e) => &e.function_name,
             Self::Message(m) => &m.function_name,
+            Self::Route(r) => &r.framework,
         }
     }
+}
+
+/// Path pattern, a space, then the target.
+fn route_raw(r: &ConfigRoute) -> String {
+    format!("{} {}", r.path.as_deref().unwrap_or(""), r.target)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -334,6 +352,20 @@ mod tests {
             confidence: None,
             evidence: vec![],
         }
+    }
+
+    #[test]
+    fn route_point_id_and_protocol() {
+        let route = CodeElement::Route(models::ConfigRoute {
+            file_path: "zuul/src/main/resources/bootstrap.yml".into(),
+            owner_root: None,
+            path: Some("/orders/**".into()),
+            framework: "zuul".into(),
+            target: models::RouteTarget::ServiceId("order".into()),
+        });
+        assert!(route.point_id().0.contains("#route#/orders/** order"));
+        assert_eq!(route.protocol(), Protocol::Http);
+        assert_eq!(route.location().span, None);
     }
 
     #[test]

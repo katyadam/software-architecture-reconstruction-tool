@@ -13,9 +13,19 @@ mod tests {
     fn ordering_encodes_precedence() {
         // TestOrigin > Reflexive > HealthInfra as a *precedence*, which as an
         // Ord means TestOrigin sorts first. Business sorts before all of them.
-        assert!(InteractionKind::Business < InteractionKind::TestOrigin);
+        assert!(InteractionKind::Business < InteractionKind::Gateway);
+        assert!(InteractionKind::Gateway < InteractionKind::TestOrigin);
         assert!(InteractionKind::TestOrigin < InteractionKind::Reflexive);
         assert!(InteractionKind::Reflexive < InteractionKind::HealthInfra);
+    }
+
+    #[test]
+    fn rollup_gateway_beats_test_origin() {
+        let kinds = [InteractionKind::TestOrigin, InteractionKind::Gateway];
+        assert_eq!(
+            InteractionKind::rollup(kinds.into_iter()),
+            InteractionKind::Gateway
+        );
     }
 
     #[test]
