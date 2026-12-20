@@ -9,6 +9,7 @@ statix = { workspace = true }
 clients = { workspace = true }
 python-extractor = { workspace = true }
 java-extractor = { workspace = true }
+env-scraper = { workspace = true }
 sage = { workspace = true }
 go-extractor = { workspace = true }
 

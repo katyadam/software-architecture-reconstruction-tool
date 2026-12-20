@@ -1,9 +1,11 @@
 //! Java adapter for `models::placeholders`: one property scope per build module,
 //! from its `src/main/resources` files and those of the project modules it
-//! depends on (a shared `common` module, say). Own values win.
+//! depends on (a shared `common` module, say). Own values win. Config-server
+//! shared files (`shared.rs`) sit under a module's own values.
 
 mod modules;
 mod parse;
+mod shared;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -16,33 +18,74 @@ const RESOURCES: &str = "/src/main/resources/";
 const BUILD_FILES: &[&str] = &["pom.xml", "build.gradle", "build.gradle.kts"];
 const APPLICATION_PREFIX: &str = "application";
 
+/// One build module with its merged properties and the files they came from.
+pub(crate) struct ModuleProperties {
+    pub root: String,
+    pub properties: Properties,
+    /// Own resource files; directories a config server serves are left out.
+    pub files: Vec<String>,
+    /// Config-server shared files served to this module.
+    pub shared: Vec<String>,
+}
+
 /// Scopes for the project files `paths`, read from disk.
 pub fn scopes(paths: &[PathBuf]) -> PropertyScopes {
-    let paths: Vec<String> = paths
+    scopes_with(&normalized(paths), |p| std::fs::read_to_string(p).ok())
+}
+
+pub(crate) fn normalized(paths: &[PathBuf]) -> Vec<String> {
+    paths
         .iter()
         .filter_map(|p| p.to_str())
         .map(|p| p.replace('\\', "/"))
-        .collect();
-    scopes_with(&paths, |p| std::fs::read_to_string(p).ok())
+        .collect()
 }
 
 /// Scopes for `paths`, reading build and resource files with `read`.
 pub fn scopes_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> PropertyScopes {
+    let mut out = PropertyScopes::default();
+    for m in module_properties(paths, &read) {
+        if !m.properties.is_empty() {
+            out.add(&m.root, m.properties);
+        }
+    }
+    out
+}
+
+/// Every build module of `paths` with its merged properties.
+pub(crate) fn module_properties(
+    paths: &[String],
+    read: &impl Fn(&str) -> Option<String>,
+) -> Vec<ModuleProperties> {
     let modules: Vec<Module> = paths
         .iter()
         .filter(|p| BUILD_FILES.contains(&file_name(p)))
         .filter_map(|p| module(p, &read(p)?))
         .collect();
-    let own: Vec<Properties> = modules
-        .iter()
-        .map(|m| own_properties(m, paths, &read))
+    let files: Vec<Vec<String>> = modules.iter().map(|m| resource_files(m, paths)).collect();
+    let own: Vec<Properties> = files.iter().map(|f| read_files(f, read)).collect();
+    let served = shared::served_dirs(modules.iter().map(|m| m.root.as_str()).zip(&own));
+    let files: Vec<Vec<String>> = files
+        .into_iter()
+        .map(|f| {
+            f.into_iter()
+                .filter(|p| !shared::is_served(p, &served))
+                .collect()
+        })
         .collect();
-    let mut out = PropertyScopes::default();
-    for i in 0..modules.len() {
+    let own: Vec<Properties> = files.iter().map(|f| read_files(f, read)).collect();
+    let mut out = Vec::new();
+    for (i, files) in files.into_iter().enumerate() {
         let props = classpath(i, &modules, &own, &mut BTreeSet::new());
-        if !props.is_empty() {
-            out.add(&modules[i].root, props);
-        }
+        let shared = shared::files_for(&served, paths, &props);
+        let mut properties = read_files(&shared, read);
+        properties.extend(props);
+        out.push(ModuleProperties {
+            root: modules[i].root.clone(),
+            properties,
+            files,
+            shared,
+        });
     }
     out
 }
@@ -51,25 +94,33 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// The module's resource files, `application*` last so they override the rest.
-fn own_properties(
-    m: &Module,
-    paths: &[String],
-    read: &impl Fn(&str) -> Option<String>,
-) -> Properties {
+fn resource_files(m: &Module, paths: &[String]) -> Vec<String> {
     let prefix = format!("{}{RESOURCES}", m.root);
-    let mut files: Vec<&String> = paths.iter().filter(|p| p.starts_with(&prefix)).collect();
+    paths
+        .iter()
+        .filter(|p| p.starts_with(&prefix))
+        .cloned()
+        .collect()
+}
+
+/// Properties of `files`, `application*` last so they override the rest.
+fn read_files(files: &[String], read: &impl Fn(&str) -> Option<String>) -> Properties {
+    let mut files: Vec<&String> = files.iter().collect();
     files.sort_by_key(|p| (file_name(p).starts_with(APPLICATION_PREFIX), p.as_str()));
     let mut out = Properties::new();
     for path in files {
-        let parsed = match path.rsplit_once('.').map(|(_, ext)| ext) {
-            Some("properties") => read(path).map(|t| parse::properties_file(&t)),
-            Some("yml" | "yaml") => read(path).map(|t| parse::yaml_file(&t)),
-            _ => None,
-        };
-        out.extend(parsed.unwrap_or_default());
+        out.extend(read_file(path, read).unwrap_or_default());
     }
     out
+}
+
+/// One `.properties` or YAML file, flattened; `None` for other files.
+pub(crate) fn read_file(path: &str, read: &impl Fn(&str) -> Option<String>) -> Option<Properties> {
+    match path.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("properties") => read(path).map(|t| parse::properties_file(&t)),
+        Some("yml" | "yaml") => read(path).map(|t| parse::yaml_file(&t)),
+        _ => None,
+    }
 }
 
 /// Dependencies' properties first, recursively, then the module's own on top.

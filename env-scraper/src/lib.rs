@@ -4,6 +4,7 @@
 pub mod discovery;
 pub mod merge;
 pub mod parsers;
+pub mod routes;
 
 use std::collections::HashMap;
 use std::path::Path;

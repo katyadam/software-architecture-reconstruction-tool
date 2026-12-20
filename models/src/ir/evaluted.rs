@@ -1,5 +1,5 @@
 use crate::{
-    CallStatement, Callable, CodeElementsAggregate, Endpoint, Entity, MessageEdge,
+    CallStatement, Callable, CodeElementsAggregate, ConfigRoute, Endpoint, Entity, MessageEdge,
     ResolvedCallEdge, RestCall,
 };
 
@@ -15,6 +15,8 @@ pub struct EvaluatedIR {
     pub call_statements: Vec<CallStatement>,
     /// Enrichment edges resolved from an external static call-graph provider.
     pub resolved_call_edges: Vec<ResolvedCallEdge>,
+    /// Gateway and proxy routes from configuration; not synthesized.
+    pub config_routes: Vec<ConfigRoute>,
 }
 
 impl From<EvaluatedIR> for CodeElementsAggregate {

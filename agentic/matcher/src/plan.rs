@@ -1,7 +1,7 @@
 //! Static pass: candidates per initiator, links for the settled ones, the
 //! rest left pending for Jev. `finish` groups everything into `Matches`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use agentic_models::{
     Address, CodeElement, ConnectionPoint, Excluded, Link, Matches, Protocol, Sdg, Service,
@@ -15,7 +15,7 @@ use models::substitute::Substituter;
 use crate::http::{self, MatchTag};
 use crate::metrics::Metrics;
 use crate::services::Services;
-use crate::{channel, group, points, rpc};
+use crate::{channel, group, points, routes, rpc};
 
 /// An HTTP initiator the static rules did not settle.
 #[derive(Debug, Clone)]
@@ -34,6 +34,10 @@ pub struct Plan {
     links: Vec<(ServiceId, Link)>,
     unmatched: Vec<Unmatched>,
     services: Vec<Service>,
+    /// `Discovered` route initiators, linked in `finish`.
+    discovered: Vec<ConnectionPoint>,
+    /// Services that declare routes; never entry services.
+    gateways: BTreeSet<ServiceId>,
 }
 
 /// Static pass. With `jev`, only strong matches are linked; other HTTP
@@ -53,7 +57,11 @@ pub fn plan(
         attribution,
     };
     let points = points::build(ir, &owners, &substituter, &mut metrics);
-    let mut out = Out::default();
+    let routed = routes::plan(&ir.config_routes, &owners, &mut metrics);
+    let mut out = Out {
+        links: routed.links,
+        ..Out::default()
+    };
     {
         let mut by_protocol: BTreeMap<Protocol, Vec<&ConnectionPoint>> = BTreeMap::new();
         for r in &points.receivers {
@@ -79,6 +87,8 @@ pub fn plan(
         metrics,
         links: out.links,
         unmatched: out.unmatched,
+        discovered: routed.discovered,
+        gateways: routed.gateways,
     })
 }
 
@@ -92,10 +102,20 @@ impl Plan {
     ) -> (Matches, Metrics) {
         self.links.extend(links);
         self.unmatched.extend(unmatched);
+        let implicit = routes::implicit_links(
+            &self.discovered,
+            &self.links,
+            &self.services,
+            &self.gateways,
+        );
+        self.metrics.routes.implicit_links = implicit.len();
+        self.links.extend(implicit);
         let dependencies = group::dependencies(self.links);
         let mut metrics = self.metrics;
         for d in &dependencies {
-            metrics.of(d.protocol).links += d.links.len();
+            // Route links are counted in `metrics.routes`.
+            let code = d.links.iter().filter(|l| !l.is_route()).count();
+            metrics.of(d.protocol).links += code;
         }
         metrics.dependencies = dependencies.len();
         let sdg = Sdg {

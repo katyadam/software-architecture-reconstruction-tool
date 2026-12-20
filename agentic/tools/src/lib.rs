@@ -61,7 +61,7 @@ impl<'a> PointTools<'a> {
                 Subject::rest_call(rc, bindings.unwrap_or(&none), ctx.project)
             }
             CodeElement::Message(edge) => Subject::message(edge, ctx.project),
-            CodeElement::Endpoint(_) => return None,
+            CodeElement::Endpoint(_) | CodeElement::Route(_) => return None,
         };
         let origin = ctx
             .project

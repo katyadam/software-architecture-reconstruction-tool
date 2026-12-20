@@ -155,5 +155,6 @@ fn assemble(
             .flat_map(|f| f.call_statements.iter().map(|c| c.metadata.clone()))
             .collect(),
         resolved_call_edges: vec![],
+        config_routes: vec![],
     }
 }

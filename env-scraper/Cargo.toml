@@ -9,6 +9,7 @@ serde_yaml = "0.9"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 statix = { workspace = true }
+models = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"

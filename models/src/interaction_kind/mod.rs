@@ -26,6 +26,9 @@ pub enum InteractionKind {
     /// A real cross-service business dependency. The only kind that is scored.
     #[default]
     Business,
+    /// A gateway or proxy route declared in configuration. Production
+    /// config, so it beats every non-business kind in the rollup.
+    Gateway,
     /// The call site lives in test code.
     TestOrigin,
     /// A self-call -- localhost or the caller's own configured host.
