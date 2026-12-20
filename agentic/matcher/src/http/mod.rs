@@ -64,7 +64,7 @@ pub fn candidates<'a>(
         .filter_map(|e| {
             let s = segments(path(e));
             match_tag(&c, &s, leading_hole, host_known)
-                .filter(|_| has_evidence(&c, &s))
+                .filter(|_| has_evidence(&c, &s, host_known))
                 .map(|t| (*e, t, s))
         })
         .collect();
@@ -92,6 +92,8 @@ fn scope<'a>(
             .iter()
             .copied()
             .filter(|e| method(e) == method(call))
+            // Unassigned receivers have no service to link to, as for RPC and channels.
+            .filter(|e| !e.service.0.is_empty())
     };
     let owns_host = |e: &ConnectionPoint| {
         !host.is_empty()

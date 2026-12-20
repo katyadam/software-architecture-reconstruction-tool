@@ -3,9 +3,12 @@
 //! depends on (a shared `common` module, say). Own values win. Config-server
 //! shared files (`shared.rs`) sit under a module's own values.
 
+mod context_path;
 mod modules;
 mod parse;
 mod shared;
+
+pub use context_path::context_path;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

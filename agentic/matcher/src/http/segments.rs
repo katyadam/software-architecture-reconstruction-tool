@@ -28,8 +28,9 @@ pub(super) fn match_tag(
 }
 
 /// True when some aligned position is literal on both sides; `{a}/{b}` unifies with anything.
-pub(super) fn has_evidence(c: &[&str], s: &[&str]) -> bool {
-    !literals(c, s).is_empty()
+/// Two root paths are evidence too, once the host is known.
+pub(super) fn has_evidence(c: &[&str], s: &[&str], host_known: bool) -> bool {
+    !literals(c, s).is_empty() || (host_known && c.is_empty() && s.is_empty())
 }
 
 /// Path segments without scheme, authority, query or fragment.

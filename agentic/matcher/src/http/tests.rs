@@ -337,3 +337,37 @@ fn static_link_fact() {
         format!("medical-data-service | GET /v3/cases/{{case_id}} <- {target}")
     );
 }
+
+#[test]
+fn root_call_matches_root_endpoint_of_known_host() {
+    let b = svc("service-b", 8080);
+    let eps = [
+        ep(&b, HttpMethod::GET, "/"),
+        ep(&b, HttpMethod::GET, "/{id}"),
+    ];
+    let c = call(HttpMethod::GET, "http://service-b:8080/");
+    let got: Vec<_> = found(&c, &eps).iter().map(|(r, t)| (path(r), *t)).collect();
+    assert_eq!(got, vec![("/", MatchTag::Exact)]);
+}
+
+#[test]
+fn root_call_needs_known_host() {
+    let b = svc("service-b", 8080);
+    let eps = [ep(&b, HttpMethod::GET, "/")];
+    assert!(found(&call(HttpMethod::GET, "/"), &eps).is_empty());
+    let only_var = [ep(&b, HttpMethod::GET, "/{id}")];
+    assert!(found(&call(HttpMethod::GET, "http://service-b:8080/"), &only_var).is_empty());
+}
+
+#[test]
+fn unassigned_receiver_skipped() {
+    let none = svc("", 0);
+    let eps = [ep(&none, HttpMethod::POST, "/uaa/users")];
+    assert!(
+        found(
+            &call(HttpMethod::POST, "http://auth-service/uaa/users"),
+            &eps
+        )
+        .is_empty()
+    );
+}
