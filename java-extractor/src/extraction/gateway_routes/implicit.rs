@@ -5,15 +5,13 @@ use std::sync::OnceLock;
 
 use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
 
+use crate::extraction::queries::ANNOTATION_NAMES_QUERY;
+
 const ANNOTATION: &str = "EnableZuulProxy";
-const QUERY: &str = r#"
-[(marker_annotation name: (_) @name)
- (annotation name: (_) @name)]
-"#;
 
 fn query() -> Option<&'static Query> {
     static Q: OnceLock<Option<Query>> = OnceLock::new();
-    Q.get_or_init(|| Query::new(&tree_sitter_java::LANGUAGE.into(), QUERY).ok())
+    Q.get_or_init(|| Query::new(&tree_sitter_java::LANGUAGE.into(), ANNOTATION_NAMES_QUERY).ok())
         .as_ref()
 }
 
