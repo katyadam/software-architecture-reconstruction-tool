@@ -1,3 +1,4 @@
+pub mod context_paths;
 pub mod facts;
 pub mod files;
 pub mod pass1;

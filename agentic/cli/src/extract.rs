@@ -11,7 +11,7 @@ use extractor_runtime::pipeline::pass3::{
     OperandBindings, evaluate_with_bindings, pass_attr, pass_module,
 };
 use extractor_runtime::pipeline::{
-    build_project_ir, collect_files, collect_syntactic_records, placeholders, routes,
+    build_project_ir, collect_files, collect_syntactic_records, context_paths, placeholders, routes,
 };
 use models::RestCall;
 use models::configuration::{Attribution, ServiceDescription};
@@ -41,6 +41,7 @@ pub fn extract(
     let module_consts = pass_module::resolve_all(&project, constants, &attrs);
     let (mut ir, bindings) = evaluate_with_bindings(&project, constants, &attrs, &module_consts);
     placeholders::resolve_message_edges(&mut ir, &scopes);
+    context_paths::apply_context_paths(&mut ir, &scopes);
     ir.config_routes = config_routes;
     let bindings = by_point(&ir.restcalls, bindings);
     Ok(Extracted {
