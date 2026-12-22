@@ -23,6 +23,7 @@ use crate::{
 
 pub mod callables;
 pub mod class_hierarchy;
+pub mod env_lookup;
 pub mod error;
 pub mod expr;
 pub mod go;
@@ -196,6 +197,7 @@ pub fn symbolic_evaluation_with_env(
     matcher: Box<dyn CallableMatcher>,
     initial_env: &HashMap<String, (Option<String>, Expr)>,
 ) -> Result<symbolic::AnalysisResult, error::EvalError> {
-    let ctx = AnalysisContext::new(callables_map, matcher.into());
+    let mut ctx = AnalysisContext::new(callables_map, matcher.into());
+    ctx.deployed = Some(initial_env);
     SymbolicEvaluator::eval_callable_with_env(callable_signature, &ctx, initial_env)
 }

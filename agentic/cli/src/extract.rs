@@ -6,9 +6,10 @@ use std::path::Path;
 
 use agentic_models::{CodeElement, PointId};
 use anyhow::Result;
+use env_scraper::ScopedEnv;
 use extractor_runtime::attribution::attribute;
 use extractor_runtime::pipeline::pass3::{
-    OperandBindings, evaluate_with_bindings, pass_attr, pass_module,
+    OperandBindings, env_lookups, evaluate_with_bindings, pass_attr, pass_module,
 };
 use extractor_runtime::pipeline::{
     build_project_ir, collect_files, collect_syntactic_records, context_paths, placeholders, routes,
@@ -33,11 +34,15 @@ pub fn extract(
 ) -> Result<Extracted> {
     let paths = collect_files(project)?;
     let scopes = placeholders::scopes(&paths);
-    let config_routes = routes::collect(&paths, &scopes, &env_scraper::ScopedEnv::scrape(project));
+    let env = ScopedEnv::scrape(project).with_deployment(project, services);
+    let config_routes = routes::collect(&paths, &scopes, &env);
     let records = collect_syntactic_records(paths, false)?;
     let project = build_project_ir(records);
     let attribution = attribute(&project, services);
-    let attrs = pass_attr::resolve_all(&project, constants);
+    let mut attrs = pass_attr::resolve_all(&project, constants);
+    // Only drops the names the user set: no scraped value becomes a project constant.
+    let env = env.layer_under(&mut constants.clone());
+    env_lookups::bind(&mut attrs, &project, constants, &env);
     let module_consts = pass_module::resolve_all(&project, constants, &attrs);
     let (mut ir, bindings) = evaluate_with_bindings(&project, constants, &attrs, &module_consts);
     placeholders::resolve_message_edges(&mut ir, &scopes);

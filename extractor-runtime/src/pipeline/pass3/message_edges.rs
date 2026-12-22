@@ -8,10 +8,14 @@ use models::{
     },
 };
 
-use statix::strings::unquote;
+use statix::{
+    env_lookup::{ENV_READ, EnvLookup, is_env_key},
+    strings::unquote,
+};
 
 use crate::pipeline::pass3::{
     env::{Env, build_constants_env, build_file_env},
+    language_backend::evaluation_for,
     pass_module::PerFileModuleConsts,
 };
 
@@ -135,25 +139,89 @@ fn evaluate_single_edge(edge: &MessageEdge, file: &TypedFileRecord, env: &Env) -
     }
 }
 
+/// A destination field after resolution.
+pub(super) struct Resolved {
+    pub text: String,
+    /// The text is a literal or a deployed value, not just the best text there is.
+    pub known: bool,
+}
+
+impl Resolved {
+    fn known(text: String) -> Self {
+        Self { text, known: true }
+    }
+
+    fn unknown(text: String) -> Self {
+        Self { text, known: false }
+    }
+}
+
+fn resolve_value(raw: &str, file: &TypedFileRecord, env: &Env) -> String {
+    resolve(raw, file, env).text
+}
+
 /// Resolves a value through the supported sources in precedence order.
 /// A string literal is the value itself and is never looked up (#172).
-fn resolve_value(raw: &str, file: &TypedFileRecord, env: &Env) -> String {
+pub(super) fn resolve(raw: &str, file: &TypedFileRecord, env: &Env) -> Resolved {
     if let Some(literal) = unquote(raw.trim()) {
-        return literal.to_string();
+        return Resolved::known(literal.to_string());
+    }
+    if let Some(value) = env_lookup_in(raw, file).and_then(|lookup| lookup.value(env)) {
+        return Resolved::known(value);
     }
     let cleaned = statix::strings::clean_python_string(raw.trim());
     if cleaned.is_empty() {
-        return cleaned;
+        return Resolved::unknown(cleaned);
     }
 
+    let by_name = |text: String| resolve_declared(&cleaned, text, file, env);
     resolve_from_env(&cleaned, env)
+        .map(by_name)
         .or_else(|| resolve_self_attr(&cleaned, file, env))
-        .or_else(|| resolve_from_env_by_attr(&cleaned, &file.file_path, env))
+        // Extractors may reduce a lookup to the bare name.
+        .or_else(|| EnvLookup::of(&cleaned).value(env).map(Resolved::known))
+        .or_else(|| resolve_from_env_by_attr(&cleaned, &file.file_path, env).map(by_name))
         .or_else(|| resolve_conditional_fallback(&cleaned, file, env))
-        .unwrap_or(cleaned)
+        .unwrap_or_else(|| Resolved::unknown(cleaned.clone()))
 }
+
+/// `text` is what `name` is declared as. An environment lookup there takes the value of
+/// the service that reads it, which may not be the one that declares it (#140).
+fn resolve_declared(name: &str, text: String, file: &TypedFileRecord, env: &Env) -> Resolved {
+    let Some(lookup) = env_lookup_in(&text, file) else {
+        return Resolved::unknown(text);
+    };
+    if let Some(value) = lookup.value(env) {
+        return Resolved::known(value);
+    }
+    let default = env
+        .contains_key(ENV_READ)
+        .then(|| initializer_default(name, file))
+        .flatten();
+    Resolved::unknown(default.unwrap_or(text))
+}
+
+fn env_lookup_in(text: &str, file: &TypedFileRecord) -> Option<EnvLookup> {
+    evaluation_for(file.language)?.env_lookup(text)
+}
+
+/// Literal default of the initializer parameter `name`, if all initializers agree.
+fn initializer_default(name: &str, file: &TypedFileRecord) -> Option<String> {
+    let mut defaults = file
+        .callables
+        .iter()
+        .filter(|c| c.metadata.name.starts_with(INITIALIZER_FUNCTION_PREFIX))
+        .flat_map(|c| &c.metadata.parameters)
+        .filter(|p| p.name == name)
+        .map(|p| unquote(p.initial_value.as_deref()?));
+    let first = defaults.next()??;
+    defaults
+        .all(|other| other == Some(first))
+        .then(|| first.to_string())
+}
+
 /// Resolves `self.*` references assigned in the class initializer.
-fn resolve_self_attr(raw: &str, file: &TypedFileRecord, env: &Env) -> Option<String> {
+fn resolve_self_attr(raw: &str, file: &TypedFileRecord, env: &Env) -> Option<Resolved> {
     if !raw.starts_with(SELF_ATTRIBUTE_PREFIX) {
         return None;
     }
@@ -169,13 +237,13 @@ fn resolve_self_attr(raw: &str, file: &TypedFileRecord, env: &Env) -> Option<Str
             _ => None,
         })
         .min_by_key(|(name, _)| *name)
-        .map(|(_, assignment)| resolve_value(&assignment.value, file, env))
+        .map(|(_, assignment)| resolve(&assignment.value, file, env))
 }
 
 /// Extracts and resolves the fallback branch of a conditional expression.
-fn resolve_conditional_fallback(raw: &str, file: &TypedFileRecord, env: &Env) -> Option<String> {
+fn resolve_conditional_fallback(raw: &str, file: &TypedFileRecord, env: &Env) -> Option<Resolved> {
     let (_condition, fallback) = raw.split_once(CONDITIONAL_FALLBACK_SEPARATOR)?;
-    Some(resolve_value(fallback, file, env))
+    Some(resolve(fallback, file, env))
 }
 
 /// Resolves an exact name from the evaluated environment.
@@ -197,6 +265,7 @@ fn resolve_from_env_by_attr(raw: &str, file_path: &str, env: &Env) -> Option<Str
 
     let mut candidates = env
         .iter()
+        .filter(|(name, _)| !is_env_key(name))
         .filter_map(|(name, (_, expr))| {
             let upper_name = name.to_ascii_uppercase();
             if upper_name == attr

@@ -24,41 +24,33 @@ pub struct DiscoveredFile {
 ///
 /// Pass an empty `sources` slice to discover all supported kinds.
 pub fn discover(root: &Path, sources: &[SourceKind], max_depth: usize) -> Vec<DiscoveredFile> {
-    let mut found = Vec::new();
+    files(root, max_depth)
+        .filter_map(|path| {
+            let kind = classify(&path)?;
+            let wanted = sources.is_empty() || sources.contains(&kind);
+            wanted.then(|| {
+                debug!("discovery: found {:?} {:?}", kind, path);
+                DiscoveredFile { path, kind }
+            })
+        })
+        .collect()
+}
 
-    let walker = WalkDir::new(root)
+/// Every file under `root` outside the skipped directories, in name order.
+pub fn files(root: &Path, max_depth: usize) -> impl Iterator<Item = PathBuf> {
+    WalkDir::new(root)
         .max_depth(max_depth)
         .follow_links(false)
         // Ties go to the first file found, so the order must not come from the filesystem.
         .sort_by_file_name()
         .into_iter()
-        .filter_entry(|e| !is_ignored(e.path()));
-
-    for entry in walker.filter_map(|e| match e {
-        Ok(entry) => Some(entry),
-        Err(e) => {
-            warn!("walkdir error: {e}");
-            None
-        }
-    }) {
-        let path = entry.path();
-
-        if !path.is_file() {
-            continue;
-        }
-
-        if let Some(kind) = classify(path)
-            && (sources.is_empty() || sources.contains(&kind))
-        {
-            debug!("discovery: found {:?} {:?}", kind, path);
-            found.push(DiscoveredFile {
-                path: path.to_owned(),
-                kind,
-            });
-        }
-    }
-
-    found
+        .filter_entry(|e| !is_ignored(e.path()))
+        .filter_map(|e| {
+            e.inspect_err(|e| warn!("walkdir error: {e}"))
+                .ok()
+                .map(|e| e.into_path())
+                .filter(|path| path.is_file())
+        })
 }
 
 /// Returns `true` for directories (and their children) that should be skipped.
@@ -103,6 +95,16 @@ fn is_dotenv(name: &str) -> bool {
     false
 }
 
+/// Below every real source: an example file only shows what a value may look like.
+pub const EXAMPLE_PRIORITY: u8 = 10;
+
+/// `.env.example`, `.env.sample` and the like.
+fn is_example(name: &str) -> bool {
+    [".example", ".sample", ".template", ".dist"]
+        .iter()
+        .any(|suffix| name.starts_with(".env") && name.ends_with(suffix))
+}
+
 /// Compute the merge priority for a discovered dotenv file.
 /// Returns the priority value matching the plan's conflict-resolution table.
 pub fn dotenv_priority(path: &Path) -> u8 {
@@ -111,6 +113,7 @@ pub fn dotenv_priority(path: &Path) -> u8 {
     match name {
         ".env" => 100,
         ".env.local" => 95,
+        n if is_example(n) => EXAMPLE_PRIORITY,
         n if n.starts_with(".env.") => 90, // .env.production, .env.development, etc.
         _ => 60,                           // sample.env, development.env, production.env, *.env
     }

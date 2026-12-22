@@ -20,7 +20,7 @@ use crate::extraction::{
     },
     module::build_module_callable,
     restcalls::identification::{
-        method_call::MethodCallIdentificationStrategy, strategy::IdentificationStrategy,
+        method_call::MethodCallIdentificationStrategy, strategy::IdentificationStrategy, urllib,
     },
 };
 
@@ -132,11 +132,12 @@ pub fn identify(file: &mut TypedFileRecord) {
     let rabbitmq_strategy = RabbitMqIdentificationStrategy::new();
     let kafka_strategy = KafkaIdentificationStrategy::new();
 
-    let restcalls: Vec<_> = file
+    let mut restcalls: Vec<_> = file
         .call_statements
         .iter()
         .filter_map(|call| restcall_strategy.identify_restcall(&call.metadata, &file.file_path))
         .collect();
+    restcalls.extend(urllib::identify(file));
 
     let mut message_edges: Vec<_> = file
         .call_statements

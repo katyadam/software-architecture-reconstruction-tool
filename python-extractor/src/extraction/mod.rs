@@ -2,6 +2,7 @@ pub mod assignments;
 pub mod callables;
 pub mod calls;
 pub mod common;
+pub mod container_env;
 pub mod endpoints;
 pub mod entities;
 pub mod enums;

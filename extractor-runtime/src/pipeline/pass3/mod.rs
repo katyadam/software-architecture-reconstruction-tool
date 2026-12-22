@@ -1,6 +1,7 @@
 pub(crate) mod callables;
 mod constants;
 mod env;
+pub mod env_lookups;
 pub(crate) mod language_backend;
 mod llm_enhance;
 mod message_edges;
@@ -10,7 +11,7 @@ mod path_values;
 mod restcalls;
 mod route_prefixes;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use clients::typesafe::TypeSafeClient;
 use models::{
@@ -141,16 +142,24 @@ fn assemble(
         per_file_module_consts,
     );
     let files = &project_ir.files;
+    // A module is a callable of its own only if it calls or registers something.
+    let used: HashSet<&str> = endpoints
+        .iter()
+        .map(|e| e.function_hash.as_str())
+        .chain(restcalls.iter().map(|r| r.function_hash.as_str()))
+        .collect();
+    let callables = files
+        .iter()
+        .flat_map(|f| f.callables.iter().map(|pc| &pc.metadata))
+        .filter(|c| c.name != MODULE_CALLABLE_NAME || used.contains(c.hash.as_str()))
+        .cloned()
+        .collect();
     EvaluatedIR {
         entities: files.iter().flat_map(|f| f.entities.clone()).collect(),
         endpoints,
         restcalls,
         message_edges,
-        callables: files
-            .iter()
-            .flat_map(|f| f.callables.iter().map(|pc| pc.metadata.clone()))
-            .filter(|c| c.name != MODULE_CALLABLE_NAME)
-            .collect(),
+        callables,
         call_statements: files
             .iter()
             .flat_map(|f| f.call_statements.iter().map(|c| c.metadata.clone()))

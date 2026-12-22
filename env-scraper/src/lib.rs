@@ -1,7 +1,9 @@
 //! `env-scraper` — pure business logic for discovering and parsing environment
-//! variable definitions from `.env*` and `docker-compose*.{yml,yaml}` files.
+//! variable definitions from `.env*` and `docker-compose*.{yml,yaml}` files,
+//! and which of them a source file reads, Kubernetes manifests included.
 
 pub mod discovery;
+pub mod kubernetes;
 pub mod merge;
 pub mod parsers;
 pub mod routes;

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use models::ir::ast::Expr;
-use statix::symbolic::AnalysisResult;
+use statix::{python::env_lookup::env_lookup_in, symbolic::AnalysisResult};
 
 type ResolvedPart = Vec<String>;
 
@@ -160,7 +160,11 @@ fn resolve_fstring(
                         .and_then(|t| enums_map.get(t))
                         .cloned()
                         .unwrap_or_else(|| vec![format!("{{{}}}", var_name)]),
-                    _ => vec![format!("{{{}}}", var_name)],
+                    _ => vec![
+                        env_lookup_in(var_name)
+                            .and_then(|lookup| lookup.value(&analysis_result.final_env))
+                            .unwrap_or_else(|| format!("{{{}}}", var_name)),
+                    ],
                 };
                 resolved_parts.push(resolved);
             }

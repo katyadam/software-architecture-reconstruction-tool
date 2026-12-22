@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use crate::extraction::endpoints::class_views;
+
 use models::{HttpMethod, ir::project::TypedFileRecord};
 
 /// Applies Python-specific endpoint transformations after project-wide type
@@ -7,6 +9,7 @@ use models::{HttpMethod, ir::project::TypedFileRecord};
 /// details remain inside the Python extractor.
 pub(super) fn post_process(files: &mut [&mut TypedFileRecord]) {
     enrich_urlpattern_methods(files);
+    class_views::set_methods(files);
 }
 
 fn enrich_urlpattern_methods(files: &mut [&mut TypedFileRecord]) {

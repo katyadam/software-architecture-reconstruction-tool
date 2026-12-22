@@ -12,3 +12,4 @@ const HTTP_METHODS: &[&str] = &[
 ];
 pub mod method_call;
 pub mod strategy;
+pub mod urllib;

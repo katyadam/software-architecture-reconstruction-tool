@@ -97,6 +97,71 @@ urlpatterns = [
     );
 }
 
+#[test]
+fn class_based_views_serve_their_handlers_and_generic_methods() {
+    let urls = |class: &str| {
+        format!("from django.urls import path\n\nurlpatterns = [path('x/', {class}.as_view())]\n")
+    };
+    let views = |class: &str| {
+        format!(
+            "from rest_framework import generics\n\n\nclass {class}:\n    \"\"\"Doc\"\"\"\n    serializer = 1\n\n    def post(self, request):\n        return 1\n"
+        )
+    };
+    let methods = |base: &str| {
+        let ir = evaluated(
+            vec![
+                py(&urls("Items"), "p/a/urls.py"),
+                py(&views(&format!("Items({base})")), "p/a/views.py"),
+                // Same name in another service.
+                py(&views("Items(generics.DestroyAPIView)"), "p/b/views.py"),
+            ],
+            &HashMap::new(),
+        );
+        let mut methods: Vec<String> = ir
+            .endpoints
+            .iter()
+            .map(|e| format!("{:?}", e.http_method))
+            .collect();
+        methods.sort();
+        methods
+    };
+    assert_eq!(methods("APIView"), ["POST"]);
+    assert_eq!(methods("generics.ListCreateAPIView"), ["GET", "POST"]);
+    assert_eq!(
+        methods("generics.RetrieveUpdateDestroyAPIView"),
+        ["DELETE", "GET", "PATCH", "POST", "PUT"]
+    );
+    // A base that is not known may serve GET.
+    assert_eq!(methods("BaseItems"), ["GET", "POST"]);
+    assert_eq!(methods("BaseAPIView"), ["GET", "POST"]);
+}
+
+#[test]
+fn imported_class_based_view_wins_over_an_equally_near_one() {
+    let methods = |import: &str| {
+        let view = |base: &str| {
+            format!(
+                "from rest_framework import generics\n\n\nclass Items(generics.{base}):\n    queryset = 1\n"
+            )
+        };
+        let urls = format!(
+            "from django.urls import path\n{import}\n\nurlpatterns = [path('x/', Items.as_view())]\n"
+        );
+        let files = vec![
+            py(&urls, "p/urls.py"),
+            py(&view("CreateAPIView"), "p/orders/views.py"),
+            py(&view("DestroyAPIView"), "p/users/views.py"),
+        ];
+        let endpoints = evaluated(files, &HashMap::new()).endpoints;
+        endpoints.iter().map(|e| e.http_method).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        methods("from p.orders.views import Items"),
+        [HttpMethod::POST]
+    );
+    assert_eq!(methods("from other import Items"), [HttpMethod::GET]);
+}
+
 /// Passes 2 and 3, as both real callers run them.
 fn evaluated(
     records: Vec<models::ir::syntax::FileRecord>,

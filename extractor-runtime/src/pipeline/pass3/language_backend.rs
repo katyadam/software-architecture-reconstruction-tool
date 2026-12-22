@@ -5,8 +5,12 @@ use java_extractor::extraction::restcalls::evaluation::uri_generator::generate_t
 use models::ir::language::Language;
 use python_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as python_generate_target_uris;
 use statix::{
-    go::matcher::GoCallableMatcher, java::matcher::JavaCallableMatcher, matcher::CallableMatcher,
-    python::matcher::PythonCallableMatcher, symbolic::AnalysisResult,
+    env_lookup::{EnvLookup, EnvUse},
+    go::matcher::GoCallableMatcher,
+    java::matcher::JavaCallableMatcher,
+    matcher::CallableMatcher,
+    python::{env_lookup::env_lookup_in, matcher::PythonCallableMatcher},
+    symbolic::AnalysisResult,
 };
 
 /// Language-specific behaviour needed during Pass 3 REST-call evaluation.
@@ -23,6 +27,10 @@ pub(crate) trait LanguageSpecificEvaluator {
         analysis: &AnalysisResult,
         enums: &HashMap<String, Vec<String>>,
     ) -> Vec<String>;
+    /// The environment lookup an expression text stands for.
+    fn env_lookup(&self, expression: &str) -> Option<EnvLookup>;
+    /// Environment facts of a source text.
+    fn env_use(&self, code: &str) -> EnvUse;
 }
 
 type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
@@ -31,6 +39,8 @@ type UriGenerator = fn(&str, &AnalysisResult, &HashMap<String, Vec<String>>) -> 
 struct EvaluatorStrategy {
     matcher_factory: MatcherFactory,
     uri_generator: UriGenerator,
+    env_lookup: fn(&str) -> Option<EnvLookup>,
+    env_use: fn(&str) -> EnvUse,
 }
 
 impl LanguageSpecificEvaluator for EvaluatorStrategy {
@@ -46,21 +56,36 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
     ) -> Vec<String> {
         (self.uri_generator)(template, analysis, enums)
     }
+
+    fn env_lookup(&self, expression: &str) -> Option<EnvLookup> {
+        (self.env_lookup)(expression)
+    }
+
+    fn env_use(&self, code: &str) -> EnvUse {
+        (self.env_use)(code)
+    }
 }
 
 static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(JavaCallableMatcher::new()),
     uri_generator: |template, analysis, _enums| java_generate_target_uris(template, analysis),
+    env_lookup: |_| None,
+    env_use: |_| EnvUse::default(),
 };
 
 static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(PythonCallableMatcher::new()),
     uri_generator: python_generate_target_uris,
+    env_lookup: env_lookup_in,
+    env_use: python_extractor::extraction::container_env::env_use,
 };
 
 static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(GoCallableMatcher::new()),
     uri_generator: go_generate_target_uris,
+    // The extractor already reduces lookups to the bare name.
+    env_lookup: |_| None,
+    env_use: |_| EnvUse::default(),
 };
 
 pub(crate) fn evaluation_for(language: Language) -> Option<&'static dyn LanguageSpecificEvaluator> {

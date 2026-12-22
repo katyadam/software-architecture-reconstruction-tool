@@ -8,7 +8,7 @@ use tree_sitter::Node;
 
 use crate::{
     error::ParseError,
-    python::matcher::python_convert_full_header_to_mangled_name,
+    python::{env_lookup::env_lookup, matcher::python_convert_full_header_to_mangled_name},
     strings,
     util::{node_field_text, node_text},
 };
@@ -135,15 +135,14 @@ fn parse_block(
                     // Tree-sitter takes declaration as assignment without RHS
                     if let Some(right_node) = inner.child_by_field_name("right") {
                         let value = parse_expr(right_node, source)?;
-                        if scope_vars.contains(&name) {
-                            stmts.push(Stmt::Assignment { name, value });
-                        } else {
-                            scope_vars.insert(name.clone());
-                            stmts.push(Stmt::Declaration {
-                                name,
-                                dtype: None,
-                                value,
-                            });
+                        let targets = unpacked_names(inner, source);
+                        stmts.push(bind(name.clone(), value, scope_vars));
+                        for (at, target) in targets.into_iter().enumerate() {
+                            let element = Expr::Attr {
+                                object: Box::new(Expr::Var(name.clone())),
+                                field: at.to_string(),
+                            };
+                            stmts.push(bind(target, element, scope_vars));
                         }
                     } else {
                         stmts.push(Stmt::Declaration {
@@ -204,38 +203,85 @@ fn with_aliases(with_stmt: Node, source: &str) -> Result<Vec<String>, ParseError
     Ok(names)
 }
 
+/// Names `a, b = ..` binds, by position. Empty unless every target is a plain name.
+fn unpacked_names(assignment: Node, source: &str) -> Vec<String> {
+    let left = assignment
+        .child_by_field_name("left")
+        .filter(|left| matches!(left.kind(), "pattern_list" | "tuple_pattern"));
+    let Some(left) = left else {
+        return vec![];
+    };
+    let names: Option<Vec<String>> = left
+        .named_children(&mut left.walk())
+        .map(|n| {
+            node_text(n, source)
+                .ok()
+                .filter(|_| n.kind() == "identifier")
+        })
+        .collect();
+    names.unwrap_or_default()
+}
+
 /// Binds `name` to an unknown value, so reading it later does not fail evaluation.
 fn bind_unknown(name: String, scope_vars: &mut HashSet<String>) -> Stmt {
+    bind(name, Expr::Empty, scope_vars)
+}
+
+/// The first binding of a name declares it.
+fn bind(name: String, value: Expr, scope_vars: &mut HashSet<String>) -> Stmt {
     if scope_vars.insert(name.clone()) {
         Stmt::Declaration {
             name,
             dtype: None,
-            value: Expr::Empty,
+            value,
         }
     } else {
-        Stmt::Assignment {
-            name,
-            value: Expr::Empty,
-        }
+        Stmt::Assignment { name, value }
     }
 }
 
+fn parse_env_lookup(node: Node, source: &str) -> Option<Box<Expr>> {
+    env_lookup(node, source).map(|lookup| Box::new(lookup.into_expr()))
+}
+
+/// `f"a" "b"`: Python joins adjacent literals. Comments between them are skipped.
+fn parse_joined_strings(node: Node, source: &str) -> Result<Expr, ParseError> {
+    node.named_children(&mut node.walk())
+        .filter(|part| part.kind() == "string")
+        .map(|part| {
+            Ok(crate::strings::clean_python_string(&node_text(
+                part, source,
+            )?))
+        })
+        .collect::<Result<String, ParseError>>()
+        .map(Expr::Literal)
+}
+
+/// A struct literal without a type whose fields are named by position.
+fn parse_tuple(node: Node, source: &str) -> Result<Expr, ParseError> {
+    let fields = node
+        .named_children(&mut node.walk())
+        .filter(|element| element.kind() != "comment")
+        .enumerate()
+        .map(|(at, element)| Ok((at.to_string(), parse_expr(element, source)?)))
+        .collect::<Result<_, ParseError>>()?;
+    Ok(Expr::StructLiteral {
+        type_name: None,
+        fields,
+    })
+}
+
 fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
+    // Boxed: this function recurses per nesting level, so its frame must stay small.
+    if let Some(lookup) = parse_env_lookup(node, source) {
+        return Ok(*lookup);
+    }
     match node.kind() {
+        "tuple" | "expression_list" => parse_tuple(node, source),
         "string" => Ok(Expr::Literal(crate::strings::clean_python_string(
             &node_text(node, source)?,
         ))),
-        // `f"a" "b"`: Python joins adjacent literals. Comments between them are skipped.
-        "concatenated_string" => node
-            .named_children(&mut node.walk())
-            .filter(|part| part.kind() == "string")
-            .map(|part| {
-                Ok(crate::strings::clean_python_string(&node_text(
-                    part, source,
-                )?))
-            })
-            .collect::<Result<String, ParseError>>()
-            .map(Expr::Literal),
+        "concatenated_string" => parse_joined_strings(node, source),
         "parenthesized_expression" => node
             .named_children(&mut node.walk())
             .find(|inner| inner.kind() != "comment")

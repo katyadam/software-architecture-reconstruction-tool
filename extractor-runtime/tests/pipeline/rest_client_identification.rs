@@ -1,4 +1,4 @@
-//! Java REST client libraries (RestTemplate, WebClient, OpenFeign) end to end:
+//! REST client libraries (Java: RestTemplate, WebClient, OpenFeign; Python: urllib) end to end:
 //! Pass 1 + Pass 2 identification + Pass 3 URL evaluation.
 use std::collections::HashMap;
 
@@ -314,4 +314,51 @@ public interface ServiceBClient {
 }
 "#;
     assert_eq!(rest_calls(code), one(GET, "http://service-b/"));
+}
+
+/// `(method, target)` of each call after Pass 2, in source order.
+fn python_calls(code: &str) -> Vec<(HttpMethod, String)> {
+    let record = python_extractor::extraction::parse::extract_syntactic(code, "p/a.py").unwrap();
+    let project = build_project_ir(vec![record]);
+    let calls = &project.files[0].raw_restcalls;
+    let mut calls: Vec<_> = calls.iter().collect();
+    calls.sort_by_key(|c| c.source_span.start_byte);
+    calls
+        .iter()
+        .map(|c| (c.http_method, c.target_uri.clone()))
+        .collect()
+}
+
+#[test]
+fn urllib_calls_in_every_import_form() {
+    for (import, module) in [
+        ("from urllib.request import Request, urlopen", ""),
+        ("import urllib.request", "urllib.request."),
+        ("from urllib import request", "request."),
+    ] {
+        let code = format!(
+            "{import}\n\ndef f(url, data):\n    {module}urlopen('http://a/1')\n    {module}urlopen(url, data)\n    r = {module}Request('http://a/2', method='PUT')\n    {module}urlopen(r)\n    {module}urlopen({module}Request('http://a/3', None))\n"
+        );
+        let want = [
+            (HttpMethod::GET, "http://a/1"),
+            (HttpMethod::POST, "url"),
+            (HttpMethod::PUT, "http://a/2"),
+            (HttpMethod::GET, "http://a/3"),
+        ];
+        let want = want.map(|(method, target)| (method, target.to_string()));
+        assert_eq!(python_calls(&code), want, "{import}");
+    }
+}
+
+#[test]
+fn request_variable_of_another_function_does_not_hide_a_call() {
+    let code = "from urllib.request import Request, urlopen\n\ndef a():\n    t = Request('http://a/1')\n    urlopen(t)\n\ndef b():\n    t = 'http://a/2'\n    urlopen(t)\n";
+    let want = [(GET, "http://a/1".to_string()), (GET, "t".to_string())];
+    assert_eq!(python_calls(code), want);
+}
+
+#[test]
+fn request_of_another_library_is_no_urllib_call() {
+    let code = "from starlette.requests import Request\n\ndef f(url):\n    Request(url)\n";
+    assert_eq!(python_calls(code), []);
 }

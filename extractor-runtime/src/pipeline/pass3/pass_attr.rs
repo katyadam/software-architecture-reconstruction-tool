@@ -15,7 +15,7 @@ use models::{
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use crate::pipeline::pass3::constants::SettingValues;
+use crate::pipeline::pass3::{constants::SettingValues, env_lookups};
 
 /// Dotted attribute key (`"settings.cds_url"`) -> stripped literal default.
 type AttrMap = HashMap<String, String>;
@@ -67,7 +67,8 @@ pub fn resolve_all(
 ///
 /// `external_constants` holds the user's constants and the uncontested scraped
 /// ones. A scraped name with several values is no project-wide constant: it goes
-/// into each file's attributes instead, under its bare name.
+/// into each file's attributes instead, under its bare name. Environment lookups in
+/// code are bound too, if `scraped` knows the deployment.
 pub fn resolve_all_scoped(
     project_ir: &ProjectIR,
     external_constants: &HashMap<String, String>,
@@ -107,6 +108,7 @@ pub fn resolve_all_scoped(
         }
     }
 
+    env_lookups::bind(&mut result, project_ir, external_constants, scraped);
     result
 }
 
