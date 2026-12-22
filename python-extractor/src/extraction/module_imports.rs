@@ -50,19 +50,25 @@ struct Modules<'a> {
 
 impl<'a> Modules<'a> {
     /// The file `import`, written in `importer`, loads its name from. An absolute module is
-    /// looked up in the importer's directory and its ancestors, nearest first, then in the
+    /// looked up in the directories above the importer's package, nearest first, then in the
     /// installable packages, where two matches are ambiguous.
+    // ponytail: `import *` is not extracted, so names it re-exports stop at the package.
     fn target(&self, import: &Import, importer: &Path, hops: usize) -> Option<&'a TypedFileRecord> {
         let dir = importer.parent()?;
         let module = import.orig_module.as_str();
         let name = import.orig_name.as_str();
         let path = module.trim_start_matches('.').replace('.', "/");
         let in_root = |root: &Path| self.named(&root.join(&path), name, hops);
+        let outside = |d: &&Path| !self.by_path.contains_key(d.join("__init__.py").as_path());
         match module.len() - module.trim_start_matches('.').len() {
-            0 => dir.ancestors().find_map(in_root).or_else(|| {
-                let found: Vec<_> = self.installed.iter().filter_map(|r| in_root(r)).collect();
-                (found.len() == 1).then(|| found[0])
-            }),
+            0 => dir
+                .ancestors()
+                .filter(outside)
+                .find_map(in_root)
+                .or_else(|| {
+                    let found: Vec<_> = self.installed.iter().filter_map(|r| in_root(r)).collect();
+                    (found.len() == 1).then(|| found[0])
+                }),
             dots => in_root(dir.ancestors().nth(dots - 1)?),
         }
     }
@@ -79,7 +85,7 @@ impl<'a> Modules<'a> {
             let import = init.imports.iter().find(|i| i.codeword == name)?;
             self.target(import, Path::new(&init.file_path), hops.checked_sub(1)?)
         };
-        submodule().or_else(reexported).or(Some(init))
+        reexported().or_else(submodule).or(Some(init))
     }
 
     fn module(&self, path: &Path) -> Option<&'a TypedFileRecord> {
@@ -151,6 +157,21 @@ mod tests {
         let kit = edge("r/svc/main.py", "r/libs/kit/src/kit/a.py");
         assert_eq!(edges(&files, &packaging), [kit]);
         assert!(edges(&files, &[]).is_empty());
+    }
+
+    #[test]
+    fn library_is_not_a_sibling_and_reexport_beats_submodule() {
+        let files = [
+            ("r/m.py", "from p import stock\n"),
+            ("r/p/__init__.py", "from .http import stock\n"),
+            ("r/p/client.py", "from kafka import Producer\n"),
+            ("r/p/http.py", ""),
+            ("r/p/kafka.py", ""),
+            ("r/p/stock.py", ""),
+        ];
+        let http = "r/p/http.py";
+        let want = [edge("r/m.py", http), edge("r/p/__init__.py", http)];
+        assert_eq!(edges(&files, &[]), want);
     }
 
     #[test]

@@ -121,6 +121,20 @@ mod tests {
     }
 
     #[test]
+    fn qualified_name_and_anonymous_class_field() {
+        let got = edges(&[
+            (
+                "a/Main.java",
+                "package a;\nclass Main { Object o = new lib.Pub(); Object h() { return new Object() { Used u = new Used(); }; } }",
+            ),
+            ("a/Used.java", "package a;\nclass Used {}"),
+            ("l/Pub.java", "package lib;\nclass Pub {}"),
+        ]);
+        let to: Vec<&str> = got.iter().map(|(_, to)| to.as_str()).collect();
+        assert_eq!(to, ["a/Used.java", "l/Pub.java"]);
+    }
+
+    #[test]
     fn copied_type_resolves_to_the_nearest_file() {
         let dto = "package dto;\nclass Order {}";
         let user = "package x;\nimport dto.Order;\nclass User {}";

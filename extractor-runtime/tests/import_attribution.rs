@@ -42,7 +42,14 @@ fn go_cmd_layout() {
             "cmd/counter/main.go",
             "package main\n\nimport (\n\t_ \"example.com/coffee/pkg/driver\"\n\t\"example.com/coffee/internal/counter/app\"\n)\n",
         ),
-        ("cmd/web/main.go", "package main\n"),
+        (
+            "cmd/web/main.go",
+            "package main\n\nimport \"example.com/coffee/cmd/counter/config\"\n",
+        ),
+        (
+            "cmd/counter/config/config.go",
+            "package config\n\nimport \"example.com/coffee/pkg/driver\"\n",
+        ),
         ("internal/counter/app/app.go", "package app\n"),
         (
             "internal/counter/app/wire_gen.go",
@@ -132,6 +139,25 @@ fn java_shared_module() {
     assert_eq!(of(&publisher), ["flight"]);
     assert!(of(&unused).is_empty());
     assert!(of(helper).is_empty());
+}
+
+/// Another service's copy of a shared type does not hide the shared one.
+#[test]
+fn java_copy_in_another_service() {
+    let shared = "libs/common/src/main/java/common/EventPublisher.java";
+    let copy = "services/mail/src/main/java/common/EventPublisher.java";
+    let publisher = "package common;\npublic class EventPublisher {}\n";
+    let files = [
+        (
+            "services/order/src/main/java/order/App.java",
+            "package order;\nimport common.EventPublisher;\nclass App { EventPublisher p; }\n",
+        ),
+        (shared, publisher),
+        (copy, publisher),
+    ];
+    let services = [("order", "services/order"), ("mail", "services/mail")];
+    assert_eq!(owners(&files, &services, shared), ["order"]);
+    assert_eq!(owners(&files, &services, copy), ["mail"]);
 }
 
 /// Shared code at the repository root and in an installable `src` layout package.

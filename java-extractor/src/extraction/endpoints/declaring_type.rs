@@ -29,19 +29,17 @@ pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
             }
             // An interface declares constants, every other type fields.
             "field_declaration" | "constant_declaration" => {
-                let Some(owner) = enclosing_type(node) else {
-                    continue;
-                };
-                let constants = types.constants.entry(type_path(owner, code)).or_default();
-                for d in node.children_by_field_name("declarator", &mut node.walk()) {
-                    let text =
-                        |field| Some(code[d.child_by_field_name(field)?.byte_range()].to_string());
-                    let value = text("value").map(|v| strip_comments(&v));
-                    constants.extend(text("name").zip(value));
+                if let Some(owner) = enclosing_type(node) {
+                    let constants = types.constants.entry(type_path(owner, code)).or_default();
+                    constants.extend(constants_of(node, code));
                 }
             }
             kind if TYPE_KINDS.contains(&kind) => {
                 types.constants.entry(type_path(node, code)).or_default();
+            }
+            // Written with its package.
+            "scoped_type_identifier" => {
+                types.mentioned.insert(code[node.byte_range()].to_string());
             }
             // By naming convention; `Type.call()` and `@Type` hold plain identifiers.
             "type_identifier" | "identifier"
@@ -54,6 +52,17 @@ pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
         stack.extend(node.named_children(&mut node.walk()));
     }
     types
+}
+
+/// Name and value of each constant a field declaration gives a value.
+fn constants_of(field: Node, code: &str) -> Vec<(String, String)> {
+    field
+        .children_by_field_name("declarator", &mut field.walk())
+        .filter_map(|d| {
+            let text = |part| Some(&code[d.child_by_field_name(part)?.byte_range()]);
+            Some((text("name")?.to_string(), strip_comments(text("value")?)))
+        })
+        .collect()
 }
 
 pub struct DeclaringType<'a> {

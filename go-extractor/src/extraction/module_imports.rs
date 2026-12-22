@@ -28,7 +28,7 @@ pub fn import_edges(
             continue;
         };
         for import in &file.imports {
-            let Some(package) = resolve(&import.orig_module, own, &all) else {
+            let Some(package) = resolve(&import.orig_module, own, &all, project) else {
                 continue;
             };
             edges.extend(
@@ -42,12 +42,19 @@ pub fn import_edges(
     edges
 }
 
-/// The package directory of `import` in the project module with the longest matching path,
-/// which covers `replace` with a local directory and `go.work`. Of modules with the same path
+/// The package directory of `import` in the project module that holds files of it and has the
+/// longest matching path, which covers `replace` with a local directory and `go.work`. Of modules with the same path
 /// the importer's own wins; otherwise the import is ambiguous.
 // ponytail: a `replace` to a module that declares another path is not followed.
-fn resolve(import: &str, own: &Module, all: &BTreeSet<Module>) -> Option<PathBuf> {
-    let holds = |(root, module): &&Module| package_dir(import, root, module).is_some();
+fn resolve(
+    import: &str,
+    own: &Module,
+    all: &BTreeSet<Module>,
+    project: &ProjectFiles,
+) -> Option<PathBuf> {
+    let holds = |(root, module): &&Module| {
+        package_dir(import, root, module).is_some_and(|dir| !project.in_dir(&dir).is_empty())
+    };
     let longest = all.iter().filter(holds).map(|(_, m)| m.len()).max()?;
     let mut nearest = all.iter().filter(holds).filter(|(_, m)| m.len() == longest);
     let (root, module) = match nearest.clone().find(|m| *m == own) {
@@ -194,9 +201,21 @@ mod tests {
             module("r/c", "x.y/dup"),
             module("r/d", "x.y/dup"),
         ]);
-        let got = |import| resolve(import, &own, &all);
+        let project = ProjectFiles::new([
+            "r/a/p/x.go",
+            "r/b/p/x.go",
+            "r/other/x.go",
+            "r/c/p/x.go",
+            "r/d/p/x.go",
+            "r/svc/only_in_root/x.go",
+        ]);
+        let got = |import| resolve(import, &own, &all, &project);
         assert_eq!(got("x.y/svc/p"), Some(PathBuf::from("r/a/p")));
         assert_eq!(got("x.y/other"), Some(PathBuf::from("r/other")));
+        assert_eq!(
+            got("x.y/svc/only_in_root"),
+            Some(PathBuf::from("r/svc/only_in_root"))
+        );
         assert_eq!(got("x.y/dup/p"), None);
         assert_eq!(got("fmt"), None);
     }
