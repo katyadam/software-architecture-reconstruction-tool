@@ -1,7 +1,7 @@
 use extractor_runtime::pipeline;
 use models::{ConfigurationData, configuration::ServiceDescription};
 use std::path::Path;
-use synthesizer::{connectors::dto::Constant, direct_cm_build, direct_sdg_build};
+use synthesizer::{Unassigned, connectors::dto::Constant, direct_cm_build, direct_sdg_build};
 
 use super::helpers::{extract_from_dirs, fixture_base};
 
@@ -118,12 +118,10 @@ fn cleared_entities_produces_empty_context_map() {
     );
 }
 
-/// Files not matching any ServiceDescription get assigned to the anonymous/default service
-/// (name = ""). The SDG builder still matches their restcalls against named-service endpoints
-/// because the service names differ ("" != "order-service"). Connections from the anonymous
-/// service have an empty source_id.
+/// A REST call in a file no ServiceDescription holds is counted, never linked: with
+/// billing-service configured, the same fixture links it to order-service.
 #[test]
-fn unassigned_files_produce_anonymous_service_connections() {
+fn unassigned_files_give_no_connections() {
     let base = fixture_base();
     let order_dir = format!("{}/java_order_service", base);
     let billing_dir = format!("{}/java_billing_service", base);
@@ -143,14 +141,16 @@ fn unassigned_files_produce_anonymous_service_connections() {
     let sdg = direct_sdg_build(&aggregate, &config, &constants);
 
     assert_eq!(sdg.services.len(), 1, "Only one named service in config");
-    // Billing restcalls (anonymous service) still match order-service endpoints
-    // and create connections with an empty source_id
     assert!(
-        sdg.connections.iter().all(|c| c.source_id.is_empty()),
-        "Connections from unassigned files should have empty source_id, got: {:?}",
+        sdg.connections.is_empty(),
+        "an unassigned caller gives no connection, got: {:?}",
         sdg.connections
-            .iter()
-            .map(|c| format!("{}->{}", c.source_id, c.target_id))
-            .collect::<Vec<_>>()
     );
+    let unassigned = Unassigned::count(
+        &aggregate.endpoints,
+        &aggregate.restcalls,
+        &aggregate.message_edges,
+        &config.service_descriptions,
+    );
+    assert!(unassigned.restcalls > 0, "{unassigned:?}");
 }

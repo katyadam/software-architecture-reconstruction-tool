@@ -36,6 +36,7 @@
 - Syntax tree depth and source size limits; the CLI skips files it can't extract instead of aborting (#70)
 - Java: class route prefix only from the enclosing `@RequestMapping`/`@Path`, `method=` read, `@FeignClient` skipped, prefix arrays (#71)
 - Java: JAX-RS subresource locators, constants and concatenations in route paths, fully qualified annotations (#71)
+- Code outside every configured service no longer gives SDG connections with an empty `source_id` or `target_id`; `run_metadata.json` counts it under `results.unassigned` (#132)
 
 # 0.6.0
 

@@ -11,6 +11,7 @@ pub mod model;
 pub mod queries;
 pub(crate) mod repository;
 pub(crate) mod service;
+pub mod unassigned;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(health::health_check);

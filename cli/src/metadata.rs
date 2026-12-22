@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use synthesizer::Unassigned;
 use synthesizer::contextmap::model::ContextMap;
 use synthesizer::imcg::model::Imcg;
 use synthesizer::sdg::model::Sdg;
@@ -67,6 +68,8 @@ struct ResultsMeta {
     sdg_connections: usize,
     imcg_callables: usize,
     imcg_calls: usize,
+    /// Elements outside every configured service.
+    unassigned: Unassigned,
 }
 
 /// Run `git -C <dir> <args...>` and return trimmed stdout, or `None` on any failure.
@@ -143,6 +146,7 @@ pub struct RunMetadataInput<'a> {
     pub cm: &'a ContextMap,
     pub sdg: &'a Sdg,
     pub imcg: &'a Imcg,
+    pub unassigned: Unassigned,
     pub extraction_elapsed: Duration,
     pub synthesis_elapsed: Duration,
 }
@@ -203,6 +207,7 @@ pub fn write_run_metadata(input: RunMetadataInput<'_>) -> Result<()> {
             sdg_connections: input.sdg.connections.len(),
             imcg_callables: input.imcg.callables.len(),
             imcg_calls: input.imcg.calls.len(),
+            unassigned: input.unassigned,
         },
     };
     crate::save_json(input.output_dir, "run_metadata.json", &metadata)

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use log::warn;
 use models::substitute::Substituter;
 use models::{
     ConfigurationData, Endpoint, MessageEdge, RestCall, configuration::ServiceDescription,
@@ -15,6 +16,7 @@ use crate::{
         AssignedEndpoint, AssignedMessageEdge, AssignedRestCall, Connection, MessageConnection,
         Request, Sdg, Service,
     },
+    sdg::unassigned::Unassigned,
     utils::assign_service_description_to_file,
 };
 
@@ -51,7 +53,7 @@ impl SdgBuilder for SdgBuilderImpl {
     }
 }
 
-/// REST call that matched no endpoint, after constant substitution.
+/// REST call of a configured service that matched no endpoint, after constant substitution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnmatchedCall {
     /// Calling service name.
@@ -79,6 +81,16 @@ impl SdgBuilderImpl {
         configuration: &ConfigurationData,
         constants: &[Constant],
     ) -> Result<(Sdg, Vec<UnmatchedCall>), BuilderError> {
+        let unassigned = Unassigned::count(
+            endpoints,
+            restcalls,
+            message_edges,
+            &configuration.service_descriptions,
+        );
+        if unassigned != Unassigned::default() {
+            warn!("[sdg] outside every configured service, not linked: {unassigned:?}");
+        }
+
         let assigned_endpoints =
             self.get_assigned_endpoints(endpoints, &configuration.service_descriptions);
         let services = self
@@ -258,6 +270,8 @@ impl SdgBuilderImpl {
         message_connection_strategies::create(message_edges)
     }
 
+    /// Pairs between configured services only. Unassigned endpoints still take part
+    /// in matching, so a call to one is not sent to the next best service instead.
     fn create_endpoint_restcall_pairs(
         &self,
         endpoints: Vec<AssignedEndpoint>,
@@ -269,7 +283,7 @@ impl SdgBuilderImpl {
     ) {
         let mut pairs = Vec::new();
         let mut unmatched = Vec::new();
-        for restcall in restcalls {
+        for restcall in restcalls.into_iter().filter(|c| !c.service.name.is_empty()) {
             let found = candidates(&restcall, &endpoints, all_urls);
             if found.is_empty() {
                 unmatched.push(UnmatchedCall {
@@ -277,7 +291,10 @@ impl SdgBuilderImpl {
                     restcall: restcall.data.clone(),
                 });
             }
-            for (endpoint, tag) in found {
+            for (endpoint, tag) in found
+                .into_iter()
+                .filter(|(e, _)| !e.service.name.is_empty())
+            {
                 pairs.push((restcall.clone(), endpoint.clone(), tag));
             }
         }
