@@ -1,9 +1,10 @@
 //! Java rules for shared extractor-runtime code.
 
-use models::ir::language_rules::{ConstantName, LanguageRules, same_dir};
+use models::ir::language_rules::{ConstantName, ImportEdge, LanguageRules, ProjectFiles, same_dir};
 use models::ir::project::TypedFileRecord;
 
 use crate::extraction::constants::declaration;
+use crate::extraction::type_imports;
 
 /// Headers are `Response doPreserve(String url)`: the neutral simple name fits.
 pub struct JavaRules;
@@ -31,5 +32,9 @@ impl LanguageRules for JavaRules {
         caller.imports.iter().any(|i| {
             i.orig_name == "*" && dir.ends_with(&format!("/{}", i.orig_module.replace('.', "/")))
         })
+    }
+
+    fn import_edges(&self, files: &[&TypedFileRecord], _project: &ProjectFiles) -> Vec<ImportEdge> {
+        type_imports::import_edges(files)
     }
 }

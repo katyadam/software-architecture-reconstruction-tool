@@ -19,24 +19,32 @@ const LANGUAGES: [Language; 4] = [
 ];
 
 pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attribution {
-    let graph = import_graph(&project.files);
-    let base: HashMap<&str, &ServiceDescription> = project
+    let owned: Vec<(&TypedFileRecord, Option<&ServiceDescription>)> = project
         .files
         .iter()
-        .filter_map(|f| {
-            Some((
-                f.file_path.as_str(),
-                assign_service(&f.file_path, services)?,
-            ))
-        })
+        .map(|f| (f, assign_service(&f.file_path, services)))
         .collect();
     let mut imported_by: HashMap<String, Vec<String>> = HashMap::new();
     for sd in services {
-        let seeds = base
+        // Other services' files are neither taken nor followed, and their copies of a
+        // shared type or module must not hide the shared one.
+        let is_own = |o: &ServiceDescription| std::ptr::eq(o, sd);
+        let visible: Vec<&TypedFileRecord> = owned
             .iter()
-            .filter(|(_, owner)| std::ptr::eq(**owner, sd))
-            .map(|(file, _)| *file);
-        for file in reached(seeds, &graph, |f| base.contains_key(f)) {
+            .filter(|(_, owner)| owner.is_none_or(is_own))
+            .map(|(f, _)| *f)
+            .collect();
+        let own: HashSet<&str> = owned
+            .iter()
+            .filter(|(_, owner)| owner.is_some_and(is_own))
+            .map(|(f, _)| f.file_path.as_str())
+            .collect();
+        let graph = import_graph(&visible);
+        let seeds = own.iter().copied().filter(|f| !is_test(f, sd));
+        for file in reached(seeds, &graph) {
+            if own.contains(file) {
+                continue;
+            }
             let owners = imported_by.entry(file.to_string()).or_default();
             if !owners.contains(&sd.name) {
                 owners.push(sd.name.clone());
@@ -46,13 +54,25 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
     Attribution::new(imported_by)
 }
 
+/// A test file of `sd`: what only tests import is no part of the service.
+fn is_test(file: &str, sd: &ServiceDescription) -> bool {
+    let file = file.replace('\\', "/");
+    let base = sd.base_dir_path.replace('\\', "/");
+    // The base may be a fragment of the path, see `assign_service`.
+    let own = file.split_once(&base).map_or(file.as_str(), |(_, own)| own);
+    Language::from_path(&file).is_test_path(own)
+}
+
 /// Importer -> imported files, from every language's rules.
-fn import_graph(files: &[TypedFileRecord]) -> HashMap<String, Vec<String>> {
+fn import_graph(files: &[&TypedFileRecord]) -> HashMap<String, Vec<String>> {
     let project = ProjectFiles::new(files.iter().map(|f| f.file_path.as_str()));
     let mut graph: HashMap<String, Vec<String>> = HashMap::new();
     for language in LANGUAGES {
-        let of_language: Vec<&TypedFileRecord> =
-            files.iter().filter(|f| f.language == language).collect();
+        let of_language: Vec<&TypedFileRecord> = files
+            .iter()
+            .copied()
+            .filter(|f| f.language == language)
+            .collect();
         if of_language.is_empty() {
             continue;
         }
@@ -63,23 +83,20 @@ fn import_graph(files: &[TypedFileRecord]) -> HashMap<String, Vec<String>> {
     graph
 }
 
-/// Files under no base directory reached from `seeds`; base-directory files
-/// are neither taken nor followed.
+/// Files reached from `seeds`, without the seeds.
 fn reached<'g>(
     seeds: impl Iterator<Item = &'g str>,
     graph: &'g HashMap<String, Vec<String>>,
-    in_base_dir: impl Fn(&str) -> bool,
 ) -> Vec<&'g str> {
     let mut queue: VecDeque<&str> = seeds.collect();
     let mut seen: HashSet<&str> = queue.iter().copied().collect();
     let mut out = Vec::new();
     while let Some(file) = queue.pop_front() {
         for to in graph.get(file).into_iter().flatten() {
-            if !seen.insert(to.as_str()) || in_base_dir(to) {
-                continue;
+            if seen.insert(to.as_str()) {
+                out.push(to.as_str());
+                queue.push_back(to.as_str());
             }
-            out.push(to.as_str());
-            queue.push_back(to.as_str());
         }
     }
     out
@@ -89,61 +106,20 @@ fn reached<'g>(
 mod tests {
     use super::*;
 
-    fn svc(name: &str) -> ServiceDescription {
-        ServiceDescription {
-            name: name.into(),
-            base_dir_path: format!("shop/cmd/{name}"),
-            ..Default::default()
-        }
-    }
-
-    fn graph(edges: &[(&str, &str)]) -> HashMap<String, Vec<String>> {
-        let mut g: HashMap<String, Vec<String>> = HashMap::new();
-        for (a, b) in edges {
-            g.entry(a.to_string()).or_default().push(b.to_string());
-        }
-        g
-    }
-
-    #[test]
-    fn follows_imports_and_stops_at_other_services() {
-        let services = [svc("counter"), svc("product")];
-        let in_base = |f: &str| assign_service(f, &services).is_some();
-        let g = graph(&[
-            (
-                "shop/cmd/counter/main.go",
-                "shop/internal/counter/app/app.go",
-            ),
-            (
-                "shop/internal/counter/app/app.go",
-                "shop/internal/counter/grpc/client.go",
-            ),
-            (
-                "shop/internal/counter/app/app.go",
-                "shop/cmd/product/api.go",
-            ),
-            ("shop/cmd/product/api.go", "shop/internal/product/server.go"),
-        ]);
-        let mut got = reached(["shop/cmd/counter/main.go"].into_iter(), &g, in_base);
-        got.sort();
-        assert_eq!(
-            got,
-            [
-                "shop/internal/counter/app/app.go",
-                "shop/internal/counter/grpc/client.go"
-            ]
-        );
-    }
-
     #[test]
     fn cycles_terminate() {
-        let g = graph(&[
-            ("shop/x/a.go", "shop/x/b.go"),
-            ("shop/x/b.go", "shop/x/a.go"),
-        ]);
-        assert_eq!(
-            reached(["shop/x/a.go"].into_iter(), &g, |_| false),
-            ["shop/x/b.go"]
-        );
+        let edge = |a: &str, b: &str| (a.to_string(), vec![b.to_string()]);
+        let g = HashMap::from([edge("x/a.go", "x/b.go"), edge("x/b.go", "x/a.go")]);
+        assert_eq!(reached(["x/a.go"].into_iter(), &g), ["x/b.go"]);
+    }
+
+    #[test]
+    fn test_files_are_told_below_the_base_directory() {
+        let sd = ServiceDescription {
+            base_dir_path: "shop/order".into(),
+            ..Default::default()
+        };
+        assert!(!is_test("../tests/shop/order/main.go", &sd));
+        assert!(is_test("../tests/shop/order/test/main.go", &sd));
     }
 }

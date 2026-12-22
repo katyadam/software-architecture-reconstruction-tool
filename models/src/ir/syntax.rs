@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{
     Assignment, AssignmentKey, Endpoint, Entity, Import, MessageEdge, ParsedCallStatement,
@@ -44,6 +44,8 @@ pub struct DeclaredTypes {
     pub package: String,
     /// Dotted type path (`Outer.Inner`) -> constant -> value as source text.
     pub constants: BTreeMap<String, BTreeMap<String, String>>,
+    /// Simple names in the file that can denote a type, declared here or not.
+    pub mentioned: BTreeSet<String>,
 }
 
 impl DeclaredTypes {

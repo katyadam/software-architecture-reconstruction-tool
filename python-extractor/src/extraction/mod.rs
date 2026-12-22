@@ -9,6 +9,7 @@ pub mod extractor;
 pub mod imports;
 pub mod message_edges;
 pub mod module;
+pub(crate) mod module_imports;
 pub mod parse;
 mod post_process;
 pub mod queries;
