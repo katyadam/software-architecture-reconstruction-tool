@@ -19,12 +19,12 @@ fn known_values_from<'a>(
     files: impl IntoIterator<Item = &'a FileSnapshot>,
 ) -> HashMap<String, Vec<String>> {
     let mut values = HashMap::<String, Vec<String>>::new();
-    for (name, value) in files.into_iter().flat_map(|file| &file.assignments) {
-        let literals = string_literals(value);
+    for assignment in files.into_iter().flat_map(|file| file.assignments.values()) {
+        let literals = string_literals(&assignment.value);
         if literals.is_empty() {
             continue;
         }
-        for suffix in selector_suffixes(name) {
+        for suffix in selector_suffixes(&assignment.variable_name) {
             let entry = values.entry(suffix).or_default();
             for literal in &literals {
                 if !entry.contains(literal) {
