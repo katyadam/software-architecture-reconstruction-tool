@@ -1,9 +1,11 @@
 #![cfg(unix)]
+#[path = "executable.rs"]
+mod executable;
 #[path = "go_packages.rs"]
 mod support;
 use extractor_runtime::impact::go::GoImpactOptions;
 use models::{go_impact::*, go_package_impact::*};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, time::Duration};
+use std::{fs, path::Path, process::Command, time::Duration};
 pub struct Fixture {
     pub dir: tempfile::TempDir,
     pub options: GoImpactOptions,
@@ -113,8 +115,12 @@ pub fn fixture() -> Fixture {
     fs::write(dir.path().join("packages"), serde_json::to_vec(&e).unwrap()).unwrap();
     let peer = dir.path().join("peer.sh");
     let base = dir.path().display();
-    fs::write(&peer,format!("#!/bin/sh\nif [ \"$1\" = --mode ]; then\n echo \"$2\" >> '{base}/calls'\n case \"$2\" in\n inventory) cat '{base}/inventory';;\n describe) cat >/dev/null; cat '{base}/describe';;\n package-inventory) cat '{base}/packages';;\n esac\nelse\n echo graph >> '{base}/calls'; exit 1\nfi\n")).unwrap();
-    fs::set_permissions(&peer, fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write_script(
+        &peer,
+        &format!(
+            "if [ \"$1\" = --mode ]; then\n echo \"$2\" >> '{base}/calls'\n case \"$2\" in\n inventory) cat '{base}/inventory';;\n describe) cat >/dev/null; cat '{base}/describe';;\n package-inventory) cat '{base}/packages';;\n esac\nelse\n echo graph >> '{base}/calls'; exit 1\nfi"
+        ),
+    );
     git(&root, &["init", "-q"]);
     git(&root, &["add", "."]);
     git(&root, &["commit", "-qm", "baseline"]);

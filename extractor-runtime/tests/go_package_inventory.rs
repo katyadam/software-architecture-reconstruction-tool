@@ -1,11 +1,13 @@
 #![cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
 #[path = "support/go_packages.rs"]
 mod support;
 use extractor_runtime::call_graph::go_native::{GoNativeProvider, validate_package_inventory};
 use models::{go_impact::GoStageStatus, go_package_impact::*};
 use std::{
     fs,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::symlink,
     time::{Duration, Instant},
 };
 
@@ -200,8 +202,7 @@ fn legacy_and_timed_out_package_modes_leave_ordinary_inventory_usable() {
     let (inventory, _) = support::fixture(&root);
     for body in ["echo unsupported >&2; exit 2", "sleep 10 & wait"] {
         let peer = root.join("peer.sh");
-        fs::write(&peer, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&peer, fs::Permissions::from_mode(0o755)).unwrap();
+        executable::write_script(&peer, body);
         let start = Instant::now();
         let evidence =
             GoNativeProvider::new(&peer, Duration::from_millis(100)).discover_packages(&root);
