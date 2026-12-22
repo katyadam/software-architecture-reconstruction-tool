@@ -7,6 +7,7 @@ use models::ir::ast::{Expr, Stmt};
 
 use crate::{
     callables::CallableLookup,
+    env_lookup::{ENV_LOOKUP, EnvLookup},
     error::EvalError,
     expr::{concat_datatype, flatten_attr_to_dot_key, param_default_expr},
     matcher::CallableMatcher,
@@ -26,6 +27,8 @@ pub struct AnalysisResult {
 pub struct AnalysisContext<'a> {
     pub callables_map: &'a dyn CallableLookup,
     pub matcher: Arc<dyn CallableMatcher>,
+    /// Holds the env values of the running service, for callees too.
+    pub deployed: Option<&'a Env>,
 }
 
 impl<'a> AnalysisContext<'a> {
@@ -33,6 +36,7 @@ impl<'a> AnalysisContext<'a> {
         Self {
             callables_map: callables,
             matcher,
+            deployed: None,
         }
     }
 }
@@ -212,6 +216,38 @@ impl<'a> SymbolicEvaluator<'a> {
     }
 }
 
+impl SymbolicEvaluator<'_> {
+    /// Elements without a value stay empty.
+    fn visit_tuple(&mut self, elements: &[(String, Expr)]) -> Expr {
+        let fields = elements
+            .iter()
+            .map(|(at, e)| {
+                let value = self.visit_expr(e).map_or(Expr::Empty, |(_, value)| value);
+                (at.clone(), value)
+            })
+            .collect();
+        Expr::StructLiteral {
+            type_name: None,
+            fields,
+        }
+    }
+
+    fn tuple_element(&mut self, object: &Expr, at: &str) -> Expr {
+        match self.visit_expr(object) {
+            Ok((_, Expr::StructLiteral { type_name, fields })) if is_tuple(&type_name, &fields) => {
+                let element = fields.into_iter().find(|(name, _)| name == at);
+                element.map_or(Expr::Empty, |(_, value)| value)
+            }
+            _ => Expr::Empty,
+        }
+    }
+}
+
+/// Tuples are struct literals without a type whose fields are named by position.
+fn is_tuple(type_name: &Option<String>, fields: &[(String, Expr)]) -> bool {
+    type_name.is_none() && fields.first().is_some_and(|(name, _)| name == "0")
+}
+
 impl<'a> Visitor for SymbolicEvaluator<'a> {
     type Out = (VarType, Expr);
 
@@ -252,6 +288,9 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                 receiver,
                 args,
             } => self.visit_call(name, receiver.as_deref(), args),
+            Expr::StructLiteral { type_name, fields } if is_tuple(type_name, fields) => {
+                Ok((None, self.visit_tuple(fields)))
+            }
             Expr::StructLiteral { .. } => Ok((None, Expr::Empty)),
             Expr::Empty => Ok((None, Expr::Empty)),
             Expr::Joined { vals } => Ok((None, Expr::Joined { vals: vals.clone() })),
@@ -259,7 +298,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                 let dot_key = flatten_attr_to_dot_key(object, field);
                 match self.env.get(&dot_key).cloned() {
                     Some(val) => Ok(val),
-                    None => Ok((None, Expr::Empty)),
+                    None => Ok((None, self.tuple_element(object, field))),
                 }
             }
         }
@@ -302,6 +341,12 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         receiver: Option<&Expr>,
         args: &[Expr],
     ) -> Result<Self::Out, Self::Error> {
+        if name == ENV_LOOKUP {
+            let value = EnvLookup::from_args(args).and_then(|l| l.value(self.ctx.deployed?));
+            // Any text is true as a condition, "false" too: `join` must not decide on it.
+            let value = value.filter(|v| !matches!(v.to_lowercase().as_str(), "true" | "false"));
+            return Ok((None, value.map_or(Expr::Empty, Expr::Literal)));
+        }
         let (recv_type, recv_val) = receiver
             .map(|r| self.visit_expr(r).unwrap_or((None, Expr::Empty)))
             .unwrap_or((None, Expr::Empty));

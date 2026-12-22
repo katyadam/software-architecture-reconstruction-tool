@@ -3,6 +3,7 @@ use crate::extraction::endpoints::identification::{
     DecoratorEndpointMatch, IdentificationStrategy, decorator::clean_python_string,
 };
 use crate::extraction::extractor::{ExtractParams, Extractor};
+use crate::extraction::module::module_hash;
 use models::{Endpoint, HttpMethod};
 
 use super::flask::python_http_method_list;
@@ -82,7 +83,8 @@ fn django_urlpattern_endpoint(
 
     Some(Endpoint {
         function_name: django_view_name(view),
-        function_hash: String::new(),
+        // The view is defined elsewhere: this module registers it.
+        function_hash: module_hash(params.file_name.unwrap_or_default()),
         http_method: HttpMethod::GET,
         parameters: Vec::new(),
         uri: super::decorator::normalize_python_route(&route),

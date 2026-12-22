@@ -1,6 +1,7 @@
 use std::str::FromStr;
 
 use models::{Argument, CallStatement, HttpMethod, RestCall};
+use statix::python::env_lookup::env_lookup_in;
 
 use crate::extraction::restcalls::identification::{
     HTTP_METHODS, strategy::IdentificationStrategy,
@@ -26,25 +27,29 @@ impl MethodCallIdentificationStrategy {
             None
         }
     }
+}
 
-    fn identify_target_uri(&self, call_args: &[Argument]) -> Option<String> {
-        let raw = &call_args
-            .iter()
-            .find(|arg| arg.assigned_variable == "url")
-            .or_else(|| call_args.first())?
-            .value;
-        if let Some(target) = concat_target(raw) {
-            return Some(target);
-        }
-        let uri = statix::strings::clean_python_string(raw);
-        let is_string_literal = raw.contains('"') || raw.contains('\'');
-        // String literals with no `/` are not URIs (e.g. dict key lookups like `.get("key")`).
-        // Bare variable names (no quotes) are passed through — evaluation resolves them later.
-        if is_string_literal && !uri.contains('/') {
-            return None;
-        }
-        Some(uri)
+/// Target argument of an HTTP call. `None` for text that cannot be a URI.
+pub(super) fn target_uri(call_args: &[Argument]) -> Option<String> {
+    let raw = &call_args
+        .iter()
+        .find(|arg| arg.assigned_variable == "url")
+        .or_else(|| call_args.first())?
+        .value;
+    if env_lookup_in(raw).is_some() {
+        return Some(format!("{{{raw}}}"));
     }
+    if let Some(target) = concat_target(raw) {
+        return Some(target);
+    }
+    let uri = statix::strings::clean_python_string(raw);
+    let is_string_literal = raw.contains('"') || raw.contains('\'');
+    // String literals with no `/` are not URIs (e.g. dict key lookups like `.get("key")`).
+    // Bare variable names (no quotes) are passed through — evaluation resolves them later.
+    if is_string_literal && !uri.contains('/') {
+        return None;
+    }
+    Some(uri)
 }
 
 /// Inline `BASE + "/x"` as the template pass 3 evaluates, names as `{BASE}` holes.
@@ -79,7 +84,8 @@ fn concat_target(raw: &str) -> Option<String> {
                 ))
             }
             Some(_) => None,
-            None => is_dotted_name(operand).then(|| format!("{{{operand}}}")),
+            None => (is_dotted_name(operand) || env_lookup_in(operand).is_some())
+                .then(|| format!("{{{operand}}}")),
         })
         .collect::<Option<Vec<_>>>()?
         .join(" + ");
@@ -126,7 +132,7 @@ impl IdentificationStrategy for MethodCallIdentificationStrategy {
     // To recognize REST call we just need the function_name to end with any HTTP method
     fn identify_restcall(&self, call: &CallStatement, file_path: &str) -> Option<RestCall> {
         let http_method = self.identify_http_method(&call.function_name)?;
-        let target_uri = self.identify_target_uri(&call.arguments)?;
+        let target_uri = target_uri(&call.arguments)?;
         // FastAPI uses @app.<method> to declare an endpoint — not an outbound call.
         if call.is_decorator {
             return None;

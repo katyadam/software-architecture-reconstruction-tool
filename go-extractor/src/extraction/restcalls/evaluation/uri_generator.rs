@@ -1,7 +1,7 @@
 use models::ir::ast::Expr;
 use std::collections::HashMap;
 
-use statix::symbolic::AnalysisResult;
+use statix::{env_lookup::EnvLookup, symbolic::AnalysisResult};
 
 pub fn generate_target_uris(
     template: &str,
@@ -47,6 +47,7 @@ fn flush_token(result: &mut String, token: &mut String, analysis: &AnalysisResul
 fn resolve_token(token: &str, analysis: &AnalysisResult) -> Option<String> {
     literal_value(token, analysis)
         .or_else(|| selector_env_key(token).and_then(|env_key| literal_value(&env_key, analysis)))
+        .or_else(|| EnvLookup::of(token).value(&analysis.final_env))
 }
 
 fn literal_value(key: &str, analysis: &AnalysisResult) -> Option<String> {

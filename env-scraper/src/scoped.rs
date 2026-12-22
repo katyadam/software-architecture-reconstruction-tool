@@ -5,6 +5,10 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use models::configuration::ServiceDescription;
+
+use crate::discovery::EXAMPLE_PRIORITY;
+use crate::kubernetes::{Deployed, Deployment};
 use crate::merge::merge;
 use crate::parsers::EnvEntry;
 
@@ -14,6 +18,7 @@ pub struct ScopedEnv {
     entries: Vec<EnvEntry>,
     merged: HashMap<String, String>,
     contested: HashSet<String>,
+    deployment: Deployment,
 }
 
 /// How near an owner is to a file: directory depth, then, for owners found by
@@ -49,7 +54,44 @@ impl ScopedEnv {
             entries,
             merged,
             contested,
+            deployment: Deployment::default(),
         }
+    }
+
+    /// Adds what the Kubernetes manifests under `root` set for `services`. Only
+    /// `lookups` reads it: a deployed value is never a project-wide one.
+    pub fn with_deployment(mut self, root: &Path, services: &[ServiceDescription]) -> Self {
+        self.deployment = Deployment::read(root, services);
+        self
+    }
+
+    pub fn deployment(&self) -> &Deployment {
+        &self.deployment
+    }
+
+    /// Environment variables as code in `file` reads them; `None` for a variable that
+    /// is set to an unknown value. The manifests decide, then the file's own scraped
+    /// values. Values of other services are never used.
+    pub fn lookups(&self, file: &str) -> HashMap<String, Option<String>> {
+        let mut values: HashMap<String, Option<String>> = self
+            .own(file)
+            .into_iter()
+            .map(|own| (own.name.to_string(), Some(own.value.to_string())))
+            .collect();
+        for (name, deployed) in self.deployment.of_file(file) {
+            match deployed {
+                Deployed::Value(v) => {
+                    values.insert(name.clone(), Some(v.clone()));
+                }
+                Deployed::Unknown => {
+                    values.insert(name.clone(), None);
+                }
+                Deployed::Secret => {
+                    values.entry(name.clone()).or_default();
+                }
+            }
+        }
+        values
     }
 
     /// Puts the scraped values below the user's `constants`: names the user set are
@@ -57,7 +99,9 @@ impl ScopedEnv {
     /// contested must be looked up per file.
     pub fn layer_under(mut self, constants: &mut HashMap<String, String>) -> Self {
         self.entries.retain(|e| !constants.contains_key(&e.name));
-        let scoped = Self::new(self.entries);
+        self.deployment.retain(|name| !constants.contains_key(name));
+        let mut scoped = Self::new(self.entries);
+        scoped.deployment = self.deployment;
         for (name, value) in &scoped.merged {
             if !scoped.contested.contains(name) {
                 constants.insert(name.clone(), value.clone());
@@ -99,6 +143,7 @@ impl ScopedEnv {
     }
 
     /// The entries in scope of `file`, one per name, nearest owner first, then by name.
+    /// Example files come after all others.
     /// Empty values are templates to fill in and own nothing.
     /// Equal owners fall back to the merge rules: priority, then discovery order.
     // ponytail: an env file beside the sources (`svc/config/.env`) owns nothing in
@@ -112,7 +157,15 @@ impl ScopedEnv {
             .filter(|e| !e.value.is_empty())
             .filter_map(|e| Some((nearness(e, &dirs)?, e)))
             .collect();
-        in_scope.sort_by_key(|(near, e)| (Reverse(*near), e.name.as_str(), Reverse(e.priority)));
+        in_scope.sort_by_key(|(near, e)| {
+            let example = e.priority == EXAMPLE_PRIORITY;
+            (
+                example,
+                Reverse(*near),
+                e.name.as_str(),
+                Reverse(e.priority),
+            )
+        });
         let mut seen = HashSet::new();
         in_scope.retain(|(_, e)| seen.insert(e.name.as_str()));
         in_scope
@@ -234,5 +287,49 @@ mod tests {
         assert_eq!(constants["B"], "y");
         assert!(!constants.contains_key("C"));
         assert!(!env.contains("URL") && env.contains("B") && env.contains("C"));
+    }
+
+    #[test]
+    fn example_file_is_the_last_source() {
+        let env = ScopedEnv::new(parse_from_memory(&[
+            ("p/.env", "URL=root"),
+            ("p/a/.env.example", "URL=example\nONLY=x"),
+        ]));
+        let got = env.lookups("p/a/s.py");
+        assert_eq!(got["URL"].as_deref(), Some("root"));
+        assert_eq!(got["ONLY"].as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn deployed_value_wins_and_a_secret_falls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write(
+            "d.yaml",
+            "kind: Pod
+metadata: {name: a}
+spec:
+  containers:
+    - name: a
+      env:
+        - {name: URL, value: deployed}
+        - {name: KEY, valueFrom: {secretKeyRef: {name: s, key: k}}}
+        - {name: NONE, valueFrom: {secretKeyRef: {name: s, key: k}}}
+",
+        );
+        write(".env", "URL=local\nKEY=k");
+        let service = ServiceDescription {
+            name: "a".into(),
+            base_dir_path: "a".into(),
+            ..Default::default()
+        };
+        let env = ScopedEnv::scrape(dir.path()).with_deployment(dir.path(), &[service]);
+        let got = env.lookups(&dir.path().join("a/s.py").to_string_lossy());
+        assert_eq!(got["URL"].as_deref(), Some("deployed"));
+        assert_eq!(got["KEY"].as_deref(), Some("k"));
+        assert_eq!(got["NONE"], None);
+        let mut user = HashMap::from([("URL".to_string(), "mine".to_string())]);
+        let got = env.layer_under(&mut user).lookups("a/s.py");
+        assert!(!got.contains_key("URL"));
     }
 }

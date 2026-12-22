@@ -170,7 +170,8 @@ async fn main() -> Result<()> {
     let mut scraped = ScopedEnv::default();
     if args.scrape {
         println!("🔍 Scraping env files in {:?}...", args.project_dir);
-        scraped = ScopedEnv::scrape(&args.project_dir);
+        scraped = ScopedEnv::scrape(&args.project_dir)
+            .with_deployment(&args.project_dir, &config.service_descriptions);
         println!(
             "   Found {} env vars from .env / docker-compose files.",
             scraped.len()

@@ -20,6 +20,8 @@
   - Go: native call graph based selection (#46)
   - Python: test discovery and pyan3 call graph, with call-graph-precise selection (#76)
   - More precise change mapping (Java overloads and constructors, deleted methods, Python decorators and class-level lines), and docs/CI/IDE files no longer trigger a fallback (#76)
+- Env lookups in code read the service's own deployment: Kubernetes `env`, `configMapKeyRef` and `envFrom`, kustomize overlays, and containers launched by code (`agentic` always, `cli` with `--scrape`) (#140)
+- Python: `urllib.request` calls, unpacked tuples, HTTP methods of class-based Django views (#140)
 
 ## Fixes
 

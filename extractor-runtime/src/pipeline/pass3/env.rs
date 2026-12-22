@@ -12,7 +12,10 @@ use statix::strings::unquote;
 
 use crate::pipeline::{
     pass2::constants::declared_constants,
-    pass3::{constants::constants_to_env, pass_module::PerFileModuleConsts},
+    pass3::{
+        constants::constants_to_env, env_lookups::resolve_constants,
+        pass_module::PerFileModuleConsts,
+    },
 };
 
 pub(super) type Env = HashMap<String, (Option<String>, Expr)>;
@@ -75,6 +78,7 @@ pub(super) fn build_file_env(
         per_file_module_consts,
         per_file_attrs,
     );
+    resolve_constants(&mut env, file);
 
     env
 }
@@ -138,7 +142,8 @@ fn fill_env_with_imported_constants(
             continue;
         }
 
-        if let Some(value) = per_file_module_consts.get(
+        if let Some(value) = per_file_module_consts.get_imported(
+            &file.file_path,
             &resolved.source_file,
             &resolved.fully_qualified_name,
             per_file_attrs,

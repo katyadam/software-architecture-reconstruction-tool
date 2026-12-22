@@ -1,24 +1,17 @@
 //! Same-named settings in several services: each service keeps its own (#101).
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 
 use env_scraper::ScopedEnv;
 use models::ConfigurationData;
 
+use super::helpers::write;
+
 const RUNS: usize = 30;
 
 const SETTINGS: &str = "class Settings:\n    cds_url: str = \"\"\n\nsettings = Settings()\n";
 const CLIENT: &str = "import requests\nfrom app.settings import settings\n\n\ndef fetch():\n    requests.get(f\"{settings.cds_url}/items\")\n";
-
-fn write(root: &Path, files: &[(&str, &str)]) {
-    for (path, text) in files {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-}
 
 /// `service directory -> call target`, one call per service.
 async fn targets(root: &Path) -> Vec<(String, String)> {

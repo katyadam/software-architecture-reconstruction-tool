@@ -24,8 +24,11 @@ use statix::{
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
     pass3::{
-        callables::build_file_local_callables, env::build_constants_env,
-        language_backend::evaluation_for, pass_attr::PerFileAttrMap,
+        callables::build_file_local_callables,
+        env::build_constants_env,
+        env_lookups::{same_environment, without_environment},
+        language_backend::evaluation_for,
+        pass_attr::PerFileAttrMap,
     },
 };
 
@@ -41,6 +44,8 @@ use crate::pipeline::{
 pub struct PerFileModuleConsts {
     base_env: Env,
     files: HashMap<String, ModuleConstsDelta>,
+    /// The same without deployed values, if there are any: what other services see.
+    undeployed: Option<Box<PerFileModuleConsts>>,
 }
 
 #[derive(Debug, Default)]
@@ -76,6 +81,22 @@ impl PerFileModuleConsts {
         }
         seed_literal(&self.base_env, per_file_attrs.get(file_path), name)
     }
+
+    /// `get` for code in `importer`. A value that depends on the environment is not
+    /// given to a file that runs in another one (#140).
+    pub fn get_imported<'a>(
+        &'a self,
+        importer: &str,
+        file_path: &str,
+        name: &str,
+        per_file_attrs: &'a PerFileAttrMap,
+    ) -> Option<&'a str> {
+        let consts = match &self.undeployed {
+            Some(other) if !same_environment(per_file_attrs, importer, file_path) => other,
+            _ => self,
+        };
+        consts.get(file_path, name, per_file_attrs)
+    }
 }
 
 #[cfg(test)]
@@ -93,8 +114,8 @@ impl PerFileModuleConsts {
             })
             .collect();
         Self {
-            base_env: Env::new(),
             files,
+            ..Self::default()
         }
     }
 }
@@ -141,6 +162,17 @@ pub fn resolve_all(
     external_constants: &HashMap<String, String>,
     per_file_attrs: &PerFileAttrMap,
 ) -> PerFileModuleConsts {
+    let undeployed = without_environment(per_file_attrs)
+        .map(|attrs| Box::new(resolve(project_ir, external_constants, &attrs, None)));
+    resolve(project_ir, external_constants, per_file_attrs, undeployed)
+}
+
+fn resolve(
+    project_ir: &ProjectIR,
+    external_constants: &HashMap<String, String>,
+    per_file_attrs: &PerFileAttrMap,
+    undeployed: Option<Box<PerFileModuleConsts>>,
+) -> PerFileModuleConsts {
     let base_env = build_constants_env(&project_ir.constants, external_constants);
     let global_callables = IndexedCallables::new(&project_ir.callable_map);
     let mut files = HashMap::new();
@@ -161,7 +193,11 @@ pub fn resolve_all(
         files.insert(file.file_path.clone(), delta);
     }
 
-    let mut result = PerFileModuleConsts { base_env, files };
+    let mut result = PerFileModuleConsts {
+        base_env,
+        files,
+        undeployed,
+    };
 
     // ponytail: one round read from a snapshot, a re-export of a re-export sees round-one values.
     let second_round: Vec<(String, ModuleConstsDelta)> = project_ir
@@ -215,7 +251,8 @@ fn imported_constants(
             if external_constants.contains_key(name) && !project_ir.constants.contains_key(name) {
                 return None;
             }
-            let value = harvested.get(
+            let value = harvested.get_imported(
+                &file.file_path,
                 &resolved.source_file,
                 &resolved.fully_qualified_name,
                 per_file_attrs,
@@ -405,6 +442,7 @@ mod tests {
         let delta = literal_delta(&final_env, &base_env, attrs.get("f.py"));
         assert_eq!(delta.changed.len(), 2, "only ADDED and OVERWRITTEN differ");
         let consts = PerFileModuleConsts {
+            undeployed: None,
             base_env,
             files: [("f.py".to_string(), delta)].into_iter().collect(),
         };

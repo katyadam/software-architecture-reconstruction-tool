@@ -1,3 +1,4 @@
+pub(crate) mod class_views;
 pub mod extractor;
 mod identification;
 

@@ -64,3 +64,12 @@ pub fn extract_from_dirs(dirs: &[&Path]) -> CodeElementsAggregate {
     );
     CodeElementsAggregate::from(evaluated_ir)
 }
+
+/// Writes `(path, text)` files under `root`.
+pub fn write(root: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}

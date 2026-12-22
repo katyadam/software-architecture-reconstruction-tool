@@ -8,6 +8,11 @@ use tree_sitter::Tree;
 
 pub const MODULE_CALLABLE_NAME: &str = "<module>()";
 
+/// Hash of the `<module>` callable of a file.
+pub fn module_hash(file_name: &str) -> String {
+    statix::strings::hash_text(file_name)
+}
+
 /// Build the `<module>` synthetic callable for a Python file.
 ///
 /// The callable's AST contains every top-level statement the evaluator can reason
@@ -25,7 +30,7 @@ pub fn build_module_callable(tree: &Tree, code: &str, file_name: &str) -> Parsed
         return_type: None,
         is_async: false,
         is_constructor: false,
-        hash: statix::strings::hash_text(file_name),
+        hash: module_hash(file_name),
         file_path: file_name.to_string(),
     };
 
