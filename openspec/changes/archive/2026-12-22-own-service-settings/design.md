@@ -16,7 +16,7 @@
 
 ## Decisions
 
-- **Ownership comes from the files, not the configuration.** A dotenv file belongs to its directory. A compose block belongs to the directory named like the service below the compose file, else to its build context. An image-only block without such a directory belongs to no source file.
+- **Ownership comes from the files, not the configuration.** A dotenv file belongs to its directory. A compose block belongs to its build context, or to the directory below it named like the service. An image-only block is matched by name below the compose file, else it belongs to no source file. Names such as `app` are common, so a match by name never outranks an env file in the service itself.
 - **Nearest owner first, exact name second.** Setting fields are matched by name suffix (`MDS_CDS_URL` for `cds_url`), so an exact name elsewhere is weaker evidence than a prefixed name in the service itself.
 - **User constants keep priority.** A name from the constants file is never replaced by a scraped value, and its exact name wins for setting fields.
 - **Only contested names go into the per-file attributes.** Names with one value stay in the shared map. Copying all names into every file would cost files x names.

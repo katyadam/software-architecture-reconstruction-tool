@@ -16,5 +16,5 @@
 ## 3. Verification
 
 - [x] 3.1 Run the checks for all touched crates
-- [ ] 3.2 Run empaia 8 times per tool, with and without `--scrape`; compare outputs byte by byte
-- [ ] 3.3 Run all benchmark corpora and the gate
+- [x] 3.2 Run empaia 8 times per tool, with and without `--scrape`; compare outputs byte by byte
+- [x] 3.3 Run all benchmark corpora and the gate

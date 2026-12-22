@@ -1,13 +1,12 @@
-# Spec Delta
+# setting-value-ownership Specification
 
 ## Purpose
-
 Defines which of several same-named setting values a source file reads, so that services do not read each other's values and results repeat between runs.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Scraped env values belong to a service
-The extractor SHALL resolve a scraped env name for a source file to the value of the nearest owner whose directory contains the file. A dotenv file SHALL own its directory. A compose service block SHALL own the directory below the compose file named like the service, else its build context. Without an owner the merged project-wide value SHALL be used.
+The extractor SHALL resolve a scraped env name for a source file to the value of the nearest owner whose directory contains the file. A dotenv file SHALL own its directory. A compose service block SHALL own its build context, or the directory below that context named like the service if there is one. An image-only block SHALL own only the directory below the compose file named like the service. A match by service name SHALL NOT outrank an env file in the service's own directory. Without an owner the merged project-wide value SHALL be used.
 
 #### Scenario: Two services define the same name
 - **WHEN** `alpha/sample.env` sets `CDS_URL=http://cds-a:1`, `beta/sample.env` sets `CDS_URL=http://cds-b:2`, and both services call `settings.cds_url`
