@@ -883,3 +883,36 @@ def f():
         ]
     );
 }
+
+#[test]
+fn argument_values_drop_comments() {
+    let code = r##"
+def f():
+    send(
+        TOPIC +  # it's a note
+        ".v1#a",
+        json={
+            "a": 1,  # first, "quoted"
+            "b": f"{x}#b",
+        },
+        value=(  # why
+            y
+        ),  # tail
+    )
+"##;
+    let tree = get_tree(code);
+    let args: Vec<String> = CallsExtractor
+        .extract(ExtractParams::new(&tree, code))
+        .into_iter()
+        .flat_map(|c| c.call_statement.arguments)
+        .map(|a| a.value.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        args,
+        vec![
+            r##"TOPIC + ".v1#a""##,
+            r##"{ "a": 1, "b": f"{x}#b", }"##,
+            "( y )",
+        ]
+    );
+}

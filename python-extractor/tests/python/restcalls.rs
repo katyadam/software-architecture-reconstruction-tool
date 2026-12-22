@@ -833,6 +833,34 @@ fn inline_concat_keeps_operands() {
 }
 
 #[test]
+fn inline_concat_ignores_comments() {
+    for (statement, expected) in [
+        (
+            "requests.get(\n        BASE +  # note\n        \"/x\"\n    )",
+            r#"{BASE} + "/x""#,
+        ),
+        (
+            "requests.get(\n        BASE  # it's a + b\n        + \"/x\"  # tail\n    )",
+            r#"{BASE} + "/x""#,
+        ),
+        (
+            "requests.get(timeout=5, url=BASE +  # note\n        \"/x\"  # tail\n    )",
+            r#"{BASE} + "/x""#,
+        ),
+        (
+            "requests.get(\n        BASE +  # note\n        \"/x#frag\"\n    )",
+            r#"{BASE} + "/x#frag""#,
+        ),
+        (
+            "requests.get(BASE + \"/x#frag\"  # tail\n    )",
+            r#"{BASE} + "/x#frag""#,
+        ),
+    ] {
+        assert_eq!(identified(statement), vec![expected], "{statement}");
+    }
+}
+
+#[test]
 fn inline_concat_normalizes_literal_styles() {
     for literal in [
         r#"r"/x""#,

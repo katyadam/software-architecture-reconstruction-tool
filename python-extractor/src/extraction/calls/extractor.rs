@@ -6,13 +6,13 @@ use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
 use crate::extraction::{
     calls::{PythonCallStatement, source_span::last_class_last_function_span},
-    common::{find_enclosing_information, node_text},
+    common::{find_enclosing_information, node_text, node_text_without_comments},
     extractor::{ExtractParams, Extractor},
     queries::CALL_QUERY,
 };
 
 /// One `Argument` per top-level argument of `args` (an `argument_list` node).
-/// Keyword arguments keep their name; comments are skipped.
+/// Keyword arguments keep their name; comments are skipped, also inside values.
 fn extract_arguments(args: Node, code: &str) -> Vec<Argument> {
     let mut cursor = args.walk();
     args.named_children(&mut cursor)
@@ -23,13 +23,13 @@ fn extract_arguments(args: Node, code: &str) -> Vec<Argument> {
                 arg.child_by_field_name("value"),
             ) {
                 (Some(name), Some(value)) if arg.kind() == "keyword_argument" => {
-                    (node_text(name, code), node_text(value, code))
+                    (node_text(name, code), value)
                 }
-                _ => ("", node_text(arg, code)),
+                _ => ("", arg),
             };
             Argument {
                 assigned_variable: name.to_string(),
-                value: value.to_string(),
+                value: node_text_without_comments(value, code),
                 datatype: None,
             }
         })

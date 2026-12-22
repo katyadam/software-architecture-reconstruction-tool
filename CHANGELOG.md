@@ -29,6 +29,7 @@
 - Python: REST call URI combinations capped at 256 per call (#57)
 - Python: `f` prefix stripped only from real f-strings (#58)
 - Python: call arguments split by syntax, `url=` preferred as REST target (#59)
+- Python: comments inside call arguments ignored, so `BASE +  # note` keeps its base (#60)
 - Deterministic callee choice when several callables match a call (#62, partial; see #101)
 - Services read their own value of a setting that other services define too; imports resolve to the nearest module; `cli` output order is stable (#101)
 - Go: major-version imports (`chi/v5`) use the package name as alias (#68)
