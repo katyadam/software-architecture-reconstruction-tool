@@ -5,6 +5,9 @@ pub mod discovery;
 pub mod merge;
 pub mod parsers;
 pub mod routes;
+pub mod scoped;
+
+pub use scoped::ScopedEnv;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,6 +15,15 @@ use std::path::Path;
 /// Scrape all env vars from `.env*` and `docker-compose*.{yml,yaml}` files
 /// found under `root`. Returns a merged flat map of KEY -> value.
 pub fn scrape(root: &Path) -> HashMap<String, String> {
+    merge::merge(entries(root))
+        .entries
+        .into_iter()
+        .map(|e| (e.name, e.value))
+        .collect()
+}
+
+/// Every entry found under `root`, in discovery order.
+fn entries(root: &Path) -> Vec<parsers::EnvEntry> {
     let discovered = discovery::discover(
         root,
         &[
@@ -20,11 +32,5 @@ pub fn scrape(root: &Path) -> HashMap<String, String> {
         ],
         discovery::DEFAULT_MAX_DEPTH,
     );
-    let entries = parsers::parse_all(&discovered);
-    let merged = merge::merge(entries);
-    merged
-        .entries
-        .into_iter()
-        .map(|e| (e.name, e.value))
-        .collect()
+    parsers::parse_all(&discovered)
 }

@@ -4,6 +4,7 @@ pub mod go_impact_output;
 pub mod java_impact_inputs;
 pub mod messaging_links;
 use clients::typesafe::TypeSafeClient;
+use env_scraper::ScopedEnv;
 use extractor_runtime::call_graph::{CallGraphProvider, resolve_edges, wala::WalaJavaProvider};
 use extractor_runtime::pipeline::collect_files;
 use extractor_runtime::pipeline::pass3::{Resolver, evaluate_with_llm, pass_attr, pass_module};
@@ -18,21 +19,29 @@ use std::time::Duration;
 
 pub mod metadata;
 
+/// Code elements of a project. `external_constants` are the user's; `scraped`
+/// env values are read by the service that owns them and never override those.
 pub async fn get_all_code_elements(
     project_dir: &PathBuf,
     external_constants: &HashMap<String, String>,
+    scraped: &ScopedEnv,
     config: &ConfigurationData,
     resolver: Option<Resolver<'_>>,
     typesafe_client: Option<&TypeSafeClient>,
 ) -> Result<CodeElementsAggregate> {
-    let Some(resolver) = resolver else {
-        return get_all_code_elements_with_progress(project_dir, external_constants, true);
-    };
     let paths = collect_files(project_dir)?;
+    let Some(resolver) = resolver else {
+        return get_code_elements_from_paths_with_progress(
+            paths,
+            external_constants,
+            scraped,
+            true,
+        );
+    };
     let scopes = placeholders::scopes(&paths);
     let file_records = collect_syntactic_records(paths, true)?;
     let project_ir = build_project_ir(file_records);
-    let per_file_attrs = pass_attr::resolve_all(&project_ir, external_constants);
+    let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
     let per_file_module_consts =
         pass_module::resolve_all(&project_ir, external_constants, &per_file_attrs);
     println!("Evaluating residuals with resolver...");
@@ -78,7 +87,12 @@ pub fn get_java_code_elements_for_modules_with_progress(
     report_progress: bool,
 ) -> Result<CodeElementsAggregate> {
     let paths = java_paths_for_modules(module_roots)?;
-    get_code_elements_from_paths_with_progress(paths, external_constants, report_progress)
+    get_code_elements_from_paths_with_progress(
+        paths,
+        external_constants,
+        &ScopedEnv::default(),
+        report_progress,
+    )
 }
 
 /// Collects syntactic Java callable metadata from the affected module roots.
@@ -164,18 +178,24 @@ fn get_code_elements_with_progress(
         .into_iter()
         .filter(|path| include_path(path))
         .collect();
-    get_code_elements_from_paths_with_progress(paths, external_constants, report_progress)
+    get_code_elements_from_paths_with_progress(
+        paths,
+        external_constants,
+        &ScopedEnv::default(),
+        report_progress,
+    )
 }
 
 fn get_code_elements_from_paths_with_progress(
     paths: Vec<PathBuf>,
     external_constants: &HashMap<String, String>,
+    scraped: &ScopedEnv,
     report_progress: bool,
 ) -> Result<CodeElementsAggregate> {
     let scopes = placeholders::scopes(&paths);
     let file_records = collect_syntactic_records(paths, report_progress)?;
     let project_ir = build_project_ir(file_records);
-    let per_file_attrs = pass_attr::resolve_all(&project_ir, external_constants);
+    let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
     let per_file_module_consts =
         pass_module::resolve_all(&project_ir, external_constants, &per_file_attrs);
 

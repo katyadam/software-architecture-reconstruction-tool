@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{cmp::Reverse, collections::HashMap};
 
 use models::{
     Scope,
@@ -31,7 +31,7 @@ pub fn build_import_graph(file_records: &[FileRecord]) -> ImportGraph {
             }
             let resolved = match record.language {
                 Language::Python => resolve_python_import(import, &index, &record.file_path),
-                Language::Java => resolve_java_import(import, &index),
+                Language::Java => resolve_java_import(import, &index, &record.file_path),
                 Language::Go => None,
                 Language::Unknown => None,
             };
@@ -90,6 +90,8 @@ impl FileDefinitions {
 /// Project-wide index: normalized file path -> per-file definitions.
 pub struct FileDefinitionsIndex {
     by_file: HashMap<String, FileDefinitions>,
+    /// File name -> normalized paths carrying it, sorted.
+    by_name: HashMap<String, Vec<String>>,
 }
 
 impl FileDefinitionsIndex {
@@ -139,30 +141,63 @@ impl FileDefinitionsIndex {
             by_file.insert(normalize_path(&record.file_path), defs);
         }
 
-        Self { by_file }
+        let by_name = paths_by_name(by_file.keys());
+        Self { by_file, by_name }
     }
 
     /// Find definitions for a given module file path.
     ///
-    /// Performs suffix matching so a stored path like `"src/myapp/services.py"` matches
-    /// a module candidate `"myapp/services.py"` (handles project-root prefixes).
+    /// Matches whole trailing components, so a stored path like `"src/myapp/services.py"`
+    /// matches a module candidate `"myapp/services.py"` (handles project-root prefixes).
+    /// Services often share module names: the file nearest to `importer` wins, then the
+    /// lowest path. Never map order (#101).
     ///
     /// Returns `(canonical_key, definitions)` where `canonical_key` is the actual key
     /// stored in the index (lifetime tied to `&self`).
     pub fn find_by_module_path<'a>(
         &'a self,
         module_file_path: &str,
+        importer: &str,
     ) -> Option<(&'a str, &'a FileDefinitions)> {
-        self.by_file
+        let module = normalize_path(module_file_path);
+        let importer = normalize_path(importer);
+        self.by_name
+            .get(file_name(&module))?
             .iter()
-            .find(|(stored, _)| {
-                stored.as_str() == module_file_path || stored.ends_with(module_file_path)
+            .filter(|stored| {
+                stored
+                    .strip_suffix(module.as_str())
+                    .is_some_and(|root| root.is_empty() || root.ends_with('/'))
             })
+            .min_by_key(|stored| Reverse(shared_components(stored, &importer)))
+            .and_then(|path| self.by_file.get_key_value(path))
             .map(|(k, v)| (k.as_str(), v))
     }
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────
+
+fn paths_by_name<'a>(paths: impl Iterator<Item = &'a String>) -> HashMap<String, Vec<String>> {
+    let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
+    for path in paths {
+        let same = by_name.entry(file_name(path).to_string()).or_default();
+        same.push(path.clone());
+    }
+    by_name.values_mut().for_each(|paths| paths.sort());
+    by_name
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Number of leading path components two files share.
+fn shared_components(a: &str, b: &str) -> usize {
+    a.split('/')
+        .zip(b.split('/'))
+        .take_while(|(x, y)| x == y)
+        .count()
+}
 
 /// Normalize a file path to forward slashes for cross-platform consistency.
 pub fn normalize_path(path: &str) -> String {
@@ -183,4 +218,54 @@ pub fn callable_simple_name(name: &str) -> String {
         .last()
         .unwrap_or(before_paren)
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn index(paths: &[&str]) -> FileDefinitionsIndex {
+        let records: Vec<FileRecord> = paths
+            .iter()
+            .map(|p| FileRecord {
+                file_path: p.to_string(),
+                language: Language::Python,
+                imports: vec![],
+                entities: vec![],
+                endpoints: vec![],
+                callables: vec![],
+                call_statements: vec![],
+                assignments: HashMap::new(),
+                enums: vec![],
+                raw_restcalls: vec![],
+                raw_message_edges: vec![],
+            })
+            .collect();
+        FileDefinitionsIndex::build(&records)
+    }
+
+    #[test]
+    fn module_nearest_to_the_importer_wins() {
+        let paths = [
+            "p/b/app/settings.py",
+            "p/a/app/settings.py",
+            "p/a/x_app/settings.py",
+        ];
+        for _ in 0..50 {
+            let index = index(&paths);
+            let find = |importer: &str| {
+                index
+                    .find_by_module_path("app/settings.py", importer)
+                    .map(|(path, _)| path.to_string())
+            };
+            assert_eq!(find("p/a/app/c.py").as_deref(), Some("p/a/app/settings.py"));
+            assert_eq!(find("p/b/app/c.py").as_deref(), Some("p/b/app/settings.py"));
+            assert_eq!(find("p/z/c.py").as_deref(), Some("p/a/app/settings.py"));
+            assert!(
+                index
+                    .find_by_module_path("pp/settings.py", "p/a/c.py")
+                    .is_none()
+            );
+        }
+    }
 }

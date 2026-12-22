@@ -23,10 +23,11 @@ pub fn java_import_to_file_path(orig_module: &str) -> String {
 pub fn resolve_java_import(
     import: &Import,
     index: &FileDefinitionsIndex,
+    importer_file_path: &str,
 ) -> Option<ResolvedImport> {
     let candidate = java_import_to_file_path(&import.orig_module);
 
-    let (actual_path, defs) = index.find_by_module_path(&candidate)?;
+    let (actual_path, defs) = index.find_by_module_path(&candidate, importer_file_path)?;
 
     if let Some((fqn, kind)) = defs.lookup(&import.orig_name) {
         return Some(ResolvedImport {

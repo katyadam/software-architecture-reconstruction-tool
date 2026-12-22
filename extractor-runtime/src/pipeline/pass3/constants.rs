@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::{cmp::Reverse, collections::HashMap};
 
+use env_scraper::{ScopedEnv, scoped::OwnValue};
 use models::ir::{ast::Expr, project::ConstantValue};
 use strsim::levenshtein;
 
@@ -28,6 +29,59 @@ pub(crate) fn constants_to_env(
 
 // Maximum normalized edit distance (dist / shorter_length) for the Levenshtein fallback.
 const LEVENSHTEIN_THRESHOLD: f32 = 0.25;
+
+/// The external values one source file sees for its settings attributes.
+pub(crate) struct SettingValues<'a> {
+    /// Given by the user, for the whole project.
+    explicit: HashMap<&'a str, &'a str>,
+    /// Scraped values in scope of the file, nearest owner first.
+    own: Vec<OwnValue<'a>>,
+    /// Everything, other services' values included.
+    all: HashMap<String, String>,
+}
+
+impl<'a> SettingValues<'a> {
+    pub(crate) fn of(
+        file: &str,
+        external_constants: &'a HashMap<String, String>,
+        scraped: &'a ScopedEnv,
+    ) -> Self {
+        let mut all = scraped.for_file(file);
+        all.extend(external_constants.clone());
+        Self {
+            explicit: external_constants
+                .iter()
+                .filter(|(name, _)| !scraped.contains(name))
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect(),
+            own: scraped.own(file),
+            all,
+        }
+    }
+
+    /// Explicit value of that exact name, then the service's own (nearest owner,
+    /// exact name before suffix), then any (#101).
+    pub(crate) fn lookup(&self, attr_name: &str) -> Option<String> {
+        let attr = attr_name.to_ascii_lowercase();
+        let suffix = format!("_{attr}");
+        let explicit = self
+            .explicit
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(&attr))
+            .min()
+            .map(|(_, value)| value.to_string());
+        explicit
+            .or_else(|| {
+                self.own
+                    .iter()
+                    .map(|own| (own, own.name.to_ascii_lowercase()))
+                    .filter(|(_, name)| *name == attr || name.ends_with(&suffix))
+                    .min_by_key(|(own, name)| (Reverse(own.nearness), *name != attr))
+                    .map(|(own, _)| own.value.to_string())
+            })
+            .or_else(|| derive_constant_value_by_external_constants(attr_name, &self.all))
+    }
+}
 
 /// Match a entity attribute name to a value in `external_constants`.
 ///

@@ -30,6 +30,7 @@
 - Python: `f` prefix stripped only from real f-strings (#58)
 - Python: call arguments split by syntax, `url=` preferred as REST target (#59)
 - Deterministic callee choice when several callables match a call (#62, partial; see #101)
+- Services read their own value of a setting that other services define too; imports resolve to the nearest module; `cli` output order is stable (#101)
 - Go: major-version imports (`chi/v5`) use the package name as alias (#68)
 - Syntax tree depth and source size limits; the CLI skips files it can't extract instead of aborting (#70)
 - Java: class route prefix only from the enclosing `@RequestMapping`/`@Path`, `method=` read, `@FeignClient` skipped, prefix arrays (#71)

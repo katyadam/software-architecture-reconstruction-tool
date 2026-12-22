@@ -150,19 +150,18 @@ fn resolve_self_attr(raw: &str, file: &TypedFileRecord, env: &Env) -> Option<Str
         return None;
     }
 
-    for (key, assignment) in &file.assignments {
-        if key.variable_name != raw {
-            continue;
-        }
-        if !matches!(&key.scope, Scope::Function(name) if name.starts_with(INITIALIZER_FUNCTION_PREFIX))
-        {
-            continue;
-        }
-
-        return Some(resolve_value(&assignment.value, file, env));
-    }
-
-    None
+    // Several initializers may set it: lowest signature, never map order (#101).
+    file.assignments
+        .iter()
+        .filter(|(key, _)| key.variable_name == raw)
+        .filter_map(|(key, assignment)| match &key.scope {
+            Scope::Function(name) if name.starts_with(INITIALIZER_FUNCTION_PREFIX) => {
+                Some((name, assignment))
+            }
+            _ => None,
+        })
+        .min_by_key(|(name, _)| *name)
+        .map(|(_, assignment)| resolve_value(&assignment.value, file, env))
 }
 
 /// Extracts and resolves the fallback branch of a conditional expression.

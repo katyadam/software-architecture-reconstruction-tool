@@ -16,7 +16,7 @@ use crate::pipeline::pass2::{
 
 mod assignments;
 pub mod callables;
-mod constants;
+pub(crate) mod constants;
 mod endpoints;
 mod entities;
 mod identification;
