@@ -54,6 +54,7 @@ fn make_call_statement(
         call_span: Default::default(),
         function_span: None,
         raw_arguments: vec![],
+        literal_arguments: vec![],
     }
 }
 
@@ -69,6 +70,7 @@ fn make_assignment(variable_name: &str, variable_type: &str, value: &str) -> Ass
         variable_name: variable_name.to_string(),
         variable_type: variable_type.to_string(),
         value: value.to_string(),
+        literal: false,
     }
 }
 

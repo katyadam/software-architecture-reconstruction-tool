@@ -9,8 +9,9 @@ use models::{
 use statix::strings::{hash_text, normalize_whitespace, strip_quotes};
 use tree_sitter::Node;
 
-use super::shared::{
-    evaluate_expression_node, node_text, scope_bindings, simple_callable_name, walk_named,
+use super::{
+    shared::{evaluate_expression_node, node_text, simple_callable_name, walk_named},
+    source_form::{is_literal_node, source_bindings, source_form},
 };
 
 pub(super) fn collect_global_assignments(
@@ -396,20 +397,18 @@ fn collect_spec_assignments(
         }
     }
 
-    let mut scope_values = scope_bindings(assignments, &scope);
-    scope_values.extend(scope_bindings(assignments, &Scope::Global));
+    let mut scope_values = source_bindings(assignments, &scope);
+    scope_values.extend(source_bindings(assignments, &Scope::Global));
 
     for (index, ident) in identifiers.into_iter().enumerate() {
         let variable_name = node_text(ident, code).to_string();
-        let value = values
-            .get(index)
-            .map(|value_node| evaluate_expression_node(*value_node, code, &scope_values))
-            .unwrap_or_default();
-        let assignment = Assignment {
-            variable_name: variable_name.clone(),
-            variable_type: "".to_string(),
-            value: value.clone(),
-        };
+        let assignment = evaluate_assignment(
+            variable_name.clone(),
+            values.get(index).copied(),
+            code,
+            &scope_values,
+        );
+        let value = source_form(&assignment.value, assignment.literal);
         assignments.insert(
             AssignmentKey {
                 scope: scope.clone(),
@@ -435,6 +434,23 @@ fn collect_spec_assignments(
     }
 }
 
+/// Evaluates one binding; `scope` holds source-form values.
+fn evaluate_assignment(
+    variable_name: String,
+    value: Option<Node>,
+    code: &str,
+    scope: &HashMap<String, String>,
+) -> Assignment {
+    Assignment {
+        variable_name,
+        variable_type: String::new(),
+        value: value
+            .map(|value| evaluate_expression_node(value, code, scope))
+            .unwrap_or_default(),
+        literal: value.is_some_and(|value| is_literal_node(value, code, scope)),
+    }
+}
+
 fn collect_local_assignments(
     body: Node,
     code: &str,
@@ -442,12 +458,13 @@ fn collect_local_assignments(
     assignments: &mut HashMap<AssignmentKey, Assignment>,
 ) {
     let scope = Scope::Function(function_signature.to_string());
-    let mut scope_values = scope_bindings(assignments, &Scope::Global);
+    let mut scope_values = source_bindings(assignments, &Scope::Global);
     walk_named(body, &mut |node| match node.kind() {
         "short_var_declaration" | "assignment_statement" => {
             let pairs = assignment_pairs(node, code);
             for (name, value_node) in pairs {
-                let value = evaluate_expression_node(value_node, code, &scope_values);
+                let assignment =
+                    evaluate_assignment(name.clone(), Some(value_node), code, &scope_values);
                 // Preserve the previous binding when the assignment references
                 // itself, e.g. `r.Body = wrap(r.Body)`.
                 if references_binding(value_node, code, &name) {
@@ -458,13 +475,12 @@ fn collect_local_assignments(
                         scope: scope.clone(),
                         variable_name: name.clone(),
                     },
-                    Assignment {
-                        variable_name: name.clone(),
-                        variable_type: "".to_string(),
-                        value: value.clone(),
-                    },
+                    assignment.clone(),
                 );
-                scope_values.insert(name.clone(), value);
+                scope_values.insert(
+                    name.clone(),
+                    source_form(&assignment.value, assignment.literal),
+                );
                 collect_composite_field_assignments(
                     &name,
                     value_node,
@@ -474,25 +490,21 @@ fn collect_local_assignments(
                     assignments,
                 );
                 if let Some(root) = selector_root(&name)
-                    && scope_bindings(assignments, &Scope::Global).contains_key(root)
+                    && source_bindings(assignments, &Scope::Global).contains_key(root)
                 {
                     assignments.insert(
                         AssignmentKey {
                             scope: Scope::Global,
                             variable_name: name.clone(),
                         },
-                        Assignment {
-                            variable_name: name.clone(),
-                            variable_type: "".to_string(),
-                            value: scope_values[&name].clone(),
-                        },
+                        assignment,
                     );
                 }
             }
         }
         "const_declaration" | "var_declaration" => {
             collect_declaration_assignments(node, code, scope.clone(), assignments);
-            scope_values.extend(scope_bindings(assignments, &scope));
+            scope_values.extend(source_bindings(assignments, &scope));
         }
         "range_clause" => {
             let Some(iterable) = node.child_by_field_name("right") else {
@@ -519,6 +531,7 @@ fn collect_local_assignments(
                     variable_name: name.clone(),
                     variable_type: "".to_string(),
                     value: value.clone(),
+                    literal: false,
                 },
             );
             scope_values.insert(name, value);
@@ -592,17 +605,12 @@ fn collect_composite_field_assignments_at_depth(
             continue;
         };
         let name = format!("{base}.{}", node_text(key, code));
-        let resolved = evaluate_expression_node(value, code, scope_values);
         assignments.insert(
             AssignmentKey {
                 scope: scope.clone(),
                 variable_name: name.clone(),
             },
-            Assignment {
-                variable_name: name.clone(),
-                variable_type: String::new(),
-                value: resolved,
-            },
+            evaluate_assignment(name.clone(), Some(value), code, scope_values),
         );
         collect_composite_field_assignments_at_depth(
             &name,
@@ -680,7 +688,6 @@ fn collect_map_literal_entries(
                 continue;
             };
             let key = evaluate_expression_node(key_node, code, scope_values);
-            let value = evaluate_expression_node(value_node, code, scope_values);
             let entry_name = format!("{variable_name}[{key}]");
 
             assignments.insert(
@@ -688,11 +695,7 @@ fn collect_map_literal_entries(
                     scope: scope.clone(),
                     variable_name: entry_name.clone(),
                 },
-                Assignment {
-                    variable_name: entry_name,
-                    variable_type: "".to_string(),
-                    value,
-                },
+                evaluate_assignment(entry_name, Some(value_node), code, scope_values),
             );
         }
     }
@@ -712,7 +715,7 @@ fn collect_call_statements(
     let function_span = body
         .parent()
         .map(|f| SourceSpan::new(f.start_byte() as u32, f.end_byte() as u32));
-    let mut scope = scope_bindings(assignments, &Scope::Global);
+    let mut scope = source_bindings(assignments, &Scope::Global);
     collect_calls_in_source_order(
         body,
         code,
@@ -743,7 +746,10 @@ fn collect_calls_in_source_order(
         match item {
             TraversalItem::ApplyAssignments(pairs) => {
                 for (name, value) in pairs {
-                    let resolved = evaluate_expression_node(value, code, scope);
+                    let resolved = source_form(
+                        &evaluate_expression_node(value, code, scope),
+                        is_literal_node(value, code, scope),
+                    );
                     // Do not turn assignments such as `r.Body = wrap(r.Body)` into
                     // recursive scope bindings.
                     if !references_binding(value, code, &name) {
@@ -758,6 +764,7 @@ fn collect_calls_in_source_order(
                 let arguments = node.child_by_field_name("arguments");
                 call_statements.push(ParsedCallStatement {
                     raw_arguments: raw_arguments(arguments, code),
+                    literal_arguments: literal_arguments(arguments, code, scope),
                     metadata: CallStatement {
                         function_name: normalize_whitespace(node_text(function_node, code)),
                         arguments: parse_arguments(arguments, code, scope),
@@ -790,6 +797,7 @@ fn collect_calls_in_source_order(
                     .unwrap_or_else(|| node_text(channel, code));
                 call_statements.push(ParsedCallStatement {
                     raw_arguments: vec![normalize_whitespace(node_text(message, code))],
+                    literal_arguments: vec![is_literal_node(message, code, scope)],
                     metadata: CallStatement {
                         function_name: normalize_whitespace(channel_function),
                         arguments: vec![Argument {
@@ -895,6 +903,16 @@ fn raw_arguments(node: Option<Node>, code: &str) -> Vec<String> {
     node.named_children(&mut node.walk())
         .filter(|arg| arg.kind() != "comment")
         .map(|arg| normalize_whitespace(node_text(arg, code)))
+        .collect()
+}
+
+fn literal_arguments(node: Option<Node>, code: &str, scope: &HashMap<String, String>) -> Vec<bool> {
+    let Some(node) = node else {
+        return Vec::new();
+    };
+    node.named_children(&mut node.walk())
+        .filter(|arg| arg.kind() != "comment")
+        .map(|arg| is_literal_node(arg, code, scope))
         .collect()
 }
 

@@ -3,6 +3,9 @@ pub struct Assignment {
     pub variable_name: String,
     pub variable_type: String,
     pub value: String,
+    /// `value` is the content of a string literal, stored without quotes.
+    /// Go evaluates values and sets it; Java and Python keep the quotes in `value`.
+    pub literal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

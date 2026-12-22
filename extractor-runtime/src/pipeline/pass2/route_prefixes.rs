@@ -525,6 +525,7 @@ mod tests {
             call_span: SourceSpan::default(),
             function_span: None,
             raw_arguments: vec![],
+            literal_arguments: vec![],
         }
     }
 

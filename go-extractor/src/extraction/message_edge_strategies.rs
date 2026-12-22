@@ -1,13 +1,16 @@
 use std::collections::HashMap;
 
-use models::{CallStatement, MessageEdge, ir::project::TypedFileRecord};
+use models::{CallStatement, MessageEdge, ParsedCallStatement, ir::project::TypedFileRecord};
 
 use super::{
-    grpc_message_edges, kafka_message_edges, message_edges, shared::merged_scope_bindings,
+    grpc_message_edges, kafka_message_edges, message_edges,
+    source_form::{merged_source_bindings, source_call},
 };
 
 pub(super) struct MessageEdgeContext<'a> {
     pub call: &'a CallStatement,
+    /// `call` with arguments in source form.
+    pub source_call: CallStatement,
     pub file_path: &'a str,
     pub scope: HashMap<String, String>,
     pub is_kafka_file: bool,
@@ -37,8 +40,9 @@ static STRATEGIES: &[&dyn MessageEdgeIdentificationStrategy] =
 /// Builds call context and runs every transport-specific identification strategy.
 pub(super) fn identify_message_edges(
     file: &TypedFileRecord,
-    call: &CallStatement,
+    parsed: &ParsedCallStatement,
 ) -> Vec<MessageEdge> {
+    let call = &parsed.metadata;
     let scope = call
         .enclosing_function_name
         .as_ref()
@@ -47,7 +51,8 @@ pub(super) fn identify_message_edges(
     let ctx = MessageEdgeContext {
         call,
         file_path: &file.file_path,
-        scope: merged_scope_bindings(&file.assignments, &scope),
+        source_call: source_call(parsed),
+        scope: merged_source_bindings(&file.assignments, &scope),
         is_kafka_file: file.imports.iter().any(|import| {
             let module = import.orig_module.to_ascii_lowercase();
             module.contains("kafka") || module.contains("sarama")
@@ -66,6 +71,10 @@ pub(super) fn identify_message_edges(
     STRATEGIES
         .iter()
         .flat_map(|strategy| strategy.identify(&ctx))
+        .map(|edge| MessageEdge {
+            call_arguments: call.arguments.clone(),
+            ..edge
+        })
         .collect()
 }
 
@@ -80,7 +89,7 @@ impl MessageEdgeIdentificationStrategy for RabbitMqStrategy {
         {
             return Vec::new();
         }
-        message_edges::identify_message_edge(ctx.call, ctx.file_path, &ctx.scope)
+        message_edges::identify_message_edge(&ctx.source_call, ctx.file_path, &ctx.scope)
             .into_iter()
             .collect()
     }
@@ -105,7 +114,7 @@ impl MessageEdgeIdentificationStrategy for KafkaStrategy {
     /// Delegates a call to the Kafka edge recognizer with import provenance.
     fn identify(&self, ctx: &MessageEdgeContext<'_>) -> Vec<MessageEdge> {
         kafka_message_edges::identify_message_edges(
-            ctx.call,
+            &ctx.source_call,
             ctx.file_path,
             &ctx.scope,
             ctx.is_kafka_file,

@@ -71,7 +71,8 @@ fn spring_cloud_stream_binding_edge(line: &str, file_path: &str) -> Option<Messa
         exchange: None,
         routing_key: None,
         queue: None,
-        topic: Some(topic),
+        // A configured value, not a name: source form of a literal.
+        topic: Some(format!("\"{topic}\"")),
         handler: Some(binding.to_string()),
         function_name: binding.to_string(),
         function_hash: String::new(),

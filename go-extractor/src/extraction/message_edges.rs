@@ -4,6 +4,8 @@ use models::{
     CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
 };
 
+use super::source_form::{evaluate_to_source, literal_content};
+
 const DESTINATION_SEPARATOR: &str = ":";
 
 /// Dispatches a Go call to the corresponding RabbitMQ edge recognizer.
@@ -145,8 +147,8 @@ fn identify_publish_without_context(
     file_path: &str,
     scope: &HashMap<String, String>,
 ) -> Option<MessageEdge> {
-    let exchange = clean_arg(call.arguments.first()?.value.as_str(), scope);
-    let routing_key = clean_arg(call.arguments.get(1)?.value.as_str(), scope);
+    let exchange = evaluate_to_source(&call.arguments.first()?.value, scope);
+    let routing_key = evaluate_to_source(&call.arguments.get(1)?.value, scope);
     build_publish_edge(call, file_path, exchange, routing_key)
 }
 
@@ -156,8 +158,8 @@ fn identify_publish(
     file_path: &str,
     scope: &HashMap<String, String>,
 ) -> Option<MessageEdge> {
-    let exchange = clean_arg(call.arguments.get(1)?.value.as_str(), scope);
-    let routing_key = clean_arg(call.arguments.get(2)?.value.as_str(), scope);
+    let exchange = evaluate_to_source(&call.arguments.get(1)?.value, scope);
+    let routing_key = evaluate_to_source(&call.arguments.get(2)?.value, scope);
     build_publish_edge(call, file_path, exchange, routing_key)
 }
 
@@ -182,7 +184,11 @@ fn build_publish_edge(
     } else if routing_key.is_empty() {
         exchange.clone()
     } else {
-        format!("{exchange}{DESTINATION_SEPARATOR}{routing_key}")
+        format!(
+            "{}{DESTINATION_SEPARATOR}{}",
+            literal_content(&exchange),
+            literal_content(&routing_key)
+        )
     };
 
     Some(edge(
@@ -203,9 +209,9 @@ fn identify_binding(
     file_path: &str,
     scope: &HashMap<String, String>,
 ) -> Option<MessageEdge> {
-    let queue = clean_arg(call.arguments.first()?.value.as_str(), scope);
-    let routing_key = clean_arg(call.arguments.get(1)?.value.as_str(), scope);
-    let exchange = clean_arg(call.arguments.get(2)?.value.as_str(), scope);
+    let queue = evaluate_to_source(&call.arguments.first()?.value, scope);
+    let routing_key = evaluate_to_source(&call.arguments.get(1)?.value, scope);
+    let exchange = evaluate_to_source(&call.arguments.get(2)?.value, scope);
     if exchange.is_empty() && routing_key.is_empty() && queue.is_empty() {
         return None;
     }
@@ -220,7 +226,11 @@ fn identify_binding(
     } else if routing_key.is_empty() {
         exchange.clone()
     } else {
-        format!("{exchange}{DESTINATION_SEPARATOR}{routing_key}")
+        format!(
+            "{}{DESTINATION_SEPARATOR}{}",
+            literal_content(&exchange),
+            literal_content(&routing_key)
+        )
     };
 
     Some(edge(
@@ -241,7 +251,7 @@ fn identify_consume(
     file_path: &str,
     scope: &HashMap<String, String>,
 ) -> Option<MessageEdge> {
-    let queue = clean_arg(call.arguments.first()?.value.as_str(), scope);
+    let queue = evaluate_to_source(&call.arguments.first()?.value, scope);
     if queue.is_empty() {
         return None;
     }
@@ -264,7 +274,7 @@ fn identify_queue_declaration(
     file_path: &str,
     scope: &HashMap<String, String>,
 ) -> Option<MessageEdge> {
-    let queue = clean_arg(call.arguments.first()?.value.as_str(), scope);
+    let queue = evaluate_to_source(&call.arguments.first()?.value, scope);
     if queue.is_empty() {
         return None;
     }
@@ -295,7 +305,7 @@ fn edge(
         protocol: CommunicationProtocol::RabbitMq,
         role,
         destination_kind,
-        destination,
+        destination: literal_content(&destination).to_string(),
         exchange,
         routing_key,
         queue,
@@ -306,18 +316,6 @@ fn edge(
         call_arguments: call.arguments.clone(),
         file_path: file_path.to_string(),
     }
-}
-
-/// Resolves a Go expression and removes surrounding string syntax.
-fn clean_arg(raw: &str, scope: &HashMap<String, String>) -> String {
-    let resolved = super::shared::evaluate_expression_text(raw, scope);
-    let trimmed = resolved.trim().trim_end_matches(',');
-    if (trimmed.starts_with('"') && trimmed.ends_with('"'))
-        || (trimmed.starts_with('`') && trimmed.ends_with('`'))
-    {
-        return trimmed[1..trimmed.len() - 1].to_string();
-    }
-    trimmed.to_string()
 }
 
 /// Converts an empty transport field into `None`.

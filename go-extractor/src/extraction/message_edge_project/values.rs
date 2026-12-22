@@ -6,6 +6,8 @@ use models::{
 };
 
 use super::FileSnapshot;
+use crate::extraction::source_form::source_form;
+use statix::strings::unquote;
 
 const MAX_RESOLUTION_DEPTH: usize = 4;
 
@@ -79,6 +81,9 @@ pub(super) fn values_for(
     let Some(value) = value else {
         return vec![None];
     };
+    if unquote(value).is_some() {
+        return vec![Some(value.to_string())];
+    }
     let resolved = receiver_accessor_values(value, callable, files)
         .or_else(|| receiver_field_values(value, callable, files))
         .or_else(|| producer_event_key(value, callable))
@@ -234,7 +239,8 @@ fn struct_field_value(
 /// Converts the subset of constructor expressions used for transport fields into text.
 fn expression_text<'a>(expression: &'a Expr, locals: &HashMap<&str, String>) -> String {
     match expression {
-        Expr::Literal(value) | Expr::Var(value) => locals
+        Expr::Literal(value) => source_form(value, true),
+        Expr::Var(value) => locals
             .get(value.as_str())
             .cloned()
             .unwrap_or_else(|| value.clone()),
@@ -250,7 +256,7 @@ fn binding_values(
     aliases: &HashMap<String, String>,
     depth: usize,
 ) -> Vec<String> {
-    if depth >= MAX_RESOLUTION_DEPTH {
+    if depth >= MAX_RESOLUTION_DEPTH || unquote(value).is_some() {
         return vec![value.to_string()];
     }
     if let Some(resolved) = bindings.get(value) {
@@ -270,6 +276,10 @@ fn binding_values(
         return vec![value.to_string()];
     };
     let bound = aliases.get(&bound).cloned().unwrap_or(bound);
+    // A selector on a string is a conversion such as `.String()`.
+    if unquote(&bound).is_some() {
+        return vec![bound];
+    }
     if let Some(values) = composite_selector_values(&bound, suffix) {
         return values;
     }
@@ -327,21 +337,26 @@ fn composite_field_value<'a>(value: &'a str, field: &str) -> Option<&'a str> {
     None
 }
 
-/// Converts literals and unambiguous selector values into concrete message fields.
+/// Converts literals and unambiguous selector values into source-form literals.
 fn concrete_values(value: &str, known_values: &HashMap<String, Vec<String>>) -> Vec<String> {
     let literals = string_literals(value);
-    if !literals.is_empty() {
-        return literals;
-    }
-    selector_suffixes(value)
-        .into_iter()
-        .find_map(|suffix| {
+    let known = || {
+        selector_suffixes(value).into_iter().find_map(|suffix| {
             known_values
                 .get(&suffix)
                 .filter(|values| values.len() == 1)
                 .cloned()
         })
-        .unwrap_or_default()
+    };
+    let concrete = if literals.is_empty() {
+        known().unwrap_or_default()
+    } else {
+        literals
+    };
+    concrete
+        .iter()
+        .map(|content| source_form(content, true))
+        .collect()
 }
 
 /// Extracts top-level items from a Go composite literal such as `[]QueueConfig{a, b}`.

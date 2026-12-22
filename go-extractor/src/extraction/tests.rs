@@ -412,7 +412,7 @@ func consume(channel any) {
     assert!(typed.raw_message_edges.iter().any(|edge| {
         edge.protocol == models::CommunicationProtocol::RabbitMq
             && edge.role == models::MessageRole::Binding
-            && edge.exchange.as_deref() == Some("order_created")
+            && edge.exchange.as_deref() == Some("\"order_created\"")
             && edge.routing_key.is_none()
     }));
 }

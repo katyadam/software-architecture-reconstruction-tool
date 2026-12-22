@@ -43,6 +43,8 @@ pub struct ParsedCallStatement {
     /// values evaluated in scope; route facts need the raw expression,
     /// e.g. to tell the literal `"/api"` from the variable `api`.
     pub raw_arguments: Vec<String>,
+    /// Go only: whether each evaluated argument is the content of a string literal.
+    pub literal_arguments: Vec<bool>,
 }
 
 impl From<ParsedCallStatement> for CallStatement {

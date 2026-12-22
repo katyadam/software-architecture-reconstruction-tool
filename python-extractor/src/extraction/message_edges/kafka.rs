@@ -3,6 +3,8 @@ use models::{
     MessageRole,
 };
 
+use super::clean_value;
+
 const KAFKA_PRODUCER_METHODS: &[&str] = &["produce", "send", "send_and_wait", "publisher"];
 const KAFKA_SUBSCRIPTION_METHODS: &[&str] = &["subscribe", "subscriber"];
 const KAFKA_CONSUMER_CONSTRUCTORS: &[&str] = &["KafkaConsumer", "AIOKafkaConsumer"];
@@ -54,7 +56,7 @@ impl KafkaIdentificationStrategy {
 
     /// Extracts a topic from a Kafka producer call.
     fn identify_producer(&self, call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
-        let topic = get_arg(&call.arguments, TOPIC_ARGUMENT, 0).map(clean_topic)?;
+        let topic = get_arg(&call.arguments, TOPIC_ARGUMENT, 0).map(clean_value)?;
         if topic.is_empty() || topic_is_payloadish(&topic) {
             return None;
         }
@@ -117,7 +119,7 @@ impl KafkaIdentificationStrategy {
 
     /// Extracts the topic consumed by a Quix topic call.
     fn identify_quix_topic(&self, call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
-        let topic = get_arg(&call.arguments, TOPIC_ARGUMENT, 0).map(clean_topic)?;
+        let topic = get_arg(&call.arguments, TOPIC_ARGUMENT, 0).map(clean_value)?;
         if topic.is_empty() {
             return None;
         }
@@ -178,19 +180,15 @@ fn clean_topics(raw: &str) -> Vec<String> {
             &[('(', ')'), ('[', ']'), ('{', '}')],
         )
         .into_iter()
-        .map(|topic| clean_topic(&topic))
+        .map(|topic| clean_value(&topic))
         .filter(|topic| !topic.is_empty())
         .collect();
     }
-    vec![clean_topic(cleaned)]
-}
-
-/// Removes Python string syntax from a topic value.
-fn clean_topic(raw: &str) -> String {
-    statix::strings::clean_python_string(raw)
+    vec![clean_value(cleaned)]
 }
 
 /// Filters out common payload names that are unlikely to be topic values.
 fn topic_is_payloadish(topic: &str) -> bool {
-    PAYLOADISH_TOPIC_NAMES.contains(&topic)
+    let name = statix::strings::unquote(topic).unwrap_or(topic);
+    PAYLOADISH_TOPIC_NAMES.contains(&name)
 }

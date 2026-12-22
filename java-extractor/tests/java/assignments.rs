@@ -21,6 +21,7 @@ fn test_assignment() {
                 variable_name: "pi".into(),
                 variable_type: "double".into(),
                 value: "3.1415".into(),
+                literal: false,
             },
         ),
         (
@@ -32,6 +33,7 @@ fn test_assignment() {
                 variable_name: "a".into(),
                 variable_type: "int".into(),
                 value: "5".into(),
+                literal: false,
             },
         ),
         (
@@ -43,6 +45,7 @@ fn test_assignment() {
                 variable_name: "this.instanceValue".into(),
                 variable_type: "any".into(),
                 value: "50".into(),
+                literal: false,
             },
         ),
         (
@@ -54,6 +57,7 @@ fn test_assignment() {
                 variable_name: "name".into(),
                 variable_type: "String".into(),
                 value: "".into(),
+                literal: false,
             },
         ),
         (
@@ -65,6 +69,7 @@ fn test_assignment() {
                 variable_name: "small".into(),
                 variable_type: "byte".into(),
                 value: "(byte) b".into(),
+                literal: false,
             },
         ),
         (
@@ -76,6 +81,7 @@ fn test_assignment() {
                 variable_name: "demo".into(),
                 variable_type: "AssignmentDemo".into(),
                 value: "new AssignmentDemo(\"Test\")".into(),
+                literal: false,
             },
         ),
         (
@@ -87,6 +93,7 @@ fn test_assignment() {
                 variable_name: "intPi".into(),
                 variable_type: "int".into(),
                 value: "(int) pi".into(),
+                literal: false,
             },
         ),
         (
@@ -98,6 +105,7 @@ fn test_assignment() {
                 variable_name: "obj2".into(),
                 variable_type: "AssignmentDemo".into(),
                 value: "obj1".into(),
+                literal: false,
             },
         ),
         (
@@ -109,6 +117,7 @@ fn test_assignment() {
                 variable_name: "instanceValue".into(),
                 variable_type: "int".into(),
                 value: "10".into(),
+                literal: false,
             },
         ),
         (
@@ -120,6 +129,7 @@ fn test_assignment() {
                 variable_name: "y".into(),
                 variable_type: "int".into(),
                 value: "2".into(),
+                literal: false,
             },
         ),
         (
@@ -131,6 +141,7 @@ fn test_assignment() {
                 variable_name: "c".into(),
                 variable_type: "int".into(),
                 value: "d = 15".into(),
+                literal: false,
             },
         ),
         (
@@ -142,6 +153,7 @@ fn test_assignment() {
                 variable_name: "date".into(),
                 variable_type: "java.util.Date".into(),
                 value: "new java.util.Date()".into(),
+                literal: false,
             },
         ),
         (
@@ -153,6 +165,7 @@ fn test_assignment() {
                 variable_name: "d".into(),
                 variable_type: "int".into(),
                 value: "15".into(),
+                literal: false,
             },
         ),
         (
@@ -164,6 +177,7 @@ fn test_assignment() {
                 variable_name: "obj1".into(),
                 variable_type: "AssignmentDemo".into(),
                 value: "this".into(),
+                literal: false,
             },
         ),
         (
@@ -175,6 +189,7 @@ fn test_assignment() {
                 variable_name: "AssignmentDemo.staticCount".into(),
                 variable_type: "any".into(),
                 value: "200".into(),
+                literal: false,
             },
         ),
         (
@@ -186,6 +201,7 @@ fn test_assignment() {
                 variable_name: "args".into(),
                 variable_type: "String[]".into(),
                 value: "".into(),
+                literal: false,
             },
         ),
         (
@@ -197,6 +213,7 @@ fn test_assignment() {
                 variable_name: "numbers[1]".into(),
                 variable_type: "any".into(),
                 value: "10".into(),
+                literal: false,
             },
         ),
         (
@@ -208,6 +225,7 @@ fn test_assignment() {
                 variable_name: "b".into(),
                 variable_type: "int".into(),
                 value: "10".into(),
+                literal: false,
             },
         ),
         (
@@ -219,6 +237,7 @@ fn test_assignment() {
                 variable_name: "this.name".into(),
                 variable_type: "any".into(),
                 value: "name".into(),
+                literal: false,
             },
         ),
         (
@@ -230,6 +249,7 @@ fn test_assignment() {
                 variable_name: "numbers[0]".into(),
                 variable_type: "any".into(),
                 value: "42".into(),
+                literal: false,
             },
         ),
         (
@@ -241,6 +261,7 @@ fn test_assignment() {
                 variable_name: "staticCount".into(),
                 variable_type: "int".into(),
                 value: "0".into(),
+                literal: false,
             },
         ),
         (
@@ -252,6 +273,7 @@ fn test_assignment() {
                 variable_name: "numbers".into(),
                 variable_type: "int[]".into(),
                 value: "new int[5]".into(),
+                literal: false,
             },
         ),
         (
@@ -263,6 +285,7 @@ fn test_assignment() {
                 variable_name: "big".into(),
                 variable_type: "long".into(),
                 value: "a".into(),
+                literal: false,
             },
         ),
         (
@@ -274,6 +297,7 @@ fn test_assignment() {
                 variable_name: "name".into(),
                 variable_type: "String".into(),
                 value: "".into(),
+                literal: false,
             },
         ),
         (
@@ -285,6 +309,7 @@ fn test_assignment() {
                 variable_name: "x".into(),
                 variable_type: "int".into(),
                 value: "1".into(),
+                literal: false,
             },
         ),
     ]);

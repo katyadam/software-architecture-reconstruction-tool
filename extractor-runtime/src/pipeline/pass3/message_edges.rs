@@ -8,6 +8,8 @@ use models::{
     },
 };
 
+use statix::strings::unquote;
+
 use crate::pipeline::pass3::{
     env::{Env, build_constants_env, build_file_env},
     pass_module::PerFileModuleConsts,
@@ -132,7 +134,11 @@ fn evaluate_single_edge(edge: &MessageEdge, file: &TypedFileRecord, env: &Env) -
 }
 
 /// Resolves a value through the supported sources in precedence order.
+/// A string literal is the value itself and is never looked up (#172).
 fn resolve_value(raw: &str, file: &TypedFileRecord, env: &Env) -> String {
+    if let Some(literal) = unquote(raw.trim()) {
+        return literal.to_string();
+    }
     let cleaned = statix::strings::clean_python_string(raw.trim());
     if cleaned.is_empty() {
         return cleaned;

@@ -17,6 +17,29 @@ pub fn strip_quotes(s: &str) -> String {
     s.to_string()
 }
 
+/// Content of a `"..."`, `'...'` or `` `...` `` literal; `"a" + x + "b"` is not one.
+pub fn unquote(expr: &str) -> Option<&str> {
+    let quote = expr
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '"' | '\'' | '`'))?;
+    expr.strip_prefix(quote)?
+        .strip_suffix(quote)
+        .filter(|inner| !inner.contains(quote))
+}
+
+/// Source form of a string literal: the text with its quotes, or empty text for
+/// an empty literal. `None` when `expr` is not a single literal.
+pub fn literal_source(expr: &str) -> Option<String> {
+    unquote(expr).map(|content| {
+        if content.is_empty() {
+            String::new()
+        } else {
+            expr.to_string()
+        }
+    })
+}
+
 /// Strips Python string literal prefixes (`f`, `b`, `r`, `fr`, `rf`, `br`, `rb`)
 /// and outer quotes from a string.
 pub fn clean_python_string(s: &str) -> String {

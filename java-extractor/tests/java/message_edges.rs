@@ -123,7 +123,7 @@ class Messaging {
         edge.protocol == CommunicationProtocol::Kafka
             && edge.role == MessageRole::Producer
             && edge.destination_kind == MessageDestinationKind::Topic
-            && edge.topic.as_deref() == Some("orders")
+            && edge.topic.as_deref() == Some("\"orders\"")
     }));
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
@@ -133,22 +133,22 @@ class Messaging {
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
             && edge.role == MessageRole::Consumer
-            && edge.topic.as_deref() == Some("orders")
+            && edge.topic.as_deref() == Some("\"orders\"")
     }));
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
             && edge.role == MessageRole::Consumer
-            && edge.topic.as_deref() == Some("${topic.name.payment}")
+            && edge.topic.as_deref() == Some("\"${topic.name.payment}\"")
     }));
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
             && edge.role == MessageRole::Consumer
-            && edge.topic.as_deref() == Some("stock-orders")
+            && edge.topic.as_deref() == Some("\"stock-orders\"")
     }));
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
             && edge.role == MessageRole::TopicDeclaration
-            && edge.topic.as_deref() == Some("orders")
+            && edge.topic.as_deref() == Some("\"orders\"")
     }));
 
     let fluent_only = r#"
@@ -226,7 +226,7 @@ public class KafkaProducer {
 "#;
     assert_eq!(
         producers(wrapper, "KafkaProducer.java"),
-        vec!["payment-orders"]
+        vec!["\"payment-orders\""]
     );
 
     // Apache client, typed or `var`, through a wildcard import; a
@@ -245,5 +245,5 @@ class Audit {
 "#;
     let mut topics = producers(apache, "Audit.java");
     topics.sort();
-    assert_eq!(topics, vec!["audit", "auditRecord", "billingRecord"]);
+    assert_eq!(topics, vec!["\"audit\"", "auditRecord", "billingRecord"]);
 }

@@ -62,6 +62,7 @@ fn assign(scope: Scope, name: &str, ty: &str, value: &str) -> (AssignmentKey, As
         variable_name: name.into(),
         variable_type: ty.into(),
         value: value.into(),
+        literal: false,
     };
     (key, a)
 }

@@ -1,5 +1,6 @@
 use std::{collections::HashMap, sync::OnceLock};
 
+use super::clean_java_value;
 use models::{
     CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
 };
@@ -760,15 +761,6 @@ fn split_topics_argument(raw: &str) -> Vec<String> {
         .map(|topic| clean_java_value(&topic))
         .filter(|topic| !topic.is_empty())
         .collect()
-}
-
-fn clean_java_value(raw: &str) -> String {
-    let trimmed = raw.trim();
-    trimmed
-        .trim_matches('"')
-        .trim_matches('\'')
-        .trim()
-        .to_string()
 }
 
 /// The `@Value` placeholder of a field named `raw`, else `raw`; `${...}` stays
