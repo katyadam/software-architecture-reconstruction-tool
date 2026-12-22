@@ -102,3 +102,39 @@ pub(super) fn evaluate_to_source(raw: &str, scope: &HashMap<String, String>) -> 
     }
     evaluate_expression_text(raw, scope)
 }
+
+/// String literals of a Go expression, in source form. A literal inside a call or
+/// an index stays a bare name to resolve: `os.Getenv("ORDERS_TOPIC")` names a
+/// setting, it is not the topic itself.
+pub(super) fn string_literals(raw: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let bytes = raw.as_bytes();
+    let mut nesting = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        let delimiter = bytes[index];
+        index += 1;
+        match delimiter {
+            b'(' | b'[' => nesting += 1,
+            b')' | b']' => nesting = nesting.saturating_sub(1),
+            _ => {}
+        }
+        if delimiter != b'"' && delimiter != b'`' {
+            continue;
+        }
+        let start = index;
+        while index < bytes.len() {
+            if delimiter == b'"' && bytes[index] == b'\\' {
+                index += 2;
+                continue;
+            }
+            if bytes[index] == delimiter {
+                values.push(source_form(&raw[start..index], nesting == 0));
+                index += 1;
+                break;
+            }
+            index += 1;
+        }
+    }
+    values
+}

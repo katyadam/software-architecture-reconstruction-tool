@@ -75,17 +75,19 @@ fn evaluate_single_edge(edge: &MessageEdge, file: &TypedFileRecord, env: &Env) -
         .as_ref()
         .map(|value| resolve_value(value, file, env));
 
+    // Without a resolved field the raw destination stays, minus a literal's quotes.
+    let raw_destination = unquote(&edge.destination).unwrap_or(&edge.destination);
     let destination = match edge.role {
         MessageRole::Producer => match (&exchange, &routing_key) {
             _ if matches!(edge.destination_kind, MessageDestinationKind::Topic) => {
-                topic.clone().unwrap_or_else(|| edge.destination.clone())
+                topic.clone().unwrap_or_else(|| raw_destination.to_string())
             }
             (Some(exchange), Some(routing_key)) if !exchange.is_empty() => {
                 format!("{exchange}{DESTINATION_SEPARATOR}{routing_key}")
             }
             (_, Some(routing_key)) => routing_key.clone(),
             (Some(exchange), _) => exchange.clone(),
-            _ => edge.destination.clone(),
+            _ => raw_destination.to_string(),
         },
         MessageRole::Binding => match (&exchange, &routing_key) {
             (Some(exchange), Some(routing_key)) if !exchange.is_empty() => {
@@ -94,13 +96,13 @@ fn evaluate_single_edge(edge: &MessageEdge, file: &TypedFileRecord, env: &Env) -
             _ => topic
                 .clone()
                 .or_else(|| queue.clone())
-                .unwrap_or_else(|| edge.destination.clone()),
+                .unwrap_or_else(|| raw_destination.to_string()),
         },
         MessageRole::Consumer | MessageRole::QueueDeclaration | MessageRole::TopicDeclaration => {
             topic
                 .clone()
                 .or_else(|| queue.clone())
-                .unwrap_or_else(|| edge.destination.clone())
+                .unwrap_or_else(|| raw_destination.to_string())
         }
     };
 

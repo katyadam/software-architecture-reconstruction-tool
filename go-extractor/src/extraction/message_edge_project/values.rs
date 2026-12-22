@@ -6,7 +6,7 @@ use models::{
 };
 
 use super::FileSnapshot;
-use crate::extraction::source_form::source_form;
+use crate::extraction::source_form::{source_form, string_literals};
 use statix::strings::unquote;
 
 const MAX_RESOLUTION_DEPTH: usize = 4;
@@ -337,26 +337,21 @@ fn composite_field_value<'a>(value: &'a str, field: &str) -> Option<&'a str> {
     None
 }
 
-/// Converts literals and unambiguous selector values into source-form literals.
+/// Converts literals and unambiguous selector values into concrete message fields.
 fn concrete_values(value: &str, known_values: &HashMap<String, Vec<String>>) -> Vec<String> {
     let literals = string_literals(value);
-    let known = || {
-        selector_suffixes(value).into_iter().find_map(|suffix| {
+    if !literals.is_empty() {
+        return literals;
+    }
+    selector_suffixes(value)
+        .into_iter()
+        .find_map(|suffix| {
             known_values
                 .get(&suffix)
                 .filter(|values| values.len() == 1)
                 .cloned()
         })
-    };
-    let concrete = if literals.is_empty() {
-        known().unwrap_or_default()
-    } else {
-        literals
-    };
-    concrete
-        .iter()
-        .map(|content| source_form(content, true))
-        .collect()
+        .unwrap_or_default()
 }
 
 /// Extracts top-level items from a Go composite literal such as `[]QueueConfig{a, b}`.
@@ -389,35 +384,6 @@ fn composite_items(value: &str) -> Vec<String> {
         items.push(item.to_string());
     }
     items
-}
-
-/// Extracts interpreted and raw string literals from a Go expression.
-fn string_literals(raw: &str) -> Vec<String> {
-    let mut values = Vec::new();
-    let bytes = raw.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        let delimiter = bytes[index];
-        if delimiter != b'"' && delimiter != b'`' {
-            index += 1;
-            continue;
-        }
-        let start = index + 1;
-        index += 1;
-        while index < bytes.len() {
-            if delimiter == b'"' && bytes[index] == b'\\' {
-                index += 2;
-                continue;
-            }
-            if bytes[index] == delimiter {
-                values.push(raw[start..index].to_string());
-                index += 1;
-                break;
-            }
-            index += 1;
-        }
-    }
-    values
 }
 
 #[cfg(test)]

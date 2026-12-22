@@ -4,7 +4,7 @@ use models::{
     CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
 };
 
-use super::source_form::{evaluate_to_source, literal_content, source_form};
+use super::source_form::{evaluate_to_source, literal_content, string_literals};
 
 const PRODUCER_METHODS: &[&str] = &["WriteMessages", "Produce", "ProduceSync", "SendMessage"];
 const CONSUMER_METHODS: &[&str] = &["Subscribe", "SubscribeTopics", "ConsumePartition"];
@@ -138,7 +138,7 @@ fn topics_from_field_or_literals(
     let field_value = field_value(&raw, field).map(|value| resolve_value(&value, scope));
     let mut topics = field_value
         .as_deref()
-        .map(string_literals)
+        .map(topic_literals)
         .unwrap_or_default();
     if topics.is_empty() {
         if let Some(value) = field_value {
@@ -149,7 +149,7 @@ fn topics_from_field_or_literals(
         }
     }
     if topics.is_empty() {
-        topics = string_literals(&raw);
+        topics = topic_literals(&raw);
     }
     if topics.is_empty() {
         topics = collection_values(&raw);
@@ -164,6 +164,13 @@ fn topics_from_field_or_literals(
     topics.dedup();
     topics.retain(|topic| !is_unresolved_identifier(literal_content(topic), scope));
     topics
+}
+
+/// Non-empty string literals of an expression.
+fn topic_literals(raw: &str) -> Vec<String> {
+    let mut literals = string_literals(raw);
+    literals.retain(|literal| !literal.is_empty());
+    literals
 }
 
 /// Extracts selector expressions from a Go collection literal such as `[]string{c.topic}`.
@@ -222,38 +229,6 @@ fn field_value(raw: &str, field: &str) -> Option<String> {
     Some(value[..end].trim().to_string())
 }
 
-/// Collects interpreted and raw Go string literals from an expression, in source form.
-fn string_literals(raw: &str) -> Vec<String> {
-    let mut values = Vec::new();
-    let bytes = raw.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        let delimiter = bytes[index];
-        if delimiter != b'"' && delimiter != b'`' {
-            index += 1;
-            continue;
-        }
-        let start = index + 1;
-        index += 1;
-        while index < bytes.len() {
-            if delimiter == b'"' && bytes[index] == b'\\' {
-                index += 2;
-                continue;
-            }
-            if bytes[index] == delimiter {
-                let value = raw[start..index].to_string();
-                if !value.is_empty() {
-                    values.push(source_form(&value, true));
-                }
-                index += 1;
-                break;
-            }
-            index += 1;
-        }
-    }
-    values
-}
-
 /// Removes Go address and string syntax from a topic candidate.
 fn clean_topic(raw: &str) -> String {
     let topic = raw
@@ -305,7 +280,7 @@ mod tests {
                 "Topic",
                 &HashMap::new()
             ),
-            vec!["\"orders.created\""]
+            vec!["orders.created"]
         );
         assert_eq!(
             topics_from_field_or_literals(

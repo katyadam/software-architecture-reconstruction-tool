@@ -8,14 +8,22 @@ use extractor_runtime::pipeline::{
 use models::{MessageEdge, MessageRole};
 
 fn edges(files: &[(&str, &str)]) -> Vec<MessageEdge> {
+    edges_with(files, &[])
+}
+
+fn edges_with(files: &[(&str, &str)], constants: &[(&str, &str)]) -> Vec<MessageEdge> {
     let records = files
         .iter()
         .map(|(path, code)| dispatch_syntactic(code, path).unwrap().unwrap())
         .collect();
     let ir = build_project_ir(records);
+    let constants = constants
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
     evaluate(
         &ir,
-        &HashMap::new(),
+        &constants,
         &HashMap::new(),
         &PerFileModuleConsts::default(),
     )
@@ -284,5 +292,54 @@ def publish(channel, message):
             [EXPECTED],
             "{path}"
         );
+    }
+}
+
+#[test]
+fn java_queue_literal_has_no_quotes_in_the_destination() {
+    let code = r#"
+package com.example;
+
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+
+public class Publisher {
+    private RabbitTemplate rabbitTemplate;
+
+    public void publish(Object message) {
+        rabbitTemplate.convertAndSend("orders", message);
+    }
+}
+"#;
+    assert_eq!(
+        destinations(&[("svc/Publisher.java", code)], MessageRole::Producer),
+        ["orders"]
+    );
+}
+
+#[test]
+fn go_setting_name_in_a_call_still_resolves() {
+    let kafka = r#"package service
+
+import "github.com/segmentio/kafka-go"
+
+func Publish(ctx context.Context, writer *kafka.Writer) {
+    writer.WriteMessages(ctx, kafka.Message{Topic: os.Getenv("ORDERS_TOPIC")})
+}
+"#;
+    let rabbit = r#"package service
+
+import amqp "github.com/rabbitmq/amqp091-go"
+
+func Publish(ch *amqp.Channel) {
+    ch.Publish("", getEnv("ORDERS_TOPIC"), false, false, nil)
+}
+"#;
+    for code in [kafka, rabbit] {
+        let got = edges_with(
+            &[("svc/publisher.go", code)],
+            &[("ORDERS_TOPIC", "orders.v1")],
+        );
+        let got: Vec<_> = got.iter().map(|edge| edge.destination.as_str()).collect();
+        assert_eq!(got, ["orders.v1"], "{code}");
     }
 }
