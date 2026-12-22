@@ -55,7 +55,7 @@ pub trait LanguageRules: Sync {
     }
 
     /// Edges from each of `files` (all of this language) to the project files
-    /// its code imports. Default: none, so only base directories attribute.
+    /// its code loads through imports. Default: none, so only base directories attribute.
     fn import_edges(
         &self,
         _files: &[&TypedFileRecord],

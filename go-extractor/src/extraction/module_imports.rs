@@ -1,6 +1,6 @@
 //! Go imports resolved to project files through the nearest `go.mod`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use models::ir::language_rules::{ImportEdge, ProjectFiles};
@@ -17,16 +17,18 @@ pub fn import_edges(
         read,
         by_dir: HashMap::new(),
     };
+    let own: Vec<Option<Module>> = files
+        .iter()
+        .map(|f| modules.nearest(Path::new(&f.file_path).parent()?))
+        .collect();
+    let all: BTreeSet<Module> = own.iter().flatten().cloned().collect();
     let mut edges = Vec::new();
-    for file in files {
-        let Some(dir) = Path::new(&file.file_path).parent() else {
-            continue;
-        };
-        let Some((root, module)) = modules.nearest(dir) else {
+    for (file, own) in files.iter().zip(&own) {
+        let Some(own) = own else {
             continue;
         };
         for import in &file.imports {
-            let Some(package) = package_dir(&import.orig_module, &root, &module) else {
+            let Some(package) = resolve(&import.orig_module, own, &all) else {
                 continue;
             };
             edges.extend(
@@ -38,6 +40,21 @@ pub fn import_edges(
         }
     }
     edges
+}
+
+/// The package directory of `import` in the project module with the longest matching path,
+/// which covers `replace` with a local directory and `go.work`. Of modules with the same path
+/// the importer's own wins; otherwise the import is ambiguous.
+// ponytail: a `replace` to a module that declares another path is not followed.
+fn resolve(import: &str, own: &Module, all: &BTreeSet<Module>) -> Option<PathBuf> {
+    let holds = |(root, module): &&Module| package_dir(import, root, module).is_some();
+    let longest = all.iter().filter(holds).map(|(_, m)| m.len()).max()?;
+    let mut nearest = all.iter().filter(holds).filter(|(_, m)| m.len() == longest);
+    let (root, module) = match nearest.clone().find(|m| *m == own) {
+        Some(own) => own,
+        None => nearest.next().filter(|_| nearest.next().is_none())?,
+    };
+    package_dir(import, root, module)
 }
 
 /// The directory of `import` when it lies in `module`, rooted at `root`.
@@ -66,14 +83,17 @@ fn module_path(go_mod: &str) -> Option<String> {
     })
 }
 
+/// Root directory and path of a module.
+type Module = (PathBuf, String);
+
 /// Module root and path of the nearest `go.mod`, memoized by directory.
 struct Modules<F> {
     read: F,
-    by_dir: HashMap<PathBuf, Option<(PathBuf, String)>>,
+    by_dir: HashMap<PathBuf, Option<Module>>,
 }
 
 impl<F: Fn(&Path) -> Option<String>> Modules<F> {
-    fn nearest(&mut self, dir: &Path) -> Option<(PathBuf, String)> {
+    fn nearest(&mut self, dir: &Path) -> Option<Module> {
         if let Some(found) = self.by_dir.get(dir) {
             return found.clone();
         }
@@ -161,6 +181,24 @@ mod tests {
                 (main, "../shop/internal/counter/app/wire.go".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn longest_module_wins_then_own_and_ambiguous_gives_none() {
+        let module = |root: &str, path: &str| (PathBuf::from(root), path.to_string());
+        let own = module("r/a", "x.y/svc");
+        let all = BTreeSet::from([
+            own.clone(),
+            module("r/b", "x.y/svc"),
+            module("r", "x.y"),
+            module("r/c", "x.y/dup"),
+            module("r/d", "x.y/dup"),
+        ]);
+        let got = |import| resolve(import, &own, &all);
+        assert_eq!(got("x.y/svc/p"), Some(PathBuf::from("r/a/p")));
+        assert_eq!(got("x.y/other"), Some(PathBuf::from("r/other")));
+        assert_eq!(got("x.y/dup/p"), None);
+        assert_eq!(got("fmt"), None);
     }
 
     #[test]

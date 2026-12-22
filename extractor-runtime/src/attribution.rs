@@ -34,7 +34,7 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
     for sd in services {
         let seeds = base
             .iter()
-            .filter(|(_, owner)| std::ptr::eq(**owner, sd))
+            .filter(|(file, owner)| std::ptr::eq(**owner, sd) && !is_test(file, sd))
             .map(|(file, _)| *file);
         for file in reached(seeds, &graph, |f| base.contains_key(f)) {
             let owners = imported_by.entry(file.to_string()).or_default();
@@ -44,6 +44,12 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
         }
     }
     Attribution::new(imported_by)
+}
+
+/// A test file of `sd`: what only tests import is no part of the service.
+fn is_test(file: &str, sd: &ServiceDescription) -> bool {
+    let own = file.strip_prefix(&sd.base_dir_path).unwrap_or(file);
+    Language::from_path(file).is_test_path(own)
 }
 
 /// Importer -> imported files, from every language's rules.

@@ -14,5 +14,5 @@
 - **THEN** that import gives no project files
 
 #### Scenario: Neutral default
-- **WHEN** a Python file is given
+- **WHEN** a file of no supported language is given
 - **THEN** it imports no project files through this rule

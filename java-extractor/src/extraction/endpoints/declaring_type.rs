@@ -15,7 +15,7 @@ const TYPE_KINDS: &[&str] = &[
     "annotation_type_declaration",
 ];
 
-/// Package, types and constants (fields with a value) of a file.
+/// Package, types, constants (fields with a value) and mentioned type names of a file.
 pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
     let mut types = DeclaredTypes::default();
     let mut stack = vec![root];
@@ -42,6 +42,12 @@ pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
             }
             kind if TYPE_KINDS.contains(&kind) => {
                 types.constants.entry(type_path(node, code)).or_default();
+            }
+            // By naming convention; `Type.call()` and `@Type` hold plain identifiers.
+            "type_identifier" | "identifier"
+                if code[node.byte_range()].starts_with(|c: char| c.is_uppercase()) =>
+            {
+                types.mentioned.insert(code[node.byte_range()].to_string());
             }
             _ => {}
         }

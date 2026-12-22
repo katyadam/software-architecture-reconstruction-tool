@@ -39,6 +39,7 @@ pub mod properties;
 mod queries;
 pub mod restcalls;
 pub mod spring_values;
+pub(crate) mod type_imports;
 mod type_names;
 
 /// Rejects trees the recursive Java walks would overflow the stack on.
