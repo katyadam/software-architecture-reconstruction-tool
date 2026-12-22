@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use models::{CommunicationProtocol, MessageDestinationKind, MessageRole};
 
@@ -11,7 +11,7 @@ pub(super) fn create(message_edges: Vec<AssignedMessageEdge>) -> Vec<MessageConn
         &DirectMessageConnectionStrategy,
         &BindingFallbackStrategy,
     ];
-    let mut connections = HashMap::new();
+    let mut connections = BTreeMap::new();
     for strategy in strategies {
         for (producer, consumer) in strategy.connections(&message_edges) {
             insert(&mut connections, producer, consumer);
@@ -128,7 +128,7 @@ impl MessageConnectionStrategy for BindingFallbackStrategy {
 
 /// Inserts a matched edge pair, deduplicating repeated strategy results.
 fn insert(
-    connections: &mut HashMap<String, MessageConnection>,
+    connections: &mut BTreeMap<String, MessageConnection>,
     producer: &AssignedMessageEdge,
     consumer: &AssignedMessageEdge,
 ) {

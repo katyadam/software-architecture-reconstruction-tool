@@ -3,6 +3,7 @@ use clap::Parser;
 use cli::metadata::{self, RunMetadataInput};
 use cli::{enrich_with_wala_inputs, get_all_code_elements, save_json};
 use clients::typesafe::{SystemOneRequest, TypeSafeClient};
+use env_scraper::ScopedEnv;
 use extractor_runtime::pipeline::pass3::{DdfaMode, Resolver};
 use models::ConfigurationData;
 use sage::resolver::client::SageClient;
@@ -166,14 +167,15 @@ async fn main() -> Result<()> {
         .map(|c| (c.name.clone(), c.value.clone()))
         .collect();
 
+    let mut scraped = ScopedEnv::default();
     if args.scrape {
         println!("🔍 Scraping env files in {:?}...", args.project_dir);
-        let scraped = env_scraper::scrape(&args.project_dir);
-        let count = scraped.len();
-        for (k, v) in scraped {
-            external_constants.entry(k).or_insert(v);
-        }
-        println!("   Found {count} env vars from .env / docker-compose files.");
+        scraped = ScopedEnv::scrape(&args.project_dir);
+        println!(
+            "   Found {} env vars from .env / docker-compose files.",
+            scraped.len()
+        );
+        scraped = scraped.layer_under(&mut external_constants);
     }
 
     let sage = (args.llm && args.resolver == ResolverArg::Sage)
@@ -194,6 +196,7 @@ async fn main() -> Result<()> {
         get_all_code_elements(
             &args.project_dir,
             &external_constants,
+            &scraped,
             &config,
             resolver,
             typesafe_client.as_ref(),

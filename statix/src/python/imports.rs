@@ -100,7 +100,9 @@ fn resolve_recursive(
     if import.orig_name.is_empty() {
         // Plain module import: `import some.module`
         for candidate in candidates {
-            if let Some((actual_path, _)) = index.find_by_module_path(&candidate) {
+            if let Some((actual_path, _)) =
+                index.find_by_module_path(&candidate, importer_file_path)
+            {
                 return Some(ResolvedImport {
                     source_file: actual_path.to_string(),
                     fully_qualified_name: import.orig_module.clone(),
@@ -112,7 +114,9 @@ fn resolve_recursive(
     } else {
         // Named import: `from some.module import SomeName`
         for candidate in &candidates {
-            let Some((actual_path, defs)) = index.find_by_module_path(candidate) else {
+            let Some((actual_path, defs)) =
+                index.find_by_module_path(candidate, importer_file_path)
+            else {
                 continue;
             };
 

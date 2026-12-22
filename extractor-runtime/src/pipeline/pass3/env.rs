@@ -8,7 +8,10 @@ use models::{
     },
 };
 
-use crate::pipeline::pass3::{constants::constants_to_env, pass_module::PerFileModuleConsts};
+use crate::pipeline::{
+    pass2::constants::declared_constants,
+    pass3::{constants::constants_to_env, pass_module::PerFileModuleConsts},
+};
 
 pub(super) type Env = HashMap<String, (Option<String>, Expr)>;
 
@@ -50,6 +53,8 @@ pub(super) fn build_file_env(
         }
     }
 
+    bind_class_constants(&mut env, file, &project_ir.constants);
+
     // Same-file module globals (e.g. `aaa_url = settings.x`) are visible to
     // every function in the file without an explicit import.
     // Only new or changed bindings are stored: the rest of the file's module
@@ -70,6 +75,30 @@ pub(super) fn build_file_env(
     );
 
     env
+}
+
+/// Own class constants shadow a same-named constant from another file, like own
+/// globals do. No module harvest covers them, so only plain literals are bound.
+fn bind_class_constants(
+    env: &mut Env,
+    file: &TypedFileRecord,
+    constants: &HashMap<String, ConstantValue>,
+) {
+    for (name, (scope, assignment)) in declared_constants(file) {
+        let foreign = constants
+            .get(name)
+            .is_some_and(|c| c.source_file != file.file_path);
+        if !foreign || !matches!(scope, Scope::Class(_)) {
+            continue;
+        }
+        let raw = assignment.value.trim();
+        match unquote(raw).or_else(|| raw.parse::<f64>().is_ok().then_some(raw)) {
+            Some(value) => bind_local(env, constants, name, value),
+            None => {
+                env.remove(name);
+            }
+        }
+    }
 }
 
 /// File-local binding: overwrites a project constant, but not an external-only name.

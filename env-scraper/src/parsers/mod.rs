@@ -32,6 +32,10 @@ pub struct EnvEntry {
     pub value: String,
     /// Absolute path to the file the entry came from.
     pub source_path: String,
+    /// Directory whose sources read this entry, if the file tells.
+    pub owner_dir: Option<String>,
+    /// Compose service the entry is set for.
+    pub service: Option<String>,
     /// File kind that produced this entry.
     pub kind: SourceKind,
     /// Merge priority (higher wins). See the plan's conflict-resolution table.

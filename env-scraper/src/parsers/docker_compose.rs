@@ -10,7 +10,7 @@
 //! `env_file:` references are intentionally ignored — those files are picked
 //! up by the dotenv pass that already walked the same directory tree.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use log::{debug, warn};
 use serde_yaml::Value;
@@ -45,16 +45,19 @@ impl Parser for DockerComposeParser {
             }
         };
 
-        let mut entries = Vec::new();
+        let mut entries: Vec<EnvEntry> = Vec::new();
 
         for (svc_name, svc_val) in services {
             let svc_label = svc_name.as_str().unwrap_or("<unknown>");
+
+            let owner_dir = build_context(svc_val, path);
 
             let env_block = match svc_val.get("environment") {
                 Some(v) => v,
                 None => continue,
             };
 
+            let first = entries.len();
             match env_block {
                 // Map form: `environment:\n  KEY: value`
                 Value::Mapping(map) => {
@@ -123,10 +126,40 @@ impl Parser for DockerComposeParser {
                     );
                 }
             }
+            for entry in &mut entries[first..] {
+                entry.owner_dir = owner_dir.clone();
+                entry.service = Some(svc_label.to_string());
+            }
         }
 
         entries
     }
+}
+
+/// Directory a service is built from, resolved against the compose file's own.
+/// `None` for an image-only service, a remote context or one set by a variable.
+fn build_context(service: &Value, compose: &Path) -> Option<String> {
+    let build = service.get("build")?;
+    let context = match build {
+        Value::String(s) => s.as_str(),
+        _ => build.get("context").map_or(Some("."), Value::as_str)?,
+    };
+    if context.contains(['$', ':']) {
+        return None;
+    }
+    let mut dir = compose.parent()?.to_path_buf();
+    for part in Path::new(context).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // `..` of an empty or `..` directory cannot be named.
+                dir.file_name()?;
+                dir.pop();
+            }
+            part => dir.push(part),
+        }
+    }
+    Some(dir.to_string_lossy().into_owned())
 }
 
 /// Decide priority and push an entry.
@@ -142,6 +175,8 @@ fn push_entry(entries: &mut Vec<EnvEntry>, key: &str, value: &str, path_str: &st
         name: key.to_owned(),
         value: value.to_owned(),
         source_path: path_str.to_string(),
+        owner_dir: None,
+        service: None,
         kind: SourceKind::DockerCompose,
         priority,
     });

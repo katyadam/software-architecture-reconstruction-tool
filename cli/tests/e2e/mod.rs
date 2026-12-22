@@ -6,6 +6,7 @@ mod scenario_java;
 mod scenario_kafka_java;
 mod scenario_kafka_python;
 mod scenario_mixed;
+mod scenario_own_settings;
 mod scenario_python;
 mod scenario_python_transistent_import;
 mod scenario_rabbitmq_java;

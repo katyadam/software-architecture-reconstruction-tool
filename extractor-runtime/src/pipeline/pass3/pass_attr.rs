@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use env_scraper::ScopedEnv;
 use models::{
     Entity, Scope,
     ir::project::{ImportKind, ProjectIR, TypedFileRecord},
@@ -14,7 +15,7 @@ use models::{
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use crate::pipeline::pass3::constants::derive_constant_value_by_external_constants;
+use crate::pipeline::pass3::constants::SettingValues;
 
 /// Dotted attribute key (`"settings.cds_url"`) -> stripped literal default.
 type AttrMap = HashMap<String, String>;
@@ -59,6 +60,19 @@ pub fn resolve_all(
     project_ir: &ProjectIR,
     external_constants: &HashMap<String, String>,
 ) -> PerFileAttrMap {
+    resolve_all_scoped(project_ir, external_constants, &ScopedEnv::default())
+}
+
+/// `resolve_all` with scraped env values, each read by the service that owns it.
+///
+/// `external_constants` holds the user's constants and the uncontested scraped
+/// ones. A scraped name with several values is no project-wide constant: it goes
+/// into each file's attributes instead, under its bare name.
+pub fn resolve_all_scoped(
+    project_ir: &ProjectIR,
+    external_constants: &HashMap<String, String>,
+    scraped: &ScopedEnv,
+) -> PerFileAttrMap {
     // Stage 1: collect candidate bindings from global-scope assignments.
     let bindings = collect_bindings(project_ir);
 
@@ -79,7 +93,18 @@ pub fn resolve_all(
 
         let bucket = result.entry(binding.importer_file.to_string()).or_default();
 
-        emit_field_defaults(binding.var_name, entity, bucket, external_constants);
+        let settings = SettingValues::of(binding.importer_file, external_constants, scraped);
+        emit_field_defaults(binding.var_name, entity, bucket, &settings);
+    }
+
+    for file in &project_ir.files {
+        let contested = scraped.contested_for(&file.file_path);
+        if !contested.is_empty() {
+            let bucket = result.entry(file.file_path.clone()).or_default();
+            for (name, value) in contested {
+                bucket.entry(name).or_insert(value);
+            }
+        }
     }
 
     result
@@ -175,7 +200,7 @@ fn emit_field_defaults(
     var_name: &str,
     entity: &Entity,
     bucket: &mut AttrMap,
-    external_constants: &HashMap<String, String>,
+    settings: &SettingValues<'_>,
 ) {
     for field in &entity.fields {
         let Some(raw_value) = &field.initial_value else {
@@ -189,12 +214,10 @@ fn emit_field_defaults(
         // When entity field is empty, try to match its name to some external constant to get
         // value from environment variables
         if stripped.is_empty() {
-            if let Some(matched_value_from_external_constants) =
-                derive_constant_value_by_external_constants(&field.name, external_constants)
-            {
+            if let Some(value) = settings.lookup(&field.name) {
                 bucket
                     .entry(format!("{}.{}", var_name, field.name))
-                    .or_insert(matched_value_from_external_constants);
+                    .or_insert(value);
             }
             continue;
         }

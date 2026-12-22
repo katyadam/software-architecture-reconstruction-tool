@@ -5,19 +5,17 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use env_scraper::ScopedEnv;
 use models::placeholders::{Properties, PropertyScopes, expand};
 use models::{ConfigRoute, RouteTarget};
 
 /// Every route of the project files `paths`, targets resolved.
-pub fn collect(
-    paths: &[PathBuf],
-    scopes: &PropertyScopes,
-    env: &HashMap<String, String>,
-) -> Vec<ConfigRoute> {
+pub fn collect(paths: &[PathBuf], scopes: &PropertyScopes, env: &ScopedEnv) -> Vec<ConfigRoute> {
     let mut routes = java_extractor::extraction::gateway_routes::routes(paths);
     routes.extend(deployment_routes(paths));
     for r in &mut routes {
-        resolve(r, scopes, env);
+        let env = env.for_file(&scope_file(r));
+        resolve(r, scopes, &env);
     }
     routes
 }
@@ -38,11 +36,16 @@ fn deployment_routes(paths: &[PathBuf]) -> Vec<ConfigRoute> {
         .collect()
 }
 
-fn resolve(route: &mut ConfigRoute, scopes: &PropertyScopes, env: &HashMap<String, String>) {
-    let file = match &route.owner_root {
+/// Path that decides which properties and env values a route sees.
+fn scope_file(route: &ConfigRoute) -> String {
+    match &route.owner_root {
         Some(root) => format!("{root}/"),
         None => route.file_path.clone(),
-    };
+    }
+}
+
+fn resolve(route: &mut ConfigRoute, scopes: &PropertyScopes, env: &HashMap<String, String>) {
+    let file = scope_file(route);
     let mut props: Properties = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     props.extend(scopes.scope(&file).cloned().unwrap_or_default());
     match &mut route.target {

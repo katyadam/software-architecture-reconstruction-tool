@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use models::substitute::Substituter;
 use models::{
@@ -131,7 +131,7 @@ impl SdgBuilderImpl {
         assigned_endpoints: &[AssignedEndpoint],
         service_descs: &[ServiceDescription],
     ) -> Vec<Service> {
-        let mut service_map: HashMap<String, Service> = service_descs
+        let mut service_map: BTreeMap<String, Service> = service_descs
             .iter()
             .map(|s_desc| {
                 (
@@ -216,7 +216,7 @@ impl SdgBuilderImpl {
         let (restcall_endpoint, unmatched) =
             self.create_endpoint_restcall_pairs(endpoints, restcalls, all_urls);
 
-        let mut connections_map: HashMap<String, Connection> = HashMap::new();
+        let mut connections_map: BTreeMap<String, Connection> = BTreeMap::new();
 
         for (restcall, endpoint, match_tag) in restcall_endpoint {
             let kind = request_kind(

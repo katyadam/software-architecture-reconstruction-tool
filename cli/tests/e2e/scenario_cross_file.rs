@@ -1,3 +1,4 @@
+use env_scraper::ScopedEnv;
 use models::ConfigurationData;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -8,17 +9,21 @@ use super::helpers::fixture_base;
 async fn cross_file_constant_resolution() {
     let fixture_dir = PathBuf::from(format!("{}/cross-file", fixture_base()));
     let mut external_constants = HashMap::new();
-    let scraped = env_scraper::scrape(&fixture_dir);
-    for (k, v) in scraped {
-        external_constants.entry(k).or_insert(v);
-    }
+    let scraped = ScopedEnv::scrape(&fixture_dir).layer_under(&mut external_constants);
     let config = ConfigurationData {
         service_descriptions: vec![],
     };
 
-    let result = cli::get_all_code_elements(&fixture_dir, &external_constants, &config, None, None)
-        .await
-        .expect("get_all_code_elements failed on cross-file fixture");
+    let result = cli::get_all_code_elements(
+        &fixture_dir,
+        &external_constants,
+        &scraped,
+        &config,
+        None,
+        None,
+    )
+    .await
+    .expect("get_all_code_elements failed on cross-file fixture");
 
     // At least one REST call must be extracted from the fixture.
     assert!(
@@ -62,17 +67,21 @@ async fn cross_file_relative_dot_import_resolution() {
     // closure's `target_uri` becomes a concrete URL.
     let fixture_dir = PathBuf::from(format!("{}/cross-file-nested", fixture_base()));
     let mut external_constants = HashMap::new();
-    let scraped = env_scraper::scrape(&fixture_dir);
-    for (k, v) in scraped {
-        external_constants.entry(k).or_insert(v);
-    }
+    let scraped = ScopedEnv::scrape(&fixture_dir).layer_under(&mut external_constants);
     let config = ConfigurationData {
         service_descriptions: vec![],
     };
 
-    let result = cli::get_all_code_elements(&fixture_dir, &external_constants, &config, None, None)
-        .await
-        .expect("get_all_code_elements failed on cross-file-nested fixture");
+    let result = cli::get_all_code_elements(
+        &fixture_dir,
+        &external_constants,
+        &scraped,
+        &config,
+        None,
+        None,
+    )
+    .await
+    .expect("get_all_code_elements failed on cross-file-nested fixture");
 
     assert!(
         !result.restcalls.is_empty(),

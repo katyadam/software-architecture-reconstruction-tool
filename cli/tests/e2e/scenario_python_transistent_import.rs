@@ -1,3 +1,4 @@
+use env_scraper::ScopedEnv;
 use models::ConfigurationData;
 use std::{collections::HashMap, path::PathBuf};
 
@@ -11,17 +12,21 @@ async fn transitive_import_resolution() {
     // PUT call's target URI must contain "http://mds" -- not the raw "{mds_url}".
     let fixture_dir = PathBuf::from(format!("{}/trans-import", fixture_base()));
     let mut external_constants = HashMap::new();
-    let scraped = env_scraper::scrape(&fixture_dir);
-    for (k, v) in scraped {
-        external_constants.entry(k).or_insert(v);
-    }
+    let scraped = ScopedEnv::scrape(&fixture_dir).layer_under(&mut external_constants);
     let config = ConfigurationData {
         service_descriptions: vec![],
     };
 
-    let result = cli::get_all_code_elements(&fixture_dir, &external_constants, &config, None, None)
-        .await
-        .expect("get_all_code_elements failed on trans-import fixture");
+    let result = cli::get_all_code_elements(
+        &fixture_dir,
+        &external_constants,
+        &scraped,
+        &config,
+        None,
+        None,
+    )
+    .await
+    .expect("get_all_code_elements failed on trans-import fixture");
 
     assert!(
         !result.restcalls.is_empty(),

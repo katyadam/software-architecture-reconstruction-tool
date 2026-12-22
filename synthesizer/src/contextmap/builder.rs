@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     contextmap::model::{AssignedEntity, ContextMap, Dependency},
@@ -78,7 +78,7 @@ impl ContextMapBuilderImpl {
         // 2. Identify directed multiplicities
         // Key: (SourceSig, TargetSig), Value: (MultiplicityCount, (SourceMS, TargetMS))
         // We use -1 to represent "Many" (0..*)
-        let mut mults: HashMap<(String, String), (i32, (String, String))> = HashMap::new();
+        let mut mults: BTreeMap<(String, String), (i32, (String, String))> = BTreeMap::new();
 
         for entity in entities {
             let current_ms = ms_names.get(&entity.signature).cloned().unwrap_or_default();
@@ -111,7 +111,8 @@ impl ContextMapBuilderImpl {
 
         // 3. Combine into bidirectional links
         // We group A->B and B->A into a single entry with two multiplicities
-        let mut links: HashMap<ContextMapLinkKey, (Cardinality, (String, String))> = HashMap::new();
+        let mut links: BTreeMap<ContextMapLinkKey, (Cardinality, (String, String))> =
+            BTreeMap::new();
 
         for ((src, tgt), (mult, (ms_src, ms_tgt))) in mults {
             if let Some(val) = links.get_mut(&(tgt.clone(), src.clone())) {

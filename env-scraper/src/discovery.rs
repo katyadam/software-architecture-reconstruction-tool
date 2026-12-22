@@ -29,6 +29,8 @@ pub fn discover(root: &Path, sources: &[SourceKind], max_depth: usize) -> Vec<Di
     let walker = WalkDir::new(root)
         .max_depth(max_depth)
         .follow_links(false)
+        // Ties go to the first file found, so the order must not come from the filesystem.
+        .sort_by_file_name()
         .into_iter()
         .filter_entry(|e| !is_ignored(e.path()));
 

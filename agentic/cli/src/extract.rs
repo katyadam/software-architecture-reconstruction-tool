@@ -33,7 +33,7 @@ pub fn extract(
 ) -> Result<Extracted> {
     let paths = collect_files(project)?;
     let scopes = placeholders::scopes(&paths);
-    let config_routes = routes::collect(&paths, &scopes, &env_scraper::scrape(project));
+    let config_routes = routes::collect(&paths, &scopes, &env_scraper::ScopedEnv::scrape(project));
     let records = collect_syntactic_records(paths, false)?;
     let project = build_project_ir(records);
     let attribution = attribute(&project, services);
