@@ -2,17 +2,9 @@ use java_extractor::{
     extraction::{endpoints::extractor::EndpointsExtractor, extractor::Extractor},
     s,
 };
-use models::{Endpoint, HttpMethod, Parameter, endpoints::PrefixExpr};
+use models::{Endpoint, HttpMethod, Parameter};
 
 use crate::java::utils::{get_tree, load_file, parse_file};
-
-/// Single literal class-prefix chain, as the extractor records it.
-fn class_prefix(file: &str, prefix: &str) -> Vec<Vec<PrefixExpr>> {
-    vec![vec![PrefixExpr {
-        file_path: file.to_string(),
-        expr: format!("\"{prefix}\""),
-    }]]
-}
 
 #[test]
 fn test_spring_endpoints() {
@@ -31,7 +23,9 @@ fn test_spring_endpoints() {
             file_path: s!("./examples/FoodController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix("./examples/FoodController.java", "/api/v1/foodservice"),
+            declaring_type: Some(s!("FoodController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!("boolean test_send_delivery()"),
@@ -42,7 +36,9 @@ fn test_spring_endpoints() {
             file_path: s!("./examples/FoodController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix("./examples/FoodController.java", "/api/v1/foodservice"),
+            declaring_type: Some(s!("FoodController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!("HttpEntity findAllFoodOrder(@RequestHeader HttpHeaders headers)"),
@@ -57,7 +53,9 @@ fn test_spring_endpoints() {
             file_path: s!("./examples/FoodController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix("./examples/FoodController.java", "/api/v1/foodservice"),
+            declaring_type: Some(s!("FoodController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -81,7 +79,9 @@ fn test_spring_endpoints() {
             file_path: s!("./examples/FoodController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix("./examples/FoodController.java", "/api/v1/foodservice"),
+            declaring_type: Some(s!("FoodController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -105,7 +105,9 @@ fn test_spring_endpoints() {
             file_path: s!("./examples/FoodController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix("./examples/FoodController.java", "/api/v1/foodservice"),
+            declaring_type: Some(s!("FoodController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -129,7 +131,9 @@ fn test_spring_endpoints() {
             file_path: s!("./examples/FoodController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix("./examples/FoodController.java", "/api/v1/foodservice"),
+            declaring_type: Some(s!("FoodController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -153,7 +157,9 @@ fn test_spring_endpoints() {
             file_path: s!("./examples/FoodController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix("./examples/FoodController.java", "/api/v1/foodservice"),
+            declaring_type: Some(s!("FoodController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -177,7 +183,9 @@ fn test_spring_endpoints() {
             file_path: s!("./examples/FoodController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix("./examples/FoodController.java", "/api/v1/foodservice"),
+            declaring_type: Some(s!("FoodController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -216,7 +224,9 @@ fn test_spring_endpoints() {
             file_path: s!("./examples/FoodController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix("./examples/FoodController.java", "/api/v1/foodservice"),
+            declaring_type: Some(s!("FoodController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
     ];
 
@@ -246,10 +256,9 @@ fn test_jaxrs_endpoints() {
             file_path: s!("./examples/CallGraphController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix(
-                "./examples/CallGraphController.java",
-                "/call-graph-inputs",
-            ),
+            declaring_type: Some(s!("CallGraphController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -266,10 +275,9 @@ fn test_jaxrs_endpoints() {
             file_path: s!("./examples/CallGraphController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix(
-                "./examples/CallGraphController.java",
-                "/call-graph-inputs",
-            ),
+            declaring_type: Some(s!("CallGraphController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -286,10 +294,9 @@ fn test_jaxrs_endpoints() {
             file_path: s!("./examples/CallGraphController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix(
-                "./examples/CallGraphController.java",
-                "/call-graph-inputs",
-            ),
+            declaring_type: Some(s!("CallGraphController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -313,10 +320,9 @@ fn test_jaxrs_endpoints() {
             file_path: s!("./examples/CallGraphController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix(
-                "./examples/CallGraphController.java",
-                "/call-graph-inputs",
-            ),
+            declaring_type: Some(s!("CallGraphController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!(
@@ -333,10 +339,9 @@ fn test_jaxrs_endpoints() {
             file_path: s!("./examples/CallGraphController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix(
-                "./examples/CallGraphController.java",
-                "/call-graph-inputs",
-            ),
+            declaring_type: Some(s!("CallGraphController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
         Endpoint {
             function_name: s!("Response deleteCallGraphInputById(@PathParam(\"id\") Long id)"),
@@ -351,10 +356,9 @@ fn test_jaxrs_endpoints() {
             file_path: s!("./examples/CallGraphController.java"),
             router_variable: None,
             enclosing_function: None,
-            route_prefixes: class_prefix(
-                "./examples/CallGraphController.java",
-                "/call-graph-inputs",
-            ),
+            declaring_type: Some(s!("CallGraphController")),
+            uri_expr: None,
+            route_prefixes: vec![],
         },
     ];
 
@@ -407,9 +411,12 @@ fn test_endpoint_edge_cases() {
     );
     assert_eq!(search_endpoint.uri, s!("/search"));
 
-    // Class prefix is a chain, joined by pass 3.
-    assert!(endpoints.iter().all(|e| e.route_prefixes
-        == class_prefix("./examples/EndpointEdgeCases.java", "/api/v1/products")));
+    // The class prefix is a route fact of the declaring type, joined by pass 3.
+    assert!(
+        endpoints
+            .iter()
+            .all(|e| e.declaring_type.as_deref() == Some("EndpointEdgeCases"))
+    );
 }
 
 /// `(method, uri)` of every endpoint extracted from inline Java source.

@@ -490,6 +490,7 @@ fn build_restcall(
         target_uri,
         file_path: file.file_path.clone(),
         source_span: call.source_span.clone(),
+        uri_parts: vec![],
     }
 }
 

@@ -12,6 +12,10 @@ pub struct RestCall {
     pub target_uri: String,
     pub file_path: String,
     pub source_span: SourceSpan,
+    /// Path expressions `target_uri` was joined from, when one is not a plain literal:
+    /// pass 3 joins their values instead if all resolve. Never serialized.
+    #[serde(skip)]
+    pub uri_parts: Vec<String>,
 }
 
 impl RestCall {
@@ -24,6 +28,7 @@ impl RestCall {
             target_uri: cloned_target_uri.to_owned(),
             file_path: self.file_path.clone(),
             source_span: self.source_span.clone(),
+            uri_parts: vec![],
         }
     }
 
@@ -36,6 +41,7 @@ impl RestCall {
             target_uri: cloned_target_uri.to_owned(),
             file_path: self.file_path.clone(),
             source_span: self.source_span.clone(),
+            uri_parts: vec![],
         }
     }
 }

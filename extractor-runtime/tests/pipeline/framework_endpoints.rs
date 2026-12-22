@@ -112,7 +112,7 @@ fn endpoint_uris(records: Vec<models::ir::syntax::FileRecord>) -> Vec<String> {
     uris_with(records, &HashMap::new())
 }
 
-fn uris_with(
+pub(super) fn uris_with(
     records: Vec<models::ir::syntax::FileRecord>,
     external_constants: &HashMap<String, String>,
 ) -> Vec<String> {
@@ -1314,13 +1314,14 @@ public class ItemController {
 }
 "#;
     let record = java_extract(controller, "svc/ItemController.java").expect("Java parses");
-    // Pass 3 only joins the class prefix and drops the chain; other fields stay.
+    // Pass 3 only joins the class prefix and drops its inputs; other fields stay.
     let declared: Vec<_> = record
         .endpoints
         .iter()
         .zip(["/api/items", "/api/items/new"])
         .map(|(e, uri)| models::Endpoint {
             uri: uri.to_string(),
+            declaring_type: None,
             route_prefixes: vec![],
             ..e.clone()
         })
@@ -1496,9 +1497,12 @@ fn external_constant_beats_imported_in_module_chain() {
 }
 
 #[test]
-fn quoted_concatenation_is_not_a_literal() {
+fn concatenated_prefix_is_evaluated() {
     let code = router_file("X = \"/m\"", "\"/a\" + X + \"/b\"");
-    assert_eq!(endpoint_uris(vec![py(&code, "svc/app.py")]), vec!["/items"]);
+    assert_eq!(
+        endpoint_uris(vec![py(&code, "svc/app.py")]),
+        vec!["/a/m/b/items"]
+    );
     let constant = router_file("X = \"/m\"\nP = \"/a\" + UNKNOWN + \"/b\"", "P");
     assert_eq!(
         endpoint_uris(vec![py(&constant, "svc/app.py")]),
@@ -1900,7 +1904,7 @@ fn java_endpoints(files: &[(&str, &str)]) -> Vec<(String, String)> {
     out
 }
 
-fn java_uris(files: &[(&str, &str)]) -> Vec<String> {
+pub(super) fn java_uris(files: &[(&str, &str)]) -> Vec<String> {
     let mut uris: Vec<_> = java_endpoints(files).into_iter().map(|(_, u)| u).collect();
     uris.sort();
     uris

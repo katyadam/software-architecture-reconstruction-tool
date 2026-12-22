@@ -31,6 +31,7 @@ impl IdentificationStrategy for SpringIdentificationStrategy {
             target_uri,
             file_path: file_path.to_string(),
             source_span: call.source_span.clone(),
+            uri_parts: vec![],
         })
     }
 }

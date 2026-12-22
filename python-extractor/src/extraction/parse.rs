@@ -115,6 +115,8 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         assignments,
         enums,
         raw_message_edges: vec![],
+        route_facts: vec![],
+        declared_types: Default::default(),
         raw_restcalls: vec![],
     })
 }

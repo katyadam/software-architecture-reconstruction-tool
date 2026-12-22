@@ -481,6 +481,7 @@ def fetch():
         target_uri: "url".into(),
         file_path: "JavaClient.java".into(),
         source_span: Default::default(),
+        uri_parts: vec![],
     });
 
     let per_file_attrs = pass_attr::resolve_all(&project_ir, &HashMap::new());

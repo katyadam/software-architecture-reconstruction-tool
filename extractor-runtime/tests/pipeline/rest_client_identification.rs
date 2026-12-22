@@ -220,6 +220,35 @@ public interface AccountServiceClient {
     );
 }
 
+/// Client and server share a contract of constants; both sides must read the same path.
+#[test]
+fn feign_mapping_from_constants() {
+    let client = |mapping: &str| {
+        format!(
+            r#"
+package p;
+@FeignClient("store") @RequestMapping(Client.BASE)
+public interface Client {{
+    String BASE = "/api";
+    String ITEM = "items";
+    @GetMapping({mapping}) String get();
+}}
+"#
+        )
+    };
+    for mapping in ["ITEM", "Client.ITEM"] {
+        assert_eq!(
+            rest_calls(&client(mapping)),
+            one(GET, "http://store/api/items")
+        );
+    }
+    // Unresolved: the text stays, as in the endpoint of the server.
+    assert_eq!(
+        rest_calls(&client("Lib.ITEM")),
+        one(GET, "http://store/Client.BASE/Lib.ITEM")
+    );
+}
+
 #[test]
 fn feign_path_prefix_and_post() {
     let code = r#"

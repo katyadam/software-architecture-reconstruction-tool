@@ -20,6 +20,7 @@ pub(crate) mod constants;
 mod endpoints;
 mod entities;
 mod identification;
+mod located_types;
 mod route_prefixes;
 mod type_inference;
 

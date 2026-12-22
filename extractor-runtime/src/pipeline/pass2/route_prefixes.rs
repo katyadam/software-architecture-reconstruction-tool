@@ -13,6 +13,8 @@ use models::{
     },
 };
 
+use crate::pipeline::pass2::located_types::find_type;
+
 /// Max call/attach chain followed per endpoint.
 const MAX_DEPTH: usize = 8;
 /// Max chains kept per router; non-literal prefixes do not collapse before pass 3.
@@ -27,7 +29,11 @@ pub fn resolve_route_prefixes(files: &mut [TypedFileRecord], import_graph: &Impo
     let facts: Vec<(usize, Vec<RouteFact>)> = files
         .iter()
         .enumerate()
-        .map(|(i, file)| (i, facts_for(file)))
+        .map(|(i, file)| {
+            let mut facts = file.route_facts.clone();
+            facts.extend(facts_for(file));
+            (i, facts)
+        })
         .filter(|(_, facts)| !facts.is_empty())
         .collect();
     resolve_with_facts(files, &facts, import_graph);
@@ -170,6 +176,19 @@ impl<'a> Resolver<'a> {
                         if let Some(found) = r.find_module(*i, paths) {
                             r.attach
                                 .entry((found, String::new(), child.clone()))
+                                .or_default()
+                                .push((*i, scope_key(scope), parent.as_str(), prefix.as_str()));
+                        }
+                    }
+                    RouteFact::AttachType {
+                        scope,
+                        parent,
+                        types,
+                        prefix,
+                    } => {
+                        if let Some((found, child)) = find_type(files, *i, types) {
+                            r.attach
+                                .entry((found, String::new(), child.to_string()))
                                 .or_default()
                                 .push((*i, scope_key(scope), parent.as_str(), prefix.as_str()));
                         }
@@ -375,8 +394,10 @@ fn resolve_with_facts(
                 file.endpoints
                     .iter()
                     .map(|e| {
-                        // No router: keep extractor-provided chains (Java class prefixes).
-                        let Some(router) = &e.router_variable else {
+                        // An annotated handler is routed by its declaring type.
+                        // Neither: keep extractor-provided chains.
+                        let router = e.router_variable.as_ref().or(e.declaring_type.as_ref());
+                        let Some(router) = router else {
                             return e.route_prefixes.clone();
                         };
                         let scope = e
@@ -441,6 +462,8 @@ mod tests {
             enums: vec![],
             raw_restcalls: vec![],
             raw_message_edges: vec![],
+            route_facts: vec![],
+            declared_types: Default::default(),
         }
     }
 

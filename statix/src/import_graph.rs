@@ -192,7 +192,7 @@ fn file_name(path: &str) -> &str {
 }
 
 /// Number of leading path components two files share.
-fn shared_components(a: &str, b: &str) -> usize {
+pub fn shared_components(a: &str, b: &str) -> usize {
     a.split('/')
         .zip(b.split('/'))
         .take_while(|(x, y)| x == y)
@@ -239,6 +239,8 @@ mod tests {
                 enums: vec![],
                 raw_restcalls: vec![],
                 raw_message_edges: vec![],
+                route_facts: vec![],
+                declared_types: Default::default(),
             })
             .collect();
         FileDefinitionsIndex::build(&records)

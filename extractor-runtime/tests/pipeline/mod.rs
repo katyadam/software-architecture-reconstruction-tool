@@ -6,6 +6,7 @@ mod cross_file_resolution;
 mod entity_field_resolution;
 mod framework_endpoints;
 mod identification;
+mod java_routes;
 mod module_resolution;
 mod pass3_evaluation;
 mod rest_client_identification;

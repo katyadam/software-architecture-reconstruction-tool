@@ -70,6 +70,7 @@ fn test_spring_restcalls_without_dfa() {
                 start_byte: 945,
                 end_byte: 16898,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("Response cancelFromOrder(Order order, HttpHeaders headers)"),
@@ -103,6 +104,7 @@ fn test_spring_restcalls_without_dfa() {
                 start_byte: 945,
                 end_byte: 16898,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("Response cancelFromOtherOrder(Order order, HttpHeaders headers)"),
@@ -136,6 +138,7 @@ fn test_spring_restcalls_without_dfa() {
                 start_byte: 945,
                 end_byte: 16898,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!(
@@ -175,6 +178,7 @@ fn test_spring_restcalls_without_dfa() {
                 start_byte: 945,
                 end_byte: 16898,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("Response<User> getAccount(String orderId, HttpHeaders headers)"),
@@ -210,6 +214,7 @@ fn test_spring_restcalls_without_dfa() {
                 start_byte: 945,
                 end_byte: 16898,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!(
@@ -247,6 +252,7 @@ fn test_spring_restcalls_without_dfa() {
                 start_byte: 945,
                 end_byte: 16898,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!(
@@ -288,6 +294,7 @@ fn test_spring_restcalls_without_dfa() {
                 start_byte: 945,
                 end_byte: 16898,
             },
+            uri_parts: vec![],
         },
     ];
 

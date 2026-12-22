@@ -73,6 +73,7 @@ fn restcalls_extraction() {
                 start_byte: 74,
                 end_byte: 400,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("get_items(client, skip=0, limit=10, q=None) -> Any"),
@@ -96,6 +97,7 @@ fn restcalls_extraction() {
                 start_byte: 403,
                 end_byte: 663,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("get_item_by_id(client, item_id) -> Any"),
@@ -112,6 +114,7 @@ fn restcalls_extraction() {
                 start_byte: 666,
                 end_byte: 886,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("create_user(client, username, email) -> Any"),
@@ -135,6 +138,7 @@ fn restcalls_extraction() {
                 start_byte: 889,
                 end_byte: 1139,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("get_users(client, limit=10) -> Any"),
@@ -158,6 +162,7 @@ fn restcalls_extraction() {
                 start_byte: 1142,
                 end_byte: 1318,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("search(client, query) -> Any"),
@@ -181,6 +186,7 @@ fn restcalls_extraction() {
                 start_byte: 1321,
                 end_byte: 1488,
             },
+            uri_parts: vec![],
         },
     ];
 
@@ -222,6 +228,7 @@ fn restcalls_evaluation() {
                 start_byte: 74,
                 end_byte: 400,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("get_items(client, skip=0, limit=10, q=None) -> Any"),
@@ -245,6 +252,7 @@ fn restcalls_evaluation() {
                 start_byte: 403,
                 end_byte: 663,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("get_item_by_id(client, item_id) -> Any"),
@@ -262,6 +270,7 @@ fn restcalls_evaluation() {
                 start_byte: 666,
                 end_byte: 886,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("create_user(client, username, email) -> Any"),
@@ -288,6 +297,7 @@ fn restcalls_evaluation() {
                 start_byte: 889,
                 end_byte: 1139,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("get_users(client, limit=10) -> Any"),
@@ -311,6 +321,7 @@ fn restcalls_evaluation() {
                 start_byte: 1142,
                 end_byte: 1318,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("search(client, query) -> Any"),
@@ -334,6 +345,7 @@ fn restcalls_evaluation() {
                 start_byte: 1321,
                 end_byte: 1488,
             },
+            uri_parts: vec![],
         },
     ];
 
@@ -371,6 +383,7 @@ fn should_extract_all_types_of_restcall() {
                 start_byte: 101,
                 end_byte: 304,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("withblock_restcall_assignment(data: ProxyItemCreate) -> Any"),
@@ -394,6 +407,7 @@ fn should_extract_all_types_of_restcall() {
                 start_byte: 307,
                 end_byte: 554,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("restcall_assignment(client, skip=0, limit=10, q=None) -> Any"),
@@ -417,6 +431,7 @@ fn should_extract_all_types_of_restcall() {
                 start_byte: 557,
                 end_byte: 821,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("restcall_no_assignment(client, username, email) -> Any"),
@@ -442,6 +457,7 @@ fn should_extract_all_types_of_restcall() {
                 start_byte: 824,
                 end_byte: 1027,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("await_restcall_assignment(client, username, email) -> Any"),
@@ -467,6 +483,7 @@ fn should_extract_all_types_of_restcall() {
                 start_byte: 1030,
                 end_byte: 1247,
             },
+            uri_parts: vec![],
         },
         RestCall {
             function_name: s!("await_restcall_no_assignment(client, username, email) -> Any"),
@@ -492,6 +509,7 @@ fn should_extract_all_types_of_restcall() {
                 start_byte: 1250,
                 end_byte: 1465,
             },
+            uri_parts: vec![],
         },
     ];
 
@@ -533,6 +551,7 @@ fn should_assign_correct_target_uris_using_symbolic_evaluation() {
             start_byte: 34,
             end_byte: 386,
         },
+        uri_parts: vec![],
     }];
 
     assert_eq!(restcalls, expected);

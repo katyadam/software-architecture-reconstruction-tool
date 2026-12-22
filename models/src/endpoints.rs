@@ -15,6 +15,13 @@ pub struct Endpoint {
     /// Function containing the route registration, `None` at module level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enclosing_function: Option<String>,
+    /// Dotted path of the type declaring an annotated handler (`Outer.Inner`): its router
+    /// in route facts. Never serialized.
+    #[serde(skip)]
+    pub declaring_type: Option<String>,
+    /// Source text of a `uri` that is not one plain literal, evaluated in pass 3. Never serialized.
+    #[serde(skip)]
+    pub uri_expr: Option<String>,
     /// Unevaluated prefix chains, outermost first: pass 2 -> pass 3 only, never serialized.
     #[serde(skip)]
     pub route_prefixes: Vec<Vec<PrefixExpr>>,

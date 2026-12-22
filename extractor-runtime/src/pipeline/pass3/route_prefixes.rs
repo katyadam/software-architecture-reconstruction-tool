@@ -15,6 +15,7 @@ use models::{
 use crate::pipeline::pass3::{
     env::{Env, build_constants_env, build_file_env, unquote},
     pass_module::PerFileModuleConsts,
+    path_values::{PathValues, is_raw_fstring},
 };
 
 /// Endpoints of all files, one per distinct resolved prefix.
@@ -24,11 +25,7 @@ pub(super) fn evaluate_endpoints(
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> Vec<Endpoint> {
-    let endpoints = || project_ir.files.iter().flat_map(|f| &f.endpoints);
-    let used: HashSet<&str> = endpoints()
-        .flat_map(|e| e.route_prefixes.iter().flatten())
-        .map(|p| p.file_path.as_str())
-        .collect();
+    let used = files_with_paths(project_ir);
     let constants_env = build_constants_env(&project_ir.constants, external_constants);
     let declared = declared_values(project_ir);
     let by_path: HashMap<&str, &TypedFileRecord> = project_ir
@@ -60,7 +57,38 @@ pub(super) fn evaluate_endpoints(
             (f.file_path.as_str(), env)
         })
         .collect();
-    endpoints().flat_map(|e| expand(e, &envs)).collect()
+    let values = PathValues::new(project_ir, external_constants, envs);
+    expand_all(project_ir, &values)
+}
+
+/// Two constants of one mapping may have the same value: one endpoint per handler and URI.
+fn expand_all(project_ir: &ProjectIR, values: &PathValues) -> Vec<Endpoint> {
+    let mut seen = HashSet::new();
+    let endpoints = project_ir.files.iter().flat_map(|f| &f.endpoints);
+    endpoints
+        .flat_map(|e| {
+            let mut expanded = expand(e, values);
+            if let Some(declaring) = &e.declaring_type {
+                expanded.retain(|x| {
+                    let handler = (&e.file_path, declaring, &e.function_hash);
+                    seen.insert((handler, x.http_method, x.uri.clone()))
+                });
+            }
+            expanded
+        })
+        .collect()
+}
+
+/// Files that wrote a path expression, so need an env.
+fn files_with_paths(project_ir: &ProjectIR) -> HashSet<&str> {
+    let endpoints = project_ir.files.iter().flat_map(|f| &f.endpoints);
+    endpoints
+        .flat_map(|e| {
+            let prefixes = e.route_prefixes.iter().flatten().map(|p| &p.file_path);
+            prefixes.chain(e.uri_expr.is_some().then_some(&e.file_path))
+        })
+        .map(String::as_str)
+        .collect()
 }
 
 /// Every project-wide declared value per constant, same rule as `collect_constants`.
@@ -165,23 +193,28 @@ fn prefix_env(
     env
 }
 
-fn expand(endpoint: &Endpoint, envs: &HashMap<&str, Env>) -> Vec<Endpoint> {
+fn expand(endpoint: &Endpoint, values: &PathValues) -> Vec<Endpoint> {
     let mut prefixes: BTreeSet<String> = endpoint
         .route_prefixes
         .iter()
-        .map(|chain| resolve_chain(chain, envs))
+        .map(|chain| resolve_chain(chain, values))
         .collect();
     if prefixes.is_empty() {
         prefixes.insert(String::new());
     }
     let mut base = endpoint.clone();
     base.route_prefixes.clear();
+    base.declaring_type = None;
+    let own = base.uri_expr.take();
+    if let Some(uri) = own.and_then(|e| values.eval(&e, &base.file_path)) {
+        base.uri = uri;
+    }
     prefixes
         .into_iter()
         .map(|prefix| {
             let mut clone = base.clone();
             if !prefix.is_empty() {
-                clone.uri = join(&prefix, &endpoint.uri);
+                clone.uri = join(&prefix, &base.uri);
             }
             clone
         })
@@ -189,26 +222,14 @@ fn expand(endpoint: &Endpoint, envs: &HashMap<&str, Env>) -> Vec<Endpoint> {
 }
 
 /// Joined chain; `""` (keep the declared URI) if any expression is unresolved.
-fn resolve_chain(chain: &[PrefixExpr], envs: &HashMap<&str, Env>) -> String {
+fn resolve_chain(chain: &[PrefixExpr], values: &PathValues) -> String {
     chain
         .iter()
         .try_fold(String::new(), |prefix, part| {
-            let env = envs.get(part.file_path.as_str())?;
-            Some(join(&prefix, &eval_prefix(&part.expr, env)?))
+            let value = values.eval(&part.expr, &part.file_path)?;
+            Some(join(&prefix, &value))
         })
         .unwrap_or_default()
-}
-
-/// String value of one prefix expression: quoted literal or exact env key.
-fn eval_prefix(expr: &str, env: &Env) -> Option<String> {
-    let expr = expr.trim();
-    if let Some(literal) = unquote(expr) {
-        return Some(literal.to_string());
-    }
-    match env.get(expr) {
-        Some((_, Expr::Literal(value))) if !is_raw_fstring(value) => Some(value.clone()),
-        _ => None,
-    }
 }
 
 /// `value` is still the source text of `raw` (`BASE = settings.base`), not a string value.
@@ -225,10 +246,6 @@ fn is_source_text(raw: &str, value: &Expr, language: Language) -> bool {
         return value.contains('{');
     }
     unquote(raw).is_none() && raw.trim_matches(['"', '\'']) == value
-}
-
-fn is_raw_fstring(value: &str) -> bool {
-    value.starts_with("f\"") || value.starts_with("f'")
 }
 
 /// `a` + `/` + `b`, empty parts skipped, leading `/`.
@@ -254,7 +271,6 @@ mod tests {
         Endpoint,
         endpoints::PrefixExpr,
         ir::{
-            ast::Expr,
             language::Language,
             project::{
                 ClassHierarchy, ConstantValue, ImportGraph, ImportKind, ProjectIR, ResolvedImport,
@@ -263,7 +279,7 @@ mod tests {
         },
     };
 
-    use super::{Env, eval_prefix, evaluate_endpoints};
+    use super::evaluate_endpoints;
     use crate::pipeline::pass3::pass_module::PerFileModuleConsts;
 
     fn rec(path: &str) -> TypedFileRecord {
@@ -279,6 +295,8 @@ mod tests {
             enums: vec![],
             raw_restcalls: vec![],
             raw_message_edges: vec![],
+            route_facts: vec![],
+            declared_types: Default::default(),
         }
     }
 
@@ -349,45 +367,6 @@ mod tests {
                 .collect();
         out.sort();
         out
-    }
-
-    fn env(entries: &[(&str, Expr)]) -> Env {
-        entries
-            .iter()
-            .map(|(k, v)| (k.to_string(), (None, v.clone())))
-            .collect()
-    }
-
-    #[test]
-    fn eval_quoted_literals() {
-        let empty = env(&[]);
-        for expr in ["\"/api\"", "'/api'", "`/api`", " \"/api\" "] {
-            assert_eq!(eval_prefix(expr, &empty).as_deref(), Some("/api"), "{expr}");
-        }
-    }
-
-    #[test]
-    fn eval_env_literal_by_exact_key() {
-        let env = env(&[
-            ("BASE", Expr::Literal("/chained".to_string())),
-            ("settings.base", Expr::Literal("/external".to_string())),
-        ]);
-        assert_eq!(eval_prefix("BASE", &env).as_deref(), Some("/chained"));
-        assert_eq!(
-            eval_prefix("settings.base", &env).as_deref(),
-            Some("/external")
-        );
-    }
-
-    #[test]
-    fn eval_rejects_unknown_raw_fstring_and_non_literal() {
-        let env = env(&[
-            ("RAW", Expr::Literal("f\"/x/{Y}\"".to_string())),
-            ("NOT_LITERAL", Expr::Var("y".to_string())),
-        ]);
-        for expr in ["unknown", "RAW", "NOT_LITERAL", "ROOT + \"/x\""] {
-            assert_eq!(eval_prefix(expr, &env), None, "{expr}");
-        }
     }
 
     #[test]

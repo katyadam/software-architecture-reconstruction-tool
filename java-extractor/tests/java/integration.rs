@@ -97,12 +97,21 @@ fn should_parse_spring_controller_and_populate_aggregate_correctly() {
 
     assert_eq!(record.endpoints.len(), 9);
 
-    // All endpoints must carry the class-level prefix chain; pass 3 joins it.
+    // The class-level prefix is one fact, on the type every endpoint names; pass 3 joins it.
+    assert_eq!(
+        record.route_facts,
+        [models::RouteFact::Attach {
+            scope: models::Scope::Global,
+            parent: String::new(),
+            child: "FoodController".to_string(),
+            prefix: "\"/api/v1/foodservice\"".to_string(),
+        }]
+    );
     assert!(
-        record.endpoints.iter().all(|e| e.route_prefixes.len() == 1
-            && e.route_prefixes[0].len() == 1
-            && e.route_prefixes[0][0].expr == "\"/api/v1/foodservice\""),
-        "All endpoints must carry the /api/v1/foodservice prefix chain"
+        record
+            .endpoints
+            .iter()
+            .all(|e| e.declaring_type.as_deref() == Some("FoodController"))
     );
 
     // Spot-check a specific endpoint

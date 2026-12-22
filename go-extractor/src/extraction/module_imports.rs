@@ -112,6 +112,8 @@ mod tests {
             enums: vec![],
             raw_restcalls: vec![],
             raw_message_edges: vec![],
+            route_facts: vec![],
+            declared_types: Default::default(),
         }
     }
 

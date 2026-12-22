@@ -153,6 +153,42 @@ pub fn normalize_whitespace(input: &str) -> String {
         .join(" ")
 }
 
+/// `(expr)` -> `expr`.
+pub fn parenthesized(operand: &str) -> Option<&str> {
+    operand.strip_prefix('(')?.strip_suffix(')')
+}
+
+/// Operands of a `+` concatenation, trimmed; a `+` in quotes or parentheses does not split.
+pub fn split_concat(expr: &str) -> Vec<&str> {
+    let (mut operands, mut quote, mut escaped) = (Vec::new(), None, false);
+    let (mut depth, mut last) = (0usize, 0);
+    for (i, c) in expr.char_indices() {
+        match (quote, c) {
+            _ if escaped => escaped = false,
+            (Some('"' | '\''), '\\') => escaped = true,
+            (Some(q), _) if q == c => quote = None,
+            (None, '"' | '\'' | '`') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => depth = depth.saturating_sub(1),
+            (None, '+') if depth == 0 => {
+                operands.push(expr[last..i].trim());
+                last = i + 1;
+            }
+            _ => {}
+        }
+    }
+    operands.push(expr[last..].trim());
+    operands
+}
+
+/// `a/` + `/b` -> `a/b`; `a` + `/` -> `a/` (an explicit root path stays); an empty side adds nothing.
+pub fn join_url(a: &str, b: &str) -> String {
+    if a.is_empty() || b.is_empty() {
+        return format!("{a}{b}");
+    }
+    format!("{}/{}", a.trim_end_matches('/'), b.trim_start_matches('/'))
+}
+
 /// Strips matching outer delimiters from a string.
 ///
 /// If `s` starts with `open` and ends with `close`, returns the inner content.
@@ -169,6 +205,29 @@ pub fn strip_outer_delimiters(s: &str, open: char, close: char) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn join_url_slashes() {
+        assert_eq!(join_url("http://a/", "/b"), "http://a/b");
+        assert_eq!(join_url("http://a", "b"), "http://a/b");
+        assert_eq!(join_url("http://a", ""), "http://a");
+        assert_eq!(join_url("http://a", "/"), "http://a/");
+        assert_eq!(join_url("", "http://a"), "http://a");
+    }
+
+    #[test]
+    fn concat_splits_outside_quotes() {
+        assert_eq!(
+            split_concat(r#"A.B + "/a+\"+" +'+'+ `\`+x"#),
+            ["A.B", r#""/a+\"+""#, "'+'", r"`\`", "x"]
+        );
+        assert_eq!(
+            split_concat(r#"A + (B + ")") + C"#),
+            ["A", r#"(B + ")")"#, "C"]
+        );
+        assert_eq!(split_concat("A"), ["A"]);
+        assert_eq!(split_concat("A +"), ["A", ""]);
+    }
 
     #[test]
     fn test_strip_quotes() {

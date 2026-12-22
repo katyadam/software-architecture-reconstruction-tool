@@ -10,7 +10,11 @@ use crate::extraction::{
     assignments::map::get_assignments_map,
     callables::extractor::CallablesExtractor,
     calls::extractor::CallStatementsExtractor,
-    endpoints::extractor::EndpointsExtractor,
+    endpoints::{
+        declaring_type::declared_types,
+        extractor::EndpointsExtractor,
+        route_facts::{qualify_own_constants, route_facts},
+    },
     entities::extractor::EntitiesExtractor,
     extractor::Extractor,
     imports::extractor::ImportsExtractor,
@@ -23,6 +27,7 @@ pub mod assignments;
 pub mod callables;
 pub mod calls;
 pub mod config;
+pub mod constants;
 mod enclosing_lookup;
 pub mod endpoints;
 pub mod entities;
@@ -34,6 +39,7 @@ pub mod properties;
 mod queries;
 pub mod restcalls;
 pub mod spring_values;
+mod type_names;
 
 /// Rejects trees the recursive Java walks would overflow the stack on.
 pub(crate) fn reject_deep_tree(tree: &tree_sitter::Tree) -> Result<(), ExtractionError> {
@@ -79,13 +85,17 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         .ok_or_else(|| ExtractionError::Process("Assignments extraction failed".into()))?;
     let imports =
         imports.ok_or_else(|| ExtractionError::Process("Imports extraction failed".into()))?;
-    let endpoints =
+    let mut endpoints =
         endpoints.ok_or_else(|| ExtractionError::Process("Endpoints extraction failed".into()))?;
     let entities =
         entities.ok_or_else(|| ExtractionError::Process("Entities extraction failed".into()))?;
     let callables =
         callables.ok_or_else(|| ExtractionError::Process("Callables extraction failed".into()))?;
     let calls = calls.ok_or_else(|| ExtractionError::Process("Calls extraction failed".into()))?;
+
+    let declared_types = declared_types(tree.root_node(), code);
+    let mut route_facts = route_facts(&tree, code, &imports, &declared_types);
+    qualify_own_constants(&mut endpoints, &mut route_facts, &declared_types);
 
     // Build ParsedCallable list: combine rich Callable metadata with parsed ASTs
     let mut parsed_callables_map = parse_java(&tree, code);
@@ -116,7 +126,9 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         assignments,
         enums: vec![],
         raw_message_edges,
-        raw_restcalls: identify_feign_calls(code, &tree, file_name),
+        route_facts,
+        raw_restcalls: identify_feign_calls(code, &tree, file_name, &declared_types),
+        declared_types,
     })
 }
 

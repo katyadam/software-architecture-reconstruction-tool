@@ -50,10 +50,23 @@ pub fn are_annotations_specifying_endpoint(annotations: &[String]) -> bool {
     })
 }
 
+/// JAX-RS subresource locator: `@Path` without a request method designator. An unlisted
+/// designator (`@HEAD`, a custom `@LOCK`) counts: they are all upper case by convention.
+pub fn is_subresource_locator(annotations: &[String]) -> bool {
+    let designator = |a: &str| {
+        let name = annotation_name(a).trim_start_matches('@');
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase())
+    };
+    annotations.iter().any(|a| is_named(a, "@Path"))
+        && !annotations
+            .iter()
+            .any(|a| designator(a) || (is_uri_annotation(a) && !is_named(a, "@Path")))
+}
+
 /// One endpoint per (method path x HTTP method) declared by `annotations`.
 pub fn expand_annotations(endpoint: Endpoint, annotations: &[String]) -> Vec<Endpoint> {
     let mut methods = vec![endpoint.http_method];
-    let mut uris = vec![endpoint.uri.clone()];
+    let mut uris = vec![(endpoint.uri.clone(), None)];
     for annot in annotations {
         if let Some(method) = http_method_from_annotation(annot) {
             methods = vec![method];
@@ -65,7 +78,7 @@ pub fn expand_annotations(endpoint: Endpoint, annotations: &[String]) -> Vec<End
             }
         }
         if is_uri_annotation(annot) {
-            let declared = extract_uris(annot);
+            let declared = declared_paths(annot);
             if !declared.is_empty() {
                 uris = declared;
             }
@@ -78,8 +91,9 @@ pub fn expand_annotations(endpoint: Endpoint, annotations: &[String]) -> Vec<End
         .flat_map(|uri| methods.iter().map(move |method| (uri, method)));
     distinct_capped(pairs, "endpoint expansion")
         .into_iter()
-        .map(|(uri, method)| Endpoint {
+        .map(|((uri, uri_expr), method)| Endpoint {
             uri: uri.clone(),
+            uri_expr: uri_expr.clone(),
             http_method: *method,
             ..endpoint.clone()
         })
@@ -157,12 +171,44 @@ pub fn path_values(annot: &str) -> Vec<&str> {
 }
 
 /// Every path of a mapping annotation: `@GetMapping({"/a", "/b"})` -> `["/a", "/b"]`.
-/// Non-literal values are returned raw (`path = Constants.X` -> `Constants.X`).
-pub fn extract_uris(annot: &str) -> Vec<String> {
+/// A non-literal value is returned raw (`path = Constants.X` -> `Constants.X`), with its
+/// source text as the second element.
+fn declared_paths(annot: &str) -> Vec<(String, Option<String>)> {
     path_values(annot)
         .into_iter()
-        .map(|v| first_string_literal(v).unwrap_or(v).to_string())
+        .map(|v| {
+            let path = first_string_literal(v).unwrap_or(v).to_string();
+            (path, (!is_string_literal(v)).then(|| v.to_string()))
+        })
         .collect()
+}
+
+/// `value` is one string literal and nothing else.
+pub fn is_string_literal(value: &str) -> bool {
+    first_string_literal(value).is_some_and(|l| l.len() + 2 == value.len())
+}
+
+/// `value` without `/* */` and `//` comments, trimmed.
+pub fn strip_comments(value: &str) -> String {
+    let (mut out, mut rest) = (String::new(), value);
+    while let Some(at) = rest.find(['"', '/']) {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        let end = if let Some(comment) = tail.strip_prefix("/*") {
+            comment.find("*/").map_or(tail.len(), |i| i + 4)
+        } else if tail.starts_with("//") {
+            tail.find('\n').unwrap_or(tail.len())
+        } else {
+            let len = first_string_literal(tail)
+                .filter(|_| tail.starts_with('"'))
+                .map_or(1, |l| l.len() + 2);
+            out.push_str(&tail[..len]);
+            len
+        };
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out.trim().to_string()
 }
 
 /// Splits annotation arguments on commas outside string literals, braces and parens.
@@ -213,14 +259,21 @@ pub fn first_string_literal(value: &str) -> Option<&str> {
 }
 
 /// Collects every `annotation` and `marker_annotation` child of `modifiers_node`
-/// as raw source text (e.g. `"@GetMapping(\"/users\")"` or `"@Override"`).
+/// as source text (e.g. `"@GetMapping(\"/users\")"` or `"@Override"`). A qualified
+/// name loses its package, and comments are dropped: `@org.x.Foo(/* b */ "a")` ->
+/// `@Foo( "a")`.
 pub fn get_annotations_from_modifiers(modifiers_node: Node, code: &str) -> Vec<String> {
     let mut annotations = Vec::new();
 
     let mut cursor = modifiers_node.walk();
     for child in modifiers_node.children(&mut cursor) {
         if child.kind() == "annotation" || child.kind() == "marker_annotation" {
-            annotations.push(code[child.start_byte()..child.end_byte()].to_string());
+            // The last identifier of the name; the rest of the text follows it.
+            let start = child.child_by_field_name("name").map_or(child, |name| {
+                name.child_by_field_name("name").unwrap_or(name)
+            });
+            let text = strip_comments(&code[start.start_byte()..child.end_byte()]);
+            annotations.push(format!("@{text}"));
         }
     }
 
@@ -233,7 +286,11 @@ mod tests {
 
     use models::Endpoint;
 
-    use super::{MAX_PATHS, expand_annotations, extract_uris, is_named, request_methods};
+    use super::{MAX_PATHS, declared_paths, expand_annotations, is_named, request_methods};
+
+    fn extract_uris(annot: &str) -> Vec<String> {
+        declared_paths(annot).into_iter().map(|(p, _)| p).collect()
+    }
 
     /// First path, as callers took it before arrays were expanded.
     fn uri(annot: &str) -> Option<String> {
@@ -354,6 +411,25 @@ mod tests {
             vec![HttpMethod::DELETE]
         );
         assert!(request_methods(r#"@RequestMapping("/a")"#).is_empty());
+    }
+
+    #[test]
+    fn non_literal_paths_keep_their_expression() {
+        let of = |annot: &str| {
+            expand_annotations(Endpoint::default(), &[annot.to_string()])
+                .into_iter()
+                .map(|e| (e.uri, e.uri_expr))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            of(r#"@GetMapping({A + "/x", B + "/x", "/x", "/a//b" + "/*c"})"#),
+            [
+                ("/x".to_string(), Some(r#"A + "/x""#.to_string())),
+                ("/x".to_string(), Some(r#"B + "/x""#.to_string())),
+                ("/x".to_string(), None),
+                ("/a//b".to_string(), Some(r#""/a//b" + "/*c""#.to_string())),
+            ]
+        );
     }
 
     #[test]
