@@ -25,4 +25,6 @@ A string literal used as a message destination is looked up as if it were a name
 - Code: `models` (`Assignment.literal`, `ParsedCallStatement.literal_arguments`), `statix`, the message edges of the three extractors, `extractor-runtime` Pass 3.
 - Output: same fields as before, only corrected values.
 - Not covered:
+  - A literal inside a call, such as `strPtr("payment.exchange")` or `getEnv("ORDERS_TOPIC")`, is still treated as a name, because it may name a setting.
+  - A literal in one branch of a Python conditional expression.
   - Marking an unresolved destination in the output (issue #173).
