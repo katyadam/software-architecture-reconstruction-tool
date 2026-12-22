@@ -21,4 +21,4 @@
 
 - [x] 4.1 Add an end-to-end test with two services and a decoy; compare both release binaries on the same files
 - [x] 4.2 Run the checks for all touched crates
-- [ ] 4.3 Run all benchmark corpora and the gate
+- [x] 4.3 Run all benchmark corpora and the gate
