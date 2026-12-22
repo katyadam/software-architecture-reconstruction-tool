@@ -1,16 +1,16 @@
 #![cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
 use extractor_runtime::call_graph::go_native::GoNativeProvider;
 use models::go_impact::{GoSourceInput, GoStageStatus};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::Path,
     time::{Duration, Instant},
 };
 fn peer(root: &Path, body: &str) -> std::path::PathBuf {
     let p = root.join("peer.sh");
-    fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write_script(&p, body);
     p
 }
 #[test]

@@ -1,6 +1,8 @@
 //! The transport tests use small executable protocol peers, not a mocked graph
 //! library. The ignored control separately exercises the real Go executable.
 #![cfg(unix)]
+#[path = "support/executable.rs"]
+mod executable;
 
 use extractor_runtime::call_graph::{
     CallGraphProvider, ProviderRegistry, go_native::GoNativeProvider,
@@ -9,7 +11,6 @@ use models::call_graph::{CallGraphRequest, CallGraphStatus, Language};
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::Path,
     time::{Duration, Instant},
 };
@@ -43,8 +44,7 @@ fn response(root: &Path) -> Value {
 
 fn peer(root: &Path, body: &str) -> std::path::PathBuf {
     let path = root.join("native peer.sh");
-    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write_script(&path, body);
     path
 }
 

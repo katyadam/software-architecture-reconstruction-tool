@@ -1,8 +1,10 @@
 #![cfg(unix)]
+#[path = "../../extractor-runtime/tests/support/executable.rs"]
+mod executable;
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -54,8 +56,15 @@ fn fixture() -> Fixture {
     fs::write(dir.path().join("inventory"), inventory.to_string()).unwrap();
     fs::write(dir.path().join("describe"), described.to_string()).unwrap();
     let peer = dir.path().join("peer.sh");
-    fs::write(&peer,format!("#!/bin/sh\necho \"$*\" >> '{}/calls'\nif [ \"$1\" = --mode ]; then\n case \"$2\" in\n inventory) cat '{}/inventory';;\n describe) cat >/dev/null; cat '{}/describe';;\n esac\nelse\n echo callgraph_phase=building >&2\n sleep 10 & wait\nfi\n",dir.path().display(),dir.path().display(),dir.path().display())).unwrap();
-    fs::set_permissions(&peer, fs::Permissions::from_mode(0o755)).unwrap();
+    executable::write_script(
+        &peer,
+        &format!(
+            "echo \"$*\" >> '{}/calls'\nif [ \"$1\" = --mode ]; then\n case \"$2\" in\n inventory) cat '{}/inventory';;\n describe) cat >/dev/null; cat '{}/describe';;\n esac\nelse\n echo callgraph_phase=building >&2\n sleep 10 & wait\nfi",
+            dir.path().display(),
+            dir.path().display(),
+            dir.path().display()
+        ),
+    );
     let out = dir.path().join("result.json");
     Fixture {
         dir,
