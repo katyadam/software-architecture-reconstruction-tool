@@ -134,3 +134,19 @@ fn unresolved_gateway_is_no_entry_service() {
         vec![("zuul".into(), "order".into(), InteractionKind::Gateway)]
     );
 }
+
+#[test]
+fn route_outside_services_gives_no_link() {
+    let routes = vec![
+        route("edge", RouteTarget::ServiceId("order".into())),
+        route("edge", RouteTarget::Discovered),
+    ];
+    let config = ConfigurationData {
+        service_descriptions: vec![svc("order")],
+    };
+    let mut ir = ir(vec![ep("order")], vec![], vec![]);
+    ir.config_routes = routes;
+    let (m, metrics) = match_static(&ir, &config, &Attribution::default(), &[]).expect("matches");
+    assert!(m.sdg.dependencies.is_empty(), "{:?}", m.sdg.dependencies);
+    assert_eq!((metrics.routes.found, metrics.routes.unassigned), (2, 2));
+}

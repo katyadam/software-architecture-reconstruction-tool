@@ -15,8 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 use synthesizer::{
-    connectors::dto::Constant, direct_cm_build, direct_imcg_build, direct_sdg_build_with_unmatched,
-    tie_break,
+    Unassigned, connectors::dto::Constant, direct_cm_build, direct_imcg_build,
+    direct_sdg_build_with_unmatched, tie_break,
 };
 use uuid::Uuid;
 
@@ -223,6 +223,16 @@ async fn main() -> Result<()> {
 
     let (mut sdg, unmatched) =
         direct_sdg_build_with_unmatched(&all_code_elements, &config, &deanonymized_constants);
+    let unassigned = Unassigned::count(
+        &all_code_elements.endpoints,
+        &all_code_elements.restcalls,
+        &all_code_elements.message_edges,
+        &config.service_descriptions,
+    );
+    println!(
+        "Outside every configured service, not linked: {} REST calls, {} endpoints, {} message edges",
+        unassigned.restcalls, unassigned.endpoints, unassigned.message_edges
+    );
     if let (true, Some(client)) = (args.jev_match, typesafe_client.as_ref()) {
         let ask = async |req: &SystemOneRequest| client.system_one(req).await;
         let stats = tie_break(&mut sdg, &unmatched, jev_match_min, ask).await;
@@ -255,6 +265,7 @@ async fn main() -> Result<()> {
         cm: &cm,
         sdg: &sdg,
         imcg: &imcg,
+        unassigned,
         extraction_elapsed,
         synthesis_elapsed,
     })?;
