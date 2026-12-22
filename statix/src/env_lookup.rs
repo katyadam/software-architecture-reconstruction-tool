@@ -51,13 +51,6 @@ impl EnvLookup {
         }
     }
 
-    pub fn from_expr(expr: &Expr) -> Option<Self> {
-        match expr {
-            Expr::Call { name, args, .. } if name == ENV_LOOKUP => Self::from_args(args),
-            _ => None,
-        }
-    }
-
     pub(crate) fn from_args(args: &[Expr]) -> Option<Self> {
         let literal = |at: usize| match args.get(at) {
             Some(Expr::Literal(value)) => Some(value.clone()),
