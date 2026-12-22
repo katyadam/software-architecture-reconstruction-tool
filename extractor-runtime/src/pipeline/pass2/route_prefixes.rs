@@ -13,6 +13,8 @@ use models::{
     },
 };
 
+use crate::pipeline::pass2::located_types::find_type;
+
 /// Max call/attach chain followed per endpoint.
 const MAX_DEPTH: usize = 8;
 /// Max chains kept per router; non-literal prefixes do not collapse before pass 3.
@@ -174,6 +176,19 @@ impl<'a> Resolver<'a> {
                         if let Some(found) = r.find_module(*i, paths) {
                             r.attach
                                 .entry((found, String::new(), child.clone()))
+                                .or_default()
+                                .push((*i, scope_key(scope), parent.as_str(), prefix.as_str()));
+                        }
+                    }
+                    RouteFact::AttachType {
+                        scope,
+                        parent,
+                        types,
+                        prefix,
+                    } => {
+                        if let Some((found, child)) = find_type(files, *i, types) {
+                            r.attach
+                                .entry((found, String::new(), child.to_string()))
                                 .or_default()
                                 .push((*i, scope_key(scope), parent.as_str(), prefix.as_str()));
                         }

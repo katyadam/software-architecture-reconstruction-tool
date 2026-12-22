@@ -20,6 +20,14 @@ pub enum RouteFact {
         child: String,
         prefix: String,
     },
+    /// The first of `types` (qualified names, in preference order) declared in the fact's
+    /// source root is served under `parent` + `prefix`.
+    AttachType {
+        scope: Scope,
+        parent: String,
+        types: Vec<String>,
+        prefix: String,
+    },
     /// `router` adds `prefix` to its own routes.
     Own {
         scope: Scope,

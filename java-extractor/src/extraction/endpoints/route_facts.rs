@@ -16,7 +16,7 @@ use crate::extraction::{
         declaring_type::{DeclaringType, declaring_type},
     },
     queries::ENDPOINTS_QUERY,
-    type_names::{explicit_import, in_package, own_type, source_file, wildcard_candidates},
+    type_names::{explicit_import, in_package, own_type, wildcard_candidates},
 };
 
 /// The application itself: class-level prefixes attach their type to it.
@@ -102,24 +102,22 @@ fn locator_facts(
         .iter()
         .filter(|a| is_named(a, "@Path"))
         .flat_map(|a| path_values(a))
-        .filter_map(|prefix| {
+        .map(|prefix| {
             let (scope, parent, prefix) = (Scope::Global, parent.to_string(), prefix.to_string());
             if let Some(child) = own_type(types, &located, &parent) {
-                return Some(RouteFact::Attach {
+                return RouteFact::Attach {
                     scope,
                     parent,
                     child,
                     prefix,
-                });
+                };
             }
-            let (paths, child) = elsewhere(&located, &types.package, imports)?;
-            Some(RouteFact::AttachModule {
+            RouteFact::AttachType {
                 scope,
                 parent,
-                paths,
-                child,
+                types: elsewhere(&located, &types.package, imports),
                 prefix,
-            })
+            }
         })
         .collect()
 }
@@ -139,20 +137,16 @@ fn located_type(return_type: &str) -> Option<String> {
         .then(|| name.to_string())
 }
 
-/// Files that may declare type `name`, in Java's order, and its path in them.
-// ponytail: a type is looked for in the file named after it, next to this source root; match
-// `declared_types` in pass 2 if resources in shared files or modules show up.
-fn elsewhere(name: &str, package: &str, imports: &[Import]) -> Option<(Vec<String>, String)> {
-    let candidates = match explicit_import(name, imports) {
+/// Qualified names that `name`, not declared in this file, may stand for, in Java's order.
+fn elsewhere(name: &str, package: &str, imports: &[Import]) -> Vec<String> {
+    match explicit_import(name, imports) {
         Some(imported) => vec![imported],
         None => {
             let mut names = vec![in_package(package, name)];
             names.extend(wildcard_candidates(name, imports));
             names
         }
-    };
-    let (paths, types): (Vec<_>, Vec<_>) = candidates.iter().filter_map(|n| source_file(n)).unzip();
-    Some((paths, types.into_iter().next()?))
+    }
 }
 
 /// Spell out own-file names in path expressions: `BASE` -> `C.BASE`. Later passes see a
@@ -177,10 +171,10 @@ pub fn qualify_own_constants(
                 ..
             } if parent == APPLICATION => *prefix = qualify(prefix, child, types),
             RouteFact::Attach { parent, prefix, .. }
-            | RouteFact::AttachModule { parent, prefix, .. } => {
+            | RouteFact::AttachType { parent, prefix, .. } => {
                 *prefix = qualify(prefix, parent, types)
             }
-            RouteFact::Own { .. } => {}
+            RouteFact::AttachModule { .. } | RouteFact::Own { .. } => {}
         }
     }
 }

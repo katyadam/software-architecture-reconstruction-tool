@@ -46,6 +46,17 @@ pub struct DeclaredTypes {
     pub constants: BTreeMap<String, BTreeMap<String, String>>,
 }
 
+impl DeclaredTypes {
+    /// Path here of the type `qualified` (`com.x.Outer.Inner` -> `Outer.Inner`), if declared.
+    pub fn path_of<'n>(&self, qualified: &'n str) -> Option<&'n str> {
+        let path = match self.package.as_str() {
+            "" => qualified,
+            package => qualified.strip_prefix(package)?.strip_prefix('.')?,
+        };
+        self.constants.contains_key(path).then_some(path)
+    }
+}
+
 pub struct SyntacticIR {
     pub file_records: Vec<FileRecord>,
 }

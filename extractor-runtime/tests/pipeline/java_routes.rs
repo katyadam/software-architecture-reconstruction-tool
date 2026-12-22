@@ -389,3 +389,27 @@ fn comments_and_parentheses_in_path_expressions() {
     let c = controller("\"/v\" + Paths.NEXT", "\"/x\"");
     assert_eq!(uris(&[("C", &c), ("Paths", paths)]), ["/x"]);
 }
+
+#[test]
+fn located_type_is_found_by_declaration_not_file_name() {
+    let sub = r#"@GET @Path("/leaf") public String leaf() { return null; }"#;
+    let nested = format!(
+        "package com.api;\npublic class Resources {{ public static class Users {{ {sub} }} }}"
+    );
+    let second = format!("package com.x;\npublic class Other {{}}\nclass Sub {{ {sub} }}");
+    let root = r#"package com.x;
+import com.api.Resources.*;
+@Path("/r") public class Root {
+    @Path("/users") public Users users() { return null; }
+    @Path("/sub") public Sub sub() { return null; }
+}"#;
+    // Same type in another service: not reachable, keeps its own URI.
+    let mut found = java_uris(&[
+        ("a/src/com/x/Root.java", root),
+        ("a/src/com/api/Resources.java", &nested),
+        ("a/src/com/x/Other.java", &second),
+        ("b/src/com/x/Other.java", &second),
+    ]);
+    found.sort();
+    assert_eq!(found, ["/leaf", "/r/sub/leaf", "/r/users/leaf"]);
+}

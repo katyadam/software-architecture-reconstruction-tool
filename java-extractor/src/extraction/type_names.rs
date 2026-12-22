@@ -1,4 +1,4 @@
-//! Java type names as written in a file -> fully qualified names -> source files.
+//! Java type names as written in a file -> fully qualified names.
 
 use models::{Import, ir::syntax::DeclaredTypes};
 
@@ -50,32 +50,12 @@ fn starts_with_package(name: &str) -> bool {
     name.starts_with(|c: char| c.is_lowercase())
 }
 
-/// Source-root relative file and dotted type path of a fully qualified type name:
-/// `com.x.Outer.Inner` -> `com/x/Outer.java`, `Outer.Inner`.
-pub fn source_file(qualified: &str) -> Option<(String, String)> {
-    let segments: Vec<&str> = qualified.split('.').collect();
-    let top = segments.iter().position(|s| !starts_with_package(s))?;
-    Some((
-        format!("{}.java", segments[..=top].join("/")),
-        segments[top..].join("."),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn import(module: &str, name: &str) -> Import {
         Import::from_parts(module, name, "", "", name)
-    }
-
-    #[test]
-    fn names_become_files() {
-        let pair = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
-        assert_eq!(source_file("com.x.Sub"), pair("com/x/Sub.java", "Sub"));
-        assert_eq!(source_file("com.x.O.In"), pair("com/x/O.java", "O.In"));
-        assert_eq!(source_file("Sub"), pair("Sub.java", "Sub"));
-        assert_eq!(source_file("com.x"), None);
     }
 
     #[test]

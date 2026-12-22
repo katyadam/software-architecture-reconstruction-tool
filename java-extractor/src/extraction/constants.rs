@@ -133,12 +133,10 @@ fn type_in<'n>(
     importer: &TypedFileRecord,
 ) -> Option<&'n str> {
     let types = &file.declared_types;
-    let path = match types.package.as_str() {
-        "" if same_dir(&file.file_path, &importer.file_path) => qualified,
-        "" => return None,
-        package => qualified.strip_prefix(package)?.strip_prefix('.')?,
-    };
-    types.constants.contains_key(path).then_some(path)
+    if types.package.is_empty() && !same_dir(&file.file_path, &importer.file_path) {
+        return None;
+    }
+    types.path_of(qualified)
 }
 
 fn in_type<'a>(file: &'a TypedFileRecord, path: &str, constant: &str) -> Option<ConstantName<'a>> {

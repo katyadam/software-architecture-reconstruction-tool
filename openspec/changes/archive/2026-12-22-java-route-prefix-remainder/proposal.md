@@ -34,5 +34,5 @@ A class prefix constant was also looked up by its bare name. `Paths.BASE` could 
 - Serialized output keeps its format.
 - Not covered:
   - A constant read through a subtype that inherits it stays unresolved.
-  - A locator attaches nothing if its return type is `Object`, is declared in another build module, or is not in the file named after it.
+  - A locator attaches nothing if its return type is `Object` or is declared in another build module.
   - Constants in other REST call URLs keep their current lookup.
