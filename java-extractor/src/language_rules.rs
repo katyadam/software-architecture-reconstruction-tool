@@ -1,12 +1,24 @@
 //! Java rules for shared extractor-runtime code.
 
-use models::ir::language_rules::{LanguageRules, same_dir};
+use models::ir::language_rules::{ConstantName, LanguageRules, same_dir};
 use models::ir::project::TypedFileRecord;
+
+use crate::extraction::constants::declaration;
 
 /// Headers are `Response doPreserve(String url)`: the neutral simple name fits.
 pub struct JavaRules;
 
 impl LanguageRules for JavaRules {
+    fn constant<'a>(
+        &self,
+        name: &str,
+        class: Option<&str>,
+        file: &'a TypedFileRecord,
+        files: &'a [TypedFileRecord],
+    ) -> ConstantName<'a> {
+        declaration(name, class, file, files)
+    }
+
     /// A class sees its own package, the subject's directory, without imports,
     /// and a wildcard import (`import shop.service.*;`) of the subject's package.
     fn sees_without_file_import(&self, caller: &TypedFileRecord, subject: &str) -> bool {

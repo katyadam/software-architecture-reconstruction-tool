@@ -1,12 +1,18 @@
 use std::sync::OnceLock;
 
-use models::{Endpoint, RestCall, source_code::SourceSpan};
+use models::{Endpoint, RestCall, ir::syntax::DeclaredTypes, source_code::SourceSpan};
+use statix::strings::join_url;
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::extraction::{
-    endpoints::annotations::{
-        annotation_args, are_annotations_specifying_endpoint, expand_annotations, extract_uris,
-        first_string_literal, get_annotations_from_modifiers, is_named, named_arg,
+    constants::qualify,
+    endpoints::{
+        annotations::{
+            annotation_args, are_annotations_specifying_endpoint, expand_annotations,
+            first_string_literal, get_annotations_from_modifiers, is_named, is_string_literal,
+            named_arg, path_values,
+        },
+        declaring_type::declaring_type,
     },
     queries::FEIGN_METHODS_QUERY,
 };
@@ -14,12 +20,13 @@ use crate::extraction::{
 /// Spring Cloud OpenFeign: every mapping-annotated method of a `@FeignClient`
 /// interface is a REST call to `<url | http://name><path><mapping>`.
 /// Pass 1: needs the annotations, which only the syntax tree has.
-pub fn identify_feign_calls(code: &str, tree: &Tree, file_path: &str) -> Vec<RestCall> {
-    static QUERY: OnceLock<Query> = OnceLock::new();
-    let query = QUERY.get_or_init(|| {
-        Query::new(&tree_sitter_java::LANGUAGE.into(), FEIGN_METHODS_QUERY)
-            .expect("Failed to compile Java Feign Query")
-    });
+pub fn identify_feign_calls(
+    code: &str,
+    tree: &Tree,
+    file_path: &str,
+    types: &DeclaredTypes,
+) -> Vec<RestCall> {
+    let query = feign_methods_query();
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
     let mut calls = Vec::new();
@@ -31,7 +38,7 @@ pub fn identify_feign_calls(code: &str, tree: &Tree, file_path: &str) -> Vec<Res
         let (Some(type_mods), Some(method)) = (node("type_modifiers"), node("callable")) else {
             continue;
         };
-        let Some(base) = feign_base_url(&get_annotations_from_modifiers(type_mods, code)) else {
+        let Some(base) = feign_base(&get_annotations_from_modifiers(type_mods, code)) else {
             continue;
         };
         let text = |n: Option<Node>| n.map(|n| &code[n.byte_range()]).unwrap_or_default();
@@ -54,28 +61,58 @@ pub fn identify_feign_calls(code: &str, tree: &Tree, file_path: &str) -> Vec<Res
             source_span: SourceSpan::new(method.start_byte() as u32, method.end_byte() as u32),
             ..Default::default()
         };
-        calls.extend(mapped_calls(&rest_call, &base, &annotations));
+        let mut mapped = mapped_calls(&rest_call, &base, &annotations);
+        let client = declaring_type(method, code).map_or(String::new(), |t| t.path);
+        for part in mapped.iter_mut().flat_map(|c| &mut c.uri_parts) {
+            *part = qualify(part, &client, types);
+        }
+        calls.extend(mapped);
     }
     calls
 }
 
+fn feign_methods_query() -> &'static Query {
+    static QUERY: OnceLock<Query> = OnceLock::new();
+    QUERY.get_or_init(|| {
+        Query::new(&tree_sitter_java::LANGUAGE.into(), FEIGN_METHODS_QUERY)
+            .expect("Failed to compile Java Feign Query")
+    })
+}
+
 /// One call per (verb, path) of the method's mapping, read by the endpoint parser.
-fn mapped_calls(template: &RestCall, base: &str, annotations: &[String]) -> Vec<RestCall> {
+/// `base`: source text of the parts before the method's path.
+fn mapped_calls(template: &RestCall, base: &[String], annotations: &[String]) -> Vec<RestCall> {
     expand_annotations(Endpoint::default(), annotations)
         .into_iter()
-        .map(|mapping| RestCall {
-            http_method: mapping.http_method,
-            // ponytail: a non-literal mapping (`Paths.X`) is kept raw inside the literal;
-            // emit it as a concatenation operand if Feign clients with constant paths show up.
-            target_uri: format!("\"{}\"", join_path(base, &mapping.uri)),
-            ..template.clone()
+        .map(|mapping| {
+            let mut parts = base.to_vec();
+            parts.push(mapping.uri_expr.unwrap_or(format!("\"{}\"", mapping.uri)));
+            // Fallback if a constant stays unresolved: its text, inside the literal.
+            let raw = parts
+                .iter()
+                .map(|p| first_string_literal(p).unwrap_or(p))
+                .fold(String::new(), |url, part| join_url(&url, part));
+            let is_plain = parts.iter().all(|p| is_string_literal(p));
+            RestCall {
+                http_method: mapping.http_method,
+                target_uri: format!("\"{raw}\""),
+                uri_parts: if is_plain { vec![] } else { parts },
+                ..template.clone()
+            }
         })
         .collect()
 }
 
-/// `url` when a literal, else `http://<name>`; plus `path` and any interface-level
-/// `@RequestMapping` prefix. `${property}` placeholders count as absent.
-fn feign_base_url(type_annotations: &[String]) -> Option<String> {
+/// Source text of the URL parts all calls of a client share: host, interface prefix.
+fn feign_base(type_annotations: &[String]) -> Option<Vec<String>> {
+    let host = feign_host(type_annotations)?;
+    let parts = [format!("\"{host}\"")].into_iter();
+    Some(parts.chain(interface_prefix(type_annotations)).collect())
+}
+
+/// `url` when a literal, else `http://<name>`; plus `path`. `${property}` placeholders
+/// count as absent.
+fn feign_host(type_annotations: &[String]) -> Option<String> {
     let annot = type_annotations
         .iter()
         .find(|a| is_named(a, "@FeignClient"))?;
@@ -95,14 +132,16 @@ fn feign_base_url(type_annotations: &[String]) -> Option<String> {
         Some(url) => format!("http://{url}"),
         None => format!("http://{}", attr("name").or(attr("value")).or(positional)?),
     };
-    // ponytail: first prefix only; Feign interfaces with several prefixes are unseen.
-    let prefix = type_annotations
+    Some(join_url(&host, attr("path").unwrap_or_default()))
+}
+
+/// Source text of the interface-level `@RequestMapping` prefix.
+// ponytail: first prefix only; Feign interfaces with several prefixes are unseen.
+fn interface_prefix(type_annotations: &[String]) -> Option<String> {
+    type_annotations
         .iter()
         .find(|a| is_named(a, "@RequestMapping"))
-        .and_then(|a| extract_uris(a).into_iter().next())
-        .unwrap_or_default();
-    let base = join_path(&host, attr("path").unwrap_or_default());
-    Some(join_path(&base, &prefix))
+        .and_then(|a| path_values(a).first().map(|v| v.to_string()))
 }
 
 /// The string literal in `value`, unless it is a `${property}` placeholder.
@@ -110,20 +149,12 @@ fn concrete_literal(value: &str) -> Option<&str> {
     first_string_literal(value).filter(|s| !s.contains("${"))
 }
 
-/// `a/` + `/b` -> `a/b`; `a` + `/` -> `a/` (an explicit root mapping stays); empty `b` leaves `a`.
-fn join_path(a: &str, b: &str) -> String {
-    if b.is_empty() {
-        return a.to_string();
-    }
-    format!("{}/{}", a.trim_end_matches('/'), b.trim_start_matches('/'))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{feign_base_url, join_path};
+    use super::{feign_host, interface_prefix};
 
     fn base(annot: &str) -> Option<String> {
-        feign_base_url(&[annot.to_string()])
+        feign_host(&[annot.to_string()])
     }
 
     #[test]
@@ -159,21 +190,15 @@ mod tests {
 
     #[test]
     fn interface_request_mapping_prefix() {
-        let annotations = [
-            r#"@FeignClient("store")"#.to_string(),
-            r#"@RequestMapping("/api/v1")"#.to_string(),
-        ];
+        let annotations = |prefix: &str| [format!("@RequestMapping({prefix})")];
         assert_eq!(
-            feign_base_url(&annotations).as_deref(),
-            Some("http://store/api/v1")
+            interface_prefix(&annotations(r#""/api/v1""#)).as_deref(),
+            Some(r#""/api/v1""#)
         );
-    }
-
-    #[test]
-    fn joins_slashes() {
-        assert_eq!(join_path("http://a/", "/b"), "http://a/b");
-        assert_eq!(join_path("http://a", "b"), "http://a/b");
-        assert_eq!(join_path("http://a", ""), "http://a");
-        assert_eq!(join_path("http://a", "/"), "http://a/");
+        assert_eq!(
+            interface_prefix(&annotations("Paths.BASE")).as_deref(),
+            Some("Paths.BASE")
+        );
+        assert_eq!(interface_prefix(&[]), None);
     }
 }

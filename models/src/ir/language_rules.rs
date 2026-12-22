@@ -13,7 +13,34 @@ use super::project::TypedFileRecord;
 /// An import edge between project files: `(importer, imported)`.
 pub type ImportEdge = (String, String);
 
+/// What a constant name written in a file denotes.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConstantName<'a> {
+    /// The language has no rule: the name resolves through the file's environment.
+    ByName,
+    /// The declaration the language's scoping selects, `value` as source text.
+    Declared {
+        file: &'a str,
+        class: &'a str,
+        value: &'a str,
+    },
+    /// The language's scoping finds no such constant in the project.
+    Undeclared,
+}
+
 pub trait LanguageRules: Sync {
+    /// What `name` (bare or dotted) denotes in `file`, inside the type path `class` if given.
+    /// Default: no rule.
+    fn constant<'a>(
+        &self,
+        _name: &str,
+        _class: Option<&str>,
+        _file: &'a TypedFileRecord,
+        _files: &'a [TypedFileRecord],
+    ) -> ConstantName<'a> {
+        ConstantName::ByName
+    }
+
     /// A callable's simple name from the header its extractor stores, e.g.
     /// `fetch` from `fetch(self, id)`. Default: the last word before `(`.
     fn simple_name<'a>(&self, header: &'a str) -> &'a str {

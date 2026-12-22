@@ -135,6 +135,8 @@ mod tests {
             enums: vec![],
             raw_restcalls: vec![],
             raw_message_edges: vec![],
+            route_facts: vec![],
+            declared_types: Default::default(),
         }
     }
 
@@ -184,6 +186,7 @@ mod tests {
             target_uri: target_uri.to_string(),
             file_path: file_path.to_string(),
             source_span: SourceSpan::new(0, 0),
+            uri_parts: vec![],
         }
     }
 

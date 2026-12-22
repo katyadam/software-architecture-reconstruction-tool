@@ -311,6 +311,7 @@ impl TryFrom<BoltMap> for Request {
                 call_arguments: vec![],
                 target_uri: "Bad Deserialization!".to_string(),
                 source_span: Default::default(),
+                uri_parts: vec![],
             })),
             _ => Err(DeError::InvalidType {
                 received: Unexpected::Other("Non BoltString type").into(),

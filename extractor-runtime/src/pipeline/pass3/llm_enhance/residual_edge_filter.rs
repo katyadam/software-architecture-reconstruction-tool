@@ -312,6 +312,7 @@ mod tests {
             target_uri: target_uri.to_string(),
             file_path: "/proj/caller/client.py".to_string(),
             source_span: SourceSpan::new(0, 0),
+            uri_parts: vec![],
         }
     }
 

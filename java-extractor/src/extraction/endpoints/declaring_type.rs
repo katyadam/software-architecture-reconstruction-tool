@@ -1,0 +1,113 @@
+//! The type declaring an annotated method.
+
+use models::ir::syntax::DeclaredTypes;
+use tree_sitter::Node;
+
+use crate::extraction::endpoints::annotations::{
+    get_annotations_from_modifiers, is_named, strip_comments,
+};
+
+const TYPE_KINDS: &[&str] = &[
+    "class_declaration",
+    "interface_declaration",
+    "enum_declaration",
+    "record_declaration",
+    "annotation_type_declaration",
+];
+
+/// Package, types and constants (fields with a value) of a file.
+pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
+    let mut types = DeclaredTypes::default();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "package_declaration" => {
+                let name = node
+                    .named_children(&mut node.walk())
+                    .find(|c| matches!(c.kind(), "scoped_identifier" | "identifier"));
+                types.package = name.map_or("", |n| &code[n.byte_range()]).to_string();
+            }
+            // An interface declares constants, every other type fields.
+            "field_declaration" | "constant_declaration" => {
+                let Some(owner) = enclosing_type(node) else {
+                    continue;
+                };
+                let constants = types.constants.entry(type_path(owner, code)).or_default();
+                for d in node.children_by_field_name("declarator", &mut node.walk()) {
+                    let text =
+                        |field| Some(code[d.child_by_field_name(field)?.byte_range()].to_string());
+                    let value = text("value").map(|v| strip_comments(&v));
+                    constants.extend(text("name").zip(value));
+                }
+            }
+            kind if TYPE_KINDS.contains(&kind) => {
+                types.constants.entry(type_path(node, code)).or_default();
+            }
+            _ => {}
+        }
+        stack.extend(node.named_children(&mut node.walk()));
+    }
+    types
+}
+
+pub struct DeclaringType<'a> {
+    kind: &'a str,
+    /// Dotted path from the file's top level: `Outer.Inner`.
+    pub path: String,
+    pub annotations: Vec<String>,
+}
+
+impl DeclaringType<'_> {
+    pub fn is_feign_client(&self) -> bool {
+        self.kind == "interface_declaration"
+            && self.annotations.iter().any(|a| is_named(a, "@FeignClient"))
+    }
+}
+
+/// Nearest type declaration enclosing `node`; `None` inside an anonymous class, whose
+/// methods get no prefix from the outer type.
+pub fn declaring_type<'a>(node: Node<'a>, code: &str) -> Option<DeclaringType<'a>> {
+    let owner = enclosing_type(node)?;
+    let modifiers = owner
+        .children(&mut owner.walk())
+        .find(|c| c.kind() == "modifiers");
+    Some(DeclaringType {
+        kind: owner.kind(),
+        path: type_path(owner, code),
+        annotations: modifiers
+            .map(|m| get_annotations_from_modifiers(m, code))
+            .unwrap_or_default(),
+    })
+}
+
+fn enclosing_type(node: Node) -> Option<Node> {
+    let mut curr = node.parent();
+    while let Some(n) = curr {
+        if n.kind() == "class_body"
+            && n.parent().map(|p| p.kind()) == Some("object_creation_expression")
+        {
+            return None;
+        }
+        if TYPE_KINDS.contains(&n.kind()) {
+            return Some(n);
+        }
+        curr = n.parent();
+    }
+    None
+}
+
+/// Dotted path of the type declaration `node`.
+fn type_path(node: Node, code: &str) -> String {
+    let mut names = Vec::new();
+    let mut curr = Some(node);
+    while let Some(n) = curr {
+        if TYPE_KINDS.contains(&n.kind())
+            && let Some(name) = n.child_by_field_name("name")
+        {
+            names.push(&code[name.byte_range()]);
+        }
+        curr = n.parent();
+    }
+    names.reverse();
+    names.join(".")
+}

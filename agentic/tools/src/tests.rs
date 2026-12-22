@@ -41,6 +41,7 @@ fn call(method: HttpMethod, path: &str) -> ConnectionPoint {
         target_uri: "self._mds_url + case_id".into(),
         file_path: ORIGIN.into(),
         source_span: SourceSpan::new(0, 0),
+        uri_parts: vec![],
     };
     point(
         Side::Initiator,

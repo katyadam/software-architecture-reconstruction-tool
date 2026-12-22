@@ -38,6 +38,8 @@ fn make_file_record(file_path: &str, language: Language) -> FileRecord {
         assignments: HashMap::new(),
         enums: vec![],
         raw_message_edges: vec![],
+        route_facts: vec![],
+        declared_types: Default::default(),
         raw_restcalls: vec![],
     }
 }

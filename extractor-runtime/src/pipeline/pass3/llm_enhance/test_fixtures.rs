@@ -26,6 +26,7 @@ pub fn ddfa_world() -> DdfaWorld {
             target_uri: "self._mds_url + case_id".to_string(),
             file_path: ORIGIN.to_string(),
             source_span: SourceSpan::new(0, 0),
+            uri_parts: vec![],
         },
         bindings: BTreeMap::from([
             ("self._mds_url".to_string(), "settings.mds_url".to_string()),

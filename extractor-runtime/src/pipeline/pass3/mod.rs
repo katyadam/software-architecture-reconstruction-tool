@@ -6,6 +6,7 @@ mod llm_enhance;
 mod message_edges;
 pub mod pass_attr;
 pub mod pass_module;
+mod path_values;
 mod restcalls;
 mod route_prefixes;
 

@@ -35,6 +35,7 @@
 - Go: major-version imports (`chi/v5`) use the package name as alias (#68)
 - Syntax tree depth and source size limits; the CLI skips files it can't extract instead of aborting (#70)
 - Java: class route prefix only from the enclosing `@RequestMapping`/`@Path`, `method=` read, `@FeignClient` skipped, prefix arrays (#71)
+- Java: JAX-RS subresource locators, constants and concatenations in route paths, fully qualified annotations (#71)
 
 # 0.6.0
 

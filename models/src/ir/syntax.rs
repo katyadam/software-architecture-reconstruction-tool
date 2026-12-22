@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     Assignment, AssignmentKey, Endpoint, Entity, Import, MessageEdge, ParsedCallStatement,
-    ParsedCallable, RestCall, enums::EnumDefinition, ir::language::Language,
+    ParsedCallable, RestCall, RouteFact, enums::EnumDefinition, ir::language::Language,
 };
 
 /// Pass 1 output: one per source file.
@@ -31,6 +31,19 @@ pub struct FileRecord {
 
     // Declaration-based REST calls (Java Feign clients); Pass 2 appends call-based ones.
     pub raw_restcalls: Vec<RestCall>,
+
+    /// Router composition only the syntax tree can reveal (Java annotations);
+    /// Pass 2 adds what the adapters derive from the other elements.
+    pub route_facts: Vec<RouteFact>,
+    pub declared_types: DeclaredTypes,
+}
+
+/// Named types of a file with their constants; empty for languages that need no such scoping.
+#[derive(Debug, Default)]
+pub struct DeclaredTypes {
+    pub package: String,
+    /// Dotted type path (`Outer.Inner`) -> constant -> value as source text.
+    pub constants: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 pub struct SyntacticIR {

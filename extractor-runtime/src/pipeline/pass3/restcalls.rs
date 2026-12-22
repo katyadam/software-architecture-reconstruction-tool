@@ -18,6 +18,7 @@ use crate::pipeline::{
         env::{Env, build_constants_env, build_file_env},
         language_backend::LanguageSpecificEvaluator,
         pass_module::PerFileModuleConsts,
+        path_values::PathValues,
     },
 };
 
@@ -37,6 +38,8 @@ pub(super) fn evaluate_restcalls(
     let merged_enums = build_merged_enums(&project_ir.files);
     let constants_env = build_constants_env(&project_ir.constants, external_constants);
     let global_callables = IndexedCallables::new(&project_ir.callable_map);
+    // No envs: only languages with a constant rule write `uri_parts`.
+    let values = PathValues::new(project_ir, external_constants, HashMap::new());
 
     project_ir
         .files
@@ -45,7 +48,7 @@ pub(super) fn evaluate_restcalls(
         .flat_map(|file| {
             evaluate_file_restcalls(
                 file,
-                project_ir,
+                &values,
                 &global_callables,
                 &merged_enums,
                 &constants_env,
@@ -58,7 +61,7 @@ pub(super) fn evaluate_restcalls(
 
 fn evaluate_file_restcalls(
     file: &models::ir::project::TypedFileRecord,
-    project_ir: &ProjectIR,
+    values: &PathValues,
     global_callables: &IndexedCallables<'_>,
     merged_enums: &HashMap<String, Vec<String>>,
     constants_env: &Env,
@@ -71,7 +74,7 @@ fn evaluate_file_restcalls(
     };
     let file_env = build_file_env(
         file,
-        project_ir,
+        values.project_ir,
         constants_env,
         per_file_attrs,
         per_file_module_consts,
@@ -91,7 +94,7 @@ fn evaluate_file_restcalls(
         .iter()
         .flat_map(|restcall| {
             evaluate_single_restcall(
-                restcall,
+                &values.with_target(restcall),
                 &callables,
                 evaluator,
                 &captured_scopes,
@@ -274,6 +277,7 @@ mod tests {
             target_uri: target_uri.to_string(),
             file_path: "/proj/caller/client.py".to_string(),
             source_span: SourceSpan::new(0, 0),
+            uri_parts: vec![],
         }
     }
 

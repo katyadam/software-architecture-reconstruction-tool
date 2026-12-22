@@ -31,6 +31,8 @@ pub fn extract_syntactic(text: &str, file_path: &str) -> Option<FileRecord> {
         assignments: HashMap::new(),
         enums: Vec::new(),
         raw_message_edges,
+        route_facts: vec![],
+        declared_types: Default::default(),
         raw_restcalls: vec![],
     })
 }

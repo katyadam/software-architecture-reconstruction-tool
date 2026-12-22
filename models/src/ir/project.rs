@@ -2,9 +2,12 @@ use std::collections::HashMap;
 
 use crate::{
     Assignment, AssignmentKey, Endpoint, Entity, Import, MessageEdge, ParsedCallStatement,
-    ParsedCallable, RestCall,
+    ParsedCallable, RestCall, RouteFact,
     enums::EnumDefinition,
-    ir::{language::Language, syntax::FileRecord},
+    ir::{
+        language::Language,
+        syntax::{DeclaredTypes, FileRecord},
+    },
 };
 
 pub struct ProjectIR {
@@ -53,6 +56,9 @@ pub struct TypedFileRecord {
     // Identified in Pass 2 (see extractor-runtime/src/pipeline/pass2/identification/mod.rs)
     // and consumed in Pass 3.
     pub raw_message_edges: Vec<MessageEdge>,
+    /// Route facts recorded in Pass 1, input of prefix resolution in Pass 2.
+    pub route_facts: Vec<RouteFact>,
+    pub declared_types: DeclaredTypes,
 }
 
 /// Maps (importer_file_path, codeword) pairs to their resolved definition.
@@ -119,6 +125,8 @@ impl From<FileRecord> for TypedFileRecord {
             enums: r.enums,
             raw_restcalls: r.raw_restcalls,
             raw_message_edges: r.raw_message_edges,
+            route_facts: r.route_facts,
+            declared_types: r.declared_types,
         }
     }
 }
