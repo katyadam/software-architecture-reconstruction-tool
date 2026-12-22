@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use models::{
-    CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole, ParsedCallable,
+    CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole, ParsedCallable, Scope,
 };
 
 use super::{FileSnapshot, Invocation, matching_calls, snapshot_for, values::values_for};
-use crate::extraction::grpc_message_edges::client_service_name;
+use crate::extraction::{grpc_message_edges::client_service_name, shared::merged_scope_bindings};
 
 const MAX_RESOLUTION_DEPTH: usize = 4;
 
@@ -110,6 +110,15 @@ pub(super) fn resolve_declared_edge(
     )
 }
 
+/// Returns the bindings visible in the callable: file globals and its own locals.
+/// Sibling functions reuse names, and mixing their scopes let map order pick the value (#157).
+fn visible_aliases(callable: &ParsedCallable, files: &[FileSnapshot]) -> HashMap<String, String> {
+    let scope = Scope::Function(callable.metadata.signature.clone());
+    snapshot_for(files, &callable.metadata.file_path)
+        .map(|file| merged_scope_bindings(&file.assignments, &scope))
+        .unwrap_or_default()
+}
+
 /// Resolves transport fields using the supplied parameter bindings and source file path.
 fn resolve_edge_fields(
     edge: &MessageEdge,
@@ -119,9 +128,7 @@ fn resolve_edge_fields(
     files: &[FileSnapshot],
     known_values: &HashMap<String, Vec<String>>,
 ) -> Vec<MessageEdge> {
-    let aliases = snapshot_for(files, &callable.metadata.file_path)
-        .map(|file| file.assignments.iter().cloned().collect::<HashMap<_, _>>())
-        .unwrap_or_default();
+    let aliases = visible_aliases(callable, files);
     let exchanges = values_for(
         edge.exchange.as_deref(),
         &bindings,

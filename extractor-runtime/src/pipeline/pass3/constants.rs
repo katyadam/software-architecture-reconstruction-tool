@@ -35,9 +35,7 @@ const LEVENSHTEIN_THRESHOLD: f32 = 0.25;
 ///
 /// 1. **Suffix match** — prefixes often used for environment variables of any length.
 ///    `env_prefix = "mds_"` means `Settings.es_url` reads from `MDS_ES_URL`.
-///    The suffix must cover at least half
-///    the env var name to prevent short attrs (e.g. `url`) from greedily matching
-///    long unrelated vars (e.g. `BASE_SERVICE_URL`).
+///    Exact name wins, then the lowest-named suffix match.
 ///
 /// 2. **Levenshtein fallback** — catches slight mismatches (alternate casing
 ///    schemes, minor typos). Distance is normalized by the shorter string length
@@ -48,25 +46,37 @@ pub(crate) fn derive_constant_value_by_external_constants(
 ) -> Option<String> {
     let attr = attr_name.to_ascii_lowercase();
     let suffix_candidate = format!("_{attr}");
-    let mut best: Option<(&str, f32)> = None;
+    // Sorted by name so ties never fall to map order (#157).
+    let mut sorted: Vec<_> = external_constants.iter().collect();
+    sorted.sort();
 
-    for (env_name, env_value) in external_constants {
-        let env = env_name.to_ascii_lowercase();
+    sorted
+        .iter()
+        .find(|(name, _)| name.to_ascii_lowercase() == attr)
+        .or_else(|| {
+            sorted
+                .iter()
+                .find(|(name, _)| name.to_ascii_lowercase().ends_with(&suffix_candidate))
+        })
+        .map(|(_, value)| (*value).clone())
+        .or_else(|| closest_by_levenshtein(&attr, &sorted))
+}
 
-        if env == attr || env.ends_with(&suffix_candidate) {
-            return Some(env_value.clone());
-        }
-
-        let min_len = attr.len().min(env.len()) as f32;
-        if min_len == 0.0 {
-            continue;
-        }
-        let normalized = levenshtein(&attr, &env) as f32 / min_len;
-        if normalized < LEVENSHTEIN_THRESHOLD && best.is_none_or(|(_, prev)| normalized < prev) {
-            best = Some((env_value, normalized));
-        }
-    }
-    best.map(|(v, _)| v.to_string())
+/// Value of the closest name within `LEVENSHTEIN_THRESHOLD`; ties go to the first (sorted) name.
+fn closest_by_levenshtein(attr: &str, sorted: &[(&String, &String)]) -> Option<String> {
+    sorted
+        .iter()
+        .filter_map(|(name, value)| {
+            let env = name.to_ascii_lowercase();
+            let min_len = attr.len().min(env.len()) as f32;
+            if min_len == 0.0 {
+                return None;
+            }
+            let normalized = levenshtein(attr, &env) as f32 / min_len;
+            (normalized < LEVENSHTEIN_THRESHOLD).then_some((normalized, *value))
+        })
+        .min_by(|(left, _), (right, _)| left.total_cmp(right))
+        .map(|(_, value)| value.clone())
 }
 
 #[cfg(test)]
@@ -126,5 +136,52 @@ mod tests {
             derive_constant_value_by_external_constants("url", &external_constants),
             Some("http://svc".to_string())
         );
+    }
+
+    fn map_of(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn test_derive_constant_exact_beats_suffix() {
+        let pairs = [
+            ("MODEL_CONTROL_TOPIC", "model"),
+            ("CONTROL_TOPIC", "control"),
+        ];
+        for _ in 0..50 {
+            assert_eq!(
+                derive_constant_value_by_external_constants("control_topic", &map_of(&pairs)),
+                Some("control".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn test_derive_constant_suffix_tie_breaks_by_name() {
+        let pairs = [
+            ("MODEL_CONTROL_TOPIC", "model"),
+            ("DATA_CONTROL_TOPIC", "data"),
+        ];
+        for _ in 0..50 {
+            assert_eq!(
+                derive_constant_value_by_external_constants("control_topic", &map_of(&pairs)),
+                Some("data".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn test_derive_constant_levenshtein_tie_breaks_by_name() {
+        // Both at distance 1 from `service_urls`.
+        let pairs = [("SERVICE_URLX", "x"), ("SERVICE_URLA", "a")];
+        for _ in 0..50 {
+            assert_eq!(
+                derive_constant_value_by_external_constants("service_urls", &map_of(&pairs)),
+                Some("a".to_string())
+            );
+        }
     }
 }

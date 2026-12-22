@@ -1,6 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use models::{CallStatement, MessageRole, ParsedCallable, ir::project::TypedFileRecord};
+use models::{
+    CallStatement, MessageRole, ParsedCallable,
+    assignments::{Assignment, AssignmentKey},
+    ir::project::TypedFileRecord,
+};
 
 mod resolution;
 mod values;
@@ -85,7 +89,7 @@ pub(super) struct FileSnapshot {
     pub(super) import_modules: Vec<String>,
     pub(super) callables: Vec<ParsedCallable>,
     pub(super) calls: Vec<CallStatement>,
-    pub(super) assignments: Vec<(String, String)>,
+    pub(super) assignments: HashMap<AssignmentKey, Assignment>,
 }
 
 #[derive(Clone, Copy)]
@@ -106,11 +110,7 @@ impl From<&TypedFileRecord> for FileSnapshot {
                 .collect(),
             callables: file.callables.clone(),
             calls: file.call_statements.clone(),
-            assignments: file
-                .assignments
-                .values()
-                .map(|assignment| (assignment.variable_name.clone(), assignment.value.clone()))
-                .collect(),
+            assignments: file.assignments.clone(),
         }
     }
 }
@@ -180,4 +180,52 @@ fn package_matches(caller: &FileSnapshot, target_file: &FileSnapshot) -> bool {
         .import_modules
         .iter()
         .any(|module| module.replace('\\', "/").ends_with(&suffix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_message_edges;
+    use crate::extraction::{extract_syntactic, identify};
+
+    /// Two sibling functions bind `payment` differently; neither binding is visible in `Publish`.
+    const SOURCE: &str = r#"
+package service
+
+import amqp "github.com/rabbitmq/amqp091-go"
+
+func Create() {
+    payment := Payment{Status: "PENDING"}
+    save(payment)
+}
+
+func Update() {
+    payment := ""
+    save(payment)
+}
+
+func Publish(ch *amqp.Channel) {
+    ch.Publish("payment.exchange", "payment.processed", false, false, nil)
+}
+"#;
+
+    #[test]
+    fn aliases_ignore_bindings_of_sibling_functions() {
+        // Each extraction builds new maps, so map order varies between iterations.
+        for _ in 0..50 {
+            let record = extract_syntactic(SOURCE, "service.go").expect("Go source parses");
+            let mut files = vec![models::ir::project::TypedFileRecord::from(record)];
+            identify(&mut files[0]);
+            resolve_message_edges(&mut files);
+
+            let destinations = files[0]
+                .raw_message_edges
+                .iter()
+                .map(|edge| (edge.exchange.as_deref(), edge.routing_key.as_deref()))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                destinations,
+                [(Some("payment.exchange"), Some("payment.processed"))]
+            );
+        }
+    }
 }

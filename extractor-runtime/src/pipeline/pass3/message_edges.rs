@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{cmp::Reverse, collections::HashMap};
 
 use models::{
     MessageDestinationKind, MessageEdge, MessageRole, Scope,
@@ -206,8 +206,13 @@ fn resolve_from_env_by_attr(raw: &str, file_path: &str, env: &Env) -> Option<Str
         return None;
     }
 
-    candidates.sort_by(|(left, _), (right, _)| {
-        service_name_score(right, file_path).cmp(&service_name_score(left, file_path))
+    // Exact name first, then the local service, then name: never map order (#157).
+    candidates.sort_by_cached_key(|(name, _)| {
+        (
+            !name.eq_ignore_ascii_case(&attr),
+            Reverse(service_name_score(name, file_path)),
+            *name,
+        )
     });
 
     candidates.into_iter().next().map(|(_, value)| value)
@@ -234,5 +239,63 @@ fn expr_to_string(expr: &Expr) -> Option<String> {
         }
         Expr::Joined { vals } => vals.iter().map(expr_to_string).collect::<Option<String>>(),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_of(pairs: &[(&str, &str)]) -> Env {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), (None, Expr::Literal(v.to_string()))))
+            .collect()
+    }
+
+    #[test]
+    fn env_by_attr_prefers_exact_name_over_suffix() {
+        let pairs = [
+            ("MODEL_CONTROL_TOPIC", "model"),
+            ("CONTROL_TOPIC", "control"),
+            ("DATA_CONTROL_TOPIC", "data"),
+        ];
+        for _ in 0..50 {
+            let got = resolve_from_env_by_attr(
+                "settings.CONTROL_TOPIC",
+                "backend/automl/views/datasources.py",
+                &env_of(&pairs),
+            );
+            assert_eq!(got.as_deref(), Some("control"));
+        }
+    }
+
+    #[test]
+    fn env_by_attr_breaks_suffix_ties_by_name() {
+        let pairs = [
+            ("MODEL_CONTROL_TOPIC", "model"),
+            ("DATA_CONTROL_TOPIC", "data"),
+        ];
+        for _ in 0..50 {
+            let got = resolve_from_env_by_attr("settings.CONTROL_TOPIC", "a/b.py", &env_of(&pairs));
+            assert_eq!(got.as_deref(), Some("data"));
+        }
+    }
+
+    #[test]
+    fn env_by_attr_exact_name_beats_local_service_score() {
+        // FEDERATED_CONTROL_TOPIC scores 1 on this path; the exact name still wins.
+        let pairs = [
+            ("FEDERATED_CONTROL_TOPIC", "local"),
+            ("CONTROL_TOPIC", "control"),
+        ];
+        for _ in 0..50 {
+            let got = resolve_from_env_by_attr(
+                "settings.CONTROL_TOPIC",
+                "federated/automl/views.py",
+                &env_of(&pairs),
+            );
+            assert_eq!(got.as_deref(), Some("control"));
+        }
     }
 }
