@@ -132,6 +132,7 @@ mod tests {
                 variable_name: name.to_string(),
                 variable_type: ty.to_string(),
                 value: value.to_string(),
+                literal: false,
             },
         );
     }

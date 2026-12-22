@@ -4,6 +4,8 @@ use models::{
     CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
 };
 
+use super::source_form::{evaluate_to_source, literal_content, string_literals};
+
 const PRODUCER_METHODS: &[&str] = &["WriteMessages", "Produce", "ProduceSync", "SendMessage"];
 const CONSUMER_METHODS: &[&str] = &["Subscribe", "SubscribeTopics", "ConsumePartition"];
 
@@ -136,7 +138,7 @@ fn topics_from_field_or_literals(
     let field_value = field_value(&raw, field).map(|value| resolve_value(&value, scope));
     let mut topics = field_value
         .as_deref()
-        .map(string_literals)
+        .map(topic_literals)
         .unwrap_or_default();
     if topics.is_empty() {
         if let Some(value) = field_value {
@@ -147,7 +149,7 @@ fn topics_from_field_or_literals(
         }
     }
     if topics.is_empty() {
-        topics = string_literals(&raw);
+        topics = topic_literals(&raw);
     }
     if topics.is_empty() {
         topics = collection_values(&raw);
@@ -160,8 +162,15 @@ fn topics_from_field_or_literals(
     }
     topics.sort();
     topics.dedup();
-    topics.retain(|topic| !is_unresolved_identifier(topic, scope));
+    topics.retain(|topic| !is_unresolved_identifier(literal_content(topic), scope));
     topics
+}
+
+/// Non-empty string literals of an expression.
+fn topic_literals(raw: &str) -> Vec<String> {
+    let mut literals = string_literals(raw);
+    literals.retain(|literal| !literal.is_empty());
+    literals
 }
 
 /// Extracts selector expressions from a Go collection literal such as `[]string{c.topic}`.
@@ -193,7 +202,7 @@ fn is_unresolved_identifier(value: &str, scope: &HashMap<String, String>) -> boo
 
 /// Resolves a Go expression using values known in the enclosing callable scope.
 fn resolve_value(raw: &str, scope: &HashMap<String, String>) -> String {
-    super::shared::evaluate_expression_text(raw, scope)
+    evaluate_to_source(raw, scope)
 }
 
 /// Returns the value assigned to a field in a composite literal.
@@ -220,38 +229,6 @@ fn field_value(raw: &str, field: &str) -> Option<String> {
     Some(value[..end].trim().to_string())
 }
 
-/// Collects interpreted and raw Go string literals from an expression.
-fn string_literals(raw: &str) -> Vec<String> {
-    let mut values = Vec::new();
-    let bytes = raw.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        let delimiter = bytes[index];
-        if delimiter != b'"' && delimiter != b'`' {
-            index += 1;
-            continue;
-        }
-        let start = index + 1;
-        index += 1;
-        while index < bytes.len() {
-            if delimiter == b'"' && bytes[index] == b'\\' {
-                index += 2;
-                continue;
-            }
-            if bytes[index] == delimiter {
-                let value = raw[start..index].to_string();
-                if !value.is_empty() {
-                    values.push(value);
-                }
-                index += 1;
-                break;
-            }
-            index += 1;
-        }
-    }
-    values
-}
-
 /// Removes Go address and string syntax from a topic candidate.
 fn clean_topic(raw: &str) -> String {
     let topic = raw
@@ -275,7 +252,7 @@ fn edge(role: MessageRole, topic: String, call: &CallStatement, file_path: &str)
         protocol: CommunicationProtocol::Kafka,
         role,
         destination_kind: MessageDestinationKind::Topic,
-        destination: topic.clone(),
+        destination: literal_content(&topic).to_string(),
         exchange: None,
         routing_key: None,
         queue: None,
@@ -311,7 +288,7 @@ mod tests {
                 "Topic",
                 &HashMap::new()
             ),
-            vec!["orders.created", "orders.retry"]
+            vec!["\"orders.created\"", "\"orders.retry\""]
         );
         assert_eq!(
             topics_from_field_or_literals("[]string{consumer.topic}", "Topic", &HashMap::new()),

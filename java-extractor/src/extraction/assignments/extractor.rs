@@ -89,6 +89,7 @@ impl Extractor<(AssignmentKey, Assignment)> for AssignmentsExtractor {
                         variable_name: variable_name.clone(),
                         variable_type: variable_type.clone().unwrap_or("any".to_owned()),
                         value: variable_value.clone().unwrap_or_default(),
+                        literal: false,
                     };
 
                     let assignment_key = AssignmentKey {
@@ -130,6 +131,7 @@ fn create_assignments_from_function_params(
                 variable_name: param.name.clone(),
                 variable_type: param.datatype.clone().unwrap_or("any".to_string()),
                 value: param.initial_value.clone().unwrap_or_default(),
+                literal: false,
             };
 
             let assignment_key = AssignmentKey {

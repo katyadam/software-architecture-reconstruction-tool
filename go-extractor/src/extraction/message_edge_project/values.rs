@@ -6,6 +6,8 @@ use models::{
 };
 
 use super::FileSnapshot;
+use crate::extraction::source_form::{source_form, string_literals};
+use statix::strings::unquote;
 
 const MAX_RESOLUTION_DEPTH: usize = 4;
 
@@ -79,6 +81,9 @@ pub(super) fn values_for(
     let Some(value) = value else {
         return vec![None];
     };
+    if unquote(value).is_some() {
+        return vec![Some(value.to_string())];
+    }
     let resolved = receiver_accessor_values(value, callable, files)
         .or_else(|| receiver_field_values(value, callable, files))
         .or_else(|| producer_event_key(value, callable))
@@ -234,7 +239,8 @@ fn struct_field_value(
 /// Converts the subset of constructor expressions used for transport fields into text.
 fn expression_text<'a>(expression: &'a Expr, locals: &HashMap<&str, String>) -> String {
     match expression {
-        Expr::Literal(value) | Expr::Var(value) => locals
+        Expr::Literal(value) => source_form(value, true),
+        Expr::Var(value) => locals
             .get(value.as_str())
             .cloned()
             .unwrap_or_else(|| value.clone()),
@@ -250,7 +256,7 @@ fn binding_values(
     aliases: &HashMap<String, String>,
     depth: usize,
 ) -> Vec<String> {
-    if depth >= MAX_RESOLUTION_DEPTH {
+    if depth >= MAX_RESOLUTION_DEPTH || unquote(value).is_some() {
         return vec![value.to_string()];
     }
     if let Some(resolved) = bindings.get(value) {
@@ -270,6 +276,10 @@ fn binding_values(
         return vec![value.to_string()];
     };
     let bound = aliases.get(&bound).cloned().unwrap_or(bound);
+    // A selector on a string is a conversion such as `.String()`.
+    if unquote(&bound).is_some() {
+        return vec![bound];
+    }
     if let Some(values) = composite_selector_values(&bound, suffix) {
         return values;
     }
@@ -374,35 +384,6 @@ fn composite_items(value: &str) -> Vec<String> {
         items.push(item.to_string());
     }
     items
-}
-
-/// Extracts interpreted and raw string literals from a Go expression.
-fn string_literals(raw: &str) -> Vec<String> {
-    let mut values = Vec::new();
-    let bytes = raw.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        let delimiter = bytes[index];
-        if delimiter != b'"' && delimiter != b'`' {
-            index += 1;
-            continue;
-        }
-        let start = index + 1;
-        index += 1;
-        while index < bytes.len() {
-            if delimiter == b'"' && bytes[index] == b'\\' {
-                index += 2;
-                continue;
-            }
-            if bytes[index] == delimiter {
-                values.push(raw[start..index].to_string());
-                index += 1;
-                break;
-            }
-            index += 1;
-        }
-    }
-    values
 }
 
 #[cfg(test)]

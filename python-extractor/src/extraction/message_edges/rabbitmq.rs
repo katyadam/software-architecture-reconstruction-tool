@@ -3,6 +3,8 @@ use models::{
     MessageRole,
 };
 
+use super::clean_value;
+
 const RABBITMQ_PUBLISH_METHOD: &str = "basic_publish";
 const RABBITMQ_CONSUME_METHOD: &str = "basic_consume";
 const RABBITMQ_QUEUE_DECLARE_METHOD: &str = "queue_declare";
@@ -146,9 +148,4 @@ fn get_arg<'a>(arguments: &'a [Argument], name: &str, index: usize) -> Option<&'
         .find(|arg| arg.assigned_variable == name)
         .or_else(|| arguments.get(index))
         .map(|arg| arg.value.as_str())
-}
-
-/// Removes Python string syntax from a RabbitMQ value.
-fn clean_value(raw: &str) -> String {
-    statix::strings::clean_python_string(raw)
 }

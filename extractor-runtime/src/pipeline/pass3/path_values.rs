@@ -13,7 +13,8 @@ use models::{
 use statix::strings::{join_url, parenthesized, split_concat};
 
 use crate::language_rules::rules;
-use crate::pipeline::pass3::env::{Env, unquote};
+use crate::pipeline::pass3::env::Env;
+use statix::strings::unquote;
 
 /// Max expressions evaluated per path; bounds constants that refer to each other.
 const MAX_EVALS: usize = 64;

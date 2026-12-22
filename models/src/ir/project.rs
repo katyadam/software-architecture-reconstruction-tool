@@ -54,7 +54,8 @@ pub struct TypedFileRecord {
     // and consumed in Pass 3.
     pub raw_restcalls: Vec<RestCall>,
     // Identified in Pass 2 (see extractor-runtime/src/pipeline/pass2/identification/mod.rs)
-    // and consumed in Pass 3.
+    // and consumed in Pass 3. Exchange, routing key, queue and topic hold source
+    // form: a string literal keeps its quotes, anything else is an expression to resolve.
     pub raw_message_edges: Vec<MessageEdge>,
     /// Route facts recorded in Pass 1, input of prefix resolution in Pass 2.
     pub route_facts: Vec<RouteFact>,

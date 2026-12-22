@@ -8,6 +8,8 @@ use models::{
     },
 };
 
+use statix::strings::unquote;
+
 use crate::pipeline::pass3::{
     env::{Env, build_constants_env, build_file_env},
     pass_module::PerFileModuleConsts,
@@ -73,17 +75,19 @@ fn evaluate_single_edge(edge: &MessageEdge, file: &TypedFileRecord, env: &Env) -
         .as_ref()
         .map(|value| resolve_value(value, file, env));
 
+    // Without a resolved field the raw destination stays, minus a literal's quotes.
+    let raw_destination = unquote(&edge.destination).unwrap_or(&edge.destination);
     let destination = match edge.role {
         MessageRole::Producer => match (&exchange, &routing_key) {
             _ if matches!(edge.destination_kind, MessageDestinationKind::Topic) => {
-                topic.clone().unwrap_or_else(|| edge.destination.clone())
+                topic.clone().unwrap_or_else(|| raw_destination.to_string())
             }
             (Some(exchange), Some(routing_key)) if !exchange.is_empty() => {
                 format!("{exchange}{DESTINATION_SEPARATOR}{routing_key}")
             }
             (_, Some(routing_key)) => routing_key.clone(),
             (Some(exchange), _) => exchange.clone(),
-            _ => edge.destination.clone(),
+            _ => raw_destination.to_string(),
         },
         MessageRole::Binding => match (&exchange, &routing_key) {
             (Some(exchange), Some(routing_key)) if !exchange.is_empty() => {
@@ -92,13 +96,13 @@ fn evaluate_single_edge(edge: &MessageEdge, file: &TypedFileRecord, env: &Env) -
             _ => topic
                 .clone()
                 .or_else(|| queue.clone())
-                .unwrap_or_else(|| edge.destination.clone()),
+                .unwrap_or_else(|| raw_destination.to_string()),
         },
         MessageRole::Consumer | MessageRole::QueueDeclaration | MessageRole::TopicDeclaration => {
             topic
                 .clone()
                 .or_else(|| queue.clone())
-                .unwrap_or_else(|| edge.destination.clone())
+                .unwrap_or_else(|| raw_destination.to_string())
         }
     };
 
@@ -132,7 +136,11 @@ fn evaluate_single_edge(edge: &MessageEdge, file: &TypedFileRecord, env: &Env) -
 }
 
 /// Resolves a value through the supported sources in precedence order.
+/// A string literal is the value itself and is never looked up (#172).
 fn resolve_value(raw: &str, file: &TypedFileRecord, env: &Env) -> String {
+    if let Some(literal) = unquote(raw.trim()) {
+        return literal.to_string();
+    }
     let cleaned = statix::strings::clean_python_string(raw.trim());
     if cleaned.is_empty() {
         return cleaned;

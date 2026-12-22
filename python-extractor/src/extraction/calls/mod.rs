@@ -33,6 +33,7 @@ impl<'a> PythonCallStatement<'a> {
                 .map(|a| a.value.clone())
                 .collect(),
             metadata: self.call_statement,
+            literal_arguments: vec![],
         }
     }
 }

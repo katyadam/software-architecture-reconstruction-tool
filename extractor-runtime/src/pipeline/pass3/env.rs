@@ -8,6 +8,8 @@ use models::{
     },
 };
 
+use statix::strings::unquote;
+
 use crate::pipeline::{
     pass2::constants::declared_constants,
     pass3::{constants::constants_to_env, pass_module::PerFileModuleConsts},
@@ -109,17 +111,6 @@ fn bind_local(env: &mut Env, constants: &HashMap<String, ConstantValue>, name: &
     } else {
         env.entry(name.to_string()).or_insert(bound);
     }
-}
-
-/// Content of a `"..."`, `'...'` or `` `...` `` literal; `"a" + x + "b"` is not one.
-pub(super) fn unquote(expr: &str) -> Option<&str> {
-    let quote = expr
-        .chars()
-        .next()
-        .filter(|c| matches!(c, '"' | '\'' | '`'))?;
-    expr.strip_prefix(quote)?
-        .strip_suffix(quote)
-        .filter(|inner| !inner.contains(quote))
 }
 
 /// Propagate constants imported from other files. Only `ImportKind::Constant` entries

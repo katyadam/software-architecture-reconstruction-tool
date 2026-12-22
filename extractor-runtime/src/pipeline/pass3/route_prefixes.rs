@@ -12,8 +12,10 @@ use models::{
     },
 };
 
+use statix::strings::unquote;
+
 use crate::pipeline::pass3::{
-    env::{Env, build_constants_env, build_file_env, unquote},
+    env::{Env, build_constants_env, build_file_env},
     pass_module::PerFileModuleConsts,
     path_values::{PathValues, is_raw_fstring},
 };
@@ -331,6 +333,7 @@ mod tests {
                     variable_name: name.to_string(),
                     variable_type: String::new(),
                     value: value.to_string(),
+                    literal: false,
                 },
             );
         }

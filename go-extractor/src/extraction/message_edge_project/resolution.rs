@@ -5,7 +5,10 @@ use models::{
 };
 
 use super::{FileSnapshot, Invocation, matching_calls, snapshot_for, values::values_for};
-use crate::extraction::{grpc_message_edges::client_service_name, shared::merged_scope_bindings};
+use crate::extraction::{
+    grpc_message_edges::client_service_name,
+    source_form::{literal_content, merged_source_bindings},
+};
 
 const MAX_RESOLUTION_DEPTH: usize = 4;
 
@@ -115,7 +118,7 @@ pub(super) fn resolve_declared_edge(
 fn visible_aliases(callable: &ParsedCallable, files: &[FileSnapshot]) -> HashMap<String, String> {
     let scope = Scope::Function(callable.metadata.signature.clone());
     snapshot_for(files, &callable.metadata.file_path)
-        .map(|file| merged_scope_bindings(&file.assignments, &scope))
+        .map(|file| merged_source_bindings(&file.assignments, &scope))
         .unwrap_or_default()
 }
 
@@ -252,6 +255,7 @@ fn cartesian_edges(
             for queue in &queues {
                 for topic in &topics {
                     let destination = destination(edge, exchange, routing_key, queue, topic);
+                    let destination = literal_content(&destination).to_string();
                     edges.push(MessageEdge {
                         destination,
                         exchange: exchange.clone(),
@@ -283,7 +287,11 @@ fn destination(
     match edge.role {
         MessageRole::Producer | MessageRole::Binding => match (exchange, routing_key) {
             (Some(exchange), Some(routing_key)) if !exchange.is_empty() => {
-                format!("{exchange}:{routing_key}")
+                format!(
+                    "{}:{}",
+                    literal_content(exchange),
+                    literal_content(routing_key)
+                )
             }
             (_, Some(routing_key)) => routing_key.clone(),
             (Some(exchange), _) => exchange.clone(),

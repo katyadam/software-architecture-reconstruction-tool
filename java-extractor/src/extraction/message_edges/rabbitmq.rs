@@ -5,6 +5,7 @@ use models::{
 };
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
 
+use super::clean_java_value;
 use crate::extraction::enclosing_lookup::get_hashed_node_value;
 
 const RABBIT_LISTENER_QUERY: &str = r#"
@@ -441,15 +442,6 @@ fn split_annotation_values(value: &str) -> Vec<String> {
     let value = value.trim();
     let value = statix::strings::strip_outer_delimiters(value, '{', '}');
     statix::strings::split_at_top_level(value, &[','], &[('(', ')'), ('{', '}')])
-}
-
-fn clean_java_value(raw: &str) -> String {
-    let trimmed = raw.trim();
-    trimmed
-        .trim_matches('"')
-        .trim_matches('\'')
-        .trim()
-        .to_string()
 }
 
 fn extract_message_handler_contract(interface_text: &str) -> Option<String> {

@@ -101,6 +101,7 @@ pub fn global(f: &mut TypedFileRecord, name: &str, value: &str) {
             variable_name: name.to_string(),
             variable_type: String::new(),
             value: value.to_string(),
+            literal: false,
         },
     );
 }
@@ -171,6 +172,7 @@ fn call(function_name: &str, arg: &str, enclosing: &str) -> ParsedCallStatement 
         call_span: SourceSpan::new(0, 0),
         function_span: None,
         raw_arguments: vec![],
+        literal_arguments: vec![],
     }
 }
 

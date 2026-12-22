@@ -10,7 +10,7 @@ mod grpc_provenance;
 mod resolution;
 mod values;
 
-use super::shared::package_path;
+use super::{shared::package_path, source_form::source_call};
 
 /// Replaces Go message edges with concrete variants derived from project call
 /// sites, then drops gRPC producers whose service the project never proves.
@@ -95,6 +95,7 @@ pub(super) struct FileSnapshot {
     pub(super) file_path: String,
     pub(super) import_modules: Vec<String>,
     pub(super) callables: Vec<ParsedCallable>,
+    /// Arguments are in source form.
     pub(super) calls: Vec<CallStatement>,
     pub(super) assignments: HashMap<AssignmentKey, Assignment>,
 }
@@ -116,11 +117,7 @@ impl From<&TypedFileRecord> for FileSnapshot {
                 .map(|import| import.orig_module.clone())
                 .collect(),
             callables: file.callables.clone(),
-            calls: file
-                .call_statements
-                .iter()
-                .map(|call| call.metadata.clone())
-                .collect(),
+            calls: file.call_statements.iter().map(source_call).collect(),
             assignments: file.assignments.clone(),
         }
     }
@@ -235,7 +232,7 @@ func Publish(ch *amqp.Channel) {
                 .collect::<Vec<_>>();
             assert_eq!(
                 destinations,
-                [(Some("payment.exchange"), Some("payment.processed"))]
+                [(Some("\"payment.exchange\""), Some("\"payment.processed\""))]
             );
         }
     }

@@ -16,6 +16,7 @@ mod project;
 pub mod restcalls;
 pub mod route_facts;
 mod shared;
+mod source_form;
 
 use std::{collections::HashMap, path::Path};
 
@@ -113,7 +114,7 @@ pub fn identify_with_package_context(
     file.raw_message_edges = file
         .call_statements
         .iter()
-        .flat_map(|call| message_edge_strategies::identify_message_edges(file, &call.metadata))
+        .flat_map(|call| message_edge_strategies::identify_message_edges(file, call))
         .filter(|edge| seen.insert(edge.clone()))
         .collect();
 }

@@ -23,7 +23,7 @@ const HANDLER_METHOD_HINTS: &[(HttpMethod, &[&str])] = &[
 pub(super) const SYNTHETIC_HANDLER_PREFIX: &str = "handler ";
 /// Upper bound on nested expansions in `evaluate_expression_text`. Real
 /// constant chains in Go services are a handful of levels deep.
-const MAX_EXPANSION_DEPTH: usize = 16;
+pub(super) const MAX_EXPANSION_DEPTH: usize = 16;
 
 pub(super) fn scope_bindings(
     assignments: &HashMap<AssignmentKey, Assignment>,
@@ -199,7 +199,10 @@ fn contains_any(value: &str, hints: &[&str]) -> bool {
     hints.iter().any(|hint| value.contains(hint))
 }
 
-fn resolve_scope_value<'a>(expr: &str, scope: &'a HashMap<String, String>) -> Option<&'a String> {
+pub(super) fn resolve_scope_value<'a>(
+    expr: &str,
+    scope: &'a HashMap<String, String>,
+) -> Option<&'a String> {
     if let Some(value) = scope.get(expr.trim()) {
         return Some(value);
     }
@@ -230,14 +233,26 @@ fn substitute_scope_tokens(
 ) -> String {
     let mut result = String::new();
     let mut token = String::new();
+    let mut quote = None;
+    let mut escaped = false;
 
     for ch in expr.chars() {
+        // The content of a string literal is not a name.
+        if let Some(open) = quote {
+            result.push(ch);
+            if !escaped && ch == open {
+                quote = None;
+            }
+            escaped = !escaped && open == '"' && ch == '\\';
+            continue;
+        }
         if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.') {
             token.push(ch);
             continue;
         }
 
         flush_scope_token(&mut result, &mut token, scope, seen);
+        quote = matches!(ch, '"' | '`').then_some(ch);
         result.push(ch);
     }
 
@@ -343,7 +358,7 @@ fn evaluate_expression_text_inner(
         let key = evaluate_expression_text_inner(key, scope, seen);
         scope
             .get(&format!("{map_name}[{key}]"))
-            .cloned()
+            .map(|value| strip_quotes(value))
             .unwrap_or_else(|| trimmed.to_string())
     } else {
         let substituted = substitute_scope_tokens(trimmed, scope, seen);
@@ -474,7 +489,7 @@ pub(super) fn apply_sprintf(format: &str, args: &[String]) -> String {
     result
 }
 
-fn parse_index_expression(expr: &str) -> Option<(&str, &str)> {
+pub(super) fn parse_index_expression(expr: &str) -> Option<(&str, &str)> {
     let open = expr.find('[')?;
     let close = expr.rfind(']')?;
     if close <= open + 1 {
