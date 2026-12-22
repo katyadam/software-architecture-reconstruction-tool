@@ -137,6 +137,14 @@ pub fn fixture() -> Fixture {
         evidence: e,
     }
 }
+/// Replaces `from` with `to` in the fake adapter script.
+pub fn edit_peer(f: &Fixture, from: &str, to: &str) {
+    let peer = &f.options.go_callgraph_binary;
+    let script = fs::read_to_string(peer).unwrap();
+    let body = script.strip_prefix("#!/bin/sh\n").unwrap();
+    assert!(body.contains(from), "no {from:?} in {body}");
+    executable::write_script(peer, &body.replace(from, to));
+}
 pub fn mutate(f: &Fixture) {
     fs::write(
         f.options.project_dir.join("a/a.go"),

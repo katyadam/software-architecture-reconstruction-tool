@@ -319,13 +319,8 @@ fn root_execution_package_uses_literal_dot() {
 fn metadata_deadline_publishes_fallback_without_losing_basic_discovery() {
     let f = fixture();
     mutate(&f);
-    let script = fs::read_to_string(&f.options.go_callgraph_binary)
-        .unwrap()
-        .replace(
-            &format!("cat '{}/packages'", f.dir.path().display()),
-            "sleep 10 & wait",
-        );
-    fs::write(&f.options.go_callgraph_binary, script).unwrap();
+    let packages_reply = format!("cat '{}/packages'", f.dir.path().display());
+    edit_peer(&f, &packages_reply, "sleep 10 & wait");
     let report = read(&f, run(&f, &PACKAGE_FLAGS));
     assert_eq!(report["package_evidence"]["status"], "failed");
     assert_eq!(report["test_inventory_complete"], true);

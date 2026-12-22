@@ -53,17 +53,9 @@ fn package_timeout_or_legacy_response_retains_ordinary_test_inventory() {
     for legacy in [false, true] {
         let mut f = fixture();
         mutate(&f);
-        let script = fs::read_to_string(&f.options.go_callgraph_binary).unwrap();
-        let reply = if legacy {
-            "exit 2".to_string()
-        } else {
-            "sleep 10 & wait".to_string()
-        };
-        let script = script.replace(
-            &format!("cat '{}/packages'", f.dir.path().display()),
-            &reply,
-        );
-        fs::write(&f.options.go_callgraph_binary, script).unwrap();
+        let reply = if legacy { "exit 2" } else { "sleep 10 & wait" };
+        let packages_reply = format!("cat '{}/packages'", f.dir.path().display());
+        edit_peer(&f, &packages_reply, reply);
         // Ordinary shell startup must finish even when Git fixture tests run
         // concurrently. The package worker still sleeps beyond this deadline.
         f.options.analysis_timeout = Duration::from_secs(5);
@@ -139,15 +131,10 @@ fn broad_changes_skip_package_metadata_and_preserve_input_errors() {
 fn changed_sources_during_analysis_are_not_published() {
     let f = fixture();
     mutate(&f);
-    let script = fs::read_to_string(&f.options.go_callgraph_binary)
-        .unwrap()
-        .replace(
-            "echo graph",
-            &format!(
-                "echo dirty > '{}/a/a.go'; echo graph",
-                f.options.project_dir.display()
-            ),
-        );
-    fs::write(&f.options.go_callgraph_binary, script).unwrap();
+    let dirty = format!(
+        "echo dirty > '{}/a/a.go'; echo graph",
+        f.options.project_dir.display()
+    );
+    edit_peer(&f, "echo graph", &dirty);
     assert!(analyze_go_package_impact(&f.options, GoPackageTestScope::LinkedBinary).is_err());
 }
