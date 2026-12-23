@@ -148,13 +148,19 @@ impl Search {
             Stmt::TryCatch {
                 try_branch,
                 catch_branch,
-            } => self.path(try_branch).or_else(|| {
+            } => {
+                if let Some(mut path) = self.path(try_branch) {
+                    if let Some(later) = &mut path.later {
+                        later.since.extend(self.each_optional(catch_branch));
+                    }
+                    return Some(path);
+                }
                 let mut path = self.path(catch_branch)?;
                 // The error can come from any place in the `try`.
                 let mut before = self.each_optional(try_branch);
                 before.append(&mut path.before);
                 Some(Path { before, ..path })
-            }),
+            }
             _ => None,
         }
     }

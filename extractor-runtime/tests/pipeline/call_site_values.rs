@@ -174,6 +174,10 @@ fn python_calls_see_the_values_before_them() {
             "    url = A\n    send = lambda: GET\n    if n:\n        url = B\n    send()\n",
             &[A, B],
         ),
+        (
+            "    url = A\n    try:\n        send = lambda: GET\n        n()\n    except ValueError:\n        url = B\n    send()\n",
+            &[A, B],
+        ),
         // Joined values inside joined values.
         (
             "    if n == 1:\n        url = A\n    elif n == 2:\n        url = B\n    else:\n        url = A\n    GET\n",
