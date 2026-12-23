@@ -7,7 +7,7 @@ use extractor_runtime::pipeline::{
 use java_extractor::extraction::extract_syntactic;
 
 /// Targets of the REST calls in `files`, given as (path, code).
-fn targets(files: &[(&str, &str)]) -> Vec<String> {
+pub(crate) fn targets(files: &[(&str, &str)]) -> Vec<String> {
     let records = files
         .iter()
         .map(|(path, code)| extract_syntactic(code, path).expect("extraction should succeed"))

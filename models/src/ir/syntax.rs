@@ -49,8 +49,20 @@ pub struct DeclaredTypes {
     pub supertypes: BTreeMap<String, Vec<String>>,
     /// Simple names in the file that can denote a type, declared here or not.
     pub mentioned: BTreeSet<String>,
-    /// Variables the file assigns or takes the address of, as written. Go only.
+    /// Go: variables the file assigns or takes the address of, as written.
+    /// Java: fields declared here (`Outer.field`) whose declaration does not give their value,
+    /// and the bare name of each field of another object or type that the file assigns.
     pub assigned: BTreeSet<String>,
+    /// Fields declared here (`Outer.field`) that other files can assign. Java only.
+    pub exposed: BTreeSet<String>,
+    /// Fields declared here (`Outer.field`) that not every subclass inherits: `true` for private
+    /// ones, `false` for those only the package sees. Java only.
+    pub uninherited: BTreeMap<String, bool>,
+    /// Method hash or dotted type path -> types of the anonymous classes directly around it,
+    /// up to the next named type. Java only.
+    pub anonymous: BTreeMap<String, Vec<String>>,
+    /// Method hash -> names in the method that are no fields of its class. Java only.
+    pub bound: BTreeMap<String, BTreeSet<String>>,
     /// Text of the file, until it is extracted again with the constants of its package. Go only.
     pub source: String,
 }

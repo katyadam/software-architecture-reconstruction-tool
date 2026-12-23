@@ -47,8 +47,6 @@ pub(super) struct ServiceLookups<'a> {
     files: &'a [TypedFileRecord],
     index: &'a TypeIndex<'a>,
     method: &'a Callable,
-    /// Local variables declared so far; each hides a field of its name.
-    locals: HashSet<String>,
     /// Local variables that hold a lookup result.
     instances: HashSet<String>,
     /// Local variables that hold the `URI` of one.
@@ -67,7 +65,6 @@ impl<'a> ServiceLookups<'a> {
             files,
             index,
             method,
-            locals: HashSet::new(),
             instances: HashSet::new(),
             uris: HashSet::new(),
         }
@@ -75,7 +72,6 @@ impl<'a> ServiceLookups<'a> {
 
     pub fn rewrite_statements(&mut self, statements: &mut [Stmt]) {
         for statement in statements {
-            self.declare(statement);
             match statement {
                 Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value } => {
                     if self.instance(value).is_some() {
@@ -110,7 +106,6 @@ impl<'a> ServiceLookups<'a> {
     /// Keeps the known part of every text a helper method returns.
     pub fn keep_returned_text(&mut self, statements: &mut [Stmt]) {
         for statement in statements {
-            self.declare(statement);
             match statement {
                 Stmt::Return(value) => *value = self.returned(value),
                 Stmt::If {
@@ -130,12 +125,6 @@ impl<'a> ServiceLookups<'a> {
                 }
                 _ => {}
             }
-        }
-    }
-
-    fn declare(&mut self, statement: &Stmt) {
-        if let Stmt::Declaration { name, .. } = statement {
-            self.locals.insert(name.clone());
         }
     }
 
@@ -271,8 +260,7 @@ impl<'a> ServiceLookups<'a> {
         self.text_of(name).map_or_else(|| id.clone(), Expr::Literal)
     }
 
-    /// Text of the constant that `expr` (`BASE`, `Urls.BASE`) names.
-    // ponytail: constants are told by their spelling; read the modifiers for `Urls.base` (#217).
+    /// Text of the constant or field that `expr` (`BASE`, `this.base`, `Urls.BASE`) names.
     fn constant(&self, expr: &Expr) -> Option<String> {
         let name = match expr {
             Expr::Var(name) => name.clone(),
@@ -282,23 +270,40 @@ impl<'a> ServiceLookups<'a> {
             },
             _ => return None,
         };
-        let (owner, constant) = name.rsplit_once('.').unwrap_or(("", &name));
         // Most owners are library types; the index tells without a look at every file.
-        let declared = owner.is_empty() || resolve(owner, self.file, self.index).is_some();
-        (declared && !constant.contains(char::is_lowercase))
-            .then(|| self.text_of(&name))
-            .flatten()
+        let declared = match name.rsplit_once('.') {
+            None | Some(("this", _)) => true,
+            Some((owner, _)) => resolve(owner, self.file, self.index).is_some(),
+        };
+        declared.then(|| self.text_of(&name)).flatten()
     }
 
     /// Text of the field `name` as this method sees it, unless a local variable hides it.
     fn text_of(&self, name: &str) -> Option<String> {
-        if self.locals.contains(name) || self.method.parameters.iter().any(|p| p.name == name) {
+        let types = &self.file.declared_types;
+        let bound = types.bound.get(&self.method.hash);
+        if bound.is_some_and(|names| names.contains(name)) {
+            return None;
+        }
+        let own = name.strip_prefix("this.");
+        // `this` in an anonymous class is no object of the class around it.
+        let hash = &self.method.hash;
+        if own.is_some() && types.anonymous.contains_key(hash) {
             return None;
         }
         let nested = format!(".{}", self.class());
-        let mut types = self.file.declared_types.constants.keys();
-        let class = types.find(|path| path.as_str() == self.class() || path.ends_with(&nested));
-        constants::text(name, class.map(String::as_str), self.file, self.files)
+        let paths = types.constants.keys();
+        // Types of one name must agree: the method can be in either.
+        let mut texts = paths
+            .filter(|path| path.as_str() == self.class() || path.ends_with(&nested))
+            .map(|path| {
+                // Not the field of an outer class.
+                let own = own.map(|field| format!("{path}.{field}"));
+                let name = own.as_deref().unwrap_or(name);
+                constants::text(name, path, hash, self.file, self.files, self.index)
+            });
+        let text = texts.next()?;
+        texts.all(|other| other == text).then_some(text)?
     }
 
     fn class(&self) -> &str {
