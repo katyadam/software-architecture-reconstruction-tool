@@ -35,7 +35,9 @@ pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
                 }
             }
             kind if TYPE_KINDS.contains(&kind) => {
-                types.constants.entry(type_path(node, code)).or_default();
+                let path = type_path(node, code);
+                types.constants.entry(path.clone()).or_default();
+                types.supertypes.insert(path, supertypes_of(node, code));
             }
             // Written with its package.
             "scoped_type_identifier" => {
@@ -52,6 +54,30 @@ pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
         stack.extend(node.named_children(&mut node.walk()));
     }
     types
+}
+
+/// Types a declaration extends or implements, as written, without type arguments.
+fn supertypes_of(declaration: Node, code: &str) -> Vec<String> {
+    let mut stack: Vec<Node> = declaration
+        .named_children(&mut declaration.walk())
+        .filter(|c| {
+            matches!(
+                c.kind(),
+                "superclass" | "super_interfaces" | "extends_interfaces"
+            )
+        })
+        .collect();
+    let mut names = Vec::new();
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "type_identifier" | "scoped_type_identifier" => {
+                names.push(code[node.byte_range()].to_string());
+            }
+            "type_arguments" => {}
+            _ => stack.extend(node.named_children(&mut node.walk())),
+        }
+    }
+    names
 }
 
 /// Name and value of each constant a field declaration gives a value.

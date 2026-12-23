@@ -1,5 +1,9 @@
 use models::{Parameter, ir::ast::Expr};
 
+/// Callee name of a concatenation whose operands may be unknown, unlike in `Expr::Concat`.
+/// No source identifier starts with `$` by convention.
+pub const CONCAT_CALL: &str = "$concat";
+
 /// Classify a parameter's default value as a simple literal or a complex expression.
 ///
 /// Simple defaults (quoted strings, integers, floats, `True`/`False`/`None`) are

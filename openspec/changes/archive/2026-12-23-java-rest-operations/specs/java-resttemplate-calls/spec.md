@@ -1,0 +1,83 @@
+## ADDED Requirements
+
+### Requirement: REST client receiver types
+A receiver SHALL be a REST client by its type, never by its variable name. A type the project does not declare SHALL be one if its name, without package, ends with `RestTemplate` or `RestOperations`. A type the project declares SHALL be one if it extends or implements one, directly or through other project types, or if its name ends with `RestTemplate`. `TestRestTemplate` and project types that extend it SHALL NOT be REST clients.
+
+#### Scenario: Interface receiver
+- **WHEN** the receiver is declared as `RestOperations` or `OAuth2RestOperations` and calls `getForEntity(url, X.class)`
+- **THEN** one GET REST call is reported
+
+#### Scenario: Project subtype
+- **WHEN** the receiver is a project type `Gateway` that extends `RestTemplate` in another file
+- **THEN** its `getForObject` call is reported
+
+#### Scenario: Project type with only a similar name
+- **WHEN** the receiver is a project class `CacheRestOperations` that implements nothing and `put(key, value)` is called
+- **THEN** no REST call is reported
+
+#### Scenario: Test client
+- **WHEN** the receiver is a `TestRestTemplate` or a project type that extends it
+- **THEN** no REST call is reported
+
+### Requirement: Evaluated Java URL expressions
+The URL of a Java REST call SHALL be evaluated through local variables, `+` concatenation and `String.format` with a literal format. An operand without a known value SHALL become a `{name}` hole and SHALL NOT discard the known text around it, nor the call.
+
+#### Scenario: Local variable built by concatenation
+- **WHEN** a method contains `String url = "http://product/p/" + id;` and `client.getForEntity(url, X.class)`
+- **THEN** the target is `http://product/p/{id}`
+
+#### Scenario: String.format in the call
+- **WHEN** a method contains `client.getForObject(String.format("http://comments/c/%s", id), X.class)`
+- **THEN** the target is `http://comments/c/{id}`
+
+#### Scenario: Operand unknown on every branch
+- **WHEN** `url` is `"http://a/" + key` and no branch gives `key` a known value
+- **THEN** one REST call to host `a` is reported
+
+## MODIFIED Requirements
+
+### Requirement: Verb-named RestTemplate methods are REST calls
+A call to `getForObject`, `getForEntity`, `postForObject`, `postForEntity`, `postForLocation`, `put`, `delete` or `patchForObject` on a REST client receiver SHALL be reported as a REST call. Its HTTP method SHALL come from the method name (`get*` GET, `post*` POST, `put` PUT, `delete` DELETE, `patch*` PATCH). Its target URL template SHALL be the 1st argument, evaluated like every other Java REST-call URL.
+
+#### Scenario: getForObject with concatenated URL
+- **WHEN** a method contains `restTemplate.getForObject("http://ratings-data-service/ratingsdata/user/" + userId, UserRating.class)` and `restTemplate` is a `RestTemplate` field
+- **THEN** one REST call is reported with method GET and target `http://ratings-data-service/ratingsdata/user/{userId}`
+
+#### Scenario: postForEntity
+- **WHEN** a method contains `restTemplate.postForEntity(url, body, Void.class)` on a `RestTemplate`
+- **THEN** one REST call is reported with method POST and the template of `url`
+
+#### Scenario: Verb from the name, not the arguments
+- **WHEN** a method contains `restTemplate.getForObject(url, OrderPost.class)` on a `RestTemplate`
+- **THEN** the reported method is GET
+
+#### Scenario: Subclass receiver
+- **WHEN** the receiver is declared as `OAuth2RestTemplate` and calls `getForEntity(url, X.class)`
+- **THEN** one GET REST call is reported
+
+#### Scenario: Chained call on the result is not a second call
+- **WHEN** a method contains `restTemplate.getForEntity(url, X.class).getBody()`
+- **THEN** exactly one REST call is reported for that expression
+
+#### Scenario: Unrelated receiver
+- **WHEN** `cache.get(url)` or `map.put(k, v)` is called on a receiver whose type is not a RestTemplate
+- **THEN** no REST call is reported
+
+### Requirement: exchange detection is unchanged
+A call to `exchange` or `execute` on a REST client receiver SHALL be reported when the 2nd argument's value or type names an HTTP method, with the 1st argument as the URL template. Any other method that is not verb-named SHALL NOT be reported.
+
+#### Scenario: exchange with HttpMethod
+- **WHEN** a method contains `restTemplate.exchange("http://ts-order-service:12031/api/v1/orders", HttpMethod.POST, entity, String.class)`
+- **THEN** one REST call is reported with method POST and target `http://ts-order-service:12031/api/v1/orders`
+
+#### Scenario: Train-ticket output stays the same
+- **WHEN** the train-ticket corpus is extracted before and after this change
+- **THEN** the set of REST calls produced by `exchange` calls is identical
+
+#### Scenario: exchange on a variant
+- **WHEN** a method contains `client.exchange("http://a/b", HttpMethod.POST, body, X.class)` and `client` is an `OAuth2RestTemplate`
+- **THEN** one POST REST call to `http://a/b` is reported
+
+#### Scenario: Own method of a client subtype
+- **WHEN** `client.cancel(id, target)` is called and `client` is a project type that extends `RestTemplate`
+- **THEN** no REST call is reported

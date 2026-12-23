@@ -3,9 +3,9 @@ use models::ir::{language::Language, project::TypedFileRecord};
 /// Runs language-owned edge identification stages from the shared Pass 2 pipeline.
 pub(crate) trait IdentificationBackend: Sync {
     /// Identifies edges in one type-resolved file.
-    fn identify(&self, file: &mut TypedFileRecord);
+    fn identify(&self, _file: &mut TypedFileRecord) {}
 
-    /// Resolves edges that require context from files in the same project.
+    /// Identifies or resolves edges that require context from files in the same project.
     fn resolve_project_edges(&self, _files: &mut [TypedFileRecord]) {}
 }
 
@@ -31,8 +31,8 @@ pub(crate) fn strategy(language: &Language) -> &'static dyn IdentificationBacken
 }
 
 impl IdentificationBackend for JavaBackend {
-    fn identify(&self, file: &mut TypedFileRecord) {
-        java_extractor::extraction::identify(file);
+    fn resolve_project_edges(&self, files: &mut [TypedFileRecord]) {
+        java_extractor::extraction::identify(files);
     }
 }
 
@@ -52,6 +52,4 @@ impl IdentificationBackend for GoBackend {
     }
 }
 
-impl IdentificationBackend for NoBackend {
-    fn identify(&self, _file: &mut TypedFileRecord) {}
-}
+impl IdentificationBackend for NoBackend {}

@@ -1,65 +1,106 @@
-use models::ir::ast::Expr;
-use statix::symbolic::AnalysisResult;
+use std::collections::HashSet;
 
+use models::ir::ast::Expr;
+use statix::{
+    expr::CONCAT_CALL, java::parser::parse_expression, strings::split_concat,
+    symbolic::AnalysisResult,
+};
+
+use crate::extraction::endpoints::annotations::strip_comments;
+
+/// Every value one operand can have.
 type ResolvedPart = Vec<String>;
+
+/// Upper bound on URIs generated for one call target.
+const MAX_TARGET_URIS: usize = 256;
 
 /// Resolves a URI template string into every possible concrete URI.
 ///
 /// The template is a Java string-concatenation expression (parts separated by `+`).
 /// Each part is looked up in the symbolic `analysis_result` environment:
 /// - String literals have their quotes stripped.
-/// - Variables mapped to a single `Expr::Literal` produce one value.
-/// - Variables mapped to `Expr::Joined` (multiple possible values) expand the result set.
+/// - Variables resolve to their value; one with several (`Expr::Joined`) expands the
+///   result set, and an unknown operand inside it becomes a `{hole}`.
+/// - `String.format` is a concatenation of its text and arguments.
 ///
 /// The resolved parts are combined via Cartesian product, so a template with two
-/// `Joined` parts of sizes 2 and 3 produces 6 URIs.
+/// `Joined` parts of sizes 2 and 3 produces 6 URIs, at most `MAX_TARGET_URIS`.
 pub fn generate_target_uris(template: &str, analysis_result: &AnalysisResult) -> Vec<String> {
-    let resolved_parts: Vec<ResolvedPart> = get_resolved_parts(template, analysis_result);
-
-    // Fold generated parts into actual URIs
-    // For example: [vec!["a"], vec!["ba", "ab"], vec!["c"]] ~~> vec!["abac", "aabc"]
-    resolved_parts
-        .into_iter()
-        .fold(vec!["".to_string()], |acc, parts| {
-            let mut next_acc = Vec::new();
-            for base in &acc {
-                for part in &parts {
-                    next_acc.push(format!("{}{}", base, part));
-                }
-            }
-            next_acc
-        })
+    let template = strip_comments(template);
+    let parts = split_concat(&template);
+    let mut uris = combine(parts.iter().map(|part| resolve_part(part, analysis_result)));
+    let mut seen = HashSet::new();
+    uris.retain(|uri| seen.insert(uri.clone()));
+    uris
 }
 
-fn get_resolved_parts(template: &str, analysis_result: &AnalysisResult) -> Vec<ResolvedPart> {
-    template
-        .split('+')
-        .map(|part| {
-            let part = part.trim(); // Handle potential whitespace around '+'
-            let expr = analysis_result.final_env.get(part);
-            // If it's a literal quote "value", strip the quotes
-            if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
-                return vec![part[1..part.len() - 1].to_string()];
-            }
-            // Otherwise, treat it as a variable and look it up in the environment
-            match expr {
-                Some((_, Expr::Literal(s))) => vec![s.clone()],
-                // If there are Joined Literals, then map them into Vector of Strings
-                Some((_, Expr::Joined { vals })) => vals
-                    .iter()
-                    .filter_map(|val| {
-                        if let Expr::Literal(s) = val {
-                            Some(s.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect(),
-                // Unresolved operand -> typed hole, like Python
-                _ => vec![format!("{{{part}}}")],
-            }
-        })
-        .collect()
+/// [["a"], ["ba", "ab"], ["c"]] -> ["abac", "aabc"]
+fn combine(parts: impl IntoIterator<Item = ResolvedPart>) -> Vec<String> {
+    parts.into_iter().fold(vec![String::new()], |acc, values| {
+        acc.iter()
+            .flat_map(|base| values.iter().map(move |value| format!("{base}{value}")))
+            .take(MAX_TARGET_URIS)
+            .collect()
+    })
+}
+
+fn resolve_part(part: &str, analysis: &AnalysisResult) -> ResolvedPart {
+    // If it's a literal quote "value", strip the quotes
+    if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
+        return vec![part[1..part.len() - 1].to_string()];
+    }
+    if part.starts_with("String.format")
+        && let Some(format) = parse_expression(part)
+        && matches!(&format, Expr::Call { name, .. } if name == CONCAT_CALL)
+    {
+        return resolve_expr(&format, analysis);
+    }
+    resolve_name(part, analysis)
+}
+
+/// Values of an expression that is not evaluated yet.
+fn resolve_expr(expr: &Expr, analysis: &AnalysisResult) -> ResolvedPart {
+    match expr {
+        Expr::Var(name) => resolve_name(name, analysis),
+        Expr::Concat(left, right) => {
+            combine([left, right].map(|side| resolve_expr(side, analysis)))
+        }
+        Expr::Call { name, args, .. } if name == CONCAT_CALL => {
+            combine(args.iter().map(|arg| resolve_expr(arg, analysis)))
+        }
+        other => values_of(other),
+    }
+}
+
+/// Values bound to `name`; without any, a typed hole like in Python.
+fn resolve_name(name: &str, analysis: &AnalysisResult) -> ResolvedPart {
+    match analysis.final_env.get(name) {
+        Some((_, value)) if has_text(value) => values_of(value),
+        _ => vec![format!("{{{name}}}")],
+    }
+}
+
+fn has_text(value: &Expr) -> bool {
+    matches!(
+        value,
+        Expr::Literal(_) | Expr::Concat(..) | Expr::Joined { .. }
+    )
+}
+
+fn values_of(value: &Expr) -> ResolvedPart {
+    match value {
+        Expr::Literal(text) => vec![text.clone()],
+        Expr::Concat(left, right) => combine([values_of(left), values_of(right)]),
+        // A branch that leaves the variable unknown gives no value, unless all do.
+        Expr::Joined { vals } if vals.iter().any(has_text) => vals
+            .iter()
+            .filter(|v| has_text(v))
+            .flat_map(values_of)
+            .take(MAX_TARGET_URIS)
+            .collect(),
+        Expr::Var(name) => vec![format!("{{{name}}}")],
+        _ => vec!["{value}".to_string()],
+    }
 }
 
 #[cfg(test)]
@@ -113,11 +154,15 @@ mod tests {
     }
 
     #[test]
-    fn lone_quote_part_does_not_panic() {
-        // `"a+" + x` splits on `+` into `"a`, `"` and `x`; the lone `"` used to panic.
-        // None is a whole literal, so each becomes a hole.
+    fn plus_inside_a_literal_does_not_split() {
         let uris = generate_target_uris("\"a+\" + x", &AnalysisResult::default());
-        assert_eq!(uris, vec!["{\"a}{\"}{x}".to_string()]);
+        assert_eq!(uris, vec!["a+{x}".to_string()]);
+    }
+
+    #[test]
+    fn lone_quote_does_not_panic() {
+        let uris = generate_target_uris("\"", &AnalysisResult::default());
+        assert_eq!(uris, vec!["{\"}".to_string()]);
     }
 
     #[test]
