@@ -8,7 +8,7 @@ A Go constant declared in another file of the same package resolves wrongly (iss
 
 - Go: a file sees the constants and variables of its own package and of the packages it imports, whatever their case. They count as if the file declared them, so REST calls, route paths and topics all use them.
 - Go: a name that neither the package nor an import declares no longer takes a constant from the project-wide map. A value given from outside still applies.
-- Go: `var ( ... )` blocks are read, and a one-word topic from a constant is kept.
+- Go: `var ( ... )` blocks are read, except variables that the file changes later, and a one-word topic from a constant is kept.
 
 ## Capabilities
 

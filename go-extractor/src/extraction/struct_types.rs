@@ -47,10 +47,16 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
             }
         }
     }
-    walk_named(root, &mut |node| {
-        types.assigned.extend(assigned_names(node, code));
-    });
+    types.assigned.extend(all_assigned_names(root, code));
     types
+}
+
+pub(super) fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
+    let mut assigned = Vec::new();
+    walk_named(root, &mut |node| {
+        assigned.extend(assigned_names(node, code))
+    });
+    assigned
 }
 
 /// Targets of an assignment, and what `&name` gives away to be assigned.

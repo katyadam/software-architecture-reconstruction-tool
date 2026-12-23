@@ -19,6 +19,7 @@ use super::{
         simple_callable_name, walk_named,
     },
     source_form::{is_literal_node, merged_source_bindings, source_bindings, source_form},
+    struct_types::all_assigned_names,
 };
 
 pub(super) fn collect_global_assignments(
@@ -377,10 +378,15 @@ fn collect_declaration_assignments(
             "const_spec" | "var_spec" => {
                 collect_spec_assignments(child, code, scope.clone(), assignments);
             }
-            // `var ( ... )`; a variable without a value keeps its name.
+            // `var ( ... )`; a variable without a value, or with a new one later, keeps its name.
             "var_spec_list" => {
+                let file = std::iter::successors(Some(node), Node::parent).last();
+                let assigned = file.map_or_else(Vec::new, |file| all_assigned_names(file, code));
                 for spec in child.named_children(&mut child.walk()) {
-                    if spec.child_by_field_name("value").is_some() {
+                    let name = spec.child_by_field_name("name").map(|n| node_text(n, code));
+                    if spec.child_by_field_name("value").is_some()
+                        && !name.is_some_and(|name| assigned.iter().any(|a| a == name))
+                    {
                         collect_spec_assignments(spec, code, scope.clone(), assignments);
                     }
                 }

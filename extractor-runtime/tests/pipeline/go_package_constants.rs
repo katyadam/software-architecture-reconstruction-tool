@@ -405,3 +405,16 @@ fn one_word_topics_need_a_kafka_import() {
             .is_empty()
     );
 }
+
+#[test]
+fn grouped_variable_that_changes_is_no_prefix() {
+    let route = |change: &str| {
+        let main = format!(
+            "package main\n\nimport \"github.com/gorilla/mux\"\n\nvar (\n\tbaseUrl = \"/api\"\n)\n\nfunc main() {{\n\t{change}\n\tr := mux.NewRouter()\n\tr.HandleFunc(baseUrl+\"/cart\", cart).Methods(\"GET\")\n}}\n"
+        );
+        let ir = extract(Path::new("p"), &[("a/main.go", main.as_str())], &[]);
+        ir.endpoints[0].uri.clone()
+    };
+    assert_eq!(route(""), "/api/cart");
+    assert_eq!(route("baseUrl = os.Getenv(\"BASE_URL\")"), "baseUrl/cart");
+}
