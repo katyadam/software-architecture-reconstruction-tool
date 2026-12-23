@@ -50,7 +50,14 @@ fn a_url_declared_in_a_block_has_its_value() {
 /// The call can be before the block, and the block may not run.
 #[test]
 fn a_url_changed_in_a_block_keeps_both_values() {
-    for block in BLOCKS {
+    // Without a handler, nothing leads around the `try`.
+    let always_run = ["try { $ } finally { }", "try (Closeable c = open()) { $ }"];
+    for block in always_run {
+        let block = block.replace('$', r#"url = "http://b/i";"#);
+        let body = format!(r#"String url = "http://a/i"; {block} {GET}"#);
+        assert_eq!(targets_of(&body), ["http://b/i"], "{block}");
+    }
+    for block in BLOCKS.iter().filter(|block| !always_run.contains(block)) {
         for (change, expected) in [
             (
                 r#"url = "http://b/i";"#,
@@ -118,7 +125,7 @@ fn cases_are_alternatives() {
         // Goes on with the next case.
         (
             r#"case 1: url += "/x"; case 2: url += "/y"; break; default: throw e;"#,
-            &["http://a", "http://a/x/y", "http://a/y"],
+            &["http://a/x/y", "http://a/y"],
         ),
         // The first case can end before the second one.
         (

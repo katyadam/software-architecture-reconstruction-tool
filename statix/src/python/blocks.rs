@@ -9,7 +9,7 @@ use tree_sitter::Node;
 use super::parser::{OWN_BREAKS, bind, bind_unknown, bound_names, parse_block, parse_expr};
 use crate::{
     blocks::{each_value, has_break, may_repeat, may_run, unsure},
-    call_site::either,
+    call_site::{before_next_run, either},
     expr::CONCAT_CALL,
     util::{named_operands, node_text, site},
 };
@@ -44,6 +44,27 @@ pub(super) fn parse_contained(
 /// Module constants have one value: a block that may change it is not read.
 pub(super) fn in_function(node: Node) -> bool {
     std::iter::successors(node.parent(), Node::parent).any(|n| n.kind() == "function_definition")
+}
+
+/// `with suppress(..)`: errors in it lead behind it.
+pub(super) fn suppresses(with_stmt: Node, source: &str) -> bool {
+    let clause = named_operands(with_stmt).into_iter().next();
+    clause
+        .and_then(|clause| node_text(clause, source).ok())
+        .is_some_and(|text| text.contains("suppress("))
+}
+
+/// A call that ends the program.
+pub(super) fn is_exit(node: Node, source: &str) -> bool {
+    let callee = node.child_by_field_name("function");
+    let Some(name) = callee.and_then(|callee| node_text(callee, source).ok()) else {
+        return false;
+    };
+    match name.as_str() {
+        "sys.exit" | "os._exit" => true,
+        "exit" | "quit" => !source.contains(&format!("def {name}(")),
+        _ => false,
+    }
 }
 
 /// `x = f(x)` in a block, where the new value is not known: the old one stays possible.
@@ -119,7 +140,7 @@ pub(super) fn parse_loop(node: Node, source: &str, scope_vars: &mut HashSet<Stri
         .and_then(|other| other.child_by_field_name("body"));
     let mut stmts = Vec::new();
     if let Some(other) = other {
-        stmts = unsure(&body);
+        stmts = unsure(&before_next_run(&body));
         stmts.extend(parse_contained(other, source, scope_vars));
         stmts = may_run(stmts);
     }

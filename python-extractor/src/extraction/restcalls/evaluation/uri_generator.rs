@@ -28,14 +28,17 @@ pub fn generate_target_uris(
     let resolved_parts: Vec<ResolvedPart> =
         get_resolved_parts(template, analysis_result, enums_map);
 
-    resolved_parts
-        .into_iter()
-        .fold(vec!["".to_string()], |acc, parts| {
-            acc.iter()
-                .flat_map(|base| parts.iter().map(move |part| format!("{base}{part}")))
-                .take(MAX_TARGET_URIS)
-                .collect()
-        })
+    combine(resolved_parts)
+}
+
+/// Each text that has one value of every part.
+fn combine(parts: Vec<ResolvedPart>) -> Vec<String> {
+    parts.into_iter().fold(vec!["".to_string()], |acc, parts| {
+        acc.iter()
+            .flat_map(|base| parts.iter().map(move |part| format!("{base}{part}")))
+            .take(MAX_TARGET_URIS)
+            .collect()
+    })
 }
 
 fn get_resolved_parts(
@@ -74,7 +77,11 @@ fn get_resolved_parts(
                 all_parts.push(if known.is_empty() {
                     vec![part.to_string()]
                 } else {
-                    known
+                    let texts = known.iter().flat_map(|text| match text.contains('{') {
+                        true => combine(resolve_fstring(text, analysis_result, enums_map)),
+                        false => vec![text.clone()],
+                    });
+                    texts.take(MAX_TARGET_URIS).collect()
                 });
             }
 

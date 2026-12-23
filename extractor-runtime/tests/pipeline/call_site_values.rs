@@ -22,7 +22,7 @@ pub(super) fn targets(path: &str, code: &str) -> Vec<String> {
 }
 
 /// `GET` in `body` stands for a call of `url`.
-fn java(body: &str) -> Vec<String> {
+pub(super) fn java(body: &str) -> Vec<String> {
     let body = body.replace("GET", "rest.getForObject(url, X.class)");
     let code = format!(
         "package p; class Client {{ RestTemplate rest; String url;
@@ -31,7 +31,7 @@ fn java(body: &str) -> Vec<String> {
     targets("svc/Client.java", &code)
 }
 
-fn python(body: &str) -> Vec<String> {
+pub(super) fn python(body: &str) -> Vec<String> {
     let body = body.replace("GET", "requests.get(url)");
     targets(
         "svc/client.py",

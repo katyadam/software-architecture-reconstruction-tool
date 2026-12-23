@@ -9,7 +9,7 @@ use models::{
 };
 
 use crate::{
-    call_site::{CallSite, declared, path_to},
+    call_site::{CallSite, declared, never_passed, path_to},
     callables::CallableLookup,
     env_lookup::{ENV_LOOKUP, EnvLookup},
     error::EvalError,
@@ -634,9 +634,13 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         try_branch: &[Stmt],
         catch_branch: &[Stmt],
     ) -> Result<Option<Expr>, EvalError> {
-        // ponytail: a Python `except` that binds nothing counts as not run, so the value from
-        // before the `try` is lost; joining needs URL generators that read holes in joined text.
-        if self.ctx.matcher.assignment_declares() && !has_effect(catch_branch) {
+        // Handlers that only raise do not lead behind the `try`.
+        // ponytail: for exact values no handler without an effect does, as an old `None` would
+        // leave the new value unknown; a value for `None` would allow the join.
+        if self.ctx.matcher.assignment_declares()
+            && !has_effect(catch_branch)
+            && (self.ctx.exact || never_passed(catch_branch))
+        {
             return self.visit_statements(try_branch);
         }
 
@@ -709,7 +713,7 @@ pub fn has_effect(stmts: &[Stmt]) -> bool {
                 || has_effect(then_branch)
                 || has_effect(else_branch.as_deref().unwrap_or_default())
         }
-        Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Leave | Stmt::Empty => false,
+        Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Leave | Stmt::Raise | Stmt::Empty => false,
         _ => true,
     })
 }
