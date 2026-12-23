@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
 use models::{Assignment, AssignmentKey, Import, Scope};
+use rayon::prelude::*;
 use statix::strings::is_number;
 use tree_sitter::Node;
 
@@ -46,26 +47,30 @@ pub(super) fn resolve(files: &mut [TypedFileRecord]) {
     let mut known = vec![OuterNames::new(); sources.len()];
     for _ in 0..MAX_ROUNDS {
         let packages = declarations(files, &sources, &known, &changed);
-        let mut done = true;
-        for (at, source) in sources.iter().enumerate() {
-            let mut names = outer_names(source, &words[at], &packages);
-            let file = &mut files[source.index];
-            names.retain(|name, _| {
-                let own = declares(file, name) && !known[at].contains_key(name);
-                !own && !is_constructor_parameter(name, file)
-            });
-            if names == known[at] {
-                continue;
-            }
-            // The text was extracted before, so it does not fail now.
-            if let Ok(record) = extract(&source.text, &file.file_path, &names) {
-                *file = record.into();
-                known[at] = names;
-                done = false;
-            }
-        }
-        if done {
+        let updates: Vec<(usize, OuterNames, TypedFileRecord)> = sources
+            .par_iter()
+            .enumerate()
+            .filter_map(|(at, source)| {
+                let mut names = outer_names(source, &words[at], &packages);
+                let file = &files[source.index];
+                names.retain(|name, _| {
+                    let own = declares(file, name) && !known[at].contains_key(name);
+                    !own && !is_constructor_parameter(name, file)
+                });
+                if names == known[at] {
+                    return None;
+                }
+                // The text was extracted before, so it does not fail now.
+                let record = extract(&source.text, &file.file_path, &names).ok()?;
+                Some((at, names, record.into()))
+            })
+            .collect();
+        if updates.is_empty() {
             break;
+        }
+        for (at, names, record) in updates {
+            files[sources[at].index] = record;
+            known[at] = names;
         }
     }
 }
