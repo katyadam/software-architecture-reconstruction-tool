@@ -44,46 +44,30 @@ mod tests {
     }
 
     #[test]
-    fn should_reject_request_with_empty_callable_hash() {
-        let service_descs = sample_service_descriptions();
-        let mut sdg = sample_sdg(&service_descs);
-        sdg.connections[0].requests[0]
-            .endpoint
-            .function_hash
-            .clear();
+    fn request_with_an_unknown_function_is_left_out() {
+        let calls_with = |endpoint: Option<&str>, restcall: Option<&str>| {
+            let service_descs = sample_service_descriptions();
+            let mut sdg = sample_sdg(&service_descs);
+            let mut unknown = sdg.connections[0].requests[0].clone();
+            if let Some(hash) = endpoint {
+                unknown.endpoint.function_hash = hash.to_string();
+            }
+            if let Some(hash) = restcall {
+                unknown.restcall.function_hash = hash.to_string();
+            }
+            sdg.connections[0].requests.insert(0, unknown);
+            ImcgBuilderImpl::new()
+                .build(&sample_callables(), &[], &[], &service_descs, &sdg)
+                .expect("an unknown function must not fail the IMCG")
+                .calls
+                .len()
+        };
 
-        let result = ImcgBuilderImpl::new().build(
-            &sample_callables(),
-            &sample_call_statements(),
-            &[],
-            &service_descs,
-            &sdg,
-        );
-
-        assert!(
-            result.is_err(),
-            "an empty callable hash must fail IMCG construction"
-        );
-    }
-
-    #[test]
-    fn should_reject_request_with_unknown_callable_hash() {
-        let service_descs = sample_service_descriptions();
-        let mut sdg = sample_sdg(&service_descs);
-        sdg.connections[0].requests[0].restcall.function_hash = "missing-callable".to_string();
-
-        let result = ImcgBuilderImpl::new().build(
-            &sample_callables(),
-            &sample_call_statements(),
-            &[],
-            &service_descs,
-            &sdg,
-        );
-
-        assert!(
-            result.is_err(),
-            "an unknown callable hash must fail IMCG construction"
-        );
+        assert_eq!(calls_with(None, None), 2);
+        for hash in ["", "missing-callable"] {
+            assert_eq!(calls_with(Some(hash), None), 1);
+            assert_eq!(calls_with(None, Some(hash)), 1);
+        }
     }
 
     fn sample_sdg(service_descs: &[ServiceDescription]) -> Sdg {

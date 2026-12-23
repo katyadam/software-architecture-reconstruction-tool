@@ -730,3 +730,24 @@ class Svc {
 
     assert_eq!(result.return_value, Expr::Literal("http://svc".into()));
 }
+
+#[test]
+fn constructor_is_a_callable_with_its_own_locals() {
+    let code = r#"
+class Svc {
+    Svc(String path) {
+        super();
+        String url = "http://svc" + "/items";
+    }
+}
+"#;
+    let map = parse_java(&get_java_tree(code), code);
+    let result = symbolic_evaluation(&map, "Svc(String)", Box::new(JavaCallableMatcher::new()))
+        .expect("a constructor is a callable");
+
+    assert!(map["Svc(String)"].metadata.is_constructor);
+    assert_eq!(
+        result.final_env["url"].1,
+        Expr::Literal("http://svc/items".into())
+    );
+}
