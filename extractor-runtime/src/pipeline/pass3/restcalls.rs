@@ -65,7 +65,7 @@ fn evaluate_file_restcalls(
         per_file_module_consts,
     );
 
-    let Some(evaluation) = FileEvaluation::new(file, global_callables, file_env) else {
+    let Some(evaluation) = FileEvaluation::new(file, global_callables, file_env, false) else {
         return vec![];
     };
 
@@ -88,7 +88,7 @@ fn evaluate_single_restcall(
         return vec![(restcall.clone(), OperandBindings::new())];
     }
     let analysis = evaluation
-        .at_call(&restcall.function_name, &restcall.function_hash, offset, false)
+        .at_call(&restcall.function_name, &restcall.function_hash, offset)
         .unwrap_or_else(|_| {
             // Symbolic evaluation needs the enclosing callable's env; when that
             // lookup fails (e.g. a Java test method absent from the callable map)

@@ -1,6 +1,9 @@
-# call-site-values Delta
+# call-site-values Specification
 
-## ADDED Requirements
+## Purpose
+Evaluate REST targets and message destinations with the values their variables have at the call, so that a reused variable gives each call its own edge.
+
+## Requirements
 
 ### Requirement: A call sees the values at its position
 The extractor SHALL evaluate the target of a Java or Python REST call with the values its variables have when control reaches the call. Assignments after the call, in a sibling branch, or on a path that returned before the call SHALL NOT count. A call in a loop SHALL also see the values the loop body assigned in an earlier run. A call in a `catch` or `except` clause SHALL see the values from before the `try` and from any part of it.
@@ -32,11 +35,15 @@ A call in a lambda or in a nested function SHALL see the values its outer variab
 - **THEN** the call targets A and B
 
 ### Requirement: Message destinations in local variables
-A topic, queue, exchange or routing key that is a local variable SHALL take the values of that variable at the call, one message edge for each. Unknown values SHALL be left out; if all are unknown, the field SHALL be resolved as if it had no local value.
+A topic, queue, exchange or routing key that is a local variable SHALL take the values of that variable at the call, one message edge for each. The field SHALL be resolved as if it had no local value when any possible value is unknown, such as a parameter, the result of a call or a name bound by code that is not read, and when two such variables have several values each.
 
 #### Scenario: Topic variable used twice
 - **WHEN** a method runs `t = "orders"; send(t); t = "payments"; send(t)`
 - **THEN** there is one producer edge for `orders` and one for `payments`
+
+#### Scenario: Value that a caller can change
+- **WHEN** a Python function `send(m, topic="orders")` sends to `topic`
+- **THEN** the topic of the edge stays unresolved
 
 ### Requirement: Fallback without a position
 A call whose position is not known SHALL be evaluated with the values at the end of the function.

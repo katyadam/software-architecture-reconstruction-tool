@@ -187,7 +187,9 @@ fn optional(stmts: Vec<Stmt>) -> Stmt {
 fn collect_bound<'a>(stmts: &'a [Stmt], bound: &mut Vec<&'a Stmt>) {
     for stmt in stmts {
         match stmt {
-            Stmt::Declaration { .. } | Stmt::Assignment { .. } => bound.push(stmt),
+            Stmt::Declaration { .. } | Stmt::Assignment { .. } | Stmt::Unread(_) => {
+                bound.push(stmt)
+            }
             Stmt::If {
                 then_branch,
                 else_branch,
@@ -245,7 +247,13 @@ fn passed(stmts: &[Stmt]) -> Vec<Stmt> {
             Stmt::TryCatch {
                 try_branch,
                 catch_branch,
-            } if returns(catch_branch) && !returns(try_branch) => only(try_branch),
+            } => match returns(catch_branch) && !returns(try_branch) {
+                true => only(try_branch),
+                false => Stmt::TryCatch {
+                    try_branch: passed(try_branch),
+                    catch_branch: passed(catch_branch),
+                },
+            },
             other => other.clone(),
         })
         .collect()

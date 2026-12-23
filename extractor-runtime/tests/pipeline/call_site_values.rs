@@ -86,6 +86,10 @@ fn java_calls_see_the_values_before_them() {
             r#"String url = "A"; try { run(); } catch (Exception e) { url = "B"; log(url); return; } GET;"#,
             &[A],
         ),
+        (
+            r#"String url = "A"; try { run(); } catch (E1 e) { url = "B"; log(url); return; } catch (E2 e) { log(e); } GET;"#,
+            &[A],
+        ),
         // A local variable of the `try`.
         (
             r#"String url = "A"; try { String b = "B"; url = b; run(); } catch (Exception e) { GET; }"#,
@@ -156,6 +160,11 @@ fn python_calls_see_the_values_before_them() {
             "    try:\n        url = n + \"/a\"\n        n()\n        url = n + \"/b\"\n    except ValueError:\n        GET\n",
             &["url"],
         ),
+        // No error: the handler did not run.
+        (
+            "    url = A\n    try:\n        n()\n    except ValueError:\n        url = B\n    else:\n        GET\n",
+            &[A],
+        ),
         // Runs at an unknown later time.
         (
             "    url = A\n    def send():\n        GET\n    send()\n    url = B\n    send()\n",
@@ -221,6 +230,10 @@ fn topics_in_local_variables_have_the_values_at_the_call() {
 fn a_topic_without_a_sure_value_stays_unresolved() {
     for body in [
         "def send(m, topic=None):\n",
+        "def send(m, topic=\"a\"):\n",
+        "def send(m):\n    topic = \"a\"\n    topic += \".b\"\n",
+        "def send(m):\n    topic = \"a\"\n    for topic, x in m:\n        print(x)\n",
+        "def send(m):\n    topic = m.topic\n    if m:\n        topic = \"a\"\n",
         "def send(m, names):\n    topic = \".\".join(names)\n",
         "def send(m):\n    topic = \"ORDERS\".lower()\n",
     ] {
@@ -238,4 +251,42 @@ fn values_of_two_fields_are_not_combined() {
         rabbitTemplate.convertAndSend(ex, rk, m); } }"#;
     let edges = destinations("svc/S.java", code);
     assert!(matches!(&edges[..], [(_, _, true)]), "{edges:?}");
+}
+
+/// A name that a comprehension or a lambda binds is not the outer variable.
+#[test]
+fn a_topic_bound_by_an_inner_scope_stays_unresolved() {
+    for call in [
+        "[producer.send(topic, m) for topic in m]",
+        "m.on(lambda topic: producer.send(topic, m))",
+    ] {
+        let code =
+            format!("producer = KafkaProducer()\n\ndef send(m):\n    topic = \"a\"\n    {call}\n");
+        let edges = destinations("svc/s.py", &code);
+        assert!(matches!(&edges[..], [(_, _, true)]), "{call}: {edges:?}");
+    }
+}
+
+#[test]
+fn a_queue_in_a_local_variable_is_the_destination() {
+    let send = |call: &str| {
+        let code = format!(
+            r#"package p; import org.springframework.amqp.rabbit.core.RabbitTemplate; import com.rabbitmq.client.Channel;
+            class S {{ RabbitTemplate rabbitTemplate; Channel channel; void send(int n, Object m) {{
+            String q; if (n > 0) {{ q = "a"; }} else {{ q = "b"; }} {call} }} }}"#
+        );
+        let edges = evaluated("svc/S.java", &code).message_edges.into_iter();
+        edges.map(|edge| edge.destination).collect::<Vec<_>>()
+    };
+    assert_eq!(send("rabbitTemplate.convertAndSend(q, m);"), ["a", "b"]);
+    assert_eq!(send(r#"channel.basicPublish("", q, null, m);"#), ["a", "b"]);
+}
+
+/// One statement of a `try` that fails does not hide the others.
+#[test]
+fn module_constants_in_a_try_have_a_value() {
+    let code = format!(
+        "import requests\ntry:\n    client = foo\n    URL = {A:?}\nexcept ImportError:\n    pass\n\ndef load():\n    requests.get(URL)\n"
+    );
+    assert_eq!(targets("svc/client.py", &code), [A]);
 }

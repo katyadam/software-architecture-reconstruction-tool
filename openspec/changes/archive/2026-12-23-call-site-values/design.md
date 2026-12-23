@@ -34,7 +34,8 @@ No position, no marker, or a function found by name only: the whole function is 
 | --- | --- |
 | `Stmt::Site`, `CallableAst::start`, `NestedRef::start`, `Sited` | `models/src/ir` |
 | Path to a call | `statix/src/call_site.rs`, language-neutral |
-| Block scope while evaluating | `statix/src/symbolic.rs` |
+| Block scope and sure values only (`exact`, for message fields) | `statix/src/symbolic.rs` |
+| Names bound by code that is not read | `Stmt::Unread`, from `statix/src/python/parser.rs` |
 | Markers | `statix/src/java`, `statix/src/python` |
 | Offsets of calls | `java-extractor`, `python-extractor` |
-| Values of REST calls and of message fields | `extractor-runtime/src/pipeline/pass3/callables.rs`, used by `restcalls.rs` and `message_edges.rs` |
+| Values of REST calls and of message fields | `extractor-runtime/src/pipeline/pass3/callables.rs`, used by `restcalls.rs` and `local_values.rs` (message fields) |

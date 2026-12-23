@@ -33,7 +33,8 @@ pub struct AnalysisContext<'a> {
     pub matcher: Arc<dyn CallableMatcher>,
     /// Holds the env values of the running service, for callees too.
     pub deployed: Option<&'a Env>,
-    /// A call of unknown code has no value, not that of its receiver.
+    /// Only values that are sure: none for calls, for parameters and for names that unread code
+    /// binds.
     pub exact: bool,
 }
 
@@ -238,7 +239,11 @@ impl<'a> SymbolicEvaluator<'a> {
 
         let mut env = initial_env.clone();
         for param in &callable.metadata.parameters {
-            let inserted_expr = param_default_expr(param);
+            // A caller can pass another value than the default.
+            let inserted_expr = match ctx.exact {
+                true => Expr::Empty,
+                false => param_default_expr(param),
+            };
             env.insert(param.name.clone(), (param.datatype.clone(), inserted_expr));
         }
 
@@ -418,6 +423,9 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if name == CONCAT_CALL {
             return Ok((Some("String".to_string()), self.lenient_concat(args)));
         }
+        if self.ctx.exact {
+            return Ok((None, Expr::Empty));
+        }
         let on_this = receiver.is_none_or(|r| matches!(r, Expr::Var(name) if name == "this"));
         let (recv_type, recv_val) = receiver
             .map(|r| self.visit_expr(r).unwrap_or((None, Expr::Empty)))
@@ -477,8 +485,6 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                 parsed_callable.metadata.return_type.clone(),
                 result.unwrap_or(Expr::Empty),
             ))
-        } else if self.ctx.exact {
-            Ok((None, Expr::Empty))
         } else {
             Ok((recv_type, recv_val))
         }
@@ -531,6 +537,10 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         match stmt {
             Stmt::Declaration { name, dtype, value } => self.visit_declaration(name, dtype, value),
             Stmt::Assignment { name, value } => self.visit_assignment(name, value),
+            Stmt::Unread(name) if self.ctx.exact => {
+                self.env.insert(name.clone(), (None, Expr::Empty));
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -627,7 +637,7 @@ fn is_same_class(a: &Callable, b: &Callable) -> bool {
 }
 
 /// Can `stmts` change a value or return one? If not, no need to copy the environment.
-fn has_effect(stmts: &[Stmt]) -> bool {
+pub fn has_effect(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
         Stmt::If {
             condition,
@@ -639,7 +649,7 @@ fn has_effect(stmts: &[Stmt]) -> bool {
                 || has_effect(then_branch)
                 || has_effect(else_branch.as_deref().unwrap_or_default())
         }
-        Stmt::Site { .. } | Stmt::Empty => false,
+        Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Empty => false,
         _ => true,
     })
 }

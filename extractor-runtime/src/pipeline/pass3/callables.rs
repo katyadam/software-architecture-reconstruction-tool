@@ -66,6 +66,8 @@ pub(super) struct FileEvaluation<'a> {
     pub env: Env,
     /// By hash of the nested function: the outer variables it reads.
     captured: HashMap<String, Env>,
+    /// Only values that are sure, see `AnalysisContext::exact`.
+    exact: bool,
 }
 
 impl<'a> FileEvaluation<'a> {
@@ -73,6 +75,7 @@ impl<'a> FileEvaluation<'a> {
         file: &TypedFileRecord,
         global_callables: &'a IndexedCallables<'a>,
         env: Env,
+        exact: bool,
     ) -> Option<Self> {
         let mut evaluation = Self {
             callables: build_file_local_callables(file, global_callables),
@@ -80,19 +83,19 @@ impl<'a> FileEvaluation<'a> {
             language: file.language,
             env,
             captured: HashMap::new(),
+            exact,
         };
         evaluation.captured = evaluation.captured_scopes(&file.callables);
         Some(evaluation)
     }
 
     /// The function with the values its variables have `offset` bytes after its start; at its
-    /// end if that is not known. `exact`: a call of unknown code has no value.
+    /// end if that is not known.
     pub fn at_call(
         &self,
         function_name: &str,
         function_hash: &str,
         offset: Option<u32>,
-        exact: bool,
     ) -> Result<AnalysisResult, EvalError> {
         let mut env = self.env.clone();
         for (name, value) in self.captured.get(function_hash).into_iter().flatten() {
@@ -102,7 +105,7 @@ impl<'a> FileEvaluation<'a> {
             offset,
             runs_later: false,
         });
-        self.evaluate(function_name, function_hash, &env, site, exact)
+        self.evaluate(function_name, function_hash, &env, site)
     }
 
     /// The hash names exactly one function text; functions with equal headers share the name,
@@ -113,7 +116,6 @@ impl<'a> FileEvaluation<'a> {
         function_hash: &str,
         env: &Env,
         site: Option<CallSite>,
-        exact: bool,
     ) -> Result<AnalysisResult, EvalError> {
         let by_hash = !function_hash.is_empty() && self.callables.contains_key(function_hash);
         let key = match by_hash {
@@ -127,7 +129,7 @@ impl<'a> FileEvaluation<'a> {
             self.evaluator.matcher(),
             env,
             site,
-            exact,
+            self.exact,
         )
     }
 
@@ -142,7 +144,7 @@ impl<'a> FileEvaluation<'a> {
                     runs_later: true,
                 };
                 let Ok(result) =
-                    self.evaluate(&metadata.name, &metadata.hash, &self.env, Some(site), false)
+                    self.evaluate(&metadata.name, &metadata.hash, &self.env, Some(site))
                 else {
                     continue;
                 };

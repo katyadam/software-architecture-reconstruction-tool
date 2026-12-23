@@ -8,7 +8,6 @@ use models::{
     },
     placeholders::OPEN,
 };
-
 use statix::{
     callables::IndexedCallables,
     env_lookup::{ENV_READ, EnvLookup, is_env_key},
@@ -56,7 +55,7 @@ pub(super) fn evaluate_message_edges(
                 per_file_module_consts,
             );
             let evaluation = reads_locals(file)
-                .then(|| FileEvaluation::new(file, &global_callables, file_env.clone()))
+                .then(|| FileEvaluation::new(file, &global_callables, file_env.clone(), true))
                 .flatten();
             let is_value = |name: &str, text: &str| {
                 env_lookup_in(text, file).is_none()
@@ -137,7 +136,10 @@ fn evaluate_single_edge(
             }
             (_, Some(routing_key)) => routing_key.clone(),
             (Some(exchange), _) => exchange.clone(),
-            _ => raw_destination.to_string(),
+            _ => queue
+                .clone()
+                .filter(|_| resolved.unresolved(DestinationField::Queue).is_none())
+                .unwrap_or_else(|| raw_destination.to_string()),
         },
         MessageRole::Binding => match (exchange, routing_key) {
             (Some(exchange), Some(routing_key)) if !exchange.is_empty() => {

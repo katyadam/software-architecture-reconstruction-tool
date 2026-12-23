@@ -71,6 +71,8 @@ pub enum Stmt {
         span: SourceSpan,
         kind: SiteKind,
     },
+    /// Code that is not read binds this name.
+    Unread(String),
     Empty,
 }
 
