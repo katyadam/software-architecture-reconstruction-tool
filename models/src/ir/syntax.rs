@@ -43,12 +43,21 @@ pub struct FileRecord {
 pub struct DeclaredTypes {
     pub package: String,
     /// Dotted type path (`Outer.Inner`) -> constant -> value as source text.
+    /// Go: struct -> field -> its type, and the same for package variables under `""`.
     pub constants: BTreeMap<String, BTreeMap<String, String>>,
     /// Simple names in the file that can denote a type, declared here or not.
     pub mentioned: BTreeSet<String>,
 }
 
 impl DeclaredTypes {
+    /// Path of the first type here that declares the constant `name`.
+    pub fn declaring(&self, name: &str) -> Option<&str> {
+        let mut types = self.constants.iter();
+        types
+            .find(|(_, constants)| constants.contains_key(name))
+            .map(|(path, _)| path.as_str())
+    }
+
     /// Path here of the type `qualified` (`com.x.Outer.Inner` -> `Outer.Inner`), if declared.
     pub fn path_of<'n>(&self, qualified: &'n str) -> Option<&'n str> {
         let path = match self.package.as_str() {

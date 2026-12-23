@@ -86,23 +86,22 @@ fn is_docker_compose(name: &str) -> bool {
 }
 
 fn is_dotenv(name: &str) -> bool {
-    if name == ".env" || name.starts_with(".env.") {
-        return true;
-    }
-    if name.ends_with(".env") {
-        return true;
-    }
-    false
+    name == ".env" || name.starts_with(".env.") || name.ends_with(".env") || is_example(name)
 }
 
 /// Below every real source: an example file only shows what a value may look like.
 pub const EXAMPLE_PRIORITY: u8 = 10;
 
-/// `.env.example`, `.env.sample` and the like.
+/// `.env.example`, `.env_example`, `.env-sample` and the like.
 fn is_example(name: &str) -> bool {
-    [".example", ".sample", ".template", ".dist"]
-        .iter()
-        .any(|suffix| name.starts_with(".env") && name.ends_with(suffix))
+    name.strip_prefix(".env").is_some_and(|rest| {
+        ["example", "sample", "template", "dist"]
+            .iter()
+            .any(|kind| {
+                rest.strip_suffix(kind)
+                    .is_some_and(|rest| rest.ends_with(['.', '_', '-']))
+            })
+    })
 }
 
 /// Compute the merge priority for a discovered dotenv file.
@@ -134,6 +133,14 @@ mod tests {
             classify(Path::new("/a/.env.production")),
             Some(SourceKind::DotEnv)
         );
+    }
+
+    #[test]
+    fn classify_example_spellings() {
+        for name in [".env.example", ".env_example", ".env-sample"] {
+            assert_eq!(classify(Path::new(name)), Some(SourceKind::DotEnv));
+        }
+        assert_eq!(classify(Path::new(".envexample")), None);
     }
 
     #[test]

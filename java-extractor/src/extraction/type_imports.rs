@@ -47,6 +47,26 @@ fn by_type<'a>(files: &[&'a TypedFileRecord]) -> HashMap<String, Vec<&'a TypedFi
     out
 }
 
+/// File that declares the type `name` as `file` sees it.
+pub fn declaring_file<'a>(
+    name: &str,
+    file: &'a TypedFileRecord,
+    files: &'a [TypedFileRecord],
+) -> Option<&'a str> {
+    let types = &file.declared_types.constants;
+    if types
+        .keys()
+        .any(|path| path.rsplit('.').next() == Some(name))
+    {
+        return Some(&file.file_path);
+    }
+    let declaring = by_type(&files.iter().collect::<Vec<_>>());
+    match explicit_import(name, &file.imports) {
+        Some(imported) => nearest(&imported, file, &declaring),
+        None => without_import(name, file, &declaring),
+    }
+}
+
 /// File of the type `name` that `file` sees through its package or a wildcard import.
 fn without_import<'a>(
     name: &str,

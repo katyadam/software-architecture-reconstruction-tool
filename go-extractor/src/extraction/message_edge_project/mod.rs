@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use models::{
     CallStatement, MessageRole, ParsedCallable,
@@ -6,6 +9,7 @@ use models::{
     ir::project::TypedFileRecord,
 };
 
+mod definitions;
 mod grpc_provenance;
 mod resolution;
 mod values;
@@ -15,7 +19,10 @@ use super::{shared::package_path, source_form::source_call};
 /// Replaces Go message edges with concrete variants derived from project call
 /// sites, then drops gRPC producers whose service the project never proves.
 pub(super) fn resolve_message_edges(files: &mut [TypedFileRecord]) {
+    let read = |path: &Path| std::fs::read_to_string(path).ok();
+    definitions::bind(files, read);
     resolve_variants(files);
+    definitions::bind(files, read);
     grpc_provenance::drop_unproven_producers(files);
 }
 

@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use models::MessageEdge;
 use models::ir::evaluted::EvaluatedIR;
-use models::placeholders::PropertyScopes;
+use models::placeholders::{OPEN, PropertyScopes};
+use models::{DestinationField, MessageEdge, UnresolvedField};
 
 /// Scopes for the project files `paths`, read from disk.
 pub fn scopes(paths: &[PathBuf]) -> PropertyScopes {
@@ -27,7 +27,8 @@ pub fn scopes_in_memory(files: &[(String, String)]) -> PropertyScopes {
 }
 
 /// Rewrites every message edge's destination fields in its file's scope.
-/// Unresolved placeholders become their default or bare key.
+/// A placeholder without a value becomes
+/// its default or, marked as unresolved, its bare key.
 pub fn resolve_message_edges(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
     for edge in &mut ir.message_edges {
         resolve_edge(edge, scopes);
@@ -36,17 +37,18 @@ pub fn resolve_message_edges(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
 
 fn resolve_edge(edge: &mut MessageEdge, scopes: &PropertyScopes) {
     let file = edge.file_path.clone();
-    let resolve = |v: &mut String| *v = scopes.resolve(&file, v);
-    resolve(&mut edge.destination);
-    for field in [
-        &mut edge.topic,
-        &mut edge.queue,
-        &mut edge.exchange,
-        &mut edge.routing_key,
-    ] {
-        if let Some(v) = field.as_mut() {
-            resolve(v);
-        }
+    edge.destination = scopes.resolve(&file, &edge.destination);
+    for field in DestinationField::ALL {
+        let Some(raw) = edge.field(field).filter(|v| v.contains(OPEN)) else {
+            continue;
+        };
+        let value = scopes.resolve(&file, raw);
+        let mark = (!scopes.resolves(&file, raw)).then_some(UnresolvedField {
+            field,
+            definition: None,
+        });
+        *edge.field_mut(field) = Some(value);
+        edge.mark(field, mark);
     }
 }
 
@@ -70,6 +72,7 @@ mod tests {
             function_hash: String::new(),
             call_arguments: vec![],
             file_path: file.into(),
+            unresolved: vec![],
         }
     }
 
@@ -100,11 +103,14 @@ mod tests {
         let got: Vec<_> = ir
             .message_edges
             .iter()
-            .map(|e| (e.destination.as_str(), e.topic.as_deref()))
+            .map(|e| {
+                let known = e.unresolved.is_empty();
+                (e.destination.as_str(), e.topic.as_deref(), known)
+            })
             .collect();
         let want = vec![
-            ("t_order", Some("t_order")),
-            ("topic.name.order", Some("topic.name.order")),
+            ("t_order", Some("t_order"), true),
+            ("topic.name.order", Some("topic.name.order"), false),
         ];
         assert_eq!(got, want);
     }

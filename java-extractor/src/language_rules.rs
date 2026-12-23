@@ -20,6 +20,20 @@ impl LanguageRules for JavaRules {
         declaration(name, class, file, files)
     }
 
+    fn definition(
+        &self,
+        name: &str,
+        file: &TypedFileRecord,
+        files: &[TypedFileRecord],
+    ) -> Option<String> {
+        let class = file.declared_types.declaring(name);
+        if let ConstantName::Declared { file, class, .. } = declaration(name, class, file, files) {
+            let constant = name.rsplit('.').next()?;
+            return Some(format!("{file}#{class}.{constant}"));
+        }
+        type_imports::declaring_file(name, file, files).map(|file| format!("{file}#{name}"))
+    }
+
     /// A class sees its own package, the subject's directory, without imports,
     /// and a wildcard import (`import shop.service.*;`) of the subject's package.
     fn sees_without_file_import(&self, caller: &TypedFileRecord, subject: &str) -> bool {

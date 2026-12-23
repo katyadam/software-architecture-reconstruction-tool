@@ -384,7 +384,8 @@ fn select_messaging_consumer(
         producer_file: link.producer_file.clone(),
     };
     let diagnostic = format!(
-        "messaging consumer: {} ({}) -> {}",
+        "messaging consumer: {}{} ({}) -> {}",
+        if link.unresolved { "unresolved " } else { "" },
         link.destination,
         link.protocol_label(),
         link.consumer_file

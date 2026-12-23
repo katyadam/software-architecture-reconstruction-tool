@@ -78,6 +78,7 @@ fn spring_cloud_stream_binding_edge(line: &str, file_path: &str) -> Option<Messa
         function_hash: String::new(),
         call_arguments: Vec::new(),
         file_path: file_path.to_string(),
+        unresolved: vec![],
     })
 }
 

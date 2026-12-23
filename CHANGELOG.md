@@ -39,6 +39,8 @@
 - Java: class route prefix only from the enclosing `@RequestMapping`/`@Path`, `method=` read, `@FeignClient` skipped, prefix arrays (#71)
 - Java: JAX-RS subresource locators, constants and concatenations in route paths, fully qualified annotations (#71)
 - Code outside every configured service no longer gives SDG connections with an empty `source_id` or `target_id`; `run_metadata.json` counts it under `results.unassigned` (#132)
+- Message edges list destination fields without a known value in `unresolved`; `agentic` and `cli --scrape` no longer link services on equal source text, `cli` marks such a link with `unresolved: true` (#173)
+- Go package constants and Java class constants are resolved in message destinations (#173)
 
 # 0.6.0
 

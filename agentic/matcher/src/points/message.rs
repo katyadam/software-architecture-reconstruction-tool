@@ -2,13 +2,36 @@
 
 use agentic_models::Address;
 use models::substitute::Substituter;
-use models::{CommunicationProtocol, MessageEdge};
+use models::{CommunicationProtocol, DestinationField, MessageEdge};
 
-/// The destination gets constant substitution first.
+/// `edge` with constant substitution in its destination. A field the constants give
+/// another text is resolved.
+pub fn substituted(edge: &MessageEdge, substituter: &Substituter) -> MessageEdge {
+    let mut out = edge.clone();
+    out.destination = substituter.apply(edge.destination.trim());
+    for field in DestinationField::ALL {
+        let Some(raw) = edge.field(field) else {
+            continue;
+        };
+        let value = substituter.apply(raw.trim());
+        if value != raw.trim() {
+            out.mark(field, None);
+        }
+        *out.field_mut(field) = Some(value);
+    }
+    out
+}
+
+/// Unresolved when the value is unknown and no definition stands for it.
 pub fn address(edge: &MessageEdge, substituter: &Substituter) -> Address {
-    let substituted = substituter.apply(edge.destination.trim());
-    let raw = substituted.as_str();
-    if raw.is_empty() {
+    let broker = edge.exchange.clone();
+    let substituted = substituted(edge, substituter);
+    let unknown = |field: &DestinationField| {
+        let mark = substituted.unresolved(*field);
+        mark.is_some_and(|mark| mark.definition.is_none())
+    };
+    let raw = substituted.destination.as_str();
+    if raw.is_empty() || edge.destination_kind.fields().iter().any(unknown) {
         return Address::Unresolved {
             raw: edge.destination.clone(),
         };
@@ -28,7 +51,7 @@ pub fn address(edge: &MessageEdge, substituter: &Substituter) -> Address {
         },
         CommunicationProtocol::Kafka | CommunicationProtocol::RabbitMq => Address::Channel {
             name: raw.to_string(),
-            broker: edge.exchange.clone(),
+            broker,
         },
     }
 }

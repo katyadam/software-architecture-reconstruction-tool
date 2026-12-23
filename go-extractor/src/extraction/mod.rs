@@ -17,6 +17,7 @@ pub mod restcalls;
 pub mod route_facts;
 mod shared;
 mod source_form;
+mod struct_types;
 
 use std::{collections::HashMap, path::Path};
 
@@ -75,7 +76,7 @@ pub fn extract_syntactic(text: &str, file_path: &str) -> Result<FileRecord, Extr
         enums: vec![],
         raw_message_edges: vec![],
         route_facts: vec![],
-        declared_types: Default::default(),
+        declared_types: struct_types::declared_types(root, text),
         raw_restcalls: vec![],
     })
 }

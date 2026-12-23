@@ -268,3 +268,90 @@ async fn module_level_urllib_call_reaches_a_class_based_view() {
         ("alpha", "beta")
     );
 }
+
+/// Each link as `source -> target`, and whether it is unresolved.
+fn links(sdg: &Sdg) -> Vec<(String, bool)> {
+    let links = sdg.message_connections.iter().flat_map(|c| {
+        let name = format!("{} -> {}", c.source_id, c.target_id);
+        c.messages.iter().map(move |m| (name.clone(), m.unresolved))
+    });
+    links.collect()
+}
+
+const SEND: &str = "import os\nfrom confluent_kafka import Producer\n\n\ndef send():\n    Producer({}).produce(os.environ.get('TOPIC'), 'x')\n";
+const LISTEN: &str = "import os\nfrom confluent_kafka import Consumer\n\n\ndef listen():\n    c = Consumer({})\n    c.subscribe([os.environ.get('TOPIC')])\n";
+
+/// Two services that read the same variable name may get different values (#173).
+#[tokio::test]
+async fn same_variable_without_a_value_is_an_unresolved_link() {
+    let mut got = run(&[("src/alpha/send.py", SEND), ("src/beta/listen.py", LISTEN)]).await;
+    assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), true)]);
+    got.sdg.drop_unresolved_messages();
+    assert!(got.sdg.message_connections.is_empty());
+}
+
+/// Both services read the one constant of a shared module, whatever its value is.
+#[tokio::test]
+async fn shared_definition_without_a_value_is_a_link() {
+    let shared = |code: &str| {
+        code.replace("import os", "from shared.conf import TOPIC")
+            .replace("os.environ.get('TOPIC')", "TOPIC")
+    };
+    let mut got = run(&[
+        (
+            "src/shared/conf.py",
+            "import os\nTOPIC = os.environ.get('TOPIC')\n",
+        ),
+        ("src/alpha/send.py", &shared(SEND)),
+        ("src/beta/listen.py", &shared(LISTEN)),
+        ("src/gamma/listen.py", LISTEN),
+    ])
+    .await;
+    got.sdg.drop_unresolved_messages();
+    assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), false)]);
+}
+
+const PUBLISH: &str = "package main\n\nimport (\n\t\"os\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc send(ch *amqp.Channel) {\n\tch.Publish(EXCHANGE, KEY, false, false, amqp.Publishing{})\n}\n";
+const BIND: &str = "package main\n\nimport (\n\t\"os\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc listen(ch *amqp.Channel) {\n\tch.QueueBind(QUEUE, KEY, EXCHANGE, false, nil)\n\tch.Consume(QUEUE, \"\", true, false, false, false, nil)\n}\n";
+
+/// A dead-letter setup, with each part known or read from a variable.
+#[tokio::test]
+async fn exchange_and_routing_key_must_both_be_known() {
+    for unknown in ["", "KEY", "EXCHANGE", "QUEUE"] {
+        let with = |code: &str| {
+            ["KEY", "EXCHANGE", "QUEUE"]
+                .iter()
+                .fold(code.to_string(), |code, name| {
+                    let value = match *name == unknown {
+                        true => format!("os.Getenv(\"{}\")", name.to_lowercase()),
+                        false => format!("\"dead.{}\"", name.to_lowercase()),
+                    };
+                    code.replace(name, &value)
+                })
+        };
+        let got = run(&[
+            ("src/alpha/main.go", &with(PUBLISH)),
+            ("src/beta/main.go", &with(BIND)),
+        ])
+        .await;
+        // `beta` binds the queue itself, so its name does not matter.
+        let unresolved = ["KEY", "EXCHANGE"].contains(&unknown);
+        let want = ("alpha -> beta".to_string(), unresolved);
+        assert_eq!(links(&got.sdg), [want], "{unknown}");
+    }
+}
+
+#[tokio::test]
+async fn unknown_queue_is_an_unresolved_link() {
+    let send = "import os\nimport pika\n\n\ndef send(channel):\n    channel.basic_publish(exchange='', routing_key=QUEUE, body='x')\n";
+    let listen = "import os\nimport pika\n\n\ndef listen(channel):\n    channel.basic_consume(queue=QUEUE, on_message_callback=print)\n";
+    for (value, unresolved) in [("os.environ.get('Q')", true), ("'jobs'", false)] {
+        let with = |code: &str| code.replace("QUEUE", value);
+        let got = run(&[
+            ("src/alpha/send.py", &with(send)),
+            ("src/beta/listen.py", &with(listen)),
+        ])
+        .await;
+        assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), unresolved)]);
+    }
+}

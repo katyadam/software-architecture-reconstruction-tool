@@ -22,6 +22,8 @@ pub struct MessagingLink {
     pub destination: String,
     /// Transport protocol.
     pub protocol: CommunicationProtocol,
+    /// Only the text of an unknown destination value is equal.
+    pub unresolved: bool,
 }
 
 impl MessagingLink {
@@ -72,11 +74,16 @@ pub fn extract_messaging_links(
         module_roots,
     ));
     links.sort_by(|a, b| {
-        (&a.producer_file, &a.consumer_file, &a.destination).cmp(&(
-            &b.producer_file,
-            &b.consumer_file,
-            &b.destination,
-        ))
+        // A proven link comes before its unproven duplicate, which is dropped.
+        let key = |link: &MessagingLink| {
+            (
+                link.producer_file.clone(),
+                link.consumer_file.clone(),
+                link.destination.clone(),
+                link.unresolved,
+            )
+        };
+        key(a).cmp(&key(b))
     });
     links.dedup_by(|a, b| {
         a.producer_file == b.producer_file
@@ -125,6 +132,7 @@ fn match_rest_links(
                         consumer_module: cm.clone(),
                         destination: endpoint.uri.clone(),
                         protocol: CommunicationProtocol::Http,
+                        unresolved: false,
                     });
                 }
             }
@@ -210,11 +218,11 @@ fn match_cross_module_links(
 
         // Direct match: Kafka topic, Queue, gRPC
         for consumer in &consumers {
-            if edge_destinations_match(producer, consumer) {
+            if let Some(proven) = edge_destinations_match(producer, consumer) {
                 let cons_module = module_for_file(&consumer.file_path, project_dir, module_roots);
                 if prod_module != cons_module {
                     if let Some(cm) = cons_module {
-                        push_link(&mut links, producer, consumer, cm, project_dir);
+                        push_link(&mut links, producer, consumer, proven, cm, project_dir);
                     }
                 }
             }
@@ -223,18 +231,25 @@ fn match_cross_module_links(
         // RabbitMQ topology: producer -> binding -> consumer
         if producer.protocol == CommunicationProtocol::RabbitMq {
             for binding in &bindings {
-                if !rabbitmq_producer_matches_binding(producer, binding) {
+                let Some(bound) = rabbitmq_producer_matches_binding(producer, binding) else {
                     continue;
-                }
+                };
                 for consumer in &consumers {
                     if consumer.protocol == CommunicationProtocol::RabbitMq
-                        && rabbitmq_binding_matches_consumer(binding, consumer)
+                        && let Some(consumed) = rabbitmq_binding_matches_consumer(binding, consumer)
                     {
                         let cons_module =
                             module_for_file(&consumer.file_path, project_dir, module_roots);
                         if prod_module != cons_module {
                             if let Some(cm) = cons_module {
-                                push_link(&mut links, producer, consumer, cm, project_dir);
+                                push_link(
+                                    &mut links,
+                                    producer,
+                                    consumer,
+                                    bound && consumed,
+                                    cm,
+                                    project_dir,
+                                );
                             }
                         }
                     }
@@ -246,39 +261,34 @@ fn match_cross_module_links(
     links
 }
 
-/// Checks whether a producer edge directly reaches a consumer edge by destination.
-fn edge_destinations_match(producer: &MessageEdge, consumer: &MessageEdge) -> bool {
+/// Whether a producer edge directly reaches a consumer edge by destination.
+/// `Some(false)`: only the text of an unknown value is equal.
+fn edge_destinations_match(producer: &MessageEdge, consumer: &MessageEdge) -> Option<bool> {
     if producer.protocol != consumer.protocol {
-        return false;
+        return None;
     }
-    match &producer.destination_kind {
-        MessageDestinationKind::Topic => {
-            producer.topic.is_some() && producer.topic == consumer.topic
-        }
-        MessageDestinationKind::Queue => {
-            producer.queue.is_some() && producer.queue == consumer.queue
-        }
-        MessageDestinationKind::ExchangeRoutingKey => {
-            producer.exchange.is_some()
-                && producer.exchange == consumer.exchange
-                && producer.routing_key == consumer.routing_key
-        }
-        MessageDestinationKind::GrpcService => {
-            grpc_service_matches(&producer.destination, &consumer.destination)
-        }
-        MessageDestinationKind::Unknown => false,
+    if producer.destination_kind == MessageDestinationKind::GrpcService {
+        return grpc_service_matches(&producer.destination, &consumer.destination).then_some(true);
     }
+    producer.field(*producer.destination_kind.fields().first()?)?;
+    producer.agreement_on_destination(consumer)
 }
 
-fn rabbitmq_producer_matches_binding(producer: &MessageEdge, binding: &MessageEdge) -> bool {
-    binding.protocol == CommunicationProtocol::RabbitMq
-        && producer.exchange.is_some()
-        && producer.exchange == binding.exchange
-        && producer.routing_key == binding.routing_key
+fn rabbitmq_producer_matches_binding(
+    producer: &MessageEdge,
+    binding: &MessageEdge,
+) -> Option<bool> {
+    let fields = MessageDestinationKind::ExchangeRoutingKey.fields();
+    (binding.protocol == CommunicationProtocol::RabbitMq && producer.exchange.is_some())
+        .then(|| producer.agreement_on(binding, fields))?
 }
 
-fn rabbitmq_binding_matches_consumer(binding: &MessageEdge, consumer: &MessageEdge) -> bool {
-    binding.queue.is_some() && binding.queue == consumer.queue
+fn rabbitmq_binding_matches_consumer(
+    binding: &MessageEdge,
+    consumer: &MessageEdge,
+) -> Option<bool> {
+    binding.queue.as_ref()?;
+    binding.agreement_on(consumer, MessageDestinationKind::Queue.fields())
 }
 
 fn grpc_service_matches(a: &str, b: &str) -> bool {
@@ -310,6 +320,7 @@ fn push_link(
     links: &mut Vec<MessagingLink>,
     producer: &MessageEdge,
     consumer: &MessageEdge,
+    proven: bool,
     consumer_module: &PathBuf,
     project_dir: &Path,
 ) {
@@ -320,6 +331,7 @@ fn push_link(
         consumer_module: consumer_module.clone(),
         destination: producer.destination.clone(),
         protocol: producer.protocol.clone(),
+        unresolved: !proven,
     });
 }
 
@@ -359,6 +371,7 @@ mod tests {
             function_hash: "hash".into(),
             call_arguments: vec![],
             file_path: file_path.into(),
+            unresolved: vec![],
         }
     }
 
@@ -404,6 +417,36 @@ mod tests {
             links[0].consumer_file,
             "payment-service/src/main/java/PaymentConsumer.java"
         );
+    }
+
+    #[test]
+    fn unknown_destination_is_marked() {
+        let at = |role, file: &str| {
+            let mut edge = make_edge(
+                role,
+                CommunicationProtocol::Kafka,
+                MessageDestinationKind::Topic,
+                "getenv(T)",
+                Some("getenv(T)"),
+                None,
+                None,
+                None,
+                file,
+            );
+            edge.unresolved.push(models::UnresolvedField {
+                field: models::DestinationField::Topic,
+                definition: None,
+            });
+            edge
+        };
+        let edges = [
+            at(MessageRole::Producer, "a/P.java"),
+            at(MessageRole::Consumer, "b/C.java"),
+        ];
+        let modules = [PathBuf::from("/p/a"), PathBuf::from("/p/b")];
+        let links = match_cross_module_links(&edges, Path::new("/p"), &modules);
+        assert_eq!(links.len(), 1);
+        assert!(links[0].unresolved);
     }
 
     #[test]

@@ -81,6 +81,7 @@ fn edge(role: MessageRole, destination: &str, file: &str) -> MessageEdge {
         function_hash: "h7".into(),
         call_arguments: vec![],
         file_path: file.into(),
+        unresolved: vec![],
     }
 }
 

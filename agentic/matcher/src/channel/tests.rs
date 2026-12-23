@@ -3,7 +3,10 @@ use crate::match_static;
 use crate::points::tests::{edge, ir};
 use agentic_models::{Protocol, UnmatchedReason};
 use models::configuration::ServiceDescription;
-use models::{CommunicationProtocol, ConfigurationData, MessageRole};
+use models::{
+    CommunicationProtocol, ConfigurationData, DestinationField, MessageDestinationKind,
+    MessageRole, UnresolvedField,
+};
 
 fn config(names: &[&str]) -> ConfigurationData {
     let service_descriptions = names
@@ -143,4 +146,85 @@ fn test_producer_is_test_origin() {
     let (m, _) =
         match_static(&ir(vec![], vec![], edges), &c, &Default::default(), &[]).expect("matches");
     assert_eq!(m.sdg.dependencies[0].kind, InteractionKind::TestOrigin);
+}
+
+/// `edge` with each of `fields` unknown, read from `definition` if given.
+fn unknown(
+    mut edge: MessageEdge,
+    fields: &[DestinationField],
+    definition: Option<&str>,
+) -> MessageEdge {
+    for field in fields {
+        let definition = definition.map(str::to_string);
+        edge.mark(
+            *field,
+            Some(UnresolvedField {
+                field: *field,
+                definition,
+            }),
+        );
+    }
+    edge
+}
+
+fn links(producer: MessageEdge, consumer: MessageEdge, constants: &[(&str, &str)]) -> usize {
+    let constants: Vec<_> = constants
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    let ir = ir(vec![], vec![], vec![producer, consumer]);
+    let config = config(&["order", "stock"]);
+    let (m, _) = match_static(&ir, &config, &Default::default(), &constants).expect("matches");
+    m.sdg.dependencies.len()
+}
+
+#[test]
+fn unknown_destination_links_only_by_definition() {
+    use DestinationField::{Exchange, Queue, RoutingKey, Topic};
+    let exchange = |role, file: &str| MessageEdge {
+        destination_kind: MessageDestinationKind::ExchangeRoutingKey,
+        exchange: Some("X".into()),
+        routing_key: Some("K".into()),
+        file_path: file.into(),
+        ..edge(CommunicationProtocol::RabbitMq, role, "X:K")
+    };
+    let (p, c) = (MessageRole::Producer, MessageRole::Consumer);
+    let (from, to) = ("order/P.java", "stock/C.java");
+    let mut cases = vec![
+        (
+            kafka(p.clone(), from, "T"),
+            kafka(c.clone(), to, "T"),
+            &[Topic][..],
+        ),
+        (
+            rabbit(p.clone(), from, "Q"),
+            rabbit(c.clone(), to, "Q"),
+            &[Queue],
+        ),
+    ];
+    // Only the exchange, only the routing key, or neither is known.
+    for fields in [&[RoutingKey][..], &[Exchange], &[Exchange, RoutingKey]] {
+        cases.push((exchange(p.clone(), from), exchange(c.clone(), to), fields));
+    }
+    for (producer, consumer, fields) in cases {
+        let with = |edge: &MessageEdge, definition| unknown(edge.clone(), fields, definition);
+        let count = |p, c| links(p, c, &[]);
+        assert_eq!(count(producer.clone(), consumer.clone()), 1, "{fields:?}");
+        assert_eq!(count(with(&producer, None), with(&consumer, None)), 0);
+        assert_eq!(count(with(&producer, None), consumer.clone()), 0);
+        let shared = Some("shared/t.py#T");
+        assert_eq!(count(with(&producer, shared), with(&consumer, shared)), 1);
+        let other = with(&consumer, Some("b/t.py#T"));
+        assert_eq!(count(with(&producer, shared), other), 0);
+    }
+}
+
+#[test]
+fn user_constant_resolves_an_unknown_topic() {
+    let at = |role, file| unknown(kafka(role, file, "T"), &[DestinationField::Topic], None);
+    let (p, c) = (MessageRole::Producer, MessageRole::Consumer);
+    assert_eq!(
+        links(at(p, "order/P.java"), at(c, "stock/C.java"), &[("T", "t")]),
+        1
+    );
 }

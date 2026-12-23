@@ -315,6 +315,7 @@ pub fn edge(
         function_hash,
         call_arguments,
         file_path: file_path.to_string(),
+        unresolved: vec![],
     }
 }
 

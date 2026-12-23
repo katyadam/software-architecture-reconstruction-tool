@@ -1,6 +1,6 @@
 //! Connection points from every extracted element, with their service ids.
 
-mod message;
+pub(crate) mod message;
 
 use agentic_models::{Address, CodeElement, ConnectionPoint, PointId, Protocol, ServiceId, Side};
 use models::configuration::{Attribution, ServiceDescription};

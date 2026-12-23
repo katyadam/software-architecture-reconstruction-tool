@@ -224,6 +224,10 @@ async fn main() -> Result<()> {
 
     let (mut sdg, unmatched) =
         direct_sdg_build_with_unmatched(&all_code_elements, &config, &deanonymized_constants);
+    // The deployment was read: what is still unknown gives no link.
+    if args.scrape {
+        sdg.drop_unresolved_messages();
+    }
     let unassigned = Unassigned::count(
         &all_code_elements.endpoints,
         &all_code_elements.restcalls,

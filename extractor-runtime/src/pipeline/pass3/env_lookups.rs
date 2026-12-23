@@ -8,16 +8,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use env_scraper::ScopedEnv;
 use models::ir::{
     ast::Expr,
-    language::Language,
     project::{ProjectIR, TypedFileRecord},
 };
 use statix::env_lookup::{ENV_READ, EnvUse, is_env_key, key, unknown_key};
-use statix::strings::unquote;
 
 use crate::pipeline::pass3::{
     env::{Env, build_constants_env, build_file_env},
     language_backend::evaluation_for,
-    message_edges,
+    message_edges::Resolver,
     pass_attr::PerFileAttrMap,
     pass_module::PerFileModuleConsts,
 };
@@ -130,6 +128,7 @@ fn launched(
     }
     let constants = build_constants_env(&project_ir.constants, external_constants);
     let no_module = PerFileModuleConsts::default();
+    let resolver = Resolver::new(project_ir, external_constants);
     for (file, launcher, containers) in launchers {
         let env = build_file_env(file, project_ir, &constants, attrs, &no_module);
         for container in &containers {
@@ -143,29 +142,14 @@ fn launched(
                 }
                 let variables = out.entry(*reader).or_default();
                 for (name, expression) in read {
-                    let resolved = message_edges::resolve(expression, file, &env);
-                    let known = resolved.known
-                        || constant_value(expression, project_ir, &env).as_ref()
-                            == Some(&resolved.text);
-                    let value = known.then_some(resolved.text);
+                    let resolved = resolver.resolve(expression, file, &env);
+                    let value = resolved.unknown.is_none().then_some(resolved.text);
                     add(variables, name, value);
                 }
             }
         }
     }
     out
-}
-
-/// Value of the constant behind `settings.NAME` or `NAME`, if it is declared as a
-/// literal or as a lookup with a value in `env`.
-fn constant_value(expression: &str, project_ir: &ProjectIR, env: &Env) -> Option<String> {
-    let name = expression.rsplit('.').next()?;
-    let constant = project_ir.constants.get(name)?;
-    let declared = constant.value.trim();
-    let language = Language::from_path(&constant.source_file);
-    unquote(declared)
-        .map(str::to_string)
-        .or_else(|| evaluation_for(language)?.env_lookup(declared)?.value(env))
 }
 
 /// Binds constants that are declared as a lookup to the value `file` reads.

@@ -157,6 +157,7 @@ impl KafkaIdentificationStrategy {
             function_hash: call.enclosing_function_hash.clone().unwrap_or_default(),
             call_arguments: call.arguments.clone(),
             file_path: file_path.to_string(),
+            unresolved: vec![],
         }
     }
 }

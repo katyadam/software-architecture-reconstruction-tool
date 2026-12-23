@@ -13,22 +13,11 @@ pub fn import_edges(
     project: &ProjectFiles,
     read: impl Fn(&Path) -> Option<String>,
 ) -> Vec<ImportEdge> {
-    let mut modules = Modules {
-        read,
-        by_dir: HashMap::new(),
-    };
-    let own: Vec<Option<Module>> = files
-        .iter()
-        .map(|f| modules.nearest(Path::new(&f.file_path).parent()?))
-        .collect();
-    let all: BTreeSet<Module> = own.iter().flatten().cloned().collect();
+    let packages = Packages::new(files, project, read);
     let mut edges = Vec::new();
-    for (file, own) in files.iter().zip(&own) {
-        let Some(own) = own else {
-            continue;
-        };
+    for file in files {
         for import in &file.imports {
-            let Some(package) = resolve(&import.orig_module, own, &all, project) else {
+            let Some(package) = packages.dir_of(&import.orig_module, &file.file_path) else {
                 continue;
             };
             edges.extend(
@@ -40,6 +29,41 @@ pub fn import_edges(
         }
     }
     edges
+}
+
+/// The project packages that imports lead to.
+pub(crate) struct Packages<'a> {
+    project: &'a ProjectFiles,
+    /// The module each file lies in.
+    own: HashMap<&'a str, Module>,
+    all: BTreeSet<Module>,
+}
+
+impl<'a> Packages<'a> {
+    pub(crate) fn new(
+        files: &[&'a TypedFileRecord],
+        project: &'a ProjectFiles,
+        read: impl Fn(&Path) -> Option<String>,
+    ) -> Self {
+        let mut modules = Modules {
+            read,
+            by_dir: HashMap::new(),
+        };
+        let own: HashMap<&str, Module> = files
+            .iter()
+            .filter_map(|f| {
+                let path = f.file_path.as_str();
+                Some((path, modules.nearest(Path::new(path).parent()?)?))
+            })
+            .collect();
+        let all = own.values().cloned().collect();
+        Self { project, own, all }
+    }
+
+    /// Directory of the package that `import`, written in `file`, names in the project.
+    pub(crate) fn dir_of(&self, import: &str, file: &str) -> Option<PathBuf> {
+        resolve(import, self.own.get(file)?, &self.all, self.project)
+    }
 }
 
 /// The package directory of `import` in the project module that holds files of it and has the

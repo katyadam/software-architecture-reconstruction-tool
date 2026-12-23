@@ -13,20 +13,25 @@ pub(super) fn create(message_edges: Vec<AssignedMessageEdge>) -> Vec<MessageConn
     ];
     let mut connections = BTreeMap::new();
     for strategy in strategies {
-        for (producer, consumer) in strategy.connections(&message_edges) {
-            insert(&mut connections, producer, consumer);
+        for pair in strategy.connections(&message_edges) {
+            insert(&mut connections, pair);
         }
     }
     connections.into_values().collect()
 }
 
+/// A matched producer and destination.
+struct Pair<'a> {
+    producer: &'a AssignedMessageEdge,
+    consumer: &'a AssignedMessageEdge,
+    /// Every compared value is known, or both sides read the same definition.
+    proven: bool,
+}
+
 /// Defines one way to connect producer edges to destination edges.
 trait MessageConnectionStrategy: Sync {
     /// Returns every producer and destination pair recognized by this strategy.
-    fn connections<'a>(
-        &self,
-        edges: &'a [AssignedMessageEdge],
-    ) -> Vec<(&'a AssignedMessageEdge, &'a AssignedMessageEdge)>;
+    fn connections<'a>(&self, edges: &'a [AssignedMessageEdge]) -> Vec<Pair<'a>>;
 }
 
 struct RabbitMqTopologyStrategy;
@@ -35,10 +40,7 @@ struct BindingFallbackStrategy;
 
 impl MessageConnectionStrategy for RabbitMqTopologyStrategy {
     /// Links publishers through centralized RabbitMQ bindings to actual queue consumers.
-    fn connections<'a>(
-        &self,
-        edges: &'a [AssignedMessageEdge],
-    ) -> Vec<(&'a AssignedMessageEdge, &'a AssignedMessageEdge)> {
+    fn connections<'a>(&self, edges: &'a [AssignedMessageEdge]) -> Vec<Pair<'a>> {
         let producers = edges.iter().filter(|edge| {
             edge.data.protocol == CommunicationProtocol::RabbitMq
                 && edge.data.role == MessageRole::Producer
@@ -53,16 +55,19 @@ impl MessageConnectionStrategy for RabbitMqTopologyStrategy {
         });
         let mut pairs = Vec::new();
         for producer in producers {
-            for binding in bindings
-                .clone()
-                .filter(|binding| matches(producer, binding))
-            {
-                for consumer in consumers
-                    .clone()
-                    .filter(|consumer| queue_matches(binding, consumer))
-                {
-                    if producer.service.name != consumer.service.name {
-                        pairs.push((producer, consumer));
+            for binding in bindings.clone() {
+                let Some(bound) = matches(producer, binding) else {
+                    continue;
+                };
+                for consumer in consumers.clone() {
+                    if let Some(consumed) = queue_matches(binding, consumer)
+                        && producer.service.name != consumer.service.name
+                    {
+                        pairs.push(Pair {
+                            producer,
+                            consumer,
+                            proven: bound && consumed,
+                        });
                     }
                 }
             }
@@ -73,10 +78,7 @@ impl MessageConnectionStrategy for RabbitMqTopologyStrategy {
 
 impl MessageConnectionStrategy for DirectMessageConnectionStrategy {
     /// Links messages directly when a consumer exposes the transport destination itself.
-    fn connections<'a>(
-        &self,
-        edges: &'a [AssignedMessageEdge],
-    ) -> Vec<(&'a AssignedMessageEdge, &'a AssignedMessageEdge)> {
+    fn connections<'a>(&self, edges: &'a [AssignedMessageEdge]) -> Vec<Pair<'a>> {
         let consumers = edges
             .iter()
             .filter(|edge| edge.data.role == MessageRole::Consumer)
@@ -86,8 +88,14 @@ impl MessageConnectionStrategy for DirectMessageConnectionStrategy {
             .filter(|edge| edge.data.role == MessageRole::Producer)
             .flat_map(|producer| {
                 consumers.iter().filter_map(move |consumer| {
-                    (producer.service.name != consumer.service.name && matches(producer, consumer))
-                        .then_some((producer, *consumer))
+                    if producer.service.name == consumer.service.name {
+                        return None;
+                    }
+                    Some(Pair {
+                        producer,
+                        consumer,
+                        proven: matches(producer, consumer)?,
+                    })
                 })
             })
             .collect()
@@ -96,10 +104,7 @@ impl MessageConnectionStrategy for DirectMessageConnectionStrategy {
 
 impl MessageConnectionStrategy for BindingFallbackStrategy {
     /// Uses a binding's declaring service only when no queue consumer is known.
-    fn connections<'a>(
-        &self,
-        edges: &'a [AssignedMessageEdge],
-    ) -> Vec<(&'a AssignedMessageEdge, &'a AssignedMessageEdge)> {
+    fn connections<'a>(&self, edges: &'a [AssignedMessageEdge]) -> Vec<Pair<'a>> {
         let consumers = edges
             .iter()
             .filter(|edge| edge.data.role == MessageRole::Consumer)
@@ -114,12 +119,18 @@ impl MessageConnectionStrategy for BindingFallbackStrategy {
             .flat_map(|producer| {
                 let consumers = consumers.clone();
                 bindings.iter().filter_map(move |binding| {
-                    (producer.service.name != binding.service.name
-                        && matches(producer, binding)
-                        && !consumers
+                    if producer.service.name == binding.service.name
+                        || consumers
                             .iter()
-                            .any(|consumer| queue_matches(binding, consumer)))
-                    .then_some((producer, *binding))
+                            .any(|consumer| queue_matches(binding, consumer).is_some())
+                    {
+                        return None;
+                    }
+                    Some(Pair {
+                        producer,
+                        consumer: binding,
+                        proven: matches(producer, binding)?,
+                    })
                 })
             })
             .collect()
@@ -127,11 +138,13 @@ impl MessageConnectionStrategy for BindingFallbackStrategy {
 }
 
 /// Inserts a matched edge pair, deduplicating repeated strategy results.
-fn insert(
-    connections: &mut BTreeMap<String, MessageConnection>,
-    producer: &AssignedMessageEdge,
-    consumer: &AssignedMessageEdge,
-) {
+/// One proof is enough to resolve a request.
+fn insert(connections: &mut BTreeMap<String, MessageConnection>, pair: Pair<'_>) {
+    let Pair {
+        producer,
+        consumer,
+        proven,
+    } = pair;
     // Files outside configured service roots are deliberately retained during extraction, but
     // they must not produce architecture links with an anonymous endpoint.
     if producer.service.name.is_empty() || consumer.service.name.is_empty() {
@@ -147,41 +160,39 @@ fn insert(
             target_id: consumer.service.name.clone(),
             messages: Vec::new(),
         });
-    let request = MessageRequest {
-        producer: producer.data.clone(),
-        consumer: consumer.data.clone(),
+    let same = |request: &&mut MessageRequest| {
+        request.producer == producer.data && request.consumer == consumer.data
     };
-    if !connection.messages.contains(&request) {
-        connection.messages.push(request);
+    match connection.messages.iter_mut().find(same) {
+        Some(request) => request.unresolved &= !proven,
+        None => connection.messages.push(MessageRequest {
+            producer: producer.data.clone(),
+            consumer: consumer.data.clone(),
+            unresolved: !proven,
+        }),
     }
 }
 
-/// Checks that a binding queue and consumer queue are the same static value.
-fn queue_matches(binding: &AssignedMessageEdge, consumer: &AssignedMessageEdge) -> bool {
-    binding.data.queue.as_ref().is_some_and(|queue| {
-        consumer
-            .data
-            .queue
-            .as_ref()
-            .is_some_and(|consumer_queue| consumer_queue == queue)
-    })
+/// Whether a binding queue and consumer queue are the same, and proven to be.
+fn queue_matches(binding: &AssignedMessageEdge, consumer: &AssignedMessageEdge) -> Option<bool> {
+    binding.data.queue.as_ref()?;
+    let queue = MessageDestinationKind::Queue.fields();
+    let proven = binding.data.agreement_on(&consumer.data, queue)?;
+    // The service that binds a queue is itself the target, whatever the queue is called.
+    Some(proven || binding.service.name == consumer.service.name)
 }
 
 /// Compares protocol destinations, including fanout exchanges without routing keys.
-fn matches(producer: &AssignedMessageEdge, destination: &AssignedMessageEdge) -> bool {
+/// `Some(false)`: only the text of an unknown value is equal.
+fn matches(producer: &AssignedMessageEdge, destination: &AssignedMessageEdge) -> Option<bool> {
     let producer = &producer.data;
     let destination = &destination.data;
     match producer.destination_kind {
-        MessageDestinationKind::Topic => producer.topic == destination.topic,
-        MessageDestinationKind::Queue => producer.queue == destination.queue,
-        MessageDestinationKind::ExchangeRoutingKey => {
-            producer.exchange == destination.exchange
-                && producer.routing_key == destination.routing_key
-        }
         MessageDestinationKind::GrpcService => {
-            grpc_service_matches(&producer.destination, &destination.destination)
+            grpc_service_matches(&producer.destination, &destination.destination).then_some(true)
         }
-        MessageDestinationKind::Unknown => false,
+        MessageDestinationKind::Unknown => None,
+        _ => producer.agreement_on_destination(destination),
     }
 }
 
