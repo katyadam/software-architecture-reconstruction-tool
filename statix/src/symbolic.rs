@@ -3,7 +3,10 @@ use std::{
     sync::Arc,
 };
 
-use models::ir::ast::{Expr, Stmt};
+use models::{
+    Callable,
+    ir::ast::{Expr, Stmt},
+};
 
 use crate::{
     callables::CallableLookup,
@@ -45,6 +48,9 @@ pub struct SymbolicEvaluator<'a> {
     pub env: Env,
     pub ctx: &'a AnalysisContext<'a>,
     pub visited: HashSet<String>,
+    /// The method, unless it is one of another object or class: those are found by name alone,
+    /// so an unknown name in their text leaves the whole text unknown.
+    own: Option<&'a Callable>,
 }
 
 // TODO: Should also take class fields to environment!
@@ -57,6 +63,7 @@ impl<'a> SymbolicEvaluator<'a> {
             env,
             ctx,
             visited: HashSet::new(),
+            own: None,
         }
     }
 
@@ -65,6 +72,7 @@ impl<'a> SymbolicEvaluator<'a> {
             env: self.env.clone(),
             ctx: self.ctx,
             visited: self.visited.clone(),
+            own: self.own,
         }
     }
 
@@ -171,7 +179,12 @@ impl<'a> SymbolicEvaluator<'a> {
 
         let mut visited = HashSet::new();
         visited.insert(callable_name.to_string());
-        let mut evaluator = Self { env, ctx, visited };
+        let mut evaluator = Self {
+            env,
+            ctx,
+            visited,
+            own: Some(&callable.metadata),
+        };
         let result = evaluator.visit_statements(&callable.ast.statements)?;
 
         Ok(AnalysisResult {
@@ -202,7 +215,12 @@ impl<'a> SymbolicEvaluator<'a> {
 
         let mut visited = HashSet::new();
         visited.insert(callable_name.to_string());
-        let mut evaluator = Self { env, ctx, visited };
+        let mut evaluator = Self {
+            env,
+            ctx,
+            visited,
+            own: Some(&callable.metadata),
+        };
         let result = evaluator.visit_statements(&callable.ast.statements)?;
 
         Ok(AnalysisResult {
@@ -219,6 +237,15 @@ impl SymbolicEvaluator<'_> {
         match self.visit_expr(expr) {
             Err(_) if self.ctx.matcher.keeps_partial_values() => Ok(Expr::Empty),
             value => value.map(|(_, value)| value),
+        }
+    }
+
+    /// Side of a `+`: a field keeps its name, like a parameter.
+    fn visit_operand(&mut self, operand: &Expr) -> Result<(VarType, Expr), EvalError> {
+        let keeps_names = self.ctx.matcher.keeps_partial_values() && self.own.is_some();
+        match (self.visit_expr(operand), operand) {
+            (Err(_), Expr::Var(name)) if keeps_names => Ok((None, Expr::Var(name.clone()))),
+            (value, _) => value,
         }
     }
 
@@ -323,8 +350,8 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
     }
 
     fn visit_concat(&mut self, left: &Expr, right: &Expr) -> Result<Self::Out, Self::Error> {
-        let (left_type, left) = self.visit_expr(left)?;
-        let (right_type, right) = self.visit_expr(right)?;
+        let (left_type, left) = self.visit_operand(left)?;
+        let (right_type, right) = self.visit_operand(right)?;
 
         let concat_datatype = concat_datatype(&left_type, &right_type);
 
@@ -355,6 +382,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if name == CONCAT_CALL {
             return Ok((Some("String".to_string()), self.lenient_concat(args)));
         }
+        let on_this = receiver.is_none_or(|r| matches!(r, Expr::Var(name) if name == "this"));
         let (recv_type, recv_val) = receiver
             .map(|r| self.visit_expr(r).unwrap_or((None, Expr::Empty)))
             .unwrap_or((None, Expr::Empty));
@@ -388,6 +416,10 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                 env: HashMap::new(),
                 ctx: self.ctx,
                 visited,
+                own: self
+                    .own
+                    .filter(|caller| on_this && is_same_class(caller, &parsed_callable.metadata))
+                    .map(|_| &parsed_callable.metadata),
             };
 
             for (param, val) in parsed_callable
@@ -544,6 +576,10 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             }
         }
     }
+}
+
+fn is_same_class(a: &Callable, b: &Callable) -> bool {
+    a.namespace == b.namespace && a.file_path == b.file_path
 }
 
 /// Most nodes a joined value can have: each branch that extends a variable doubles its value.

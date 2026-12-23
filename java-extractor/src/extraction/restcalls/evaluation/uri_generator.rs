@@ -29,10 +29,15 @@ pub fn generate_target_uris(template: &str, analysis_result: &AnalysisResult) ->
     let template = strip_comments(template);
     let parts = split_concat(&template);
     let mut uris = combine(parts.iter().map(|part| resolve_part(part, analysis_result)));
-    let mut seen = HashSet::new();
-    uris.retain(|uri| seen.insert(uri.clone()));
     drop_unknown_hosts(&mut uris);
     uris
+}
+
+/// The query does not decide on the endpoint. A `?` inside a hole starts none.
+fn without_query(uri: &str) -> &str {
+    let is_outside = |text: &str| text.matches('{').count() == text.matches('}').count();
+    let mut marks = uri.match_indices('?').map(|(at, _)| &uri[..at]);
+    marks.find(|before| is_outside(before)).unwrap_or(uri)
 }
 
 /// Without its host, a URI says nothing that one with a host and the same path does not.
@@ -62,11 +67,14 @@ fn is_loopback(host: &str) -> bool {
     host == "localhost" || host.starts_with("127.")
 }
 
-/// [["a"], ["ba", "ab"], ["c"]] -> ["abac", "aabc"]
+/// [["a"], ["ba", "ab"], ["c"]] -> ["abac", "aabc"]; of those that differ only in the query, the
+/// first one.
 fn combine(parts: impl IntoIterator<Item = ResolvedPart>) -> Vec<String> {
     parts.into_iter().fold(vec![String::new()], |acc, values| {
+        let mut seen = HashSet::new();
         acc.iter()
             .flat_map(|base| values.iter().map(move |value| format!("{base}{value}")))
+            .filter(|uri| seen.insert(without_query(uri).to_string()))
             .take(MAX_TARGET_URIS)
             .collect()
     })
