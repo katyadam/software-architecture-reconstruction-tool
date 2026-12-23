@@ -191,7 +191,13 @@ fn topics_of_loops_are_sure() {
     let orders = Some("orders".to_string());
     let bound = " for x in xs:\n  t = \"orders\"\n  producer.send(t, v)\n";
     assert_eq!(topics(bound), [orders]);
-    for next in ["t += \"s\"", "t = t + \"s\"", "t = x"] {
+    for next in [
+        "t += \"s\"",
+        "t = t + \"s\"",
+        "t = x",
+        "u = t = x",
+        "t, v.u = x",
+    ] {
         let body = format!(" t = \"orders\"\n for x in xs:\n  producer.send(t, v)\n  {next}\n");
         assert_eq!(topics(&body), [None], "{next}");
     }

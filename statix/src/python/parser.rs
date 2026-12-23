@@ -156,6 +156,12 @@ pub(super) fn parse_block(
                     if let Some(right_node) = inner.child_by_field_name("right") {
                         let value = parse_expr(right_node, source)?;
                         let targets = unpacked_names(inner, source);
+                        // `a = b = x` and `a, o.b = x`: only the whole left side has a value.
+                        if right_node.kind() == "assignment" {
+                            stmts.extend(unread(right_node, source));
+                        } else if targets.is_empty() && left_is_pattern(inner) {
+                            stmts.extend(unread(inner, source));
+                        }
                         stmts.push(bind(name.clone(), value, scope_vars));
                         for (at, target) in targets.into_iter().enumerate() {
                             let element = Expr::Attr {
@@ -295,6 +301,12 @@ fn with_aliases(with_stmt: Node, source: &str) -> Result<Vec<String>, ParseError
         }
     }
     Ok(names)
+}
+
+fn left_is_pattern(assignment: Node) -> bool {
+    assignment
+        .child_by_field_name("left")
+        .is_some_and(|left| left.kind().contains("pattern"))
 }
 
 /// Names `a, b = ..` binds, by position. Empty unless every target is a plain name.
