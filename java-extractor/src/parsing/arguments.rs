@@ -1,18 +1,15 @@
 use models::Argument;
+use statix::util::node_text_without_comments;
 use tree_sitter::Node;
 
 pub fn parse_call_arguments(args_node: Node, code: &str) -> Vec<Argument> {
-    let mut args = Vec::new();
-    let mut cursor = args_node.walk();
-    for param in args_node.named_children(&mut cursor) {
-        if let Ok(arg_string) = param.utf8_text(code.as_bytes()) {
-            args.push(Argument {
-                assigned_variable: "".to_string(),
-                value: arg_string.to_string(),
-                datatype: None,
-            });
-        }
-    }
-
-    args
+    args_node
+        .named_children(&mut args_node.walk())
+        .filter(|arg| !arg.is_extra())
+        .map(|arg| Argument {
+            assigned_variable: "".to_string(),
+            value: node_text_without_comments(arg, code),
+            datatype: None,
+        })
+        .collect()
 }

@@ -52,26 +52,6 @@ pub fn node_text<'a>(node: tree_sitter::Node, code: &'a str) -> &'a str {
     &code[node.start_byte()..node.end_byte()]
 }
 
-/// Source text covered by `node`, with the comments inside it left out.
-pub fn node_text_without_comments(node: Node, code: &str) -> String {
-    let mut text = String::new();
-    let mut start = node.start_byte();
-    let mut pending = vec![node];
-    while let Some(current) = pending.pop() {
-        if current.kind() == "comment" {
-            text.push_str(&code[start..current.start_byte()]);
-            start = current.end_byte();
-            continue;
-        }
-        // Reversed, so nodes pop in source order.
-        let first_child = pending.len();
-        pending.extend(current.children(&mut current.walk()));
-        pending[first_child..].reverse();
-    }
-    text.push_str(&code[start..node.end_byte()]);
-    text
-}
-
 /// Walks the parent chain to find the nearest enclosing `function_definition`
 /// and `class_definition` of `node`. Returns a 3-tuple of:
 /// - the full function signature (`"name(params) -> return_type"`), or `None`

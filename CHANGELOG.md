@@ -44,6 +44,7 @@
 - Message edges list destination fields without a known value in `unresolved`; `agentic` and `cli --scrape` no longer link services on equal source text, `cli` marks such a link with `unresolved: true` (#173)
 - Go package constants and Java class constants are resolved in message destinations (#173)
 - A string literal inside a Python conditional, parentheses or an f-string without holes, or in a Go call that returns its argument (`strPtr("orders")`, `aws.String`, `fmt.Sprintf`), stays a literal as message destination; a constant with a literal value is known also if another file declares the name differently (#189)
+- Java and Go: a comment before or inside a call argument, an initialiser, a returned value or parentheses is no longer read as a value (#177)
 - A service no longer claims a sibling directory that starts with its name (`src/frontend` and `src/frontend-proxy`), and a nested service owns its files in any configuration order (#159)
 
 # 0.6.0

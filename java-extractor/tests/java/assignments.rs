@@ -316,3 +316,11 @@ fn test_assignment() {
 
     assert_eq!(assignments_map, expected_map);
 }
+
+#[test]
+fn comment_inside_an_initialiser_is_dropped() {
+    let code = r#"class A { String base = /* host */ "http://b" /* port */ + ":80"; }"#;
+    let map = get_assignments_map(&get_tree(code), code);
+    let values: Vec<_> = map.values().map(|a| a.value.as_str()).collect();
+    assert_eq!(values, [r#""http://b"  + ":80""#]);
+}

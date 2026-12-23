@@ -2,11 +2,12 @@ use std::sync::OnceLock;
 
 use log::warn;
 use models::{Argument, CallStatement};
+use statix::util::node_text_without_comments;
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
 use crate::extraction::{
     calls::{PythonCallStatement, source_span::last_class_last_function_span},
-    common::{find_enclosing_information, node_text, node_text_without_comments},
+    common::{find_enclosing_information, node_text},
     extractor::{ExtractParams, Extractor},
     queries::CALL_QUERY,
 };

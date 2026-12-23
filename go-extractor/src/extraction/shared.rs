@@ -5,7 +5,10 @@ use std::{
 };
 
 use models::{Assignment, AssignmentKey, Callable, HttpMethod, Scope};
-use statix::strings::{normalize_whitespace, strip_quotes};
+use statix::{
+    strings::{normalize_whitespace, strip_quotes},
+    util::node_text_without_comments,
+};
 use tree_sitter::Node;
 
 const ROUTE_METHOD_PREFIXES: &[(&str, HttpMethod)] = &[
@@ -62,6 +65,7 @@ pub(super) fn evaluate_expression_node(
     code: &str,
     scope: &HashMap<String, String>,
 ) -> String {
+    let source_text = || normalize_whitespace(&node_text_without_comments(node, code));
     match node.kind() {
         "interpreted_string_literal" | "raw_string_literal" => {
             strip_quotes(node_text(node, code)).to_string()
@@ -69,28 +73,25 @@ pub(super) fn evaluate_expression_node(
         "identifier" => resolve_scope_value(node_text(node, code), scope)
             .map(|value| resolve_bound_value(node_text(node, code), value, scope))
             .unwrap_or_else(|| node_text(node, code).to_string()),
-        "parenthesized_expression" => node
-            .named_child(0)
+        "parenthesized_expression" => first_operand(node)
             .map(|child| evaluate_expression_node(child, code, scope))
             .unwrap_or_default(),
         "binary_expression" => {
-            let children: Vec<Node> = node.named_children(&mut node.walk()).collect();
-            if children.len() == 2 && node_text(node, code).contains('+') {
+            let children = operands(node);
+            if children.len() == 2 && is_addition(node, code) {
                 return evaluate_expression_node(children[0], code, scope)
                     + &evaluate_expression_node(children[1], code, scope);
             }
-            normalize_whitespace(node_text(node, code))
+            source_text()
         }
-        "call_expression" => evaluate_special_call(node, code, scope)
-            .unwrap_or_else(|| normalize_whitespace(node_text(node, code))),
+        "call_expression" => evaluate_special_call(node, code, scope).unwrap_or_else(source_text),
         "selector_expression" => resolve_scope_value(node_text(node, code), scope)
             .map(|value| resolve_bound_value(node_text(node, code), value, scope))
-            .unwrap_or_else(|| normalize_whitespace(node_text(node, code))),
-        "unary_expression" => node
-            .named_child(0)
+            .unwrap_or_else(source_text),
+        "unary_expression" => first_operand(node)
             .map(|child| evaluate_expression_node(child, code, scope))
-            .unwrap_or_else(|| normalize_whitespace(node_text(node, code))),
-        _ => normalize_whitespace(node_text(node, code)),
+            .unwrap_or_else(source_text),
+        _ => source_text(),
     }
 }
 
@@ -182,6 +183,23 @@ pub(super) fn walk_named(node: Node, visit: &mut impl FnMut(Node)) {
             pending.push(child);
         }
     }
+}
+
+/// Named children of `node` without comments, which Go allows between any two tokens.
+pub(super) fn operands(node: Node<'_>) -> Vec<Node<'_>> {
+    node.named_children(&mut node.walk())
+        .filter(|child| child.kind() != "comment")
+        .collect()
+}
+
+pub(super) fn first_operand(node: Node<'_>) -> Option<Node<'_>> {
+    operands(node).into_iter().next()
+}
+
+/// `left + right`; a `+` in a comment or in an operand does not count.
+pub(super) fn is_addition(node: Node, code: &str) -> bool {
+    node.child_by_field_name("operator")
+        .is_some_and(|operator| node_text(operator, code) == "+")
 }
 
 pub(super) fn node_text<'a>(node: Node, code: &'a str) -> &'a str {
@@ -382,7 +400,7 @@ fn evaluate_special_call(
     let selector = selector_name(function_node, code)?;
     let arguments = node
         .child_by_field_name("arguments")
-        .map(|args| args.named_children(&mut args.walk()).collect::<Vec<_>>())
+        .map(operands)
         .unwrap_or_default();
 
     match selector.as_str() {
