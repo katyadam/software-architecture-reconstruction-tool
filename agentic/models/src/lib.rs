@@ -496,6 +496,7 @@ mod tests {
                 function_hash: "h2".into(),
                 call_arguments: vec![],
                 file_path: "a/client.go".into(),
+                unresolved: vec![],
             })
         };
         use CommunicationProtocol as C;

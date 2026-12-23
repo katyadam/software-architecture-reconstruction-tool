@@ -191,6 +191,7 @@ impl KafkaIdentificationStrategy {
                         function_hash: function_hash.clone(),
                         call_arguments: Vec::new(),
                         file_path: file_path.to_string(),
+                        unresolved: vec![],
                     });
                 }
             }
@@ -245,6 +246,7 @@ impl KafkaIdentificationStrategy {
                     function_hash: String::new(),
                     call_arguments: Vec::new(),
                     file_path: file_path.to_string(),
+                    unresolved: vec![],
                 }
             })
             .collect()
@@ -684,6 +686,7 @@ fn edge(
         function_hash: call.enclosing_function_hash.clone().unwrap_or_default(),
         call_arguments: call.arguments.clone(),
         file_path: file_path.to_string(),
+        unresolved: vec![],
     }
 }
 

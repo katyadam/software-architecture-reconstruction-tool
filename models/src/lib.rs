@@ -31,7 +31,10 @@ pub use call_graph::ResolvedCallEdge;
 pub use callables::{Callable, Namespace, Parameter, ParsedCallable};
 pub use calls::{Argument, CallStatement, ParsedCallStatement};
 pub use common::HttpMethod;
-pub use communication::{CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole};
+pub use communication::{
+    CommunicationProtocol, DestinationField, MessageDestinationKind, MessageEdge, MessageRole,
+    UnresolvedField,
+};
 pub use config_route::{ConfigRoute, RouteTarget};
 pub use configuration::ConfigurationData;
 pub use endpoints::Endpoint;

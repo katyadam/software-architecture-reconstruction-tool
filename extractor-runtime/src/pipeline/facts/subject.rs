@@ -125,6 +125,7 @@ mod tests {
             function_hash: "h7".to_string(),
             call_arguments: vec![],
             file_path: "/proj/caller/sender.py".to_string(),
+            unresolved: vec![],
         };
         let s = Subject::message(&edge, &world().ir);
         assert_eq!(s.symbols, BTreeSet::from(["queueName".to_string()]));

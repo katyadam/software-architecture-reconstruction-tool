@@ -51,6 +51,7 @@ fn kafka(role: MessageRole, file: &str) -> MessageEdge {
         handler: None,
         function_name: "f".into(),
         call_arguments: vec![],
+        unresolved: vec![],
     }
 }
 

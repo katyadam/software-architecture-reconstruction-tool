@@ -53,6 +53,9 @@ pub struct MessageConnection {
 pub struct MessageRequest {
     pub producer: MessageEdge,
     pub consumer: MessageEdge,
+    /// The edges only share the text of a destination whose value is not known.
+    #[serde(default)]
+    pub unresolved: bool,
 }
 
 #[derive(Debug, Clone)]

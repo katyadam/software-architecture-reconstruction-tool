@@ -1,0 +1,71 @@
+//! Struct types and typed package variables of a Go file.
+
+use std::collections::BTreeMap;
+
+use models::ir::syntax::DeclaredTypes;
+use tree_sitter::Node;
+
+use super::shared::node_text;
+
+/// Key of the package variables: a Go type always has a name.
+pub(super) const PACKAGE_VARIABLES: &str = "";
+
+/// Struct name -> field -> source text of its type, and the same for the package
+/// variables, whose type may only show in the initializer, under [`PACKAGE_VARIABLES`].
+pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
+    let mut types = DeclaredTypes::default();
+    for declaration in root.named_children(&mut root.walk()) {
+        let children: Vec<Node> = declaration
+            .named_children(&mut declaration.walk())
+            .collect();
+        // `var ( ... )` wraps its specs once more.
+        let grouped = children.iter().filter(|c| c.kind() == "var_spec_list");
+        let grouped =
+            grouped.flat_map(|list| list.named_children(&mut list.walk()).collect::<Vec<_>>());
+        for spec in children.iter().copied().chain(grouped) {
+            match spec.kind() {
+                "type_spec" => {
+                    let name = spec.child_by_field_name("name");
+                    let body = spec.child_by_field_name("type");
+                    let body = body.filter(|body| body.kind() == "struct_type");
+                    if let Some((name, body)) = name.zip(body) {
+                        let name = node_text(name, code).to_string();
+                        types.constants.insert(name, fields(body, code));
+                    }
+                }
+                "var_spec" => {
+                    let variables = types.constants.entry(PACKAGE_VARIABLES.to_string());
+                    variables.or_default().extend(typed_names(spec, code));
+                }
+                _ => {}
+            }
+        }
+    }
+    types
+}
+
+fn fields(body: Node, code: &str) -> BTreeMap<String, String> {
+    let Some(list) = body.named_child(0) else {
+        return BTreeMap::new();
+    };
+    list.named_children(&mut list.walk())
+        .filter(|child| child.kind() == "field_declaration")
+        .flat_map(|field| typed_names(field, code))
+        .collect()
+}
+
+/// The names `node` declares, each with the text of its type or else of its initializer.
+fn typed_names(node: Node, code: &str) -> Vec<(String, String)> {
+    let datatype = node.child_by_field_name("type");
+    let Some(datatype) = datatype.or_else(|| node.child_by_field_name("value")) else {
+        return Vec::new();
+    };
+    node.children_by_field_name("name", &mut node.walk())
+        .map(|name| {
+            (
+                node_text(name, code).to_string(),
+                node_text(datatype, code).to_string(),
+            )
+        })
+        .collect()
+}

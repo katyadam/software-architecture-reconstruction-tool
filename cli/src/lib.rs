@@ -347,6 +347,14 @@ pub fn enrich_with_wala_inputs(
     aggregate
 }
 
+/// Drops the message links that rest on the text of an unknown destination.
+pub fn drop_unresolved_messages(sdg: &mut synthesizer::sdg::model::Sdg) {
+    for connection in &mut sdg.message_connections {
+        connection.messages.retain(|message| !message.unresolved);
+    }
+    sdg.message_connections.retain(|c| !c.messages.is_empty());
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

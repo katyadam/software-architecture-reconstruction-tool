@@ -1,5 +1,5 @@
 use super::*;
-use models::{CommunicationProtocol, MessageDestinationKind};
+use models::{CommunicationProtocol, DestinationField, MessageDestinationKind, UnresolvedField};
 
 fn svc(name: &str, base: &str) -> ServiceDescription {
     ServiceDescription {
@@ -25,6 +25,7 @@ pub(crate) fn edge(protocol: CommunicationProtocol, role: MessageRole, dest: &st
         function_hash: "h".into(),
         call_arguments: vec![],
         file_path: "a/x.java".into(),
+        unresolved: vec![],
     }
 }
 
@@ -98,6 +99,19 @@ fn message_addresses() {
         addr(edge(RabbitMq, MessageRole::Producer, " ")),
         Address::Unresolved { raw: " ".into() }
     );
+    let topic = |definition: Option<&str>| {
+        let mut edge = edge(CommunicationProtocol::Kafka, MessageRole::Producer, "T");
+        edge.destination_kind = MessageDestinationKind::Topic;
+        edge.topic = Some("T".into());
+        edge.unresolved.push(UnresolvedField {
+            field: DestinationField::Topic,
+            definition: definition.map(str::to_string),
+            guess: false,
+        });
+        addr(edge)
+    };
+    assert_eq!(topic(None), Address::Unresolved { raw: "T".into() });
+    assert!(matches!(topic(Some("c.py#T")), Address::Channel { .. }));
 }
 
 #[test]

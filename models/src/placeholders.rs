@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 /// Property key -> value.
 pub type Properties = BTreeMap<String, String>;
 
-const OPEN: &str = "${";
+/// Start of a placeholder.
+pub const OPEN: &str = "${";
 /// Bounds nested and self-referencing placeholders.
 const MAX_DEPTH: usize = 8;
 
@@ -44,6 +45,13 @@ impl PropertyScopes {
     pub fn resolve(&self, file: &str, raw: &str) -> String {
         expand(raw, self.scope(file))
     }
+
+    /// Whether every placeholder in `raw` has a value or a default in the scope of `file`.
+    pub fn resolves(&self, file: &str, raw: &str) -> bool {
+        let mut missing = false;
+        expand_at(raw, self.scope(file), 0, &mut missing);
+        !missing
+    }
 }
 
 fn normalize(path: &str) -> String {
@@ -52,11 +60,18 @@ fn normalize(path: &str) -> String {
 
 /// Replaces each placeholder by its value, else its default, else its bare key.
 pub fn expand(raw: &str, properties: Option<&Properties>) -> String {
-    expand_at(raw, properties, 0)
+    expand_at(raw, properties, 0, &mut false)
 }
 
-fn expand_at(raw: &str, properties: Option<&Properties>, depth: usize) -> String {
+/// Sets `missing` when a placeholder has neither value nor default.
+fn expand_at(
+    raw: &str,
+    properties: Option<&Properties>,
+    depth: usize,
+    missing: &mut bool,
+) -> String {
     if depth > MAX_DEPTH || !raw.contains(OPEN) {
+        *missing |= raw.contains(OPEN);
         return raw.to_string();
     }
     let mut out = String::new();
@@ -66,9 +81,10 @@ fn expand_at(raw: &str, properties: Option<&Properties>, depth: usize) -> String
         let body = &rest[start + OPEN.len()..];
         let Some(end) = closing(body) else {
             out.push_str(&rest[start..]);
+            *missing = true;
             return out;
         };
-        out.push_str(&lookup(&body[..end], properties, depth));
+        out.push_str(&lookup(&body[..end], properties, depth, missing));
         rest = &body[end + 1..];
     }
     out.push_str(rest);
@@ -89,14 +105,21 @@ fn closing(body: &str) -> Option<usize> {
     None
 }
 
-fn lookup(body: &str, properties: Option<&Properties>, depth: usize) -> String {
+fn lookup(body: &str, properties: Option<&Properties>, depth: usize, missing: &mut bool) -> String {
     let (key, default) = split_default(body);
-    let key = expand_at(key, properties, depth + 1);
+    let mut unknown_key = false;
+    let key = expand_at(key, properties, depth + 1, &mut unknown_key);
     match properties.and_then(|p| p.get(key.trim())) {
-        Some(value) => expand_at(value, properties, depth + 1),
+        Some(value) => {
+            *missing |= unknown_key;
+            expand_at(value, properties, depth + 1, missing)
+        }
         None => match default {
-            Some(d) => expand_at(d, properties, depth + 1),
-            None => key.trim().to_string(),
+            Some(d) => expand_at(d, properties, depth + 1, missing),
+            None => {
+                *missing = true;
+                key.trim().to_string()
+            }
         },
     }
 }
@@ -144,6 +167,16 @@ mod tests {
         let p = props(&[("env", "prod"), ("t", "orders-${env}")]);
         assert_eq!(expand("app.${t}.v1", Some(&p)), "app.orders-prod.v1");
         assert_eq!(expand("${x:${env}}", Some(&p)), "prod");
+    }
+
+    #[test]
+    fn bare_key_is_not_resolved() {
+        let mut scopes = PropertyScopes::default();
+        scopes.add("p", props(&[("t", "orders"), ("u", "${env}")]));
+        let resolves = |raw: &str| scopes.resolves("p/A.java", raw);
+        assert!(resolves("orders") && resolves("${t}") && resolves("${missing:x}"));
+        assert!(resolves("${t.${missing}:orders}") && !resolves("${t.${missing}}"));
+        assert!(!resolves("${missing}") && !resolves("a.${u}") && !resolves("${t"));
     }
 
     #[test]

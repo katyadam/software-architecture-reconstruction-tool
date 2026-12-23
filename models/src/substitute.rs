@@ -32,6 +32,11 @@ impl Substituter {
         })
     }
 
+    /// Value of the constant `name`.
+    pub fn value(&self, name: &str) -> Option<&str> {
+        self.values.get(name).map(String::as_str)
+    }
+
     pub fn apply(&self, target: &str) -> String {
         let Some(re) = &self.re else {
             return target.to_string();

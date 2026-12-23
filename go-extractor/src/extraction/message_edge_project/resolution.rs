@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use models::{
-    CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole, ParsedCallable, Scope,
+    CommunicationProtocol, DestinationField, MessageDestinationKind, MessageEdge, MessageRole,
+    ParsedCallable, Scope,
 };
 
 use super::{FileSnapshot, Invocation, matching_calls, snapshot_for, values::values_for};
@@ -256,14 +257,21 @@ fn cartesian_edges(
                 for topic in &topics {
                     let destination = destination(edge, exchange, routing_key, queue, topic);
                     let destination = literal_content(&destination).to_string();
-                    edges.push(MessageEdge {
+                    let mut variant = MessageEdge {
                         destination,
                         exchange: exchange.clone(),
                         routing_key: routing_key.clone(),
                         queue: queue.clone(),
                         topic: topic.clone(),
                         ..edge.clone()
-                    });
+                    };
+                    // A mark belongs to the text it was made for.
+                    for field in DestinationField::ALL {
+                        if variant.field(field) != edge.field(field) {
+                            variant.mark(field, None);
+                        }
+                    }
+                    edges.push(variant);
                 }
             }
         }

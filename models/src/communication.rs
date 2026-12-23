@@ -45,32 +45,136 @@ pub struct MessageEdge {
     pub function_hash: String,
     pub call_arguments: Vec<Argument>,
     pub file_path: String,
+    /// The fields whose value is not known: they hold source text. Empty in files
+    /// written before the field existed.
+    #[serde(default)]
+    pub unresolved: Vec<UnresolvedField>,
+}
+
+/// A field that says where a message goes.
+#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationField {
+    Topic,
+    Queue,
+    Exchange,
+    RoutingKey,
+}
+
+impl DestinationField {
+    pub const ALL: [Self; 4] = [Self::Topic, Self::Queue, Self::Exchange, Self::RoutingKey];
+}
+
+#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, Clone)]
+pub struct UnresolvedField {
+    pub field: DestinationField,
+    /// The declaration in the project the field reads: equal for two edges only if
+    /// both read the same one.
+    #[serde(default)]
+    pub definition: Option<String>,
+    /// The field holds the value of a constant whose name is only similar.
+    #[serde(default)]
+    pub guess: bool,
+}
+
+impl MessageDestinationKind {
+    /// The fields that address a destination of this kind.
+    pub fn fields(&self) -> &'static [DestinationField] {
+        match self {
+            Self::Topic => &[DestinationField::Topic],
+            Self::Queue => &[DestinationField::Queue],
+            Self::ExchangeRoutingKey => &[DestinationField::Exchange, DestinationField::RoutingKey],
+            Self::GrpcService | Self::Unknown => &[],
+        }
+    }
 }
 
 impl MessageEdge {
-    pub fn clone_with_resolved_destination(
-        &self,
-        destination: String,
-        topic: Option<String>,
-        exchange: Option<String>,
-        routing_key: Option<String>,
-        queue: Option<String>,
-        handler: Option<String>,
-    ) -> Self {
-        Self {
-            protocol: self.protocol.clone(),
-            role: self.role.clone(),
-            destination_kind: self.destination_kind.clone(),
-            destination,
-            topic,
-            exchange,
-            routing_key,
-            queue,
-            handler,
-            function_name: self.function_name.clone(),
-            function_hash: self.function_hash.clone(),
-            call_arguments: self.call_arguments.clone(),
-            file_path: self.file_path.clone(),
+    pub fn field(&self, field: DestinationField) -> Option<&str> {
+        match field {
+            DestinationField::Topic => self.topic.as_deref(),
+            DestinationField::Queue => self.queue.as_deref(),
+            DestinationField::Exchange => self.exchange.as_deref(),
+            DestinationField::RoutingKey => self.routing_key.as_deref(),
         }
+    }
+
+    pub fn field_mut(&mut self, field: DestinationField) -> &mut Option<String> {
+        match field {
+            DestinationField::Topic => &mut self.topic,
+            DestinationField::Queue => &mut self.queue,
+            DestinationField::Exchange => &mut self.exchange,
+            DestinationField::RoutingKey => &mut self.routing_key,
+        }
+    }
+
+    /// The mark of `field`; `None` if its value is known or it has none.
+    pub fn unresolved(&self, field: DestinationField) -> Option<&UnresolvedField> {
+        self.unresolved.iter().find(|u| u.field == field)
+    }
+
+    /// Marks `field` as unresolved or, with `None`, as resolved.
+    pub fn mark(&mut self, field: DestinationField, mark: Option<UnresolvedField>) {
+        self.unresolved.retain(|u| u.field != field);
+        self.unresolved.extend(mark);
+    }
+
+    /// Whether both edges agree on every field that addresses `self`, by value or by the
+    /// declaration they read. `Some(false)`: only the text of an unknown value is equal.
+    pub fn agreement_on_destination(&self, other: &Self) -> Option<bool> {
+        self.agreement_on(other, self.destination_kind.fields())
+    }
+
+    /// `agreement_on_destination` for the given `fields`.
+    pub fn agreement_on(&self, other: &Self, fields: &[DestinationField]) -> Option<bool> {
+        let mut proven = true;
+        for field in fields {
+            let marks = (self.unresolved(*field), other.unresolved(*field));
+            if let (Some(a), Some(b)) = marks
+                && a.definition.is_some()
+                && a.definition == b.definition
+            {
+                continue;
+            }
+            if self.field(*field) != other.field(*field) {
+                return None;
+            }
+            let value = |mark: Option<&UnresolvedField>| mark.is_none_or(|mark| mark.guess);
+            proven &= value(marks.0) && value(marks.1);
+        }
+        Some(proven)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Files written before the field existed still load (#173).
+    #[test]
+    fn edge_without_marks_loads() {
+        let old = r#"{"protocol":"Kafka","role":"Producer","destination_kind":"Topic",
+            "destination":"t","topic":"t","exchange":null,"routing_key":null,"queue":null,
+            "handler":null,"function_name":"f","function_hash":"h","call_arguments":[],
+            "file_path":"a.py"}"#;
+        let mut edge: MessageEdge = serde_json::from_str(old).unwrap();
+        assert!(edge.unresolved.is_empty());
+        let field = DestinationField::Topic;
+        let mark = |definition: Option<&str>, guess| UnresolvedField {
+            field,
+            definition: definition.map(str::to_string),
+            guess,
+        };
+        edge.mark(field, Some(mark(None, false)));
+        let json = serde_json::to_value(&edge).unwrap();
+        assert_eq!(json["unresolved"][0]["field"], "topic");
+        assert_eq!(edge.agreement_on_destination(&edge), Some(false));
+        edge.mark(field, Some(mark(None, true)));
+        assert_eq!(edge.agreement_on_destination(&edge), Some(true));
+        // One declaration, written in two ways.
+        edge.mark(field, Some(mark(Some("c.go#T"), false)));
+        let mut other = edge.clone();
+        other.topic = Some("app.t".into());
+        assert_eq!(edge.agreement_on_destination(&other), Some(true));
     }
 }

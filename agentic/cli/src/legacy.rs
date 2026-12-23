@@ -242,6 +242,7 @@ mod tests {
             function_hash: String::new(),
             call_arguments: vec![],
             file_path: file.into(),
+            unresolved: vec![],
         }
     }
 
@@ -260,6 +261,7 @@ mod tests {
             function_hash: "h".into(),
             call_arguments: vec![],
             file_path: file.into(),
+            unresolved: vec![],
         }
     }
 

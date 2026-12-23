@@ -268,3 +268,208 @@ async fn module_level_urllib_call_reaches_a_class_based_view() {
         ("alpha", "beta")
     );
 }
+
+/// Each link as `source -> target`, and whether it is unresolved.
+fn links(sdg: &Sdg) -> Vec<(String, bool)> {
+    let links = sdg.message_connections.iter().flat_map(|c| {
+        let name = format!("{} -> {}", c.source_id, c.target_id);
+        c.messages.iter().map(move |m| (name.clone(), m.unresolved))
+    });
+    links.collect()
+}
+
+const SEND: &str = "import os\nfrom confluent_kafka import Producer\n\n\ndef send():\n    Producer({}).produce(os.environ.get('TOPIC'), 'x')\n";
+const LISTEN: &str = "import os\nfrom confluent_kafka import Consumer\n\n\ndef listen():\n    c = Consumer({})\n    c.subscribe([os.environ.get('TOPIC')])\n";
+
+/// Two services that read the same variable name may get different values (#173).
+#[tokio::test]
+async fn same_variable_without_a_value_is_an_unresolved_link() {
+    let mut got = run(&[("src/alpha/send.py", SEND), ("src/beta/listen.py", LISTEN)]).await;
+    assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), true)]);
+    cli::drop_unresolved_messages(&mut got.sdg);
+    assert!(got.sdg.message_connections.is_empty());
+}
+
+/// Both services read the one constant of a shared module, whatever its value is.
+#[tokio::test]
+async fn shared_definition_without_a_value_is_a_link() {
+    let shared = |code: &str| {
+        code.replace("import os", "from shared.conf import TOPIC")
+            .replace("os.environ.get('TOPIC')", "TOPIC")
+    };
+    let mut got = run(&[
+        (
+            "src/shared/conf.py",
+            "import os\nTOPIC = os.environ.get('TOPIC')\n",
+        ),
+        ("src/alpha/send.py", &shared(SEND)),
+        ("src/beta/listen.py", &shared(LISTEN)),
+        ("src/gamma/listen.py", LISTEN),
+    ])
+    .await;
+    cli::drop_unresolved_messages(&mut got.sdg);
+    assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), false)]);
+}
+
+const PUBLISH: &str = "package main\n\nimport (\n\t\"os\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc send(ch *amqp.Channel) {\n\tch.Publish(EXCHANGE, KEY, false, false, amqp.Publishing{})\n}\n";
+const BIND: &str = "package main\n\nimport (\n\t\"os\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc listen(ch *amqp.Channel) {\n\tch.QueueBind(QUEUE, KEY, EXCHANGE, false, nil)\n\tch.Consume(QUEUE, \"\", true, false, false, false, nil)\n}\n";
+
+/// A dead-letter setup, with each part known or read from a variable.
+#[tokio::test]
+async fn exchange_and_routing_key_must_both_be_known() {
+    for unknown in ["", "KEY", "EXCHANGE", "QUEUE"] {
+        let with = |code: &str| {
+            ["KEY", "EXCHANGE", "QUEUE"]
+                .iter()
+                .fold(code.to_string(), |code, name| {
+                    let value = match *name == unknown {
+                        true => format!("os.Getenv(\"{}\")", name.to_lowercase()),
+                        false => format!("\"dead.{}\"", name.to_lowercase()),
+                    };
+                    code.replace(name, &value)
+                })
+        };
+        let got = run(&[
+            ("src/alpha/main.go", &with(PUBLISH)),
+            ("src/beta/main.go", &with(BIND)),
+        ])
+        .await;
+        // `beta` binds the queue itself, so its name does not matter.
+        let unresolved = ["KEY", "EXCHANGE"].contains(&unknown);
+        let want = ("alpha -> beta".to_string(), unresolved);
+        assert_eq!(links(&got.sdg), [want], "{unknown}");
+    }
+}
+
+#[tokio::test]
+async fn unknown_queue_is_an_unresolved_link() {
+    let send = "import os\nimport pika\n\n\ndef send(channel):\n    channel.basic_publish(exchange='', routing_key=QUEUE, body='x')\n";
+    let listen = "import os\nimport pika\n\n\ndef listen(channel):\n    channel.basic_consume(queue=QUEUE, on_message_callback=print)\n";
+    for (value, unresolved) in [("os.environ.get('Q')", true), ("'jobs'", false)] {
+        let with = |code: &str| code.replace("QUEUE", value);
+        let got = run(&[
+            ("src/alpha/send.py", &with(send)),
+            ("src/beta/listen.py", &with(listen)),
+        ])
+        .await;
+        assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), unresolved)]);
+    }
+}
+
+/// Whether a text is a value depends on its own declaration.
+#[tokio::test]
+async fn own_constant_is_a_value_and_an_open_f_string_is_not() {
+    let own = |code: &str, value: &str| {
+        let global = format!("import os\n\nPREFIX = os.environ.get('PREFIX')\nTOPIC = {value}\n");
+        code.replacen("import os\n", &global, 1)
+            .replace("os.environ.get('TOPIC')", "TOPIC")
+    };
+    for (value, unresolved) in [("'orders'", false), ("f\"{PREFIX}.orders\"", true)] {
+        let got = run(&[
+            ("src/alpha/send.py", &own(SEND, value)),
+            ("src/beta/listen.py", &own(LISTEN, value)),
+            ("src/gamma/other.py", "router = orders\n"),
+        ])
+        .await;
+        let want = ("alpha -> beta".to_string(), unresolved);
+        assert_eq!(links(&got.sdg), [want], "{value}");
+    }
+}
+
+/// One shared class: a concatenation is its value, an open placeholder its declaration.
+#[tokio::test]
+async fn java_expressions_over_a_shared_class_are_links() {
+    let shared = "package shared;\n\npublic class Topics {\n    public static final String PREFIX = \"shop\";\n    public static final String OPEN = \"${orders.queue}\";\n}\n";
+    for queue in ["Topics.PREFIX + \".orders\"", "Topics.OPEN"] {
+        let main = |body: &str| {
+            format!("package s;\n\nimport shared.Topics;\n\nclass Main {{\n    {body}\n}}\n")
+        };
+        let send = format!("void send() {{ rabbitTemplate.convertAndSend({queue}, \"x\"); }}");
+        let listen = format!("@RabbitListener(queues = {queue})\n    void on(String m) {{}}");
+        let got = run(&[
+            ("src/shared/Topics.java", shared),
+            ("src/alpha/Main.java", &main(&send)),
+            ("src/beta/Main.java", &main(&listen)),
+        ])
+        .await;
+        let want = ("alpha -> beta".to_string(), false);
+        assert_eq!(links(&got.sdg), [want], "{queue}");
+    }
+}
+
+/// A parameter is not the constant of the same name.
+#[tokio::test]
+async fn java_parameter_hides_the_constant() {
+    let send = "package a;\n\nclass Send {\n    static final String queue = \"jobs\";\n    RabbitTemplate rabbitTemplate;\n\n    void send(PARAMETER) {\n        rabbitTemplate.convertAndSend(queue, \"x\");\n    }\n}\n";
+    let listen = "package b;\n\nclass Listen {\n    @RabbitListener(queues = \"jobs\")\n    void on(String m) {}\n}\n";
+    for (parameter, linked) in [("", true), ("String queue", false)] {
+        let got = run(&[
+            ("src/alpha/Send.java", &send.replace("PARAMETER", parameter)),
+            ("src/beta/Listen.java", listen),
+        ])
+        .await;
+        assert_eq!(!links(&got.sdg).is_empty(), linked, "{parameter}");
+    }
+}
+
+/// The value of a constant with a similar name still links, but the edge says so.
+#[tokio::test]
+async fn similar_name_is_a_marked_guess() {
+    let listen = "from confluent_kafka import Consumer\n\n\nclass Listener:\n    def __init__(self, topic):\n        self.topic = topic\n\n    def run(self):\n        c = Consumer({})\n        c.subscribe([self.topic])\n";
+    let got = run(&[
+        (
+            "src/alpha/send.py",
+            &SEND.replace("os.environ.get('TOPIC')", "'control'"),
+        ),
+        ("src/beta/listen.py", listen),
+        ("src/beta/conf.py", "CONTROL_TOPIC = 'control'\n"),
+    ])
+    .await;
+    assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), false)]);
+    let request = &got.sdg.message_connections[0].messages[0];
+    assert!(request.producer.unresolved.is_empty());
+    assert!(request.consumer.unresolved[0].guess);
+}
+
+/// Constants with one name in two services: their values decide.
+#[tokio::test]
+async fn constants_of_the_same_name_link_by_value() {
+    let go = |body: &str| {
+        format!(
+            "package main\n\nimport (\n\t\"SERVICE/names\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc run(ch *amqp.Channel) {{\n\t{body}\n}}\n"
+        )
+    };
+    let send = go("ch.Publish(\"\", names.Queue, false, false, nil)");
+    let listen = go("ch.Consume(names.Queue, \"\", true, false, false, false, nil)");
+    let java = |body: &str| format!("package s;\n\nclass Main {{\n    {body}\n}}\n");
+    let java_send = java("void send() { rabbitTemplate.convertAndSend(Queues.queue, \"x\"); }");
+    let java_listen = java("@RabbitListener(queues = Queues.queue)\n    void on(String m) {}");
+    for (beta, linked) in [("jobs", true), ("mail", false)] {
+        let names = |value: &str| format!("package names\n\nconst Queue = \"{value}\"\n");
+        let queues = |value: &str| {
+            format!(
+                "package s;\n\nclass Queues {{\n    static final String queue = \"{value}\";\n}}\n"
+            )
+        };
+        let go = run(&[
+            ("src/alpha/go.mod", "module alpha\n"),
+            ("src/alpha/main.go", &send.replace("SERVICE", "alpha")),
+            ("src/alpha/names/n.go", &names("jobs")),
+            ("src/beta/go.mod", "module beta\n"),
+            ("src/beta/main.go", &listen.replace("SERVICE", "beta")),
+            ("src/beta/names/n.go", &names(beta)),
+        ])
+        .await;
+        let java = run(&[
+            ("src/alpha/s/Main.java", &java_send),
+            ("src/alpha/s/Queues.java", &queues("jobs")),
+            ("src/beta/s/Main.java", &java_listen),
+            ("src/beta/s/Queues.java", &queues(beta)),
+        ])
+        .await;
+        for (language, got) in [("go", go), ("java", java)] {
+            let links = got.sdg.message_connections.len();
+            assert_eq!(links == 1, linked, "{language}: {beta}");
+        }
+    }
+}

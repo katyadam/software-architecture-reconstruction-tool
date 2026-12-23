@@ -4,9 +4,11 @@
 
 use agentic_models::{CodeElement, ConnectionPoint, Fact, FactId, InteractionKind};
 use agentic_tools::address_key;
+use models::MessageEdge;
 use models::interaction_kind::{InteractionSignals, classify};
 use models::substitute::Substituter;
-use models::{MessageDestinationKind, MessageEdge};
+
+use crate::points::message::substituted;
 
 /// The fact argument of a channel link.
 pub const RULE: &str = "channel";
@@ -33,28 +35,13 @@ pub fn candidates<'a>(
     found
 }
 
+/// The addressing field is present and every one agrees, by value or by definition.
+/// Equal text for an unknown value proves nothing (#173).
 fn reaches(producer: &MessageEdge, consumer: &MessageEdge, s: &Substituter) -> bool {
-    match producer.destination_kind {
-        MessageDestinationKind::Topic => same(&producer.topic, &consumer.topic, s),
-        MessageDestinationKind::Queue => same(&producer.queue, &consumer.queue, s),
-        MessageDestinationKind::ExchangeRoutingKey => {
-            same(&producer.exchange, &consumer.exchange, s)
-                && sub(&producer.routing_key, s) == sub(&consumer.routing_key, s)
-        }
-        MessageDestinationKind::GrpcService | MessageDestinationKind::Unknown => false,
-    }
-}
-
-/// Both present, non-empty and equal after substitution.
-fn same(a: &Option<String>, b: &Option<String>, s: &Substituter) -> bool {
-    match (sub(a, s), sub(b, s)) {
-        (Some(a), Some(b)) => !a.is_empty() && a == b,
-        _ => false,
-    }
-}
-
-fn sub(value: &Option<String>, s: &Substituter) -> Option<String> {
-    value.as_deref().map(|v| s.apply(v.trim()))
+    let (producer, consumer) = (substituted(producer, s), substituted(consumer, s));
+    let first = producer.destination_kind.fields().first();
+    first.is_some_and(|field| producer.field(*field).is_some_and(|v| !v.is_empty()))
+        && producer.agreement_on_destination(&consumer) == Some(true)
 }
 
 /// The shared classification, with the channel as target path and no URI,

@@ -135,6 +135,7 @@ impl RabbitMqIdentificationStrategy {
                         function_hash: function_hash.clone(),
                         call_arguments: Vec::new(),
                         file_path: file_path.to_string(),
+                        unresolved: vec![],
                     });
                 }
             }
@@ -181,13 +182,14 @@ impl RabbitMqIdentificationStrategy {
                     destination: contract.clone(),
                     exchange: None,
                     routing_key: None,
-                    queue: Some(contract),
+                    queue: Some(format!("\"{contract}\"")),
                     topic: None,
                     handler: Some(class_name.clone()),
                     function_name: class_name.clone(),
                     function_hash: class_hash.clone(),
                     call_arguments: Vec::new(),
                     file_path: file_path.to_string(),
+                    unresolved: vec![],
                 });
             }
         }
@@ -337,7 +339,8 @@ impl RabbitMqIdentificationStrategy {
             contract.to_string(),
             None,
             None,
-            Some(contract.to_string()),
+            // The library names the queue after the class: a value, not a name to resolve.
+            Some(format!("\"{contract}\"")),
             None,
             call,
             file_path,
@@ -386,6 +389,7 @@ fn edge(
         function_hash: call.enclosing_function_hash.clone().unwrap_or_default(),
         call_arguments: call.arguments.clone(),
         file_path: file_path.to_string(),
+        unresolved: vec![],
     }
 }
 

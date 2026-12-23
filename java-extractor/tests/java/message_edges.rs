@@ -65,10 +65,10 @@ class EventMapper {
         edge.role == MessageRole::QueueDeclaration && edge.queue.as_deref() == Some("QUEUE_ORDERS")
     }));
     assert!(edges.iter().any(|edge| {
-        edge.role == MessageRole::Consumer && edge.queue.as_deref() == Some("FlightUpdated")
+        edge.role == MessageRole::Consumer && edge.queue.as_deref() == Some("\"FlightUpdated\"")
     }));
     assert!(edges.iter().any(|edge| {
-        edge.role == MessageRole::Producer && edge.queue.as_deref() == Some("FlightUpdated")
+        edge.role == MessageRole::Producer && edge.queue.as_deref() == Some("\"FlightUpdated\"")
     }));
 }
 

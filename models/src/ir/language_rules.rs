@@ -41,6 +41,17 @@ pub trait LanguageRules: Sync {
         ConstantName::ByName
     }
 
+    /// The project declaration of the constant `name` as `file` sees it: equal
+    /// texts mean the same declaration. Default: no rule, the import graph decides.
+    fn definition(
+        &self,
+        _name: &str,
+        _file: &TypedFileRecord,
+        _files: &[TypedFileRecord],
+    ) -> Option<String> {
+        None
+    }
+
     /// A callable's simple name from the header its extractor stores, e.g.
     /// `fetch` from `fetch(self, id)`. Default: the last word before `(`.
     fn simple_name<'a>(&self, header: &'a str) -> &'a str {
