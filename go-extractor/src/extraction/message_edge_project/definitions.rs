@@ -124,10 +124,13 @@ fn package_of<'a>(chain: &str, edge: &MessageEdge, file: &'a TypedFileRecord) ->
     let root = chain.split('.').next()?;
     let mut functions = file.callables.iter().map(|c| &c.metadata);
     let function = functions.find(|f| f.hash == edge.function_hash);
-    let mut locals = file.assignments.iter().filter(|(key, _)| {
+    let mut locals = file.assignments.iter().filter(|(key, a)| {
         // A wrapper's edge keeps the wrapper's function: then any local of the file counts.
         let own = |name: &String| function.is_none() || *name == edge.function_name;
-        key.variable_name == root && matches!(&key.scope, Scope::Function(name) if own(name))
+        // A name bound to itself is a parameter that hides something.
+        key.variable_name == root
+            && a.value != root
+            && matches!(&key.scope, Scope::Function(name) if own(name))
     });
     let parameters = function.iter().flat_map(|f| &f.parameters);
     let parameter = parameters.into_iter().find(|p| p.name == root);

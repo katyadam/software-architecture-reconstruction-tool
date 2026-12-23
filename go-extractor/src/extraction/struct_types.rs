@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use models::ir::syntax::DeclaredTypes;
 use tree_sitter::Node;
 
-use super::shared::node_text;
+use super::shared::{node_text, operands, walk_named};
 
 /// Key of the package variables: a Go type always has a name.
 pub(super) const PACKAGE_VARIABLES: &str = "";
@@ -22,6 +22,12 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
         let grouped = children.iter().filter(|c| c.kind() == "var_spec_list");
         let grouped =
             grouped.flat_map(|list| list.named_children(&mut list.walk()).collect::<Vec<_>>());
+        if declaration.kind() == "package_clause" {
+            types.package = children
+                .first()
+                .map_or("", |n| node_text(*n, code))
+                .to_string();
+        }
         for spec in children.iter().copied().chain(grouped) {
             match spec.kind() {
                 "type_spec" => {
@@ -41,7 +47,36 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
             }
         }
     }
+    types.assigned.extend(all_assigned_names(root, code));
     types
+}
+
+pub(super) fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
+    let mut assigned = Vec::new();
+    walk_named(root, &mut |node| {
+        assigned.extend(assigned_names(node, code))
+    });
+    assigned
+}
+
+/// Targets of an assignment, and what `&name` gives away to be assigned.
+fn assigned_names(node: Node, code: &str) -> Vec<String> {
+    let targets = match node.kind() {
+        "assignment_statement" => node.child_by_field_name("left").map(operands),
+        // With `:=` these declare the names.
+        "range_clause" | "receive_statement"
+            if node.children(&mut node.walk()).any(|c| c.kind() == "=") =>
+        {
+            node.child_by_field_name("left").map(operands)
+        }
+        "unary_expression" if node_text(node, code).starts_with('&') => {
+            node.child_by_field_name("operand").map(|n| vec![n])
+        }
+        _ => None,
+    };
+    let named = |n: &Node| matches!(n.kind(), "identifier" | "selector_expression");
+    let targets = targets.unwrap_or_default().into_iter().filter(named);
+    targets.map(|n| node_text(n, code).to_string()).collect()
 }
 
 fn fields(body: Node, code: &str) -> BTreeMap<String, String> {

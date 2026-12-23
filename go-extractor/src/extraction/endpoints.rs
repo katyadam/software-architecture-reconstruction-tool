@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use models::{
     Assignment, AssignmentKey, Callable, Endpoint, HttpMethod, Import, Namespace,
-    ParsedCallStatement, ParsedCallable,
+    ParsedCallStatement, ParsedCallable, Scope,
 };
 use statix::strings::hash_text;
 use tree_sitter::Node;
@@ -10,21 +10,58 @@ use tree_sitter::Node;
 use super::endpoint_frameworks::{
     ClosureRouter, EndpointMatch, ExtractParams, closure_routers, strategies,
 };
+use super::ir::callable_signature;
+use super::package_constants::{OuterNames, hides};
 use super::shared::{
     SYNTHETIC_HANDLER_PREFIX, format_http_method, lookup_callable, node_text, scope_bindings,
     walk_named,
 };
 
+/// Assignments of a file, with those it reads from `outer`.
+pub(super) struct Names<'a> {
+    pub assignments: &'a HashMap<AssignmentKey, Assignment>,
+    pub outer: &'a OuterNames,
+}
+
+impl Names<'_> {
+    /// Function signature -> the names of its own that hide an outer one, bound to themselves.
+    fn hiding(&self) -> HashMap<String, HashMap<String, String>> {
+        let mut hiding: HashMap<String, HashMap<String, String>> = HashMap::new();
+        for key in self.assignments.keys() {
+            let name = &key.variable_name;
+            if let Scope::Function(signature) = &key.scope
+                && hides(self.outer, name)
+            {
+                let own = hiding.entry(signature.clone()).or_default();
+                own.insert(name.clone(), name.clone());
+            }
+        }
+        hiding
+    }
+
+    /// What the file itself assigns: an outer constant named like a router is not its origin.
+    fn own(&self) -> HashMap<AssignmentKey, Assignment> {
+        let own = |(key, a): &(&AssignmentKey, &Assignment)| match key.scope {
+            Scope::Global => !self.outer.contains_key(&key.variable_name),
+            _ => a.value != key.variable_name,
+        };
+        let pairs = self.assignments.iter().filter(own);
+        pairs.map(|(k, a)| (k.clone(), a.clone())).collect()
+    }
+}
+
 pub(super) fn collect_endpoints(
     root: Node,
     code: &str,
     file_path: &str,
-    assignments: &HashMap<AssignmentKey, Assignment>,
+    names: &Names,
     imports: &[Import],
     callable_lookup: &HashMap<String, Callable>,
     call_statements: &[ParsedCallStatement],
 ) -> (Vec<Endpoint>, Vec<ParsedCallable>) {
-    let globals = scope_bindings(assignments, &models::Scope::Global);
+    let globals = scope_bindings(names.assignments, &Scope::Global);
+    let hiding = names.hiding();
+    let assignments = &names.own();
     let closures = closure_routers(call_statements, imports);
     let mut synthetic_callables = Vec::new();
     let mut synthetic_hashes = HashSet::new();
@@ -35,11 +72,15 @@ pub(super) fn collect_endpoints(
             return;
         }
 
+        let own = enclosing_declaration(node)
+            .filter(|_| !hiding.is_empty())
+            .and_then(|function| hiding.get(&callable_signature(function, code)))
+            .map(|own| globals.clone().into_iter().chain(own.clone()).collect());
         if let Some(endpoint) = endpoint_from_call(
             node,
             code,
             file_path,
-            &globals,
+            own.as_ref().unwrap_or(&globals),
             assignments,
             imports,
             &closures,
@@ -92,10 +133,14 @@ fn endpoint_from_call(
 
 /// Name of the nearest enclosing function or method declaration; closures are skipped.
 fn enclosing_function(node: Node, code: &str) -> Option<String> {
-    std::iter::successors(node.parent(), |n| n.parent())
-        .find(|n| matches!(n.kind(), "function_declaration" | "method_declaration"))?
+    enclosing_declaration(node)?
         .child_by_field_name("name")
         .map(|name| node_text(name, code).to_string())
+}
+
+fn enclosing_declaration(node: Node<'_>) -> Option<Node<'_>> {
+    std::iter::successors(node.parent(), |n| n.parent())
+        .find(|n| matches!(n.kind(), "function_declaration" | "method_declaration"))
 }
 
 fn build_endpoint(

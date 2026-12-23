@@ -15,7 +15,7 @@ use models::{
 use statix::strings::unquote;
 
 use crate::pipeline::pass3::{
-    env::{Env, build_constants_env, build_file_env},
+    env::{ConstantsEnv, Env, build_file_env},
     pass_module::PerFileModuleConsts,
     path_values::{PathValues, is_raw_fstring},
 };
@@ -28,7 +28,7 @@ pub(super) fn evaluate_endpoints(
     per_file_module_consts: &PerFileModuleConsts,
 ) -> Vec<Endpoint> {
     let used = files_with_paths(project_ir);
-    let constants_env = build_constants_env(&project_ir.constants, external_constants);
+    let constants_env = ConstantsEnv::new(&project_ir.constants, external_constants);
     let declared = declared_values(project_ir);
     let by_path: HashMap<&str, &TypedFileRecord> = project_ir
         .files

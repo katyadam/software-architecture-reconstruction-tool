@@ -10,6 +10,7 @@ use models::{
 
 use statix::strings::unquote;
 
+use crate::language_rules::rules;
 use crate::pipeline::{
     pass2::constants::declared_constants,
     pass3::{
@@ -20,14 +21,36 @@ use crate::pipeline::{
 
 pub(super) type Env = HashMap<String, (Option<String>, Expr)>;
 
+/// The constants a file starts with, by whether its language finds them by name alone.
+pub(super) struct ConstantsEnv {
+    project: Env,
+    external: Env,
+}
+
+impl ConstantsEnv {
+    pub fn new(
+        project_constants: &HashMap<String, ConstantValue>,
+        external_constants: &HashMap<String, String>,
+    ) -> Self {
+        Self {
+            project: build_constants_env(project_constants, external_constants),
+            external: build_constants_env(&HashMap::new(), external_constants),
+        }
+    }
+}
+
 pub(super) fn build_file_env(
     file: &TypedFileRecord,
     project_ir: &ProjectIR,
-    constants_env: &Env,
+    constants_env: &ConstantsEnv,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> Env {
-    let mut env: Env = constants_env.clone();
+    let by_name = rules(file.language).reads_project_constants();
+    let mut env: Env = match by_name {
+        true => constants_env.project.clone(),
+        false => constants_env.external.clone(),
+    };
 
     if let Some(attrs) = per_file_attrs.get(&file.file_path) {
         for (k, v) in attrs {
@@ -36,28 +59,27 @@ pub(super) fn build_file_env(
         }
     }
 
-    // Own globals shadow a same-named constant from another file. The harvest below
-    // rebinds evaluated values but drops `""`, so a quoted literal is kept here.
-    for (key, assignment) in &file.assignments {
-        let name = &key.variable_name;
-        let foreign = project_ir
-            .constants
-            .get(name)
-            .is_some_and(|c| c.source_file != file.file_path);
-        if !foreign || !matches!(key.scope, Scope::Global) {
-            continue;
-        }
-        // Unchanged harvest values are not stored as own deltas, so look them up here.
-        let value = unquote(assignment.value.trim())
-            .or_else(|| per_file_module_consts.get(&file.file_path, name, per_file_attrs));
-        match value {
-            Some(value) => bind_local(&mut env, &project_ir.constants, name, value),
-            None => {
-                env.remove(name);
+    if !by_name {
+        // Names in calls that the extractor could not evaluate. A constant that holds its
+        // own name is the name of a setting.
+        for (name, (_, assignment)) in declared_constants(file) {
+            let value = assignment.value.trim();
+            if !value.is_empty() && value != name {
+                let bound = Expr::Literal(value.trim_matches('"').to_string());
+                env.insert(name.to_string(), (Some("String".to_string()), bound));
             }
         }
+        resolve_constants(&mut env, file);
+        return env;
     }
 
+    bind_own_globals(
+        &mut env,
+        file,
+        &project_ir.constants,
+        per_file_attrs,
+        per_file_module_consts,
+    );
     bind_class_constants(&mut env, file, &project_ir.constants);
 
     // Same-file module globals (e.g. `aaa_url = settings.x`) are visible to
@@ -81,6 +103,35 @@ pub(super) fn build_file_env(
     resolve_constants(&mut env, file);
 
     env
+}
+
+/// Own globals shadow a same-named constant from another file. The harvest that follows
+/// rebinds evaluated values but drops `""`, so a quoted literal is kept here.
+fn bind_own_globals(
+    env: &mut Env,
+    file: &TypedFileRecord,
+    constants: &HashMap<String, ConstantValue>,
+    per_file_attrs: &HashMap<String, HashMap<String, String>>,
+    per_file_module_consts: &PerFileModuleConsts,
+) {
+    for (key, assignment) in &file.assignments {
+        let name = &key.variable_name;
+        let foreign = constants
+            .get(name)
+            .is_some_and(|c| c.source_file != file.file_path);
+        if !foreign || !matches!(key.scope, Scope::Global) {
+            continue;
+        }
+        // Unchanged harvest values are not stored as own deltas, so look them up here.
+        let value = unquote(assignment.value.trim())
+            .or_else(|| per_file_module_consts.get(&file.file_path, name, per_file_attrs));
+        match value {
+            Some(value) => bind_local(env, constants, name, value),
+            None => {
+                env.remove(name);
+            }
+        }
+    }
 }
 
 /// Own class constants shadow a same-named constant from another file, like own
@@ -273,7 +324,7 @@ mod tests {
             callable_map: HashMap::new(),
             callables_by_file_hash: HashMap::new(),
         };
-        let constants_env = super::build_constants_env(&ir.constants, &HashMap::new());
+        let constants_env = super::ConstantsEnv::new(&ir.constants, &HashMap::new());
         // Harvest includes the seeded project value for files that do not rebind it.
         let module_consts = PerFileModuleConsts::from_literals(consts(&[
             ("a/routes.py", "BASE_PATH", "/a"),

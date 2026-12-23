@@ -13,11 +13,13 @@ use statix::{
 use tree_sitter::Node;
 
 use super::{
+    package_constants::{OuterNames, hidden_names, unknown_value},
     shared::{
         evaluate_expression_node, first_operand, is_addition, node_text, operands,
         simple_callable_name, walk_named,
     },
-    source_form::{is_literal_node, source_bindings, source_form},
+    source_form::{is_literal_node, merged_source_bindings, source_bindings, source_form},
+    struct_types::all_assigned_names,
 };
 
 pub(super) fn collect_global_assignments(
@@ -40,10 +42,11 @@ pub(super) fn collect_callable_ir(
     code: &str,
     file_path: &str,
     callables: &mut Vec<ParsedCallable>,
-    callable_lookup: &mut HashMap<String, Callable>,
     call_statements: &mut Vec<ParsedCallStatement>,
     assignments: &mut HashMap<AssignmentKey, Assignment>,
-) {
+    outer: &OuterNames,
+) -> HashMap<String, Callable> {
+    let mut callable_lookup = HashMap::new();
     for child in root.named_children(&mut root.walk()) {
         if !matches!(child.kind(), "function_declaration" | "method_declaration") {
             continue;
@@ -51,15 +54,19 @@ pub(super) fn collect_callable_ir(
 
         let callable = build_callable(child, code, file_path);
         let metadata = callable.metadata.clone();
-        register_callable_aliases(&metadata, callable_lookup);
+        register_callable_aliases(&metadata, &mut callable_lookup);
 
         if let Some(body) = child.child_by_field_name("body") {
+            let hidden = hidden_names(child, code, outer);
+            let scope = Scope::Function(metadata.signature.clone());
+            assignments.extend(hidden.iter().map(|name| unknown_value(&scope, name)));
             collect_local_assignments(body, code, &metadata.signature, assignments);
-            collect_call_statements(body, code, &metadata, assignments, call_statements);
+            collect_call_statements(body, code, &metadata, assignments, hidden, call_statements);
         }
 
         callables.push(callable);
     }
+    callable_lookup
 }
 
 fn build_callable(node: Node, code: &str, file_path: &str) -> ParsedCallable {
@@ -334,7 +341,7 @@ fn collect_composite_literal_fields_at_depth(
     }
 }
 
-fn callable_signature(node: Node, code: &str) -> String {
+pub(super) fn callable_signature(node: Node, code: &str) -> String {
     if let Some(body) = node.child_by_field_name("body") {
         return normalize_whitespace(code[node.start_byte()..body.start_byte()].trim());
     }
@@ -367,8 +374,24 @@ fn collect_declaration_assignments(
     assignments: &mut HashMap<AssignmentKey, Assignment>,
 ) {
     for child in node.named_children(&mut node.walk()) {
-        if matches!(child.kind(), "const_spec" | "var_spec") {
-            collect_spec_assignments(child, code, scope.clone(), assignments);
+        match child.kind() {
+            "const_spec" | "var_spec" => {
+                collect_spec_assignments(child, code, scope.clone(), assignments);
+            }
+            // `var ( ... )`; a variable without a value, or with a new one later, keeps its name.
+            "var_spec_list" => {
+                let file = std::iter::successors(Some(node), Node::parent).last();
+                let assigned = file.map_or_else(Vec::new, |file| all_assigned_names(file, code));
+                for spec in child.named_children(&mut child.walk()) {
+                    let name = spec.child_by_field_name("name").map(|n| node_text(n, code));
+                    if spec.child_by_field_name("value").is_some()
+                        && !name.is_some_and(|name| assigned.iter().any(|a| a == name))
+                    {
+                        collect_spec_assignments(spec, code, scope.clone(), assignments);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -400,8 +423,7 @@ fn collect_spec_assignments(
         }
     }
 
-    let mut scope_values = source_bindings(assignments, &scope);
-    scope_values.extend(source_bindings(assignments, &Scope::Global));
+    let mut scope_values = merged_source_bindings(assignments, &scope);
 
     for (index, ident) in identifiers.into_iter().enumerate() {
         let variable_name = node_text(ident, code).to_string();
@@ -461,7 +483,7 @@ fn collect_local_assignments(
     assignments: &mut HashMap<AssignmentKey, Assignment>,
 ) {
     let scope = Scope::Function(function_signature.to_string());
-    let mut scope_values = source_bindings(assignments, &Scope::Global);
+    let mut scope_values = merged_source_bindings(assignments, &scope);
     walk_named(body, &mut |node| match node.kind() {
         "short_var_declaration" | "assignment_statement" => {
             let pairs = assignment_pairs(node, code);
@@ -665,6 +687,17 @@ fn assignment_pairs<'a>(node: Node<'a>, code: &'a str) -> Vec<(String, Node<'a>)
         .collect()
 }
 
+/// Names of `var a, b = 1, 2` with their values.
+fn declared_pairs<'a>(spec: Node<'a>, code: &str) -> Vec<(String, Node<'a>)> {
+    let values = spec.child_by_field_name("value").map(operands);
+    spec.children_by_field_name("name", &mut spec.walk())
+        // The field also holds the commas.
+        .filter(Node::is_named)
+        .map(|name| node_text(name, code).to_string())
+        .zip(values.unwrap_or_default())
+        .collect()
+}
+
 fn collect_map_literal_entries(
     variable_name: String,
     value_node: Node,
@@ -711,12 +744,14 @@ fn collect_call_statements(
     code: &str,
     callable: &Callable,
     assignments: &HashMap<AssignmentKey, Assignment>,
+    hidden: Vec<String>,
     call_statements: &mut Vec<ParsedCallStatement>,
 ) {
     let function_span = body
         .parent()
         .map(|f| SourceSpan::new(f.start_byte() as u32, f.end_byte() as u32));
     let mut scope = source_bindings(assignments, &Scope::Global);
+    scope.extend(hidden.into_iter().map(|name| (name.clone(), name)));
     collect_calls_in_source_order(
         body,
         code,
@@ -825,10 +860,13 @@ fn collect_calls_in_source_order(
             TraversalItem::Node(node)
                 if matches!(
                     node.kind(),
-                    "short_var_declaration" | "assignment_statement"
+                    "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec"
                 ) =>
             {
-                let pairs = assignment_pairs(node, code);
+                let pairs = match node.kind() {
+                    "var_spec" | "const_spec" => declared_pairs(node, code),
+                    _ => assignment_pairs(node, code),
+                };
                 pending.push(TraversalItem::ApplyAssignments(pairs.clone()));
                 for (_, value) in pairs.into_iter().rev() {
                     pending.push(TraversalItem::Node(value));
@@ -886,7 +924,7 @@ fn collect_calls_in_source_order(
 /// Whether `value` mentions `name` as an identifier or selector, as in
 /// `r.Body = wrap(r.Body)`. Text inside string literals never counts, so
 /// `api := router.Group("/api")` is not self-referential.
-fn references_binding(value: Node, code: &str, name: &str) -> bool {
+pub(super) fn references_binding(value: Node, code: &str, name: &str) -> bool {
     if matches!(value.kind(), "identifier" | "selector_expression")
         && node_text(value, code) == name
     {

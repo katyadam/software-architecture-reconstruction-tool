@@ -1905,6 +1905,7 @@ name = "go-extractor"
 version = "0.1.0"
 dependencies = [
  "models",
+ "rayon",
  "statix",
  "tree-sitter",
  "tree-sitter-go",

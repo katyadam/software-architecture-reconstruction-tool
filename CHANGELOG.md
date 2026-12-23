@@ -36,6 +36,7 @@
 - Python: comments inside call arguments ignored, so `BASE +  # note` keeps its base (#60)
 - Deterministic callee choice when several callables match a call (#62, partial; see #101)
 - Services read their own value of a setting that other services define too; imports resolve to the nearest module; `cli` output order is stable (#101)
+- Go: constants and variables of another file of the package, or of an imported package, resolve in the file that reads them, whatever their case; a same-named constant of another package no longer wins. Also `var ( ... )` blocks, and one-word Kafka topics from a constant (#180)
 - Go: major-version imports (`chi/v5`) use the package name as alias (#68)
 - Syntax tree depth and source size limits; the CLI skips files it can't extract instead of aborting (#70)
 - Java: class route prefix only from the enclosing `@RequestMapping`/`@Path`, `method=` read, `@FeignClient` skipped, prefix arrays (#71)
