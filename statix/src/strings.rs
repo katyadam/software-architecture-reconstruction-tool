@@ -181,6 +181,26 @@ pub fn parenthesized(operand: &str) -> Option<&str> {
     operand.strip_prefix('(')?.strip_suffix(')')
 }
 
+pub fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Text of a `+` concatenation; `None` unless `value_of` knows every name in it.
+pub fn concat_text(expr: &str, value_of: &mut dyn FnMut(&str) -> Option<String>) -> Option<String> {
+    let values = split_concat(expr)
+        .into_iter()
+        .map(|operand| match (unquote(operand), parenthesized(operand)) {
+            (Some(literal), _) => Some(literal.to_string()),
+            (_, Some(inner)) => concat_text(inner, value_of),
+            _ if is_number(operand) => Some(operand.to_string()),
+            _ => value_of(operand),
+        })
+        .collect::<Option<Vec<String>>>()?;
+    // `1 + 2` is an addition, not a concatenation.
+    let adds = values.len() > 1 && values[..2].iter().all(|v| is_number(v));
+    (!adds).then(|| values.concat())
+}
+
 /// Operands of a `+` concatenation, trimmed; a `+` in quotes or parentheses does not split.
 pub fn split_concat(expr: &str) -> Vec<&str> {
     let (mut operands, mut quote, mut escaped) = (Vec::new(), None, false);

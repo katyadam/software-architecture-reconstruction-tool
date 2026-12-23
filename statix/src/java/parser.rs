@@ -214,6 +214,14 @@ fn parse_operand(node: Node, source: &str) -> Result<Expr, ParseError> {
     }
 }
 
+/// `Urls.BASE`. Unlike a name, an attribute without a value does not fail the evaluation.
+fn parse_field_access(node: Node, source: &str) -> Result<Expr, ParseError> {
+    Ok(Expr::Attr {
+        object: Box::new(Expr::Var(node_field_text(node, "object", source)?)),
+        field: node_field_text(node, "field", source)?,
+    })
+}
+
 fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
     match node.kind() {
         "true" => Ok(Expr::Literal("true".to_string())),
@@ -234,6 +242,8 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         )?))),
 
         "identifier" => Ok(Expr::Var(node_text(node, source)?)),
+
+        "field_access" => parse_field_access(node, source),
 
         "binary_expression" => {
             let op = node_field_text(node, "operator", source)?;

@@ -6,7 +6,7 @@ use models::ir::language_rules::{ConstantName, same_dir};
 use models::ir::project::TypedFileRecord;
 use models::ir::syntax::DeclaredTypes;
 use statix::import_graph::shared_components;
-use statix::strings::{parenthesized, split_concat};
+use statix::strings::{concat_text, parenthesized, split_concat};
 
 use crate::extraction::type_names::{
     enclosing, explicit_import, in_package, own_type, wildcard_candidates,
@@ -56,6 +56,44 @@ pub fn declaration<'a>(
         None => statically_imported(name, file, files),
     };
     found.unwrap_or(ConstantName::Undeclared)
+}
+
+/// Max declarations read per constant; bounds constants that refer to each other.
+const MAX_DECLARATIONS: usize = 64;
+
+/// Text of the constant `name`, see [`declaration`]; `None` unless all it is built from is known.
+pub fn text(
+    name: &str,
+    class: Option<&str>,
+    file: &TypedFileRecord,
+    files: &[TypedFileRecord],
+) -> Option<String> {
+    text_within(name, class, file, files, &mut 0)
+}
+
+fn text_within(
+    name: &str,
+    class: Option<&str>,
+    file: &TypedFileRecord,
+    files: &[TypedFileRecord],
+    read: &mut usize,
+) -> Option<String> {
+    *read += 1;
+    if *read > MAX_DECLARATIONS {
+        return None;
+    }
+    let ConstantName::Declared {
+        file: declaring,
+        class,
+        value,
+    } = declaration(name, class, file, files)
+    else {
+        return None;
+    };
+    let declaring = files.iter().find(|f| f.file_path == declaring)?;
+    concat_text(value, &mut |name| {
+        text_within(name, Some(class), declaring, files, read)
+    })
 }
 
 fn statically_imported<'a>(

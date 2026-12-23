@@ -1,5 +1,6 @@
 //! Service lookups by id (`loadBalancer.choose("SHOP")`) as the host text they stand for:
 //! the instance is its service id, `getHost()` the same, `getUri()` `"http://" + id`.
+//! Constants as their text: only the file that writes a name knows which one it means.
 
 use std::collections::HashSet;
 
@@ -7,20 +8,21 @@ use models::{
     Callable, Namespace,
     ir::{
         ast::{Expr, Stmt},
-        language_rules::ConstantName,
         project::TypedFileRecord,
     },
 };
 use statix::{
     expr::CONCAT_CALL,
     java::parser::parse_expression,
-    strings::{split_concat, unquote},
+    strings::{is_number, split_concat},
 };
 
 use crate::extraction::{
-    calls::type_inference::find_invoked_type, constants::declaration,
+    calls::type_inference::find_invoked_type,
+    constants,
     endpoints::annotations::strip_comments,
-    restcalls::identification::client_types::has_library_type, type_imports::TypeIndex,
+    restcalls::identification::client_types::has_library_type,
+    type_imports::{TypeIndex, resolve},
 };
 
 /// Methods that pass on the instances found, or one of them.
@@ -39,12 +41,14 @@ const SELECTORS: &[&str] = &[
 /// Source name for a value nothing is known about; no Java name starts like this by convention.
 const UNKNOWN: &str = "$value";
 
-/// Rewrites the lookups of one method.
+/// Rewrites the lookups and constants of one method.
 pub(super) struct ServiceLookups<'a> {
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
     index: &'a TypeIndex<'a>,
     method: &'a Callable,
+    /// Local variables declared so far; each hides a field of its name.
+    locals: HashSet<String>,
     /// Local variables that hold a lookup result.
     instances: HashSet<String>,
     /// Local variables that hold the `URI` of one.
@@ -63,6 +67,7 @@ impl<'a> ServiceLookups<'a> {
             files,
             index,
             method,
+            locals: HashSet::new(),
             instances: HashSet::new(),
             uris: HashSet::new(),
         }
@@ -70,6 +75,7 @@ impl<'a> ServiceLookups<'a> {
 
     pub fn rewrite_statements(&mut self, statements: &mut [Stmt]) {
         for statement in statements {
+            self.declare(statement);
             match statement {
                 Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value } => {
                     if self.instance(value).is_some() {
@@ -102,8 +108,9 @@ impl<'a> ServiceLookups<'a> {
     }
 
     /// Keeps the known part of every text a helper method returns.
-    pub fn keep_returned_text(&self, statements: &mut [Stmt]) {
+    pub fn keep_returned_text(&mut self, statements: &mut [Stmt]) {
         for statement in statements {
+            self.declare(statement);
             match statement {
                 Stmt::Return(value) => *value = self.returned(value),
                 Stmt::If {
@@ -126,7 +133,13 @@ impl<'a> ServiceLookups<'a> {
         }
     }
 
-    /// A URL template with its lookups rewritten; call after `rewrite_statements`.
+    fn declare(&mut self, statement: &Stmt) {
+        if let Stmt::Declaration { name, .. } = statement {
+            self.locals.insert(name.clone());
+        }
+    }
+
+    /// A URL template with its lookups and constants rewritten; call after `rewrite_statements`.
     pub fn rewrite_template(&self, template: &str) -> String {
         let template = strip_comments(template);
         let operands: Vec<String> = split_concat(&template)
@@ -134,7 +147,7 @@ impl<'a> ServiceLookups<'a> {
             .map(|operand| {
                 parse_expression(operand)
                     .map(|expr| (self.rewrite(&expr), expr))
-                    .filter(|(rewritten, expr)| rewritten != expr && *rewritten != Expr::Empty)
+                    .filter(|(rewritten, expr)| rewritten != expr && has_source(rewritten))
                     .map_or(operand.to_string(), |(rewritten, _)| source(&rewritten))
             })
             .collect();
@@ -146,8 +159,17 @@ impl<'a> ServiceLookups<'a> {
             return id;
         }
         match expr {
+            Expr::Var(_) | Expr::Attr { .. } => self
+                .constant(expr)
+                .map_or_else(|| expr.clone(), Expr::Literal),
             Expr::Concat(left, right) => {
-                Expr::Concat(Box::new(self.rewrite(left)), Box::new(self.rewrite(right)))
+                match (self.rewrite(left), self.rewrite(right)) {
+                    // An addition, not a concatenation.
+                    (Expr::Literal(l), Expr::Literal(r)) if is_number(&l) && is_number(&r) => {
+                        Expr::Empty
+                    }
+                    (left, right) => Expr::Concat(Box::new(left), Box::new(right)),
+                }
             }
             Expr::Call {
                 name,
@@ -162,7 +184,11 @@ impl<'a> ServiceLookups<'a> {
                 }
                 Expr::Call {
                     name: name.clone(),
-                    receiver: receiver.as_deref().map(|r| Box::new(self.rewrite(r))),
+                    receiver: receiver.as_deref().map(|r| match r {
+                        // `Urls.BASE.concat(..)` is another text than the constant.
+                        Expr::Var(_) | Expr::Attr { .. } => Box::new(r.clone()),
+                        _ => Box::new(self.rewrite(r)),
+                    }),
                     args: args.iter().map(|arg| self.rewrite(arg)).collect(),
                 }
             }
@@ -242,17 +268,37 @@ impl<'a> ServiceLookups<'a> {
         let Expr::Var(name) = id else {
             return self.rewrite(id);
         };
+        self.text_of(name).map_or_else(|| id.clone(), Expr::Literal)
+    }
+
+    /// Text of the constant that `expr` (`BASE`, `Urls.BASE`) names.
+    // ponytail: constants are told by their spelling; read the modifiers for `Urls.base` (#217).
+    fn constant(&self, expr: &Expr) -> Option<String> {
+        let name = match expr {
+            Expr::Var(name) => name.clone(),
+            Expr::Attr { object, field } => match object.as_ref() {
+                Expr::Var(object) => format!("{object}.{field}"),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let (owner, constant) = name.rsplit_once('.').unwrap_or(("", &name));
+        // Most owners are library types; the index tells without a look at every file.
+        let declared = owner.is_empty() || resolve(owner, self.file, self.index).is_some();
+        (declared && !constant.contains(char::is_lowercase))
+            .then(|| self.text_of(&name))
+            .flatten()
+    }
+
+    /// Text of the field `name` as this method sees it, unless a local variable hides it.
+    fn text_of(&self, name: &str) -> Option<String> {
+        if self.locals.contains(name) || self.method.parameters.iter().any(|p| p.name == name) {
+            return None;
+        }
         let nested = format!(".{}", self.class());
         let mut types = self.file.declared_types.constants.keys();
         let class = types.find(|path| path.as_str() == self.class() || path.ends_with(&nested));
-        match declaration(name, class.map(String::as_str), self.file, self.files) {
-            ConstantName::Declared { value, .. }
-                if !self.method.parameters.iter().any(|p| p.name == *name) =>
-            {
-                unquote(value.trim()).map_or(id.clone(), |text| Expr::Literal(text.to_string()))
-            }
-            _ => id.clone(),
-        }
+        constants::text(name, class.map(String::as_str), self.file, self.files)
     }
 
     fn class(&self) -> &str {
@@ -288,11 +334,20 @@ fn concat(args: Vec<Expr>) -> Expr {
     }
 }
 
+/// A call that is still one is better known by its own text.
+fn has_source(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { name, .. } => name == CONCAT_CALL,
+        other => *other != Expr::Empty,
+    }
+}
+
 /// Java text of a rewritten operand.
 fn source(expr: &Expr) -> String {
     match expr {
         Expr::Literal(text) => format!("\"{text}\""),
         Expr::Var(name) => name.clone(),
+        Expr::Attr { object, field } => format!("{}.{field}", source(object)),
         Expr::Concat(left, right) => format!("{} + {}", source(left), source(right)),
         Expr::Call { name, args, .. } if name == CONCAT_CALL => {
             args.iter().map(source).collect::<Vec<_>>().join(" + ")
