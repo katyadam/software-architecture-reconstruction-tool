@@ -4,7 +4,7 @@ use synthesizer::{
     connectors::dto::Constant, direct_cm_build, direct_imcg_build, direct_sdg_build,
 };
 
-use super::helpers::{extract_from_dirs, fixture_base};
+use super::helpers::{extract_from_dirs, fixture_base, write};
 
 #[tokio::test]
 async fn java_two_services_full_pipeline() {
@@ -136,4 +136,76 @@ async fn java_two_services_full_pipeline() {
         !imcg.calls.is_empty(),
         "IMCG should contain calls (intra- and/or inter-service)"
     );
+}
+
+/// Edges between services and calls in the IMCG of an `alpha` whose class `Caller` has `member`.
+fn edges_and_calls(member: &str) -> (Vec<(String, String)>, usize) {
+    let dir = tempfile::tempdir().expect("temporary project directory");
+    let caller = format!(
+        "package a;\npublic class Caller {{\n  static RestTemplate rest = new RestTemplate();\n  {member}\n}}\n"
+    );
+    let controller = "package b;\n@RestController\npublic class Items {\n  @GetMapping(\"/items\")\n  public String all() { return \"\"; }\n}\n";
+    write(
+        dir.path(),
+        &[
+            ("alpha/Caller.java", caller.as_str()),
+            (
+                "alpha/Urls.java",
+                "package a;\nclass Urls { static final String BASE = \"http://beta:8080\"; }\n",
+            ),
+            ("beta/Items.java", controller),
+        ],
+    );
+    let service = |name: &str| ServiceDescription {
+        java_analysis: None,
+        name: name.to_string(),
+        base_dir_path: dir.path().join(name).to_string_lossy().into_owned(),
+        urls: vec![format!("http://{name}:8080")],
+    };
+    let config = ConfigurationData {
+        service_descriptions: vec![service("alpha"), service("beta")],
+    };
+    let aggregate = extract_from_dirs(&[dir.path()]);
+    let sdg = direct_sdg_build(&aggregate, &config, &[]);
+    let imcg = direct_imcg_build(&aggregate, &config, &sdg);
+    let edges = sdg
+        .connections
+        .iter()
+        .map(|c| (c.source_id.clone(), c.target_id.clone()))
+        .collect();
+    let calls = serde_json::to_value(&imcg.calls).expect("calls serialize");
+    let calls = calls.as_array().map_or(0, |calls| {
+        calls.iter().filter(|c| !c["request"].is_null()).count()
+    });
+    (edges, calls)
+}
+
+#[test]
+fn rest_call_in_a_constructor_is_linked() {
+    let edge = vec![("alpha".to_string(), "beta".to_string())];
+    for url in [
+        "\"http://beta:8080/items\"",
+        "Urls.BASE + \"/items\"",
+        "url",
+    ] {
+        let member = format!(
+            "Caller() {{ String url = Urls.BASE + \"/items\"; rest.getForObject({url}, String.class); }}"
+        );
+        assert_eq!(edges_and_calls(&member), (edge.clone(), 1), "{url}");
+    }
+}
+
+/// No callable encloses these calls: the SDG has the edge, the IMCG goes without.
+#[test]
+fn rest_call_outside_every_callable_does_not_abort() {
+    let call = "rest.getForObject(\"http://beta:8080/items\", String.class)";
+    let edge = vec![("alpha".to_string(), "beta".to_string())];
+    for member in [
+        format!("String s = {call};"),
+        format!("static {{ {call}; }}"),
+        format!("{{ {call}; }}"),
+        format!("Runnable r = () -> {call};"),
+    ] {
+        assert_eq!(edges_and_calls(&member), (edge.clone(), 0), "{member}");
+    }
 }

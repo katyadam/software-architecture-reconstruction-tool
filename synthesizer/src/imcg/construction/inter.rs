@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
 
+use log::warn;
 use models::{CallStatement, Callable, ResolvedCallEdge, configuration::ServiceDescription};
 
 use crate::{
@@ -59,32 +60,37 @@ impl ImcgBuilderImpl {
         &self,
         sdg: &Sdg,
         callables_map: &HashMap<String, ServiceCallable>,
-    ) -> Result<Vec<Call>, BuilderError> {
+    ) -> Vec<Call> {
         sdg.connections
             .iter()
             .flat_map(|connection| connection.requests.iter())
-            .map(|request| self.create_call_from_request(request, callables_map))
+            .filter_map(|request| self.create_call_from_request(request, callables_map))
             .collect()
     }
 
+    /// `None` when a side lies outside every known callable, like a field initialiser: the
+    /// SDG keeps the request, the call graph has no node for it.
     fn create_call_from_request(
         &self,
         request: &Request,
         callables_map: &HashMap<String, ServiceCallable>,
-    ) -> Result<Call, BuilderError> {
-        let endpoint = callables_map
-            .get(&request.endpoint.function_hash)
-            .ok_or_else(|| {
-                BuilderError::Error(format!("Missing endpoint function: {:?}", request.endpoint))
-            })?;
+    ) -> Option<Call> {
+        let Some(endpoint) = callables_map.get(&request.endpoint.function_hash) else {
+            warn!(
+                "[imcg] no call edge, missing endpoint function: {:?}",
+                request.endpoint
+            );
+            return None;
+        };
+        let Some(restcall) = callables_map.get(&request.restcall.function_hash) else {
+            warn!(
+                "[imcg] no call edge, missing restcall function: {:?}",
+                request.restcall
+            );
+            return None;
+        };
 
-        let restcall = callables_map
-            .get(&request.restcall.function_hash)
-            .ok_or_else(|| {
-                BuilderError::Error(format!("Missing restcall function: {:?}", request.restcall))
-            })?;
-
-        Ok(Call::new(
+        Some(Call::new(
             restcall.callable.signature.clone(),
             endpoint.callable.signature.clone(),
             Some(request.clone()),
@@ -106,7 +112,7 @@ impl ImcgBuilder for ImcgBuilderImpl {
         let cg_builder = CallGraphBuilderImpl::new();
         let intra_cg = cg_builder.build(&service_callables, &callables_map, call_statements)?;
 
-        let mut imcg_calls = self.create_imcg_calls(sdg, &callables_map)?;
+        let mut imcg_calls = self.create_imcg_calls(sdg, &callables_map);
         let mut merged_calls = intra_cg.calls;
         // Add only known and distinct provider edges; unresolved or duplicate data cannot
         // introduce speculative relationships into the reconstructed architecture.

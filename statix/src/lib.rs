@@ -37,7 +37,7 @@ pub mod symbolic;
 pub mod util;
 pub mod visitor;
 
-/// Parse all methods and return a `ParsedCallable` map keyed by the mangled header
+/// Parse all methods and constructors and return a `ParsedCallable` map keyed by the mangled header
 /// (e.g. `"String getUrl()"`, `"boolean send(String,int)"`), and by the hash of the method text.
 /// Both forms are expected by `symbolic_evaluation`.
 pub fn parse_java(tree: &Tree, code: &str) -> HashMap<String, ParsedCallable> {
@@ -83,7 +83,7 @@ pub fn parse_java(tree: &Tree, code: &str) -> HashMap<String, ParsedCallable> {
             parameters,
             return_type: Some(return_type),
             is_async: false,
-            is_constructor: false,
+            is_constructor: method_node.kind() == "constructor_declaration",
             hash: String::new(),
             file_path: String::new(),
         };
