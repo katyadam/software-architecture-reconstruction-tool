@@ -24,6 +24,26 @@ impl crate::matcher::CallableMatcher for PythonCallableMatcher {
         true
     }
 
+    /// `{name}` of an f-string.
+    fn fill_holes(&self, text: &str, value_of: &dyn Fn(&str) -> Option<String>) -> String {
+        if text.contains("{{") || text.contains("}}") {
+            return text.to_string(); // Escaped braces are no holes.
+        }
+        let mut parts = text.split('{');
+        let mut filled = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            let hole = part.split_once('}');
+            match hole.and_then(|(name, rest)| Some((value_of(name.trim())?, rest))) {
+                Some((value, rest)) => filled += &(value + rest),
+                None => {
+                    filled.push('{');
+                    filled += part;
+                }
+            }
+        }
+        filled
+    }
+
     fn clone_box(&self) -> Box<dyn crate::matcher::CallableMatcher> {
         Box::new(self.clone())
     }

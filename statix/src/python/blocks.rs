@@ -6,12 +6,11 @@ use std::collections::{BTreeSet, HashSet};
 use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
-use super::parser::{bind, bind_unknown, bound_names, parse_block, parse_expr};
+use super::parser::{OWN_BREAKS, bind, bind_unknown, bound_names, parse_block, parse_expr};
 use crate::{
-    blocks::{each_value, may_repeat, may_run},
+    blocks::{each_value, has_break, may_repeat, may_run, unsure},
     call_site::either,
     expr::CONCAT_CALL,
-    symbolic::has_effect,
     util::{named_operands, node_text, site},
 };
 
@@ -36,7 +35,50 @@ pub(super) fn parse_contained(
     source: &str,
     scope_vars: &mut HashSet<String>,
 ) -> Vec<Stmt> {
+    if !in_function(node) {
+        return vec![];
+    }
     contained(parse_block(node, source, scope_vars).unwrap_or_default())
+}
+
+/// Module constants have one value: a block that may change it is not read.
+pub(super) fn in_function(node: Node) -> bool {
+    std::iter::successors(node.parent(), Node::parent).any(|n| n.kind() == "function_definition")
+}
+
+/// `x = f(x)` in a block, where the new value is not known: the old one stays possible.
+pub(super) fn keeps_old_value(assignment: Node, value: &Expr, source: &str) -> bool {
+    let is_unknown = match value {
+        Expr::Empty => true,
+        Expr::Call { receiver, .. } => !matches!(receiver.as_deref(), Some(Expr::Var(_))),
+        _ => false,
+    };
+    let around = std::iter::successors(assignment.parent(), Node::parent);
+    let in_block = around
+        .take_while(|n| n.kind() != "function_definition")
+        .any(|n| {
+            matches!(
+                n.kind(),
+                "for_statement" | "while_statement" | "match_statement" | "finally_clause"
+            ) || n.kind() == "else_clause" && n.parent().is_some_and(|p| p.kind() != "if_statement")
+        });
+    is_unknown && in_block && reads_itself(assignment, source)
+}
+
+fn reads_itself(assignment: Node, source: &str) -> bool {
+    let text = |node: Node| node_text(node, source).ok();
+    let name = assignment.child_by_field_name("left").and_then(text);
+    let mut pending: Vec<Node> = assignment
+        .child_by_field_name("right")
+        .into_iter()
+        .collect();
+    while let Some(node) = pending.pop() {
+        if node.kind() == "identifier" && text(node) == name {
+            return true;
+        }
+        pending.extend(named_operands(node));
+    }
+    false
 }
 
 /// `finally`: it always runs.
@@ -49,12 +91,8 @@ pub(super) fn parse_finally(
     for block in named_operands(node) {
         stmts.extend(parse_contained(block, source, scope_vars));
     }
-    let condition = match has_effect(&stmts) {
-        true => Expr::Literal("true".to_string()),
-        false => Expr::Empty,
-    };
     vec![Stmt::If {
-        condition,
+        condition: Expr::Literal("true".to_string()),
         then_branch: stmts,
         else_branch: None,
     }]
@@ -62,21 +100,48 @@ pub(super) fn parse_finally(
 
 /// `for` and `while`, with their `else`.
 pub(super) fn parse_loop(node: Node, source: &str, scope_vars: &mut HashSet<String>) -> Vec<Stmt> {
-    let mut body = loop_targets(node, source, scope_vars);
+    let targets = loop_targets(node, source, scope_vars);
+    let block = node.child_by_field_name("body");
+    let mut body: Vec<Stmt> = block
+        .map(|block| site(block, SiteKind::Loop))
+        .into_iter()
+        .collect();
+    body.extend(targets.iter().cloned());
     if let Some(condition) = node.child_by_field_name("condition") {
         body.push(site(condition, SiteKind::Statement));
     }
-    if let Some(block) = node.child_by_field_name("body") {
-        body.extend(parse_contained(block, source, scope_vars));
-    }
-    let mut stmts = may_repeat(body, counters(node, source), false);
-    if let Some(block) = node
+    let inside = block.map(|block| parse_contained(block, source, scope_vars));
+    body.extend(inside.unwrap_or_default());
+
+    // Before the loop: the values of a run that ended with `break` do not lead there.
+    let other = node
         .child_by_field_name("alternative")
-        .and_then(|other| other.child_by_field_name("body"))
-    {
-        stmts.extend(may_run(parse_contained(block, source, scope_vars)));
+        .and_then(|other| other.child_by_field_name("body"));
+    let mut stmts = Vec::new();
+    if let Some(other) = other {
+        stmts = unsure(&body);
+        stmts.extend(parse_contained(other, source, scope_vars));
+        stmts = may_run(stmts);
     }
+    let last = block.and_then(|block| last_target(&targets, block, source));
+    stmts.extend(may_repeat(body, counters(node, source), false));
+    stmts.extend(last);
     stmts
+}
+
+/// The target of a loop over literals has the last one behind it.
+fn last_target(targets: &[Stmt], block: Node, source: &str) -> Option<Stmt> {
+    let [Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value }] = targets else {
+        return None;
+    };
+    let Expr::Joined { vals } = value else {
+        return None;
+    };
+    let is_rebound =
+        has_break(block, &OWN_BREAKS) || bound_names(block, false, source).contains(name);
+    let value = vals.last().filter(|_| !is_rebound)?.clone();
+    let name = name.clone();
+    Some(Stmt::Assignment { name, value })
 }
 
 /// The names that `for` binds: unknown, or each text of `for url in ["a", "b"]`.

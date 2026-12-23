@@ -103,6 +103,19 @@ impl<'a> SymbolicEvaluator<'a> {
         Ok((block, returned))
     }
 
+    /// A text that is joined with others gets the values that its holes have now: later, its
+    /// branch is not known.
+    fn filled(&self, value: &Expr) -> Expr {
+        let Expr::Literal(text) = value else {
+            return value.clone();
+        };
+        let value_of = |name: &str| match self.env.get(name)? {
+            (_, Expr::Literal(value)) if !value.contains('{') => Some(value.clone()),
+            _ => None,
+        };
+        Expr::Literal(self.ctx.matcher.fill_holes(text, &value_of))
+    }
+
     fn merge_new_vars(&mut self, branch_evaluator: &Self) {
         for (key, (dtype, val)) in &branch_evaluator.env {
             if !self.env.contains_key(key) {
@@ -142,10 +155,11 @@ impl<'a> SymbolicEvaluator<'a> {
                 ))
             })?;
             if a_val != b_val {
+                let (a_val, b_val) = (branch_a.filled(a_val), branch_b.filled(b_val));
                 let joined = if let Some(cond) = sym_cond {
-                    self.join(cond, a_val, b_val)?.1
+                    self.join(cond, &a_val, &b_val)?.1
                 } else {
-                    joined(a_val, b_val)
+                    joined(&a_val, &b_val)
                 };
                 self.env
                     .get_mut(key)
@@ -179,6 +193,7 @@ impl<'a> SymbolicEvaluator<'a> {
             .collect();
 
         for (key, dtype, a_val, b_val) in new_both {
+            let (a_val, b_val) = (branch_a.filled(&a_val), branch_b.filled(&b_val));
             let joined = if let Some(cond) = sym_cond {
                 self.join(cond, &a_val, &b_val)?.1
             } else {
@@ -542,6 +557,10 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                 self.env.insert(name.clone(), (None, Expr::Empty));
                 Ok(())
             }
+            Stmt::Replay { name, value } => {
+                self.visit_replay(name, value);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -638,6 +657,37 @@ fn is_same_class(a: &Callable, b: &Callable) -> bool {
     a.namespace == b.namespace && a.file_path == b.file_path
 }
 
+impl SymbolicEvaluator<'_> {
+    /// Joins what a run of the loop before can have assigned with the value from before the loop.
+    fn visit_replay(&mut self, name: &str, value: &Expr) {
+        let declares = self.ctx.matcher.assignment_declares();
+        // ponytail: one run is replayed, so for exact values nothing is sure; Java still
+        // takes them for all values.
+        let is_unsure = self.ctx.exact && declares;
+        let new = match self.visit_expr(value) {
+            Ok((_, new)) if !is_unsure => self.filled(&new),
+            _ => Expr::Empty,
+        };
+        let old = self
+            .env
+            .get(name)
+            .map(|(dtype, old)| (dtype.clone(), self.filled(old)));
+        match old {
+            _ if is_unsure => {
+                self.env.insert(name.to_string(), (None, new));
+            }
+            Some((dtype, old)) if old != new => {
+                self.env
+                    .insert(name.to_string(), (dtype, joined(&new, &old)));
+            }
+            None if declares && new != Expr::Empty => {
+                self.env.insert(name.to_string(), (None, new));
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Can `stmts` change a value or return one? If not, no need to copy the environment.
 pub fn has_effect(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
@@ -647,11 +697,11 @@ pub fn has_effect(stmts: &[Stmt]) -> bool {
             else_branch,
         } => {
             // Unknown names in a condition can fail the evaluation.
-            *condition != Expr::Empty
+            !matches!(condition, Expr::Empty | Expr::Literal(_))
                 || has_effect(then_branch)
                 || has_effect(else_branch.as_deref().unwrap_or_default())
         }
-        Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Empty => false,
+        Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Leave | Stmt::Empty => false,
         _ => true,
     })
 }

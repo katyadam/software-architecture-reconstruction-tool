@@ -73,7 +73,9 @@ impl<'a> ServiceLookups<'a> {
     pub fn rewrite_statements(&mut self, statements: &mut [Stmt]) {
         for statement in statements {
             match statement {
-                Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value } => {
+                Stmt::Declaration { name, value, .. }
+                | Stmt::Assignment { name, value }
+                | Stmt::Replay { name, value } => {
                     if self.instance(value).is_some() {
                         self.instances.insert(name.clone());
                     } else if self.uri(value).is_some() {
@@ -98,7 +100,7 @@ impl<'a> ServiceLookups<'a> {
                     self.rewrite_statements(catch_branch);
                 }
                 Stmt::Return(value) => *value = self.rewrite(value),
-                Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Empty => {}
+                Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Leave | Stmt::Empty => {}
             }
         }
     }

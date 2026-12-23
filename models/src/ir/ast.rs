@@ -73,6 +73,14 @@ pub enum Stmt {
     },
     /// Code that is not read binds this name.
     Unread(String),
+    /// A run of the loop before can have made this assignment, which also stands in the body.
+    /// `x = x`: it can have made another one, whose value is not known.
+    Replay {
+        name: String,
+        value: Expr,
+    },
+    /// `break` or `continue`.
+    Leave,
     Empty,
 }
 
@@ -83,6 +91,8 @@ pub enum SiteKind {
     Later,
     /// First in a `finally`: it also runs after a `return` in the `try`.
     Finally,
+    /// First in the body of a loop: control comes behind it also from a `break`.
+    Loop,
     /// First in the `else` of a `try`: its handlers do not handle errors from there on.
     Else,
 }

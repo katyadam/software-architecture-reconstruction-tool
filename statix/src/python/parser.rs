@@ -6,13 +6,16 @@ use models::{
 };
 use tree_sitter::Node;
 
-use super::blocks::{parse_contained, parse_finally, parse_loop, parse_match};
+use super::blocks::{
+    in_function, keeps_old_value, parse_contained, parse_finally, parse_loop, parse_match,
+};
 use crate::{
-    blocks::{MAX_LEAVES, has_break, may_stop_after_each},
+    blocks::{MAX_LEAVES, has_break, may_run, may_stop_after_each},
     call_site::either,
     error::ParseError,
     python::{env_lookup::env_lookup, matcher::python_convert_full_header_to_mangled_name},
     strings,
+    symbolic::has_effect,
     util::{named_operands, node_field_text, node_text, node_text_without_comments, site},
 };
 
@@ -137,7 +140,12 @@ pub(super) fn parse_block(
             let mut inside = vec![site(scope, kind)];
             inside.extend(unread(scope, source));
             inside.push(site(scope, SiteKind::Statement));
-            stmts.extend(either(vec![inside, vec![]]));
+            // What it binds is gone after it.
+            stmts.push(Stmt::If {
+                condition: Expr::Literal("false".to_string()),
+                then_branch: inside,
+                else_branch: None,
+            });
         }
         match child.kind() {
             // Difference between Python and Java is the declaration style. For Python we are using Declare-on-Write
@@ -146,37 +154,7 @@ pub(super) fn parse_block(
                     "expression_statement inner".to_string(),
                 ))?;
                 if inner.kind() == "assignment" {
-                    let name = node_field_text(inner, "left", source)?;
-
-                    // This is really weird Python thing:
-                    // a = 5
-                    // a: int
-                    // This means |a| gets 5 and in the next line gets datatype int, but still remains 5
-                    // Tree-sitter takes declaration as assignment without RHS
-                    if let Some(right_node) = inner.child_by_field_name("right") {
-                        let value = parse_expr(right_node, source)?;
-                        let targets = unpacked_names(inner, source);
-                        // `a = b = x` and `a, o.b = x`: only the whole left side has a value.
-                        if right_node.kind() == "assignment" {
-                            stmts.extend(unread(right_node, source));
-                        } else if targets.is_empty() && left_is_pattern(inner) {
-                            stmts.extend(unread(inner, source));
-                        }
-                        stmts.push(bind(name.clone(), value, scope_vars));
-                        for (at, target) in targets.into_iter().enumerate() {
-                            let element = Expr::Attr {
-                                object: Box::new(Expr::Var(name.clone())),
-                                field: at.to_string(),
-                            };
-                            stmts.push(bind(target, element, scope_vars));
-                        }
-                    } else {
-                        stmts.push(Stmt::Declaration {
-                            name,
-                            dtype: None,
-                            value: Expr::Empty,
-                        });
-                    }
+                    stmts.extend(parse_assignment(inner, source, scope_vars)?);
                 }
             }
             "if_statement" => {
@@ -201,10 +179,13 @@ pub(super) fn parse_block(
                     .map_or(Ok(Expr::Empty), |n| parse_expr(*n, source))?;
                 stmts.push(Stmt::Return(expr));
             }
-            "for_statement" | "while_statement" => {
+            "break_statement" | "continue_statement" => stmts.push(Stmt::Leave),
+            "for_statement" | "while_statement" if in_function(child) => {
                 stmts.extend(parse_loop(child, source, scope_vars));
             }
-            "match_statement" => stmts.extend(parse_match(child, source, scope_vars)),
+            "match_statement" if in_function(child) => {
+                stmts.extend(parse_match(child, source, scope_vars))
+            }
             _ => {}
         }
         if groups.len() < MAX_LEAVES && has_break(child, &OWN_BREAKS) {
@@ -215,8 +196,56 @@ pub(super) fn parse_block(
     Ok(may_stop_after_each(groups))
 }
 
+fn parse_assignment(
+    inner: Node,
+    source: &str,
+    scope_vars: &mut HashSet<String>,
+) -> Result<Vec<Stmt>, ParseError> {
+    let mut stmts = Vec::new();
+    let name = node_field_text(inner, "left", source)?;
+
+    // This is really weird Python thing:
+    // a = 5
+    // a: int
+    // This means |a| gets 5 and in the next line gets datatype int, but still remains 5
+    // Tree-sitter takes declaration as assignment without RHS
+    if let Some(right_node) = inner.child_by_field_name("right") {
+        let value = parse_expr(right_node, source)?;
+        let targets = unpacked_names(inner, source);
+        // `a = b = x` and `a, o.b = x`: only the whole left side has a value.
+        if right_node.kind() == "assignment" {
+            stmts.extend(unread(right_node, source));
+        } else if targets.is_empty() && left_is_pattern(inner) {
+            stmts.extend(unread(inner, source));
+        }
+        if keeps_old_value(inner, &value, source) {
+            stmts.push(Stmt::Unread(name.clone()));
+            stmts.push(Stmt::Replay {
+                name: name.clone(),
+                value,
+            });
+        } else {
+            stmts.push(bind(name.clone(), value, scope_vars));
+        }
+        for (at, target) in targets.into_iter().enumerate() {
+            let element = Expr::Attr {
+                object: Box::new(Expr::Var(name.clone())),
+                field: at.to_string(),
+            };
+            stmts.push(bind(target, element, scope_vars));
+        }
+    } else {
+        stmts.push(Stmt::Declaration {
+            name,
+            dtype: None,
+            value: Expr::Empty,
+        });
+    }
+    Ok(stmts)
+}
+
 /// Statements whose `break`s leave only them.
-const OWN_BREAKS: [&str; 4] = [
+pub(super) const OWN_BREAKS: [&str; 4] = [
     "for_statement",
     "while_statement",
     "function_definition",
@@ -545,13 +574,13 @@ fn parse_try(
     // first assigned in the try body produce Declaration (not Assignment) in
     // the except branch, enabling the evaluator to join them correctly.
     let mut bound = HashSet::new();
-    let (mut catches, mut last) = (Vec::new(), Vec::new());
+    let (mut catches, mut other, mut last) = (Vec::new(), Vec::new(), Vec::new());
     for child in node.named_children(&mut node.walk()) {
         match child.kind() {
             "else_clause" => {
                 try_branch.push(site(child, SiteKind::Else));
                 if let Some(body) = child.child_by_field_name("body") {
-                    try_branch.extend(parse_contained(body, source, scope_vars));
+                    other = parse_contained(body, source, scope_vars);
                 }
             }
             "finally_clause" => last = parse_finally(child, source, scope_vars),
@@ -569,12 +598,18 @@ fn parse_try(
     }
 
     scope_vars.extend(bound);
-    let mut stmts = handled(try_branch, either(catches));
+    let mut stmts = handled(try_branch, other, either(catches));
     stmts.extend(last);
     Ok(stmts)
 }
 
-fn handled(try_branch: Vec<Stmt>, catch_branch: Vec<Stmt>) -> Vec<Stmt> {
+/// `other`: the statements of the `else`.
+fn handled(mut try_branch: Vec<Stmt>, other: Vec<Stmt>, catch_branch: Vec<Stmt>) -> Vec<Stmt> {
+    // Handlers without an effect are left out, so the way around the `else` must stay.
+    try_branch.extend(match has_effect(&catch_branch) {
+        true => other,
+        false => may_run(other),
+    });
     match catch_branch.is_empty() {
         true => try_branch,
         false => vec![Stmt::TryCatch {

@@ -49,13 +49,12 @@ fn known_values(bound: &Expr, fields: &[DestinationField]) -> Vec<String> {
         return vec![];
     }
     let mut values = literals(std::slice::from_ref(bound));
-    if values.iter().any(|v| v.contains(['{', '}'])) {
-        return vec![]; // A hole: that value is not known.
-    }
-    // The empty exchange is the default one. Quotes are syntax in the source form of a field.
+    // The empty exchange is the default one. Quotes and holes are syntax in the source form
+    // of a field.
     let default = fields == [DestinationField::Exchange];
     values.retain(|v| {
-        (default && v.is_empty() || has_text(&Expr::Literal(v.clone()))) && !v.contains('"')
+        (default && v.is_empty() || has_text(&Expr::Literal(v.clone())))
+            && !v.contains(['"', '{', '}'])
     });
     values
 }

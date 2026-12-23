@@ -65,46 +65,52 @@ pub(crate) fn may_repeat(
     collect_bound(&body, &mut bound);
     let mut unknown = counters;
     let mut assigned: Vec<(&String, &Expr)> = Vec::new();
-    let mut changed = BTreeSet::new();
-    for stmt in bound {
+    for stmt in &bound {
         match stmt {
             // What the body declares has no value yet.
             Stmt::Declaration { name, .. } if block_scope => {
                 unknown.insert(name.clone());
             }
-            Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value } => {
-                if !assigned.contains(&(name, value)) {
-                    assigned.push((name, value));
-                }
-            }
-            Stmt::Unread(name) => {
-                changed.insert(name);
+            Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value }
+                if !assigned.contains(&(name, value)) =>
+            {
+                assigned.push((name, value));
             }
             _ => {}
-        }
-    }
-    // A value made from another one of the loop can be a new one in every run.
-    let names: BTreeSet<&String> = assigned.iter().map(|(name, _)| *name).collect();
-    for (name, value) in &assigned {
-        if names.iter().any(|other| reads(value, other)) {
-            changed.insert(*name);
         }
     }
     // Not `url += x`: it has a new value in every run.
     assigned.retain(|(name, value)| {
         !reads(value, name) && !unknown.iter().any(|name| reads(value, name))
     });
-    let changed = changed.into_iter().cloned().map(Stmt::Unread);
-    let mut stmts: Vec<Stmt> = changed.collect();
+    let mut stmts = unsure(&body);
     stmts.extend(unknown.into_iter().map(declare_unknown));
-    for (name, value) in assigned {
-        stmts.extend(may_run(vec![Stmt::Assignment {
-            name: name.clone(),
-            value: value.clone(),
-        }]));
-    }
+    stmts.extend(assigned.into_iter().map(|(name, value)| Stmt::Replay {
+        name: name.clone(),
+        value: value.clone(),
+    }));
     stmts.extend(body);
     may_run(stmts)
+}
+
+/// Every name that `stmts` bind can have another value.
+pub(crate) fn unsure(stmts: &[Stmt]) -> Vec<Stmt> {
+    let mut bound = Vec::new();
+    collect_bound(stmts, &mut bound);
+    let names = bound.into_iter().filter_map(|stmt| match stmt {
+        Stmt::Declaration { name, .. } | Stmt::Assignment { name, .. } | Stmt::Unread(name) => {
+            Some(name.clone())
+        }
+        _ => None,
+    });
+    let names: BTreeSet<String> = names.collect();
+    names
+        .into_iter()
+        .map(|name| Stmt::Replay {
+            value: Expr::Var(name.clone()),
+            name,
+        })
+        .collect()
 }
 
 /// Leaves `names` without a value.
@@ -128,9 +134,9 @@ pub(crate) fn declare_unknown(name: String) -> Stmt {
 pub(crate) fn each_value(stmts: &mut [Stmt], change: &mut impl FnMut(Option<&str>, &mut Expr)) {
     for stmt in stmts {
         match stmt {
-            Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value } => {
-                change(Some(name), value)
-            }
+            Stmt::Declaration { name, value, .. }
+            | Stmt::Assignment { name, value }
+            | Stmt::Replay { name, value } => change(Some(name), value),
             Stmt::Return(value) => change(None, value),
             Stmt::If {
                 condition,
@@ -148,7 +154,7 @@ pub(crate) fn each_value(stmts: &mut [Stmt], change: &mut impl FnMut(Option<&str
                 each_value(try_branch, change);
                 each_value(catch_branch, change);
             }
-            Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Empty => {}
+            Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Leave | Stmt::Empty => {}
         }
     }
 }

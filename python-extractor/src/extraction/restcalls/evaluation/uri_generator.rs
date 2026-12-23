@@ -28,16 +28,14 @@ pub fn generate_target_uris(
     let resolved_parts: Vec<ResolvedPart> =
         get_resolved_parts(template, analysis_result, enums_map);
 
-    combined(resolved_parts)
-}
-
-fn combined(parts: Vec<ResolvedPart>) -> Vec<String> {
-    parts.into_iter().fold(vec!["".to_string()], |acc, parts| {
-        acc.iter()
-            .flat_map(|base| parts.iter().map(move |part| format!("{base}{part}")))
-            .take(MAX_TARGET_URIS)
-            .collect()
-    })
+    resolved_parts
+        .into_iter()
+        .fold(vec!["".to_string()], |acc, parts| {
+            acc.iter()
+                .flat_map(|base| parts.iter().map(move |part| format!("{base}{part}")))
+                .take(MAX_TARGET_URIS)
+                .collect()
+        })
 }
 
 fn get_resolved_parts(
@@ -65,19 +63,18 @@ fn get_resolved_parts(
 
         match expr {
             Some((_, Expr::Literal(s))) => {
-                all_parts.extend(resolve_text(s, analysis_result, enums_map))
+                if s.contains('{') || s.starts_with("f\"") || s.starts_with("f'") {
+                    all_parts.extend(resolve_fstring(s, analysis_result, enums_map));
+                } else {
+                    all_parts.push(vec![s.clone()]);
+                }
             }
             Some((_, Expr::Joined { vals })) => {
                 let known = literals(vals);
                 all_parts.push(if known.is_empty() {
                     vec![part.to_string()]
                 } else {
-                    let resolved = |s: String| {
-                        let mut texts = combined(resolve_text(&s, analysis_result, enums_map));
-                        // Which of several values belongs to this text is not known.
-                        texts.pop().filter(|_| texts.is_empty()).unwrap_or(s)
-                    };
-                    known.into_iter().map(resolved).collect()
+                    known
                 });
             }
 
@@ -89,19 +86,6 @@ fn get_resolved_parts(
         }
     }
     all_parts
-}
-
-/// The value `s` of a variable, which can be an f-string.
-fn resolve_text(
-    s: &str,
-    analysis_result: &AnalysisResult,
-    enums_map: &HashMap<String, Vec<String>>,
-) -> Vec<ResolvedPart> {
-    if s.contains('{') || s.starts_with("f\"") || s.starts_with("f'") {
-        resolve_fstring(s, analysis_result, enums_map)
-    } else {
-        vec![vec![s.to_string()]]
-    }
 }
 
 /// Parses a Python f-string character-by-character and resolves it into a list
