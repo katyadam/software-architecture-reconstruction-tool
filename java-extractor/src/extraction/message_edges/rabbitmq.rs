@@ -182,7 +182,7 @@ impl RabbitMqIdentificationStrategy {
                     destination: contract.clone(),
                     exchange: None,
                     routing_key: None,
-                    queue: Some(contract),
+                    queue: Some(format!("\"{contract}\"")),
                     topic: None,
                     handler: Some(class_name.clone()),
                     function_name: class_name.clone(),
@@ -339,7 +339,8 @@ impl RabbitMqIdentificationStrategy {
             contract.to_string(),
             None,
             None,
-            Some(contract.to_string()),
+            // The library names the queue after the class: a value, not a name to resolve.
+            Some(format!("\"{contract}\"")),
             None,
             call,
             file_path,

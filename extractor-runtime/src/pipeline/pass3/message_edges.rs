@@ -14,7 +14,7 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
-    definitions::{SourceTexts, definition},
+    definitions::{SourceTexts, definition, is_local},
     env::{Env, build_constants_env, build_file_env},
     language_backend::evaluation_for,
     pass_module::PerFileModuleConsts,
@@ -71,13 +71,20 @@ fn resolve_fields(
         let Some(raw) = edge.field(field) else {
             continue;
         };
-        let resolved = resolver.resolve(raw, file, env);
+        let own = match is_local(raw, edge, file) {
+            true => None,
+            false => resolver.values.eval_own(raw.trim(), file),
+        };
+        let resolved = own
+            .map(Resolved::known)
+            .unwrap_or_else(|| resolver.resolve(raw, file, env));
         let mark = resolved.unknown.map(|name| UnresolvedField {
             field,
             definition: edge
                 .unresolved(field)
                 .and_then(|u| u.definition.clone())
-                .or_else(|| definition(&name, file, resolver.project_ir)),
+                .or_else(|| definition(&name, edge, file, resolver.project_ir)),
+            guess: resolved.guess,
         });
         *out.field_mut(field) = Some(resolved.text);
         out.mark(field, mark);
@@ -159,6 +166,8 @@ pub(super) struct Resolved {
     pub text: String,
     /// The name or expression that gave no known value; `text` is only the best there is.
     pub unknown: Option<String>,
+    /// `text` is the value of a constant that only has a similar name.
+    pub guess: bool,
 }
 
 impl Resolved {
@@ -166,6 +175,7 @@ impl Resolved {
         Self {
             text,
             unknown: None,
+            guess: false,
         }
     }
 
@@ -173,6 +183,7 @@ impl Resolved {
         Self {
             text,
             unknown: Some(name.to_string()),
+            guess: false,
         }
     }
 }
@@ -201,9 +212,6 @@ impl<'a> Resolver<'a> {
             return Resolved::known(literal.to_string());
         }
         if let Some(value) = env_lookup_in(raw, file).and_then(|lookup| lookup.value(env)) {
-            return Resolved::known(value);
-        }
-        if let Some(value) = self.values.eval_own(raw.trim(), file) {
             return Resolved::known(value);
         }
         let cleaned = statix::strings::clean_python_string(raw.trim());
@@ -244,7 +252,7 @@ impl<'a> Resolver<'a> {
                 None => Resolved::unknown(text, name),
             };
         }
-        match self.sources.contain(&text) {
+        match self.sources.contain(name, &text) {
             true => Resolved::unknown(text, name),
             false => Resolved::known(text),
         }
@@ -255,9 +263,12 @@ impl<'a> Resolver<'a> {
     fn resolve_by_attr(&self, raw: &str, file: &TypedFileRecord, env: &Env) -> Option<Resolved> {
         let (exact, text) = resolve_from_env_by_attr(raw, &file.file_path, env)?;
         let resolved = self.resolve_declared(raw, text, file, env);
-        Some(match exact {
+        Some(match exact || resolved.unknown.is_some() {
             true => resolved,
-            false => Resolved::unknown(resolved.text, raw),
+            false => Resolved {
+                guess: true,
+                ..Resolved::unknown(resolved.text, raw)
+            },
         })
     }
 

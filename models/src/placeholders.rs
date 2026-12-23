@@ -107,9 +107,13 @@ fn closing(body: &str) -> Option<usize> {
 
 fn lookup(body: &str, properties: Option<&Properties>, depth: usize, missing: &mut bool) -> String {
     let (key, default) = split_default(body);
-    let key = expand_at(key, properties, depth + 1, missing);
+    let mut unknown_key = false;
+    let key = expand_at(key, properties, depth + 1, &mut unknown_key);
     match properties.and_then(|p| p.get(key.trim())) {
-        Some(value) => expand_at(value, properties, depth + 1, missing),
+        Some(value) => {
+            *missing |= unknown_key;
+            expand_at(value, properties, depth + 1, missing)
+        }
         None => match default {
             Some(d) => expand_at(d, properties, depth + 1, missing),
             None => {
@@ -171,6 +175,7 @@ mod tests {
         scopes.add("p", props(&[("t", "orders"), ("u", "${env}")]));
         let resolves = |raw: &str| scopes.resolves("p/A.java", raw);
         assert!(resolves("orders") && resolves("${t}") && resolves("${missing:x}"));
+        assert!(resolves("${t.${missing}:orders}") && !resolves("${t.${missing}}"));
         assert!(!resolves("${missing}") && !resolves("a.${u}") && !resolves("${t"));
     }
 

@@ -27,11 +27,13 @@ impl LanguageRules for JavaRules {
         files: &[TypedFileRecord],
     ) -> Option<String> {
         let class = file.declared_types.declaring(name);
-        if let ConstantName::Declared { file, class, .. } = declaration(name, class, file, files) {
-            let constant = name.rsplit('.').next()?;
-            return Some(format!("{file}#{class}.{constant}"));
+        match declaration(name, class, file, files) {
+            ConstantName::Declared { file, class, .. } => {
+                let constant = name.rsplit('.').next()?;
+                Some(format!("{file}#{class}.{constant}"))
+            }
+            _ => None,
         }
-        type_imports::declaring_file(name, file, files).map(|file| format!("{file}#{name}"))
     }
 
     /// A class sees its own package, the subject's directory, without imports,

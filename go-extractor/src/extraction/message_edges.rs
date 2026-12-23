@@ -42,7 +42,10 @@ pub(super) fn identify_configuration_builder_edges(
             file_path,
             MessageRole::Binding,
             MessageDestinationKind::ExchangeRoutingKey,
-            format!("{message_name}{DESTINATION_SEPARATOR}{message_name}"),
+            format!(
+                "{0}{DESTINATION_SEPARATOR}{0}",
+                literal_content(&message_name)
+            ),
             Some(message_name.clone()),
             Some(message_name.clone()),
             Some(message_name.clone()),
@@ -52,7 +55,7 @@ pub(super) fn identify_configuration_builder_edges(
             file_path,
             MessageRole::Consumer,
             MessageDestinationKind::Queue,
-            message_name.clone(),
+            literal_content(&message_name).to_string(),
             None,
             None,
             Some(message_name),
@@ -122,7 +125,8 @@ fn fluent_message_name(raw: &str) -> Option<String> {
     pascal_to_snake(type_name)
 }
 
-/// Converts a Go event type name into the library's default RabbitMQ destination name.
+/// Converts a Go event type name into the library's default RabbitMQ destination name, quoted
+/// as the value it is.
 fn pascal_to_snake(type_name: &str) -> Option<String> {
     if type_name.is_empty() {
         return None;
@@ -138,7 +142,7 @@ fn pascal_to_snake(type_name: &str) -> Option<String> {
             result.push(character);
         }
     }
-    Some(result)
+    Some(format!("\"{result}\""))
 }
 
 /// Identifies `Channel.Publish` calls that do not take a context argument.

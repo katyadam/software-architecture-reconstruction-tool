@@ -286,7 +286,7 @@ const LISTEN: &str = "import os\nfrom confluent_kafka import Consumer\n\n\ndef l
 async fn same_variable_without_a_value_is_an_unresolved_link() {
     let mut got = run(&[("src/alpha/send.py", SEND), ("src/beta/listen.py", LISTEN)]).await;
     assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), true)]);
-    got.sdg.drop_unresolved_messages();
+    cli::drop_unresolved_messages(&mut got.sdg);
     assert!(got.sdg.message_connections.is_empty());
 }
 
@@ -307,7 +307,7 @@ async fn shared_definition_without_a_value_is_a_link() {
         ("src/gamma/listen.py", LISTEN),
     ])
     .await;
-    got.sdg.drop_unresolved_messages();
+    cli::drop_unresolved_messages(&mut got.sdg);
     assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), false)]);
 }
 
@@ -353,5 +353,102 @@ async fn unknown_queue_is_an_unresolved_link() {
         ])
         .await;
         assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), unresolved)]);
+    }
+}
+
+/// Whether a text is a value depends on its own declaration.
+#[tokio::test]
+async fn own_constant_is_a_value_and_an_open_f_string_is_not() {
+    let own = |code: &str, value: &str| {
+        let global = format!("import os\n\nPREFIX = os.environ.get('PREFIX')\nTOPIC = {value}\n");
+        code.replacen("import os\n", &global, 1)
+            .replace("os.environ.get('TOPIC')", "TOPIC")
+    };
+    for (value, unresolved) in [("'orders'", false), ("f\"{PREFIX}.orders\"", true)] {
+        let got = run(&[
+            ("src/alpha/send.py", &own(SEND, value)),
+            ("src/beta/listen.py", &own(LISTEN, value)),
+            ("src/gamma/other.py", "router = orders\n"),
+        ])
+        .await;
+        let want = ("alpha -> beta".to_string(), unresolved);
+        assert_eq!(links(&got.sdg), [want], "{value}");
+    }
+}
+
+/// A parameter is not the constant of the same name.
+#[tokio::test]
+async fn java_parameter_hides_the_constant() {
+    let send = "package a;\n\nclass Send {\n    static final String queue = \"jobs\";\n    RabbitTemplate rabbitTemplate;\n\n    void send(PARAMETER) {\n        rabbitTemplate.convertAndSend(queue, \"x\");\n    }\n}\n";
+    let listen = "package b;\n\nclass Listen {\n    @RabbitListener(queues = \"jobs\")\n    void on(String m) {}\n}\n";
+    for (parameter, linked) in [("", true), ("String queue", false)] {
+        let got = run(&[
+            ("src/alpha/Send.java", &send.replace("PARAMETER", parameter)),
+            ("src/beta/Listen.java", listen),
+        ])
+        .await;
+        assert_eq!(!links(&got.sdg).is_empty(), linked, "{parameter}");
+    }
+}
+
+/// The value of a constant with a similar name still links, but the edge says so.
+#[tokio::test]
+async fn similar_name_is_a_marked_guess() {
+    let listen = "from confluent_kafka import Consumer\n\n\nclass Listener:\n    def __init__(self, topic):\n        self.topic = topic\n\n    def run(self):\n        c = Consumer({})\n        c.subscribe([self.topic])\n";
+    let got = run(&[
+        (
+            "src/alpha/send.py",
+            &SEND.replace("os.environ.get('TOPIC')", "'control'"),
+        ),
+        ("src/beta/listen.py", listen),
+        ("src/beta/conf.py", "CONTROL_TOPIC = 'control'\n"),
+    ])
+    .await;
+    assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), false)]);
+    let request = &got.sdg.message_connections[0].messages[0];
+    assert!(request.producer.unresolved.is_empty());
+    assert!(request.consumer.unresolved[0].guess);
+}
+
+/// Constants with one name in two services: their values decide.
+#[tokio::test]
+async fn constants_of_the_same_name_link_by_value() {
+    let go = |body: &str| {
+        format!(
+            "package main\n\nimport (\n\t\"SERVICE/names\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc run(ch *amqp.Channel) {{\n\t{body}\n}}\n"
+        )
+    };
+    let send = go("ch.Publish(\"\", names.Queue, false, false, nil)");
+    let listen = go("ch.Consume(names.Queue, \"\", true, false, false, false, nil)");
+    let java = |body: &str| format!("package s;\n\nclass Main {{\n    {body}\n}}\n");
+    let java_send = java("void send() { rabbitTemplate.convertAndSend(Queues.queue, \"x\"); }");
+    let java_listen = java("@RabbitListener(queues = Queues.queue)\n    void on(String m) {}");
+    for (beta, linked) in [("jobs", true), ("mail", false)] {
+        let names = |value: &str| format!("package names\n\nconst Queue = \"{value}\"\n");
+        let queues = |value: &str| {
+            format!(
+                "package s;\n\nclass Queues {{\n    static final String queue = \"{value}\";\n}}\n"
+            )
+        };
+        let go = run(&[
+            ("src/alpha/go.mod", "module alpha\n"),
+            ("src/alpha/main.go", &send.replace("SERVICE", "alpha")),
+            ("src/alpha/names/n.go", &names("jobs")),
+            ("src/beta/go.mod", "module beta\n"),
+            ("src/beta/main.go", &listen.replace("SERVICE", "beta")),
+            ("src/beta/names/n.go", &names(beta)),
+        ])
+        .await;
+        let java = run(&[
+            ("src/alpha/s/Main.java", &java_send),
+            ("src/alpha/s/Queues.java", &queues("jobs")),
+            ("src/beta/s/Main.java", &java_listen),
+            ("src/beta/s/Queues.java", &queues(beta)),
+        ])
+        .await;
+        for (language, got) in [("go", go), ("java", java)] {
+            let links = got.sdg.message_connections.len();
+            assert_eq!(links == 1, linked, "{language}: {beta}");
+        }
     }
 }

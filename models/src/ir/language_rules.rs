@@ -41,7 +41,7 @@ pub trait LanguageRules: Sync {
         ConstantName::ByName
     }
 
-    /// The project declaration of the constant or type `name` as `file` sees it: equal
+    /// The project declaration of the constant `name` as `file` sees it: equal
     /// texts mean the same declaration. Default: no rule, the import graph decides.
     fn definition(
         &self,

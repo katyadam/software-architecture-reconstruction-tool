@@ -8,6 +8,7 @@ Two services that read the same environment variable or field name were linked, 
 
 - A message edge lists the destination fields whose value is not known, in the new field `unresolved`. Old files without it still load.
 - An unresolved field names the project declaration it reads, if there is one. Two services that read the same declaration are still linked.
+- A value taken from a constant with only a similar name is marked as a guess; it still links.
 - `agentic`, and `cli --scrape`: no link on unresolved text alone.
 - `cli` without `--scrape`: the link stays, and its message has `unresolved: true`.
 - More destinations get a value, so that correct links do not rest on text: Java constants by their own class, Go constants of project packages.

@@ -27,8 +27,7 @@ pub fn scopes_in_memory(files: &[(String, String)]) -> PropertyScopes {
 }
 
 /// Rewrites every message edge's destination fields in its file's scope.
-/// A placeholder without a value becomes
-/// its default or, marked as unresolved, its bare key.
+/// A placeholder without a value becomes its default or, marked as unresolved, its bare key.
 pub fn resolve_message_edges(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
     for edge in &mut ir.message_edges {
         resolve_edge(edge, scopes);
@@ -43,12 +42,20 @@ fn resolve_edge(edge: &mut MessageEdge, scopes: &PropertyScopes) {
             continue;
         };
         let value = scopes.resolve(&file, raw);
-        let mark = (!scopes.resolves(&file, raw)).then_some(UnresolvedField {
-            field,
-            definition: None,
-        });
+        let resolved = scopes.resolves(&file, raw);
+        // Around other source text a placeholder does not tell the whole value.
+        let whole = raw.starts_with(OPEN) && raw.ends_with('}');
         *edge.field_mut(field) = Some(value);
-        edge.mark(field, mark);
+        if !resolved && edge.unresolved(field).is_none() {
+            let mark = UnresolvedField {
+                field,
+                definition: None,
+                guess: false,
+            };
+            edge.mark(field, Some(mark));
+        } else if resolved && whole {
+            edge.mark(field, None);
+        }
     }
 }
 
@@ -99,6 +106,15 @@ mod tests {
             ],
             ..Default::default()
         };
+        // Pass 3 marks a constant that holds a placeholder.
+        ir.message_edges[0].mark(
+            DestinationField::Topic,
+            Some(UnresolvedField {
+                field: DestinationField::Topic,
+                definition: None,
+                guess: false,
+            }),
+        );
         resolve_message_edges(&mut ir, &scopes);
         let got: Vec<_> = ir
             .message_edges

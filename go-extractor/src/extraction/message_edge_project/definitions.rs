@@ -3,11 +3,10 @@
 //! that two services that read the same one can be told from two that only use the
 //! same words (#173).
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
-use models::{DestinationField, Import, MessageEdge, Scope, UnresolvedField};
+use models::{DestinationField, MessageEdge, Scope, UnresolvedField};
 use statix::strings::unquote;
 
 use crate::extraction::{
@@ -22,54 +21,66 @@ enum Declared {
 
 /// `read` gives a file's text, for `go.mod`.
 pub(super) fn bind(files: &mut [TypedFileRecord], read: impl Fn(&Path) -> Option<String>) {
-    let mut found = Vec::new();
-    {
-        let go: Vec<(usize, &TypedFileRecord)> = files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| file.language == Language::Go)
-            .collect();
-        let records: Vec<&TypedFileRecord> = go.iter().map(|(_, file)| *file).collect();
-        let selectors: Vec<_> = go
-            .iter()
-            .flat_map(|(at, file)| {
-                let edges = file.raw_message_edges.iter().enumerate();
-                edges.flat_map(move |(edge_at, edge)| {
-                    selectors(edge).map(move |(field, chain)| (*at, edge_at, edge, field, chain))
-                })
-            })
-            .collect();
-        if selectors.is_empty() {
-            return;
-        }
-        let project = ProjectFiles::new(records.iter().map(|f| f.file_path.as_str()));
-        let packages = Packages::new(&records, &project, read);
-        for (file_at, edge_at, edge, field, chain) in selectors {
-            // The text may come from the file with the call or, through a wrapper, from
-            // the caller's: both must lead to the same package.
-            let caller = records.iter().find(|f| f.file_path == edge.file_path);
-            let dirs: BTreeSet<Option<PathBuf>> = std::iter::once(&files[file_at])
-                .chain(caller.copied())
-                .filter(|file| file.imports.iter().any(|i| imports_as(i, &chain)))
-                .map(|file| packages.dir_of(imported_as(&chain, edge, file)?, &file.file_path))
-                .collect();
-            let declared = match dirs.first() {
-                Some(Some(dir)) if dirs.len() == 1 => declaration(&chain, dir, &records),
-                _ => None,
-            };
-            found.extend(declared.map(|declared| (file_at, edge_at, field, declared)));
-        }
-    }
-    for (file_at, edge_at, field, declared) in found {
+    for (file_at, edge_at, field, declared) in find(files, read) {
         let edge = &mut files[file_at].raw_message_edges[edge_at];
         match declared {
             Declared::Literal(value) => *edge.field_mut(field) = Some(value),
             Declared::Definition(definition) => {
-                let definition = Some(definition);
-                edge.mark(field, Some(UnresolvedField { field, definition }));
+                let mark = UnresolvedField {
+                    field,
+                    definition: Some(definition),
+                    guess: false,
+                };
+                edge.mark(field, Some(mark));
             }
         }
     }
+}
+
+/// What the selectors of all edges declare, with the index of the file and of the edge.
+fn find(
+    files: &[TypedFileRecord],
+    read: impl Fn(&Path) -> Option<String>,
+) -> Vec<(usize, usize, DestinationField, Declared)> {
+    let is_go = |file: &&TypedFileRecord| file.language == Language::Go;
+    let records: Vec<&TypedFileRecord> = files.iter().filter(is_go).collect();
+    let mut found = Vec::new();
+    let project = ProjectFiles::new(records.iter().map(|f| f.file_path.as_str()));
+    let packages = Packages::new(&records, &project, read);
+    for (file_at, file) in files.iter().enumerate().filter(|(_, file)| is_go(file)) {
+        for (edge_at, edge) in file.raw_message_edges.iter().enumerate() {
+            // The text may come from the file with the call or, through a wrapper, from
+            // the caller's: both must lead to the same package.
+            let caller = records.iter().find(|f| f.file_path == edge.file_path);
+            let readers: Vec<_> = std::iter::once(file).chain(caller.copied()).collect();
+            for (field, chain) in selectors(edge) {
+                let dir = package_dir(&chain, edge, &readers, &packages);
+                let declared = dir.and_then(|dir| declaration(&chain, &dir, &records));
+                found.extend(declared.map(|declared| (file_at, edge_at, field, declared)));
+            }
+        }
+    }
+    found
+}
+
+/// The one package directory that `chain` leads to in the `readers` that know its first name.
+fn package_dir(
+    chain: &str,
+    edge: &MessageEdge,
+    readers: &[&TypedFileRecord],
+    packages: &Packages,
+) -> Option<PathBuf> {
+    let root = chain.split('.').next()?;
+    let known = |file: &&&TypedFileRecord| {
+        file.imports.iter().any(|i| i.codeword == root) || package_of(chain, edge, file).is_some()
+    };
+    let mut dirs = readers
+        .iter()
+        .filter(known)
+        .map(|file| packages.dir_of(package_of(chain, edge, file)?, &file.file_path));
+    let dir = dirs.next()??;
+    dirs.all(|other| other.as_ref() == Some(&dir))
+        .then_some(dir)
 }
 
 /// The fields of `edge` that hold a selector and have no definition yet.
@@ -86,6 +97,12 @@ fn selectors(edge: &MessageEdge) -> impl Iterator<Item = (DestinationField, Stri
 /// `text` itself, or the selector in the call that was reduced to its last name.
 fn selector(text: &str, edge: &MessageEdge) -> Option<String> {
     let name = |c: char| c.is_alphanumeric() || c == '_';
+    // A field of what a package function returns: `config.Load().Topic`.
+    let returned = text.split_once('(').and_then(|(function, rest)| {
+        let (package, _) = function.split_once('.')?;
+        Some(format!("{package}.{}", rest.rsplit_once(").")?.1))
+    });
+    let text = returned.as_deref().unwrap_or(text);
     if text.contains('.') {
         let chain = text
             .split('.')
@@ -100,25 +117,29 @@ fn selector(text: &str, edge: &MessageEdge) -> Option<String> {
         .map(str::to_string)
 }
 
-fn imports_as(import: &Import, chain: &str) -> bool {
-    chain.split('.').next() == Some(import.codeword.as_str())
-}
-
-/// Path of the import `chain` starts at in the function of `edge`. A local variable of
-/// that name must come from the package: `config := config.Load()`.
-fn imported_as<'a>(chain: &str, edge: &MessageEdge, file: &'a TypedFileRecord) -> Option<&'a str> {
-    let import = file.imports.iter().find(|i| imports_as(i, chain))?;
-    let root = import.codeword.as_str();
-    let local = file.assignments.iter().find(|(key, _)| {
-        key.variable_name == root
-            && matches!(&key.scope, Scope::Function(name) if *name == edge.function_name)
+/// Path of the project import that `chain` starts at in the function of `edge`. A local
+/// variable or parameter stands for the package it comes from: `cfg := config.Load()`,
+/// `cfg *config.Config`. `None`: not from an import.
+fn package_of<'a>(chain: &str, edge: &MessageEdge, file: &'a TypedFileRecord) -> Option<&'a str> {
+    let root = chain.split('.').next()?;
+    let mut functions = file.callables.iter().map(|c| &c.metadata);
+    let function = functions.find(|f| f.hash == edge.function_hash);
+    let mut locals = file.assignments.iter().filter(|(key, _)| {
+        // A wrapper's edge keeps the wrapper's function: then any local of the file counts.
+        let own = |name: &String| function.is_none() || *name == edge.function_name;
+        key.variable_name == root && matches!(&key.scope, Scope::Function(name) if own(name))
     });
-    let foreign = local.is_some_and(|(_, a)| !a.value.starts_with(&format!("{root}.")));
-    let parameter = file.callables.iter().any(|c| {
-        c.metadata.hash == edge.function_hash
-            && c.metadata.parameters.iter().any(|p| p.name == root)
-    });
-    (!foreign && !parameter).then_some(import.orig_module.as_str())
+    let parameters = function.iter().flat_map(|f| &f.parameters);
+    let parameter = parameters.into_iter().find(|p| p.name == root);
+    let origin = match (locals.next(), parameter) {
+        (Some((_, local)), _) if locals.next().is_none() => local.value.as_str(),
+        (Some(_), _) => return None,
+        (None, Some(parameter)) => parameter.datatype.as_deref()?.trim_start_matches('*'),
+        (None, None) => chain,
+    };
+    let (package, _) = origin.split_once('.')?;
+    let import = file.imports.iter().find(|i| i.codeword == package)?;
+    Some(import.orig_module.as_str())
 }
 
 /// What `chain` (`pkg.Name`, `pkg.Var.Field`) declares in the package at `dir`.
@@ -158,7 +179,8 @@ fn settings_field(name: &str, package: &[&&TypedFileRecord]) -> Option<String> {
             .flat_map(|(_, fields)| fields.values())
             .filter(|datatype| {
                 let mut words = datatype.split(|c: char| !c.is_alphanumeric() && c != '_');
-                words.any(|word| word == owner)
+                // `NewQueue()` may be a value of `Queue` too.
+                words.any(|word| word.ends_with(owner.as_str()))
             })
             .count()
     };
@@ -220,6 +242,21 @@ mod tests {
             Some("p/shared/config#AppConfig.A.Name".to_string())
         );
         assert_eq!(definition("config.A.Name", "config := config.Load()"), None);
+    }
+
+    #[test]
+    fn local_variable_stands_for_its_package() {
+        let want = Some("p/shared/config#Config.OrderTopic".to_string());
+        assert_eq!(definition("cfg.OrderTopic", "cfg := config.Load()"), want);
+    }
+
+    #[test]
+    fn two_variables_of_one_struct_are_two_definitions() {
+        let config = "package config\n\ntype Queue struct {\n\tName string\n}\n\nvar (\n\tA = Queue{}\n\tB Queue\n)\n";
+        let types = extract_syntactic(config, "p/c.go").unwrap().declared_types;
+        assert_eq!(types.constants[PACKAGE_VARIABLES].len(), 2);
+        let file: TypedFileRecord = extract_syntactic(config, "p/c.go").unwrap().into();
+        assert_eq!(settings_field("Name", &[&&file]), None);
     }
 
     #[test]

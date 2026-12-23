@@ -11,11 +11,18 @@ use super::shared::node_text;
 pub(super) const PACKAGE_VARIABLES: &str = "";
 
 /// Struct name -> field -> source text of its type, and the same for the package
-/// variables that declare a type, under [`PACKAGE_VARIABLES`].
+/// variables, whose type may only show in the initializer, under [`PACKAGE_VARIABLES`].
 pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
     let mut types = DeclaredTypes::default();
     for declaration in root.named_children(&mut root.walk()) {
-        for spec in declaration.named_children(&mut declaration.walk()) {
+        let children: Vec<Node> = declaration
+            .named_children(&mut declaration.walk())
+            .collect();
+        // `var ( ... )` wraps its specs once more.
+        let grouped = children.iter().filter(|c| c.kind() == "var_spec_list");
+        let grouped =
+            grouped.flat_map(|list| list.named_children(&mut list.walk()).collect::<Vec<_>>());
+        for spec in children.iter().copied().chain(grouped) {
             match spec.kind() {
                 "type_spec" => {
                     let name = spec.child_by_field_name("name");
@@ -47,9 +54,10 @@ fn fields(body: Node, code: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The names `node` declares, each with the text of the declared type.
+/// The names `node` declares, each with the text of its type or else of its initializer.
 fn typed_names(node: Node, code: &str) -> Vec<(String, String)> {
-    let Some(datatype) = node.child_by_field_name("type") else {
+    let datatype = node.child_by_field_name("type");
+    let Some(datatype) = datatype.or_else(|| node.child_by_field_name("value")) else {
         return Vec::new();
     };
     node.children_by_field_name("name", &mut node.walk())

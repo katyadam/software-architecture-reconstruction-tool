@@ -106,6 +106,7 @@ fn message_addresses() {
         edge.unresolved.push(UnresolvedField {
             field: DestinationField::Topic,
             definition: definition.map(str::to_string),
+            guess: false,
         });
         addr(edge)
     };

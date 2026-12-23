@@ -73,23 +73,7 @@ pub fn extract_messaging_links(
         project_dir,
         module_roots,
     ));
-    links.sort_by(|a, b| {
-        // A proven link comes before its unproven duplicate, which is dropped.
-        let key = |link: &MessagingLink| {
-            (
-                link.producer_file.clone(),
-                link.consumer_file.clone(),
-                link.destination.clone(),
-                link.unresolved,
-            )
-        };
-        key(a).cmp(&key(b))
-    });
-    links.dedup_by(|a, b| {
-        a.producer_file == b.producer_file
-            && a.consumer_file == b.consumer_file
-            && a.destination == b.destination
-    });
+    sort_unique(&mut links);
     if !quiet {
         eprintln!(
             "[tia] messaging extraction: {} msg-edges + {} rest-calls -> {} cross-module links in {}ms",
@@ -191,6 +175,24 @@ fn path_template_matches(template: &str, actual: &str) -> bool {
         .iter()
         .zip(a_segs.iter())
         .all(|(t, a)| (t.starts_with('{') && t.ends_with('}')) || t == a)
+}
+
+/// Sorts the links and keeps one per producer file, consumer file and destination.
+fn sort_unique(links: &mut Vec<MessagingLink>) {
+    // Stable sorts: a proven link comes before its unproven duplicate, which is dropped.
+    links.sort_by_key(|link| link.unresolved);
+    links.sort_by(|a, b| {
+        (&a.producer_file, &a.consumer_file, &a.destination).cmp(&(
+            &b.producer_file,
+            &b.consumer_file,
+            &b.destination,
+        ))
+    });
+    links.dedup_by(|a, b| {
+        a.producer_file == b.producer_file
+            && a.consumer_file == b.consumer_file
+            && a.destination == b.destination
+    });
 }
 
 fn match_cross_module_links(
@@ -436,6 +438,7 @@ mod tests {
             edge.unresolved.push(models::UnresolvedField {
                 field: models::DestinationField::Topic,
                 definition: None,
+                guess: false,
             });
             edge
         };

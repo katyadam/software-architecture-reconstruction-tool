@@ -4,8 +4,8 @@ use agentic_models::Address;
 use models::substitute::Substituter;
 use models::{CommunicationProtocol, DestinationField, MessageEdge};
 
-/// `edge` with constant substitution in its destination. A field the constants give
-/// another text is resolved.
+/// `edge` with constant substitution in its destination. A field that is one of the
+/// constants is resolved.
 pub fn substituted(edge: &MessageEdge, substituter: &Substituter) -> MessageEdge {
     let mut out = edge.clone();
     out.destination = substituter.apply(edge.destination.trim());
@@ -14,7 +14,7 @@ pub fn substituted(edge: &MessageEdge, substituter: &Substituter) -> MessageEdge
             continue;
         };
         let value = substituter.apply(raw.trim());
-        if value != raw.trim() {
+        if substituter.value(raw.trim()).is_some() {
             out.mark(field, None);
         }
         *out.field_mut(field) = Some(value);
@@ -28,7 +28,7 @@ pub fn address(edge: &MessageEdge, substituter: &Substituter) -> Address {
     let substituted = substituted(edge, substituter);
     let unknown = |field: &DestinationField| {
         let mark = substituted.unresolved(*field);
-        mark.is_some_and(|mark| mark.definition.is_none())
+        mark.is_some_and(|mark| mark.definition.is_none() && !mark.guess)
     };
     let raw = substituted.destination.as_str();
     if raw.is_empty() || edge.destination_kind.fields().iter().any(unknown) {

@@ -226,7 +226,7 @@ async fn main() -> Result<()> {
         direct_sdg_build_with_unmatched(&all_code_elements, &config, &deanonymized_constants);
     // The deployment was read: what is still unknown gives no link.
     if args.scrape {
-        sdg.drop_unresolved_messages();
+        cli::drop_unresolved_messages(&mut sdg);
     }
     let unassigned = Unassigned::count(
         &all_code_elements.endpoints,

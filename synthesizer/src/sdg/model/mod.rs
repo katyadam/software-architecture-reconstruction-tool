@@ -58,16 +58,6 @@ pub struct MessageRequest {
     pub unresolved: bool,
 }
 
-impl Sdg {
-    /// Drops the message links that rest on the text of an unknown destination.
-    pub fn drop_unresolved_messages(&mut self) {
-        for connection in &mut self.message_connections {
-            connection.messages.retain(|message| !message.unresolved);
-        }
-        self.message_connections.retain(|c| !c.messages.is_empty());
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct AssignedEndpoint {
     pub data: Endpoint,

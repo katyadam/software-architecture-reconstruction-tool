@@ -50,12 +50,11 @@ pub struct DeclaredTypes {
 }
 
 impl DeclaredTypes {
-    /// Path of the first type here that declares the constant `name`.
+    /// Path of the only type here that declares the constant `name`.
     pub fn declaring(&self, name: &str) -> Option<&str> {
-        let mut types = self.constants.iter();
-        types
-            .find(|(_, constants)| constants.contains_key(name))
-            .map(|(path, _)| path.as_str())
+        let mut types = self.constants.iter().filter(|(_, c)| c.contains_key(name));
+        let (path, _) = types.next()?;
+        types.next().is_none().then_some(path.as_str())
     }
 
     /// Path here of the type `qualified` (`com.x.Outer.Inner` -> `Outer.Inner`), if declared.

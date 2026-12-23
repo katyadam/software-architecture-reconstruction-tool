@@ -161,6 +161,7 @@ fn unknown(
             Some(UnresolvedField {
                 field: *field,
                 definition,
+                guess: false,
             }),
         );
     }

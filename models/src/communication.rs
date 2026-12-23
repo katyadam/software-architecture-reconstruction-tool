@@ -72,6 +72,9 @@ pub struct UnresolvedField {
     /// both read the same one.
     #[serde(default)]
     pub definition: Option<String>,
+    /// The field holds the value of a constant whose name is only similar.
+    #[serde(default)]
+    pub guess: bool,
 }
 
 impl MessageDestinationKind {
@@ -116,22 +119,30 @@ impl MessageEdge {
         self.unresolved.extend(mark);
     }
 
-    /// Whether both edges name the same value for every field that addresses `self`, and
-    /// whether that is proven: `Some(false)` is only the same text for an unknown value.
+    /// Whether both edges agree on every field that addresses `self`, by value or by the
+    /// declaration they read. `Some(false)`: only the text of an unknown value is equal.
     pub fn agreement_on_destination(&self, other: &Self) -> Option<bool> {
         self.agreement_on(other, self.destination_kind.fields())
     }
 
     /// `agreement_on_destination` for the given `fields`.
     pub fn agreement_on(&self, other: &Self, fields: &[DestinationField]) -> Option<bool> {
-        let equal = |field: &DestinationField| self.field(*field) == other.field(*field);
-        let proven =
-            |field: &DestinationField| match (self.unresolved(*field), other.unresolved(*field)) {
-                (None, None) => true,
-                (Some(a), Some(b)) => a.definition.is_some() && a.definition == b.definition,
-                _ => false,
-            };
-        fields.iter().all(equal).then(|| fields.iter().all(proven))
+        let mut proven = true;
+        for field in fields {
+            let marks = (self.unresolved(*field), other.unresolved(*field));
+            if let (Some(a), Some(b)) = marks
+                && a.definition.is_some()
+                && a.definition == b.definition
+            {
+                continue;
+            }
+            if self.field(*field) != other.field(*field) {
+                return None;
+            }
+            let value = |mark: Option<&UnresolvedField>| mark.is_none_or(|mark| mark.guess);
+            proven &= value(marks.0) && value(marks.1);
+        }
+        Some(proven)
     }
 }
 
@@ -149,10 +160,21 @@ mod tests {
         let mut edge: MessageEdge = serde_json::from_str(old).unwrap();
         assert!(edge.unresolved.is_empty());
         let field = DestinationField::Topic;
-        let definition = None;
-        edge.mark(field, Some(UnresolvedField { field, definition }));
+        let mark = |definition: Option<&str>, guess| UnresolvedField {
+            field,
+            definition: definition.map(str::to_string),
+            guess,
+        };
+        edge.mark(field, Some(mark(None, false)));
         let json = serde_json::to_value(&edge).unwrap();
         assert_eq!(json["unresolved"][0]["field"], "topic");
         assert_eq!(edge.agreement_on_destination(&edge), Some(false));
+        edge.mark(field, Some(mark(None, true)));
+        assert_eq!(edge.agreement_on_destination(&edge), Some(true));
+        // One declaration, written in two ways.
+        edge.mark(field, Some(mark(Some("c.go#T"), false)));
+        let mut other = edge.clone();
+        other.topic = Some("app.t".into());
+        assert_eq!(edge.agreement_on_destination(&other), Some(true));
     }
 }
