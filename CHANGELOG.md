@@ -49,6 +49,7 @@
 - Python: a backslash line continuation, in an expression or inside a string literal, no longer changes URLs, routes, topics, default parameters or returned values (#178)
 - Java: a REST call URL built from a constant of another class (`Urls.BASE`, `Outer.Inner.BASE`, `com.x.Urls.BASE`, static import) takes the value of the class that the file sees, not of a same-named constant elsewhere (#179)
 - A REST call in a Java constructor no longer aborts the run, and its URL is resolved like one in a method. A call or endpoint outside every known function, like a field initialiser, keeps its SDG edge and is left out of the call graph with a warning (#225)
+- Java: a REST call URL built from a field takes the field's declared value, whatever its name (`base`, `this.baseUrl`, `Urls.base`). A field that code or an annotation can set stays unknown (#217)
 - A service no longer claims a sibling directory that starts with its name (`src/frontend` and `src/frontend-proxy`), and a nested service owns its files in any configuration order (#159)
 - Env files anywhere in a service's directory (`svc/config/.env` for code in `svc/src/`) belong to that service, except example files and those for tests; another service's value no longer wins (#181)
 

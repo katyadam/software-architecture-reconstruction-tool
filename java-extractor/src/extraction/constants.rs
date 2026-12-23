@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use models::ir::language::Language;
 use models::ir::language_rules::{ConstantName, same_dir};
 use models::ir::project::TypedFileRecord;
 use models::ir::syntax::DeclaredTypes;
@@ -61,7 +62,8 @@ pub fn declaration<'a>(
 /// Max declarations read per constant; bounds constants that refer to each other.
 const MAX_DECLARATIONS: usize = 64;
 
-/// Text of the constant `name`, see [`declaration`]; `None` unless all it is built from is known.
+/// Text of the constant or field `name`, see [`declaration`]; `None` unless all it is built from
+/// is known and nothing can change it.
 pub fn text(
     name: &str,
     class: Option<&str>,
@@ -82,6 +84,7 @@ fn text_within(
     if *read > MAX_DECLARATIONS {
         return None;
     }
+    let from = class;
     let ConstantName::Declared {
         file: declaring,
         class,
@@ -91,9 +94,80 @@ fn text_within(
         return None;
     };
     let declaring = files.iter().find(|f| f.file_path == declaring)?;
+    let field = name.rsplit('.').next()?;
+    if is_hidden(name, from, class, file, files) || can_change(field, class, declaring, files) {
+        return None;
+    }
     concat_text(value, &mut |name| {
         text_within(name, Some(class), declaring, files, read)
     })
+}
+
+/// A type between `from` and the declaring type `owner` has another field written `name`: its own
+/// without a known value, or an inherited one.
+fn is_hidden(
+    name: &str,
+    from: Option<&str>,
+    owner: &str,
+    file: &TypedFileRecord,
+    files: &[TypedFileRecord],
+) -> bool {
+    let types = &file.declared_types;
+    let mut nearer = from
+        .into_iter()
+        .flat_map(enclosing)
+        .take_while(|path| *path != owner);
+    nearer.any(|path| {
+        types.assigned.contains(&format!("{path}.{name}")) || inherits(path, name, types, files)
+    })
+}
+
+/// Whether a supertype of the type `path` declares a field `name`.
+// ponytail: supertypes are told by their simple name, so a namesake counts too.
+fn inherits(path: &str, name: &str, types: &DeclaredTypes, files: &[TypedFileRecord]) -> bool {
+    let simple = |path: &str| path.rsplit('.').next().unwrap_or(path).to_string();
+    let supertypes = |types: &DeclaredTypes, path: &str| -> Vec<String> {
+        let written = types.supertypes.get(path).into_iter().flatten();
+        written.map(|s| simple(s)).collect()
+    };
+    let mut pending = supertypes(types, path);
+    let mut seen = BTreeSet::new();
+    while let Some(supertype) = pending.pop() {
+        if !seen.insert(supertype.clone()) {
+            continue;
+        }
+        for types in files.iter().map(|f| &f.declared_types) {
+            for (path, constants) in &types.constants {
+                if simple(path) != supertype {
+                    continue;
+                }
+                let field = format!("{path}.{name}");
+                if constants.contains_key(name) || types.assigned.contains(&field) {
+                    return true;
+                }
+                pending.extend(supertypes(types, path));
+            }
+        }
+    }
+    false
+}
+
+/// Whether the field `name` of type `owner` can hold another value than the declared one.
+// ponytail: a field that is not private counts as changed if any Java file assigns a field of
+// its name on another object; compare the object's type if real projects need it.
+fn can_change(
+    name: &str,
+    owner: &str,
+    declaring: &TypedFileRecord,
+    files: &[TypedFileRecord],
+) -> bool {
+    let path = format!("{owner}.{name}");
+    let types = &declaring.declared_types;
+    types.assigned.contains(&path)
+        || types.exposed.contains(&path)
+            && files
+                .iter()
+                .any(|f| f.language == Language::Java && f.declared_types.assigned.contains(name))
 }
 
 fn statically_imported<'a>(

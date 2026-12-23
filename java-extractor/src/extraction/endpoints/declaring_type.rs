@@ -121,7 +121,7 @@ pub fn declaring_type<'a>(node: Node<'a>, code: &str) -> Option<DeclaringType<'a
     })
 }
 
-fn enclosing_type(node: Node) -> Option<Node> {
+pub(crate) fn enclosing_type(node: Node) -> Option<Node> {
     let mut curr = node.parent();
     while let Some(n) = curr {
         if n.kind() == "class_body"
@@ -138,7 +138,7 @@ fn enclosing_type(node: Node) -> Option<Node> {
 }
 
 /// Dotted path of the type declaration `node`.
-fn type_path(node: Node, code: &str) -> String {
+pub(crate) fn type_path(node: Node, code: &str) -> String {
     let mut names = Vec::new();
     let mut curr = Some(node);
     while let Some(n) = curr {

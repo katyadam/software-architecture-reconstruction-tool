@@ -8,6 +8,7 @@ mod framework_endpoints;
 mod go_package_constants;
 mod identification;
 mod java_class_constants;
+mod java_field_base_url;
 mod java_routes;
 mod java_service_lookup;
 mod literal_destinations;

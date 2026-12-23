@@ -111,7 +111,7 @@ fn unclear_constant_stays_unknown() {
         urls(r#"String BASE = "http://b""#),
         urls(r#"String BASE = "http://c""#),
     );
-    let changing = urls(r#"String base = "http://b""#);
+    let changing = urls(r#"String base = "http://b"; void set(String s) { base = s; }"#);
     let cycle = urls("String BASE = Urls.BASE + Urls.BASE");
     for (base, files) in [
         (

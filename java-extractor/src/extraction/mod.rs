@@ -36,6 +36,7 @@ mod enclosing_lookup;
 pub mod endpoints;
 pub mod entities;
 pub mod extractor;
+mod fields;
 pub mod gateway_routes;
 pub mod imports;
 pub mod message_edges;
@@ -96,7 +97,8 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         callables.ok_or_else(|| ExtractionError::Process("Callables extraction failed".into()))?;
     let calls = calls.ok_or_else(|| ExtractionError::Process("Calls extraction failed".into()))?;
 
-    let declared_types = declared_types(tree.root_node(), code);
+    let mut declared_types = declared_types(tree.root_node(), code);
+    fields::record_changes(tree.root_node(), code, &mut declared_types);
     let mut route_facts = route_facts(&tree, code, &imports, &declared_types);
     qualify_own_constants(&mut endpoints, &mut route_facts, &declared_types);
 
