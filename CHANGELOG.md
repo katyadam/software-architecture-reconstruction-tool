@@ -54,6 +54,7 @@
 - A service no longer claims a sibling directory that starts with its name (`src/frontend` and `src/frontend-proxy`), and a nested service owns its files in any configuration order (#159)
 - Env files anywhere in a service's directory (`svc/config/.env` for code in `svc/src/`) belong to that service, except example files and those for tests; another service's value no longer wins (#181)
 - Java: URL variables declared or changed inside loops, lambdas, `switch`, `synchronized`, `try` with resources, `finally` or an empty `catch` are evaluated; `switch` cases and several `catch` clauses are alternatives (#244)
+- Java, Python: a REST call sees the values its variables have at the call, not at the end of the method; Kafka and RabbitMQ destinations in local variables have a value (#246)
 
 # 0.6.0
 

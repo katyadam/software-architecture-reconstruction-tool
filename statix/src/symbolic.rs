@@ -9,6 +9,7 @@ use models::{
 };
 
 use crate::{
+    call_site::{CallSite, declared, path_to},
     callables::CallableLookup,
     env_lookup::{ENV_LOOKUP, EnvLookup},
     error::EvalError,
@@ -32,6 +33,9 @@ pub struct AnalysisContext<'a> {
     pub matcher: Arc<dyn CallableMatcher>,
     /// Holds the env values of the running service, for callees too.
     pub deployed: Option<&'a Env>,
+    /// Only values that are sure: none for calls, for parameters and for names that unread code
+    /// binds.
+    pub exact: bool,
 }
 
 impl<'a> AnalysisContext<'a> {
@@ -40,6 +44,7 @@ impl<'a> AnalysisContext<'a> {
             callables_map: callables,
             matcher,
             deployed: None,
+            exact: false,
         }
     }
 }
@@ -51,6 +56,9 @@ pub struct SymbolicEvaluator<'a> {
     /// The method, unless it is one of another object or class: those are found by name alone,
     /// so an unknown name in their text leaves the whole text unknown.
     own: Option<&'a Callable>,
+    /// Variables end with their block. Not at the end of a method: a call without a known
+    /// position reads them there.
+    block_scope: bool,
 }
 
 // TODO: Should also take class fields to environment!
@@ -64,6 +72,7 @@ impl<'a> SymbolicEvaluator<'a> {
             ctx,
             visited: HashSet::new(),
             own: None,
+            block_scope: false,
         }
     }
 
@@ -73,7 +82,23 @@ impl<'a> SymbolicEvaluator<'a> {
             ctx: self.ctx,
             visited: self.visited.clone(),
             own: self.own,
+            block_scope: self.block_scope,
         }
+    }
+
+    /// Runs `stmts` as a branch.
+    fn run_block(&self, stmts: &[Stmt]) -> Result<(Self, Option<Expr>), EvalError> {
+        let mut block = self.branch();
+        let returned = block.visit_statements(stmts)?;
+        if self.block_scope {
+            for name in stmts.iter().filter_map(declared) {
+                match self.env.get(name) {
+                    Some(outer) => block.env.insert(name.clone(), outer.clone()),
+                    None => block.env.remove(name),
+                };
+            }
+        }
+        Ok((block, returned))
     }
 
     fn merge_new_vars(&mut self, branch_evaluator: &Self) {
@@ -184,6 +209,7 @@ impl<'a> SymbolicEvaluator<'a> {
             ctx,
             visited,
             own: Some(&callable.metadata),
+            block_scope: false,
         };
         let result = evaluator.visit_statements(&callable.ast.statements)?;
 
@@ -198,10 +224,14 @@ impl<'a> SymbolicEvaluator<'a> {
     ///
     /// `initial_env` is borrowed and cloned once internally so the caller can reuse
     /// the same constants map across multiple invocations without per-call ownership transfer.
+    ///
+    /// With `site`, `final_env` is the state there instead of the one at the end, if the
+    /// position is known.
     pub fn eval_callable_with_env(
         callable_name: &str,
         ctx: &'a AnalysisContext<'a>,
         initial_env: &Env,
+        site: Option<CallSite>,
     ) -> Result<AnalysisResult, EvalError> {
         let callable = ctx.callables_map.get(callable_name).ok_or_else(|| {
             EvalError::NonSenseEvaluation(format!("Method {} not found", callable_name))
@@ -209,19 +239,30 @@ impl<'a> SymbolicEvaluator<'a> {
 
         let mut env = initial_env.clone();
         for param in &callable.metadata.parameters {
-            let inserted_expr = param_default_expr(param);
+            // A caller can pass another value than the default.
+            let inserted_expr = match ctx.exact {
+                true => Expr::Empty,
+                false => param_default_expr(param),
+            };
             env.insert(param.name.clone(), (param.datatype.clone(), inserted_expr));
         }
 
         let mut visited = HashSet::new();
         visited.insert(callable_name.to_string());
+        let block_scope = !ctx.matcher.assignment_declares();
+        let path = site.and_then(|site| {
+            let at = callable.ast.start + site.offset;
+            path_to(&callable.ast.statements, at, site.runs_later, block_scope)
+        });
         let mut evaluator = Self {
             env,
             ctx,
             visited,
             own: Some(&callable.metadata),
+            block_scope: block_scope && path.is_some(),
         };
-        let result = evaluator.visit_statements(&callable.ast.statements)?;
+        let statements = path.as_ref().unwrap_or(&callable.ast.statements);
+        let result = evaluator.visit_statements(statements)?;
 
         Ok(AnalysisResult {
             return_value: result.unwrap_or(Expr::Empty),
@@ -382,6 +423,9 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if name == CONCAT_CALL {
             return Ok((Some("String".to_string()), self.lenient_concat(args)));
         }
+        if self.ctx.exact {
+            return Ok((None, Expr::Empty));
+        }
         let on_this = receiver.is_none_or(|r| matches!(r, Expr::Var(name) if name == "this"));
         let (recv_type, recv_val) = receiver
             .map(|r| self.visit_expr(r).unwrap_or((None, Expr::Empty)))
@@ -420,6 +464,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                     .own
                     .filter(|caller| on_this && is_same_class(caller, &parsed_callable.metadata))
                     .map(|_| &parsed_callable.metadata),
+                block_scope: false,
             };
 
             for (param, val) in parsed_callable
@@ -492,6 +537,10 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         match stmt {
             Stmt::Declaration { name, dtype, value } => self.visit_declaration(name, dtype, value),
             Stmt::Assignment { name, value } => self.visit_assignment(name, value),
+            Stmt::Unread(name) if self.ctx.exact => {
+                self.env.insert(name.clone(), (None, Expr::Empty));
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -513,6 +562,10 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         match update_env(&mut self.env, name, evaluated) {
             // A field: it has no value to follow.
             Err(_) if self.ctx.matcher.keeps_partial_values() => Ok(()),
+            // Its declaration is on a path that did not lead here.
+            Err(_) if self.ctx.matcher.assignment_declares() => {
+                self.visit_declaration(name, &None, value)
+            }
             updated => updated,
         }
     }
@@ -525,15 +578,13 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
     ) -> Result<Option<Expr>, EvalError> {
         let sym_cond = self.value_of(cond)?;
 
-        let mut then_evaluator = self.branch();
-        let mut else_evaluator = self.branch();
+        let else_b = else_b.as_deref().unwrap_or_default();
+        if !has_effect(then_b) && !has_effect(else_b) {
+            return Ok(None);
+        }
 
-        let then_ret = then_evaluator.visit_statements(then_b)?;
-        let else_ret = if let Some(stmts) = else_b {
-            else_evaluator.visit_statements(stmts)?
-        } else {
-            None
-        };
+        let (then_evaluator, then_ret) = self.run_block(then_b)?;
+        let (else_evaluator, else_ret) = self.run_block(else_b)?;
 
         self.merge_branches(&then_evaluator, &else_evaluator, Some(&sym_cond))?;
 
@@ -554,11 +605,14 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         try_branch: &[Stmt],
         catch_branch: &[Stmt],
     ) -> Result<Option<Expr>, EvalError> {
-        let mut try_evaluator = self.branch();
-        let mut catch_evaluator = self.branch();
+        // ponytail: a Python `except` that binds nothing counts as not run, so the value from
+        // before the `try` is lost; joining needs URL generators that read holes in joined text.
+        if self.ctx.matcher.assignment_declares() && !has_effect(catch_branch) {
+            return self.visit_statements(try_branch);
+        }
 
-        let try_ret = try_evaluator.visit_statements(try_branch)?;
-        let catch_ret = catch_evaluator.visit_statements(catch_branch)?;
+        let (try_evaluator, try_ret) = self.run_block(try_branch)?;
+        let (catch_evaluator, catch_ret) = self.run_block(catch_branch)?;
 
         // None = no condition, so merge_branches always produces Expr::Joined
         self.merge_branches(&try_evaluator, &catch_evaluator, None)?;
@@ -580,6 +634,24 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
 
 fn is_same_class(a: &Callable, b: &Callable) -> bool {
     a.namespace == b.namespace && a.file_path == b.file_path
+}
+
+/// Can `stmts` change a value or return one? If not, no need to copy the environment.
+pub fn has_effect(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            // Unknown names in a condition can fail the evaluation.
+            *condition != Expr::Empty
+                || has_effect(then_branch)
+                || has_effect(else_branch.as_deref().unwrap_or_default())
+        }
+        Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Empty => false,
+        _ => true,
+    })
 }
 
 /// Most nodes a joined value can have: each branch that extends a variable doubles its value.
@@ -611,7 +683,7 @@ fn fits(expr: &Expr, left: &mut usize) -> bool {
 }
 
 /// Can `value` be part of a text? An early `return ""` or `return null` can't.
-fn has_text(value: &Expr) -> bool {
+pub fn has_text(value: &Expr) -> bool {
     match value {
         Expr::Empty => false,
         Expr::Literal(text) => !matches!(text.as_str(), "" | "None" | "nil"),

@@ -1,16 +1,17 @@
 use models::{
     Parameter,
-    ir::ast::{CallableAst, Expr, Stmt},
+    ir::ast::{CallableAst, Expr, SiteKind, Stmt},
 };
 use tree_sitter::Node;
 
 use crate::{
+    call_site::either,
     error::ParseError,
     java::{
-        blocks::{either, has_break, may_run, parse_nested, unknown},
+        blocks::{has_break, may_run, parse_nested, unknown},
         string_format::as_concat,
     },
-    util::{node_field_text, node_text},
+    util::{node_field_text, node_text, site},
 };
 
 /// Methods and constructors, nested ones included.
@@ -38,6 +39,7 @@ pub fn parse_method(node: Node, code: &str) -> Result<CallableAst, ParseError> {
     Ok(CallableAst {
         statements: body,
         nested: vec![],
+        start: node.start_byte() as u32,
     })
 }
 
@@ -72,32 +74,43 @@ pub fn parse_expression(text: &str) -> Option<Expr> {
     parse_expr(declarator.child_by_field_name("value")?, &code).ok()
 }
 
-/// Statements of a block, or of another node with statements in it.
+/// Most `break`s and `continue`s of one block that count: each nests the rest one level deeper.
+const MAX_LEAVES: usize = 64;
+
+/// Statements of a block, or of another node with statements in it. What stands after a
+/// `break` or `continue` may not run.
 pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
     let mut stmts = Vec::new();
-    let mut may_leave = false;
+    let mut groups = Vec::new();
     for part in node.named_children(&mut node.walk()) {
-        let parsed = match node.kind() {
+        stmts.extend(match node.kind() {
             "block" => parse_stmt(part, source)?,
             _ => parse_stmt_or_block(part, source)?,
-        };
-        stmts.extend(if may_leave { may_run(parsed) } else { parsed });
-        may_leave |= has_break(part);
+        });
+        if groups.len() < MAX_LEAVES && has_break(part) {
+            groups.push(std::mem::take(&mut stmts));
+        }
+    }
+    while let Some(mut group) = groups.pop() {
+        group.extend(may_run(stmts));
+        stmts = group;
     }
     Ok(stmts)
 }
 
-/// The statement, after those of the lambdas and `switch` expressions in its parts. Small, as
+/// The statement behind its position marker, after those of the lambdas and `switch` expressions in its parts. Small, as
 /// each level of nested blocks needs its stack frame.
 pub(super) fn parse_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
-    match node.kind() {
+    let mut stmts = vec![site(node, SiteKind::Statement)];
+    stmts.extend(match node.kind() {
         "return_statement" | "assignment_expression" | "local_variable_declaration" => {
-            parse_value_stmt(node, source)
+            parse_value_stmt(node, source)?
         }
-        "if_statement" => parse_if(node, source),
-        "try_statement" | "try_with_resources_statement" => parse_try(node, source),
-        _ => Ok(parse_nested(node, source)),
-    }
+        "if_statement" => parse_if(node, source)?,
+        "try_statement" | "try_with_resources_statement" => parse_try(node, source)?,
+        _ => parse_nested(node, source),
+    });
+    Ok(stmts)
 }
 
 /// A statement that gives a value: `return`, an assignment or a declaration.
@@ -205,7 +218,11 @@ fn parse_try(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
                     catches.push(parse_block(body, source)?);
                 }
             }
-            "finally_clause" => last = may_run(parse_nested(child, source)),
+            "finally_clause" => {
+                last = vec![site(child, SiteKind::Finally)];
+                last.extend(parse_nested(child, source));
+                last = may_run(last);
+            }
             _ => {}
         }
     }

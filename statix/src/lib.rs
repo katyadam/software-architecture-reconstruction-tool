@@ -7,6 +7,7 @@ use models::{
 use tree_sitter::{Node, Tree};
 
 use crate::{
+    call_site::CallSite,
     callables::CallableLookup,
     error::ParseError,
     java::parser::{find_method_nodes, parse_callable_parameters, parse_method},
@@ -21,6 +22,7 @@ use crate::{
     symbolic::{AnalysisContext, SymbolicEvaluator},
 };
 
+pub mod call_site;
 pub mod callables;
 pub mod class_hierarchy;
 pub mod env_lookup;
@@ -197,7 +199,29 @@ pub fn symbolic_evaluation_with_env(
     matcher: Box<dyn CallableMatcher>,
     initial_env: &HashMap<String, (Option<String>, Expr)>,
 ) -> Result<symbolic::AnalysisResult, error::EvalError> {
+    symbolic_evaluation_at(
+        callables_map,
+        callable_signature,
+        matcher,
+        initial_env,
+        None,
+        false,
+    )
+}
+
+/// Like [`symbolic_evaluation_with_env`], but `final_env` holds the values at `site`. Without
+/// a site, or if no statement is there, those at the end.
+/// `exact`: see [`AnalysisContext::exact`].
+pub fn symbolic_evaluation_at(
+    callables_map: &dyn CallableLookup,
+    callable_signature: &str,
+    matcher: Box<dyn CallableMatcher>,
+    initial_env: &HashMap<String, (Option<String>, Expr)>,
+    site: Option<CallSite>,
+    exact: bool,
+) -> Result<symbolic::AnalysisResult, error::EvalError> {
     let mut ctx = AnalysisContext::new(callables_map, matcher.into());
     ctx.deployed = Some(initial_env);
-    SymbolicEvaluator::eval_callable_with_env(callable_signature, &ctx, initial_env)
+    ctx.exact = exact;
+    SymbolicEvaluator::eval_callable_with_env(callable_signature, &ctx, initial_env, site)
 }

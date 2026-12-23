@@ -14,6 +14,7 @@ pub fn extract_syntactic(text: &str, file_path: &str) -> Option<FileRecord> {
     let raw_message_edges = text
         .lines()
         .filter_map(|line| spring_cloud_stream_binding_edge(line, file_path))
+        .map(Into::into)
         .collect::<Vec<_>>();
 
     if raw_message_edges.is_empty() {

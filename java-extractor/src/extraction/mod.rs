@@ -1,7 +1,11 @@
 use models::{
-    CallStatement, ParsedCallable, RestCall,
+    ParsedCallable, RestCall,
     api::ExtractionError,
-    ir::{language::Language, project::TypedFileRecord, syntax::FileRecord},
+    ir::{
+        language::Language,
+        project::{Sited, TypedFileRecord},
+        syntax::FileRecord,
+    },
 };
 use statix::parse_java;
 use tree_sitter::Parser;
@@ -116,9 +120,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         })
         .collect();
 
-    let plain_calls: Vec<CallStatement> = calls.iter().map(|c| c.metadata.clone()).collect();
-    let raw_message_edges =
-        message_edges::identify(&plain_calls, &assignments, code, &tree, file_name);
+    let raw_message_edges = message_edges::identify(&calls, &assignments, code, &tree, file_name);
 
     Ok(FileRecord {
         file_path: file_name.to_string(),
@@ -132,7 +134,10 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         enums: vec![],
         raw_message_edges,
         route_facts,
-        raw_restcalls: identify_feign_calls(code, &tree, file_name, &declared_types),
+        raw_restcalls: identify_feign_calls(code, &tree, file_name, &declared_types)
+            .into_iter()
+            .map(Sited::from)
+            .collect(),
         declared_types,
     })
 }
@@ -151,7 +156,7 @@ pub fn identify(files: &mut [TypedFileRecord]) {
         .filter(|f| f.language == Language::Java)
         .collect();
     let index = by_type(&java);
-    let identified: Vec<Option<(Vec<RestCall>, Vec<ParsedCallable>)>> = files
+    let identified: Vec<Option<(Vec<Sited<RestCall>>, Vec<ParsedCallable>)>> = files
         .iter()
         .map(|file| {
             (file.language == Language::Java).then(|| {
@@ -169,10 +174,13 @@ pub fn identify(files: &mut [TypedFileRecord]) {
     }
 }
 
-fn identify_in(file: &TypedFileRecord, index: &TypeIndex) -> Vec<RestCall> {
+fn identify_in(file: &TypedFileRecord, index: &TypeIndex) -> Vec<Sited<RestCall>> {
     let strategy = SpringIdentificationStrategy::with_project_types(project_types(file, index));
     file.call_statements
         .iter()
-        .filter_map(|call| strategy.identify_restcall(&call.metadata, &file.file_path))
+        .filter_map(|call| {
+            let restcall = strategy.identify_restcall(&call.metadata, &file.file_path)?;
+            Some(Sited::at(call, restcall))
+        })
         .collect()
 }

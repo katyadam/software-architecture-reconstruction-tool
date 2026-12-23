@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use models::ir::ast::Expr;
-use statix::{python::env_lookup::env_lookup_in, symbolic::AnalysisResult};
+use statix::{expr::literals, python::env_lookup::env_lookup_in, symbolic::AnalysisResult};
 
 type ResolvedPart = Vec<String>;
 
@@ -70,17 +70,12 @@ fn get_resolved_parts(
                 }
             }
             Some((_, Expr::Joined { vals })) => {
-                let flattened: Vec<String> = vals
-                    .iter()
-                    .filter_map(|val| {
-                        if let Expr::Literal(s) = val {
-                            Some(s.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                all_parts.push(flattened);
+                let known = literals(vals);
+                all_parts.push(if known.is_empty() {
+                    vec![part.to_string()]
+                } else {
+                    known
+                });
             }
 
             // Used when the target URL is directly an f-string
@@ -145,16 +140,9 @@ fn resolve_fstring(
                 let var_name = expr_str.trim().trim_end_matches(".value");
                 let resolved = match analysis_result.final_env.get(var_name) {
                     Some((_, Expr::Literal(s))) => vec![s.clone()],
-                    Some((_, Expr::Joined { vals })) => vals
-                        .iter()
-                        .filter_map(|val| {
-                            if let Expr::Literal(s) = val {
-                                Some(s.clone())
-                            } else {
-                                None
-                            }
-                        })
-                        .collect(),
+                    Some((_, Expr::Joined { vals })) if !literals(vals).is_empty() => {
+                        literals(vals)
+                    }
                     Some((dtype, Expr::Var(_))) => dtype
                         .as_deref()
                         .and_then(|t| enums_map.get(t))

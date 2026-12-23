@@ -120,6 +120,7 @@ fn empty_callable_ast() -> CallableAst {
     CallableAst {
         statements: vec![],
         nested: vec![],
+        start: 0,
     }
 }
 
@@ -154,6 +155,7 @@ fn parse_callable_body(node: Node, code: &str) -> CallableAst {
     CallableAst {
         statements: parse_statements(node, code),
         nested: vec![],
+        start: 0,
     }
 }
 

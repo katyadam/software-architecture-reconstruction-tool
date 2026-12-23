@@ -2,15 +2,16 @@ use std::collections::HashSet;
 
 use models::{
     Parameter,
-    ir::ast::{CallableAst, Expr, NestedRef, Stmt},
+    ir::ast::{CallableAst, Expr, NestedRef, SiteKind, Stmt},
 };
 use tree_sitter::Node;
 
 use crate::{
+    call_site::either,
     error::ParseError,
     python::{env_lookup::env_lookup, matcher::python_convert_full_header_to_mangled_name},
     strings,
-    util::{named_operands, node_field_text, node_text, node_text_without_comments},
+    util::{named_operands, node_field_text, node_text, node_text_without_comments, site},
 };
 
 pub(crate) fn find_function_nodes(root: Node) -> Vec<Node> {
@@ -37,6 +38,7 @@ pub fn parse_python_module_body(root: Node, source: &str) -> CallableAst {
     CallableAst {
         statements,
         nested: vec![],
+        start: 0,
     }
 }
 
@@ -62,6 +64,7 @@ pub(crate) fn parse_python_function(node: Node, code: &str) -> Result<CallableAs
     Ok(CallableAst {
         statements: body,
         nested,
+        start: node.start_byte() as u32,
     })
 }
 
@@ -119,6 +122,20 @@ fn parse_block(
     let mut cursor = node.walk();
 
     for child in node.named_children(&mut cursor) {
+        if !is_read(child) {
+            stmts.extend(unread(child, source));
+        }
+        stmts.push(site(child, SiteKind::Statement));
+        for scope in inner_scopes(child) {
+            let kind = match scope.kind() {
+                "lambda" => SiteKind::Later,
+                _ => SiteKind::Statement,
+            };
+            let mut inside = vec![site(scope, kind)];
+            inside.extend(unread(scope, source));
+            inside.push(site(scope, SiteKind::Statement));
+            stmts.extend(either(vec![inside, vec![]]));
+        }
         match child.kind() {
             // Difference between Python and Java is the declaration style. For Python we are using Declare-on-Write
             "expression_statement" => {
@@ -179,6 +196,62 @@ fn parse_block(
         }
     }
     Ok(stmts)
+}
+
+/// Are the names that a statement binds known, those of the blocks below it included?
+fn is_read(stmt: Node) -> bool {
+    let augmented = stmt
+        .named_child(0)
+        .is_some_and(|inner| inner.kind() == "augmented_assignment");
+    match stmt.kind() {
+        "for_statement" | "while_statement" | "match_statement" => false,
+        _ => !augmented,
+    }
+}
+
+/// The names that code below `node` binds, not that of nested functions and classes.
+fn unread(node: Node, source: &str) -> Vec<Stmt> {
+    let mut names = Vec::new();
+    let mut pending = vec![(node, false)];
+    while let Some((node, is_target)) = pending.pop() {
+        match node.kind() {
+            "identifier" if is_target => names.extend(node_text(node, source)),
+            "function_definition" | "class_definition" => {}
+            // `a.b = 1` and `a[0] = 1` bind no name.
+            "attribute" | "subscript" => {}
+            kind => {
+                let target = match kind {
+                    "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+                        node.child_by_field_name("left")
+                    }
+                    "lambda" => node.child_by_field_name("parameters"),
+                    _ => None,
+                };
+                let children = named_operands(node).into_iter();
+                pending.extend(children.map(|n| (n, is_target || Some(n) == target)));
+            }
+        }
+    }
+    names.into_iter().map(Stmt::Unread).collect()
+}
+
+/// The outermost lambdas and comprehensions in the expressions of a statement, not in the
+/// blocks below it.
+fn inner_scopes(stmt: Node) -> Vec<Node> {
+    let mut found = Vec::new();
+    let mut pending = vec![stmt];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "lambda"
+            | "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression" => found.push(node),
+            "block" => {}
+            _ => pending.extend(named_operands(node)),
+        }
+    }
+    found
 }
 
 /// Names bound by `with a() as x, b() as y:`. Tuple targets are skipped.
@@ -433,37 +506,50 @@ fn parse_try(
     // baseline — variables declared in the try body are not in scope when an
     // exception is raised, so both branches should declare them independently.
     let scope_before = scope_vars.clone();
-    let try_branch = parse_block(try_body_node, source, scope_vars)?;
+    let mut try_branch = parse_block(try_body_node, source, scope_vars)?;
 
     // Parse all except_clause children using the pre-try scope so variables
     // first assigned in the try body produce Declaration (not Assignment) in
     // the except branch, enabling the evaluator to join them correctly.
-    let mut except_scope = scope_before;
-    let mut except_stmts: Vec<Stmt> = Vec::new();
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if child.kind() == "except_clause" {
+    let mut bound = HashSet::new();
+    let (mut catches, mut last) = (Vec::new(), Vec::new());
+    for child in node.named_children(&mut node.walk()) {
+        match child.kind() {
+            // Only the names they bind are read, but calls in them see the values of the `try`.
+            "else_clause" => {
+                try_branch.extend(unread(child, source));
+                try_branch.push(site(child, SiteKind::Statement));
+            }
+            "finally_clause" => {
+                last = unread(child, source);
+                last.push(site(child, SiteKind::Finally));
+            }
             // except_clause has no named "body" field in the tree-sitter Python grammar;
             // the suite is always the last named child (block or simple_statement).
-            let count: u32 = child.named_child_count() as u32;
-            if count > 0
-                && let Some(body) = child.named_child(count - 1)
-            {
-                except_stmts.extend(parse_block(body, source, &mut except_scope)?);
+            "except_clause" => {
+                if let Some(body) = child.named_children(&mut child.walk()).last() {
+                    let mut except_scope = scope_before.clone();
+                    catches.push(parse_block(body, source, &mut except_scope)?);
+                    bound.extend(except_scope);
+                }
             }
+            _ => {}
         }
     }
 
-    // Merge all vars from both branches into the outer scope.
-    scope_vars.extend(except_scope);
+    scope_vars.extend(bound);
+    let mut stmts = handled(try_branch, either(catches));
+    stmts.extend(last);
+    Ok(stmts)
+}
 
-    if except_stmts.is_empty() {
-        Ok(try_branch)
-    } else {
-        Ok(vec![Stmt::TryCatch {
+fn handled(try_branch: Vec<Stmt>, catch_branch: Vec<Stmt>) -> Vec<Stmt> {
+    match catch_branch.is_empty() {
+        true => try_branch,
+        false => vec![Stmt::TryCatch {
             try_branch,
-            catch_branch: except_stmts,
-        }])
+            catch_branch,
+        }],
     }
 }
 
@@ -529,6 +615,7 @@ fn make_nested_ref(
     Some(NestedRef {
         key,
         hash,
+        start: func_node.start_byte() as u32,
         captured: outer_vars.iter().cloned().collect(),
     })
 }

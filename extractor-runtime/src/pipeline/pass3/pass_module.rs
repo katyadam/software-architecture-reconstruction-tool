@@ -12,12 +12,13 @@ use std::collections::{HashMap, HashSet};
 use models::{
     ParsedCallable, Scope,
     ir::{
-        ast::{CallableAst, Expr},
+        ast::{CallableAst, Expr, Stmt},
         project::{ImportKind, ProjectIR, TypedFileRecord},
     },
 };
 use statix::{
     callables::{IndexedCallables, LayeredCallables},
+    symbolic::has_effect,
     symbolic_evaluation_with_env,
 };
 
@@ -334,7 +335,7 @@ fn run_statements(
     evaluator: &dyn crate::pipeline::pass3::language_backend::LanguageSpecificEvaluator,
     mut env: Env,
 ) -> Env {
-    for stmt in module_pc.ast.statements {
+    for stmt in one_by_one(module_pc.ast.statements) {
         callables.insert(
             mangled.to_string(),
             ParsedCallable {
@@ -342,6 +343,7 @@ fn run_statements(
                 ast: CallableAst {
                     statements: vec![stmt],
                     nested: vec![],
+                    start: 0,
                 },
             },
         );
@@ -352,6 +354,20 @@ fn run_statements(
         }
     }
     env
+}
+
+/// `stmts` without markers; of a `try` whose handlers bind nothing its own statements, so that
+/// one that fails does not take the others with it.
+fn one_by_one(stmts: Vec<Stmt>) -> Vec<Stmt> {
+    let split = |stmt| match stmt {
+        Stmt::Site { .. } => vec![],
+        Stmt::TryCatch {
+            try_branch,
+            catch_branch,
+        } if !has_effect(&catch_branch) => one_by_one(try_branch),
+        stmt => vec![stmt],
+    };
+    stmts.into_iter().flat_map(split).collect()
 }
 
 /// Diff the non-empty `Expr::Literal` values of `final_env` against those of

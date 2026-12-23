@@ -1,4 +1,4 @@
-use models::{HttpMethod, RestCall};
+use models::{HttpMethod, RestCall, ir::project::Sited};
 
 mod go;
 mod java;
@@ -9,7 +9,7 @@ mod python;
 /// Java `extract_syntactic` does not run `evaluate_invocations`, so `invoked_on`
 /// is never set and `SpringIdentificationStrategy` produces no raw_restcalls.
 /// Tests add them manually instead.
-fn java_restcall(function_name: &str, target_uri: &str, file_path: &str) -> RestCall {
+fn java_restcall(function_name: &str, target_uri: &str, file_path: &str) -> Sited<RestCall> {
     RestCall {
         function_name: function_name.to_string(),
         function_hash: String::new(),
@@ -20,4 +20,5 @@ fn java_restcall(function_name: &str, target_uri: &str, file_path: &str) -> Rest
         source_span: Default::default(),
         uri_parts: vec![],
     }
+    .into()
 }

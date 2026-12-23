@@ -16,6 +16,12 @@ pub trait CallableMatcher {
         false
     }
 
+    /// Is a variable declared by its first assignment, for the whole function? Else by a
+    /// declaration, for the block around it.
+    fn assignment_declares(&self) -> bool {
+        false
+    }
+
     fn clone_box(&self) -> Box<dyn CallableMatcher>;
 }
 

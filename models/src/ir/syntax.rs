@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{
     Assignment, AssignmentKey, Endpoint, Entity, Import, MessageEdge, ParsedCallStatement,
-    ParsedCallable, RestCall, RouteFact, enums::EnumDefinition, ir::language::Language,
+    ParsedCallable, RestCall, RouteFact,
+    enums::EnumDefinition,
+    ir::{language::Language, project::Sited},
 };
 
 /// Pass 1 output: one per source file.
@@ -27,10 +29,10 @@ pub struct FileRecord {
 
     // Java message extraction currently includes annotation- and interface-based
     // candidates that require the source tree and therefore remain Pass 1 data.
-    pub raw_message_edges: Vec<MessageEdge>,
+    pub raw_message_edges: Vec<Sited<MessageEdge>>,
 
     // Declaration-based REST calls (Java Feign clients); Pass 2 appends call-based ones.
-    pub raw_restcalls: Vec<RestCall>,
+    pub raw_restcalls: Vec<Sited<RestCall>>,
 
     /// Router composition only the syntax tree can reveal (Java annotations);
     /// Pass 2 adds what the adapters derive from the other elements.

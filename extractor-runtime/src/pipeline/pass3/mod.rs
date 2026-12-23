@@ -5,6 +5,7 @@ mod env;
 pub mod env_lookups;
 pub(crate) mod language_backend;
 mod llm_enhance;
+mod local_values;
 mod message_edges;
 pub mod pass_attr;
 pub mod pass_module;

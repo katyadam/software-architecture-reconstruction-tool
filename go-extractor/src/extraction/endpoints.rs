@@ -208,6 +208,7 @@ fn resolve_handler_callable(
             ast: models::ir::ast::CallableAst {
                 statements: vec![],
                 nested: vec![],
+                start: 0,
             },
         });
     }

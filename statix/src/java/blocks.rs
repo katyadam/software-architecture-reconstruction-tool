@@ -1,14 +1,15 @@
 //! Statements inside loops, lambdas, `switch` and other blocks, as branches that may or may not
-//! run. A value from before the block stays possible: only the state at the end of a method is
-//! known, and the value could be used before the block.
+//! run. A value from before the block stays possible: a call without a known position reads the
+//! state at the end of a method, and it could stand before the block.
 
 use std::collections::BTreeSet;
 
-use models::ir::ast::{Expr, Stmt};
+use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
 use super::parser::{parse_block, parse_stmt, parse_stmt_or_block};
-use crate::util::{named_operands, node_field_text, node_text};
+use crate::call_site::either;
+use crate::util::{named_operands, node_field_text, node_text, site};
 
 /// Statements inside `node`, which is no statement with a meaning of its own.
 pub(super) fn parse_nested(node: Node, source: &str) -> Vec<Stmt> {
@@ -24,7 +25,8 @@ pub(super) fn parse_nested(node: Node, source: &str) -> Vec<Stmt> {
             may_run(parse_parts(node, source))
         }
         "lambda_expression" => {
-            let mut stmts = lambda_parameters(node, source);
+            let mut stmts = vec![site(node, SiteKind::Later)];
+            stmts.extend(lambda_parameters(node, source));
             stmts.extend(without_returns(parse_parts(node, source)));
             may_run(stmts)
         }
@@ -342,22 +344,6 @@ pub(super) fn may_run(stmts: Vec<Stmt>) -> Vec<Stmt> {
         ] if other.is_empty() => stmts,
         _ => either(vec![stmts, vec![]]),
     }
-}
-
-/// One of `paths` runs. Halved, so that a long `switch` does not nest deeply.
-pub(super) fn either(mut paths: Vec<Vec<Stmt>>) -> Vec<Stmt> {
-    if paths.iter().all(Vec::is_empty) {
-        return vec![];
-    }
-    if paths.len() == 1 {
-        return paths.remove(0);
-    }
-    let others = paths.split_off(paths.len().div_ceil(2));
-    vec![Stmt::If {
-        condition: Expr::Empty,
-        then_branch: either(paths),
-        else_branch: Some(either(others)),
-    }]
 }
 
 /// A `return` in a lambda is not one of the method around it.

@@ -1,7 +1,12 @@
 use models::{
     ParsedCallable,
     api::ExtractionError,
-    ir::{ast::CallableAst, language::Language, project::TypedFileRecord, syntax::FileRecord},
+    ir::{
+        ast::CallableAst,
+        language::Language,
+        project::{Sited, TypedFileRecord},
+        syntax::FileRecord,
+    },
 };
 use statix::parse_python;
 use tree_sitter::Parser;
@@ -89,6 +94,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
                 .unwrap_or_else(|| CallableAst {
                     statements: vec![],
                     nested: vec![],
+                    start: 0,
                 });
             ParsedCallable {
                 metadata: callable,
@@ -135,22 +141,31 @@ pub fn identify(file: &mut TypedFileRecord) {
     let mut restcalls: Vec<_> = file
         .call_statements
         .iter()
-        .filter_map(|call| restcall_strategy.identify_restcall(&call.metadata, &file.file_path))
+        .filter_map(|call| {
+            let restcall = restcall_strategy.identify_restcall(&call.metadata, &file.file_path)?;
+            Some(Sited::at(call, restcall))
+        })
         .collect();
     restcalls.extend(urllib::identify(file));
 
     let mut message_edges: Vec<_> = file
         .call_statements
         .iter()
-        .filter_map(|call| rabbitmq_strategy.identify_message_edge(&call.metadata, &file.file_path))
+        .filter_map(|call| {
+            let edge = rabbitmq_strategy.identify_message_edge(&call.metadata, &file.file_path)?;
+            Some(Sited::at(call, edge))
+        })
         .collect();
-    message_edges.extend(
-        file.call_statements.iter().flat_map(|call| {
-            kafka_strategy.identify_message_edges(&call.metadata, &file.file_path)
-        }),
-    );
+    message_edges.extend(file.call_statements.iter().flat_map(|call| {
+        let edges = kafka_strategy.identify_message_edges(&call.metadata, &file.file_path);
+        edges.into_iter().map(|edge| Sited::at(call, edge))
+    }));
 
-    message_edges.extend(grpc::identify_message_edges(file));
+    message_edges.extend(
+        grpc::identify_message_edges(file)
+            .into_iter()
+            .map(Sited::from),
+    );
 
     file.raw_restcalls.extend(restcalls);
     file.raw_message_edges = message_edges;

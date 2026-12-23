@@ -227,7 +227,7 @@ mod tests {
         bind(&mut files, |path| {
             (path == Path::new("p/go.mod")).then(|| "module shop\n".to_string())
         });
-        files[0].raw_message_edges.remove(0)
+        files[0].raw_message_edges.remove(0).item
     }
 
     fn definition(topic: &str, body: &str) -> Option<String> {

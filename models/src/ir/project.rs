@@ -37,6 +37,44 @@ impl ProjectIR {
     }
 }
 
+/// Something identified at a call, with the place of that call.
+#[derive(Clone, Debug)]
+pub struct Sited<T> {
+    pub item: T,
+    /// Bytes from the start of the enclosing function, see [`ParsedCallStatement::offset`].
+    /// `None` if it is no call in a function body.
+    pub offset: Option<u32>,
+}
+
+impl<T> Sited<T> {
+    pub fn at(call: &ParsedCallStatement, item: T) -> Self {
+        Self {
+            item,
+            offset: Some(call.offset()),
+        }
+    }
+}
+
+impl<T> From<T> for Sited<T> {
+    fn from(item: T) -> Self {
+        Self { item, offset: None }
+    }
+}
+
+impl<T> std::ops::Deref for Sited<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.item
+    }
+}
+
+impl<T> std::ops::DerefMut for Sited<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.item
+    }
+}
+
 /// A FileRecord with resolved types.
 pub struct TypedFileRecord {
     pub file_path: String,
@@ -52,11 +90,11 @@ pub struct TypedFileRecord {
     pub enums: Vec<EnumDefinition>,
     // Identified in Pass 2 (see extractor-runtime/src/pipeline/pass2/identification/mod.rs)
     // and consumed in Pass 3.
-    pub raw_restcalls: Vec<RestCall>,
+    pub raw_restcalls: Vec<Sited<RestCall>>,
     // Identified in Pass 2 (see extractor-runtime/src/pipeline/pass2/identification/mod.rs)
     // and consumed in Pass 3. Exchange, routing key, queue and topic hold source
     // form: a string literal keeps its quotes, anything else is an expression to resolve.
-    pub raw_message_edges: Vec<MessageEdge>,
+    pub raw_message_edges: Vec<Sited<MessageEdge>>,
     /// Route facts recorded in Pass 1, input of prefix resolution in Pass 2.
     pub route_facts: Vec<RouteFact>,
     pub declared_types: DeclaredTypes,

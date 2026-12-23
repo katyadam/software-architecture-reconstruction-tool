@@ -1,3 +1,5 @@
+use crate::source_code::SourceSpan;
+
 // TODO: Add more valuetypes - Boolean, Number,... - Now Python takes "true" as correct boolean and Java takes "True" as correct boolean - both are wrong
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum Expr {
@@ -37,6 +39,8 @@ pub struct NestedRef {
     /// by hash rather than mangled name, avoiding key collisions between sibling
     /// inner functions that share a name but have different bodies.
     pub hash: String,
+    /// First byte of the inner function in the file.
+    pub start: u32,
     /// Names of variables from the outer scope that the inner callable reads.
     pub captured: Vec<String>,
 }
@@ -62,7 +66,23 @@ pub enum Stmt {
         catch_branch: Vec<Stmt>,
     },
     Return(Expr),
+    /// Marks where the statements after it come from, up to the next marker.
+    Site {
+        span: SourceSpan,
+        kind: SiteKind,
+    },
+    /// Code that is not read binds this name.
+    Unread(String),
     Empty,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteKind {
+    Statement,
+    /// First in the code of a lambda: that code runs at an unknown later time.
+    Later,
+    /// First in a `finally`: it also runs after a `return` in the `try`.
+    Finally,
 }
 
 #[derive(Clone, Debug)]
@@ -70,4 +90,7 @@ pub struct CallableAst {
     pub statements: Vec<Stmt>,
     /// Nested callables defined inside this callable's body.
     pub nested: Vec<NestedRef>,
+    /// First byte of the callable in the file: the spans in `statements` count from there on
+    /// in every callable with the same text.
+    pub start: u32,
 }

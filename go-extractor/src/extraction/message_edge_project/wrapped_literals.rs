@@ -56,7 +56,10 @@ pub(super) fn unwrap(
     for (at, texts) in &mut changed {
         let file = &mut files[*at];
         texts.swap(file);
-        file.raw_message_edges = edges(file, &texts.calls);
+        file.raw_message_edges = edges(file, &texts.calls)
+            .into_iter()
+            .map(Into::into)
+            .collect();
     }
     changed
 }

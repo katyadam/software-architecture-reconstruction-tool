@@ -20,6 +20,10 @@ impl crate::matcher::CallableMatcher for PythonCallableMatcher {
         find_closest_callable_impl(callables, name, params)
     }
 
+    fn assignment_declares(&self) -> bool {
+        true
+    }
+
     fn clone_box(&self) -> Box<dyn crate::matcher::CallableMatcher> {
         Box::new(self.clone())
     }

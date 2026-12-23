@@ -4,7 +4,9 @@ pub mod rabbitmq;
 
 use std::collections::HashMap;
 
-use models::{Assignment, AssignmentKey, CallStatement, MessageEdge};
+use models::{
+    Assignment, AssignmentKey, CallStatement, MessageEdge, ParsedCallStatement, ir::project::Sited,
+};
 use tree_sitter::Tree;
 
 use kafka::KafkaIdentificationStrategy;
@@ -12,26 +14,38 @@ use rabbitmq::RabbitMqIdentificationStrategy;
 
 /// RabbitMQ, Kafka and gRPC edges of one Java file.
 pub(crate) fn identify(
-    calls: &[CallStatement],
+    calls: &[ParsedCallStatement],
     assignments: &HashMap<AssignmentKey, Assignment>,
     code: &str,
     tree: &Tree,
     file_name: &str,
-) -> Vec<MessageEdge> {
+) -> Vec<Sited<MessageEdge>> {
+    let plain_calls: Vec<CallStatement> = calls.iter().map(|c| c.metadata.clone()).collect();
+    let unplaced = |edges: Vec<MessageEdge>| edges.into_iter().map(Sited::from);
     let rabbitmq = RabbitMqIdentificationStrategy::new();
     let mut edges = rabbitmq.identify_from_calls(calls, file_name);
-    edges.extend(rabbitmq.identify_from_annotations(code, tree, file_name));
-    edges.extend(rabbitmq.identify_from_message_handlers(code, tree, file_name));
+    edges.extend(unplaced(
+        rabbitmq.identify_from_annotations(code, tree, file_name),
+    ));
+    edges.extend(unplaced(
+        rabbitmq.identify_from_message_handlers(code, tree, file_name),
+    ));
     let kafka = KafkaIdentificationStrategy::new();
     edges.extend(kafka.identify_from_calls(calls, code, file_name));
-    edges.extend(kafka.identify_stream_chain_outputs(calls, code, file_name));
-    edges.extend(kafka.identify_from_annotations(code, tree, file_name));
-    edges.extend(grpc::identify_message_edges(
-        calls,
+    edges.extend(unplaced(kafka.identify_stream_chain_outputs(
+        &plain_calls,
+        code,
+        file_name,
+    )));
+    edges.extend(unplaced(
+        kafka.identify_from_annotations(code, tree, file_name),
+    ));
+    edges.extend(unplaced(grpc::identify_message_edges(
+        &plain_calls,
         assignments,
         code,
         file_name,
-    ));
+    )));
     edges
 }
 

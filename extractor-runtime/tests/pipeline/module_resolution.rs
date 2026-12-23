@@ -473,16 +473,19 @@ def fetch():
     // identify, so the RestCall is added by hand to the TypedFileRecord,
     // after Pass 2 has run, so this test can target pass_module in isolation.
     let mut project_ir = build_project_ir(vec![java_record, python_record]);
-    project_ir.files[0].raw_restcalls.push(RestCall {
-        function_name: "void fetch()".into(),
-        function_hash: String::new(),
-        call_arguments: vec![],
-        http_method: HttpMethod::GET,
-        target_uri: "url".into(),
-        file_path: "JavaClient.java".into(),
-        source_span: Default::default(),
-        uri_parts: vec![],
-    });
+    project_ir.files[0].raw_restcalls.push(
+        RestCall {
+            function_name: "void fetch()".into(),
+            function_hash: String::new(),
+            call_arguments: vec![],
+            http_method: HttpMethod::GET,
+            target_uri: "url".into(),
+            file_path: "JavaClient.java".into(),
+            source_span: Default::default(),
+            uri_parts: vec![],
+        }
+        .into(),
+    );
 
     let per_file_attrs = pass_attr::resolve_all(&project_ir, &HashMap::new());
     let per_file_module_consts =

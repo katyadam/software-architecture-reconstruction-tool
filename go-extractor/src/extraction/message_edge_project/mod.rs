@@ -44,14 +44,14 @@ fn resolve_variants(files: &mut [TypedFileRecord]) {
             .iter()
             .flat_map(|edge| {
                 let Some(source) = snapshot_for(&snapshots, &file.file_path) else {
-                    return vec![edge.clone()];
+                    return vec![edge.item.clone()];
                 };
                 let Some(callable) = source
                     .callables
                     .iter()
                     .find(|callable| callable.metadata.hash == edge.function_hash)
                 else {
-                    return vec![edge.clone()];
+                    return vec![edge.item.clone()];
                 };
                 let known_values = values::known_values_for_source(&snapshots, &source.file_path);
                 let declared = resolution::resolve_declared_edge(
@@ -86,6 +86,7 @@ fn resolve_variants(files: &mut [TypedFileRecord]) {
                     resolved
                 }
             })
+            .map(Into::into)
             .collect();
     }
 }
