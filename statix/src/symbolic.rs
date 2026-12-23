@@ -13,7 +13,9 @@ use crate::{
     callables::CallableLookup,
     env_lookup::{ENV_LOOKUP, EnvLookup},
     error::EvalError,
-    expr::{CONCAT_CALL, concat_datatype, flatten_attr_to_dot_key, param_default_expr},
+    expr::{
+        CONCAT_CALL, concat_datatype, flatten_attr_to_dot_key, param_default_expr, text_default,
+    },
     matcher::CallableMatcher,
     visitor::Visitor,
 };
@@ -33,8 +35,8 @@ pub struct AnalysisContext<'a> {
     pub matcher: Arc<dyn CallableMatcher>,
     /// Holds the env values of the running service, for callees too.
     pub deployed: Option<&'a Env>,
-    /// Only values that are sure: none for calls, for parameters and for names that unread code
-    /// binds.
+    /// Only values that are known: none for calls and for names that unread code binds, and for
+    /// a parameter only its text default.
     pub exact: bool,
 }
 
@@ -239,9 +241,8 @@ impl<'a> SymbolicEvaluator<'a> {
 
         let mut env = initial_env.clone();
         for param in &callable.metadata.parameters {
-            // A caller can pass another value than the default.
             let inserted_expr = match ctx.exact {
-                true => Expr::Empty,
+                true => text_default(param).map_or(Expr::Empty, Expr::Literal),
                 false => param_default_expr(param),
             };
             env.insert(param.name.clone(), (param.datatype.clone(), inserted_expr));

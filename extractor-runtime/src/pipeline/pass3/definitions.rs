@@ -14,7 +14,7 @@ use crate::language_rules::rules;
 const HOLE: char = '{';
 
 /// Max lookups on the way to a literal; bounds names that refer to each other.
-const MAX_STEPS: usize = 16;
+pub(super) const MAX_STEPS: usize = 16;
 
 /// Declared values that are expressions, not literals, as the environments store them:
 /// both kinds are plain text there.
@@ -85,7 +85,7 @@ fn declared_literal<'a>(
 
 /// The declaration that `name` reads in `file`, with its file: the module's own, else the
 /// imported one, else the project constant with the name's last part.
-fn declaration<'a>(
+pub(super) fn declaration<'a>(
     name: &str,
     file: &'a TypedFileRecord,
     project_ir: &'a ProjectIR,
@@ -195,6 +195,12 @@ pub(super) fn definition(
     rules(file.language)
         .definition(name, file, &project_ir.files)
         .or_else(|| imported(name, file, project_ir))
+}
+
+/// Whether the module `file` itself binds the first word of `name`, also by an import.
+pub(super) fn declares(name: &str, file: &TypedFileRecord) -> bool {
+    let root = name.split('.').next().unwrap_or(name);
+    global(file, root).is_some() || import_of(name, file).is_some()
 }
 
 /// The import that `name` starts with, and the rest of `name`.

@@ -4,6 +4,7 @@ mod call_site_values;
 mod callers_fact;
 mod class_hierarchy;
 mod cross_file_resolution;
+mod default_destinations;
 mod entity_field_resolution;
 mod framework_endpoints;
 mod go_package_constants;
