@@ -2,7 +2,7 @@
 //! other text is an expression. Evaluation alone stores both without quotes,
 //! and then `"payment.exchange"` reads as a field of a variable `payment` (#172).
 
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range};
 
 use models::{Assignment, AssignmentKey, CallStatement, ParsedCallStatement, Scope};
 use statix::strings::{literal_source, unquote};
@@ -78,6 +78,12 @@ pub(super) fn is_literal_node(node: Node, code: &str, scope: &HashMap<String, St
             let operator = node.child_by_field_name("operator");
             operator.is_some_and(|operator| node_text(operator, code) == "+") && all_literal(node)
         }
+        // Evaluated by `evaluate_expression_node`.
+        "call_expression" => {
+            let part = |name| node.child_by_field_name(name);
+            part("function").is_some_and(|function| node_text(function, code) == "fmt.Sprintf")
+                && part("arguments").is_some_and(all_literal)
+        }
         _ => false,
     }
 }
@@ -85,10 +91,16 @@ pub(super) fn is_literal_node(node: Node, code: &str, scope: &HashMap<String, St
 /// Evaluates like `evaluate_expression_text`, but keeps the quotes when the
 /// result is a string literal. `scope` holds source-form bindings.
 pub(super) fn evaluate_to_source(raw: &str, scope: &HashMap<String, String>) -> String {
+    literal_source(&bound_source(raw, scope))
+        .unwrap_or_else(|| evaluate_expression_text(raw, scope))
+}
+
+/// The expression that `raw` is bound to, itself not evaluated: names in it are kept.
+pub(super) fn bound_source(raw: &str, scope: &HashMap<String, String>) -> String {
     let mut expr = raw.trim().trim_end_matches(',').to_string();
     for _ in 0..MAX_EXPANSION_DEPTH {
-        if let Some(literal) = literal_source(&expr) {
-            return literal;
+        if unquote(&expr).is_some() {
+            break;
         }
         let bound = resolve_scope_value(&expr, scope).or_else(|| {
             let (map_name, key) = parse_index_expression(&expr)?;
@@ -100,41 +112,55 @@ pub(super) fn evaluate_to_source(raw: &str, scope: &HashMap<String, String>) -> 
             _ => break,
         }
     }
-    evaluate_expression_text(raw, scope)
+    expr
 }
 
 /// String literals of a Go expression, in source form. A literal inside a call or
 /// an index stays a bare name to resolve: `os.Getenv("ORDERS_TOPIC")` names a
-/// setting, it is not the topic itself.
+/// setting, it is not the topic itself. Calls that return their argument are
+/// removed before (`wrapped_literals`).
 pub(super) fn string_literals(raw: &str) -> Vec<String> {
-    let mut values = Vec::new();
-    let bytes = raw.as_bytes();
     let mut nesting = 0usize;
+    let mut end = 0;
+    literal_spans(raw)
+        .into_iter()
+        .map(|span| {
+            for byte in raw[end..span.start].bytes() {
+                match byte {
+                    b'(' | b'[' => nesting += 1,
+                    b')' | b']' => nesting = nesting.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            end = span.end;
+            source_form(&raw[span.start + 1..span.end - 1], nesting == 0)
+        })
+        .collect()
+}
+
+/// Where the string literals of a Go expression are, quotes included.
+pub(super) fn literal_spans(raw: &str) -> Vec<Range<usize>> {
+    let bytes = raw.as_bytes();
+    let mut spans = Vec::new();
     let mut index = 0;
     while index < bytes.len() {
+        let start = index;
         let delimiter = bytes[index];
         index += 1;
-        match delimiter {
-            b'(' | b'[' => nesting += 1,
-            b')' | b']' => nesting = nesting.saturating_sub(1),
-            _ => {}
-        }
         if delimiter != b'"' && delimiter != b'`' {
             continue;
         }
-        let start = index;
         while index < bytes.len() {
             if delimiter == b'"' && bytes[index] == b'\\' {
                 index += 2;
                 continue;
             }
-            if bytes[index] == delimiter {
-                values.push(source_form(&raw[start..index], nesting == 0));
-                index += 1;
+            index += 1;
+            if bytes[index - 1] == delimiter {
+                spans.push(start..index);
                 break;
             }
-            index += 1;
         }
     }
-    values
+    spans
 }

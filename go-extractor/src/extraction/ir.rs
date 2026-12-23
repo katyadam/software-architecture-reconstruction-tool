@@ -170,7 +170,9 @@ fn parse_statements(node: Node, code: &str) -> Vec<Stmt> {
                     .unwrap_or(Expr::Empty);
                 statements.push(Stmt::Return(value));
             }
-            _ => {}
+            "comment" => {}
+            // Not modelled, but the body does more than the other statements say.
+            _ => statements.push(Stmt::Empty),
         }
     }
     statements
