@@ -168,6 +168,163 @@ fn inherited_field_hides_the_one_of_the_outer_class() {
 }
 
 #[test]
+fn field_inherited_by_an_anonymous_class_hides_the_one_around_it() {
+    let get = |url: &str| format!("rest.getForObject({url}, X.class);");
+    let job =
+        |field: &str| format!("package p; class Job<T> extends Top {{}} class Top {{ {field} }}");
+    let places = [
+        "Job make() { return new Job() { void go() { GET } }; }",
+        "Job made = new p.Job<String>() { void go() { GET } };",
+        "Job make() { return new Job() { Object o = new Object() { void go() { GET } }; }; }",
+        "Job make() { return new Job() { Runnable r() { return () -> { GET }; } }; }",
+        "Object make() { return new Object() { Job j = new Job() { void go() { GET } }; }; }",
+    ];
+    for place in places {
+        let body = format!("{BASE} {}", place.replace("GET", &get(URL)));
+        for field in [
+            r#"String base = "http://job";"#,
+            "protected String base;",
+            r#"static final String base = "http://job";"#,
+        ] {
+            let got = target_in("class Client", &body, &job(field));
+            assert_eq!(got, "{base}/items", "{place} {field}");
+        }
+        for field in [
+            "",
+            r#"private String base = "http://job";"#,
+            "private String base;",
+        ] {
+            let got = target_in("class Client", &body, &job(field));
+            assert_eq!(got, KNOWN, "{place} {field}");
+        }
+        let own = format!(
+            "{BASE} {}",
+            place.replace("GET", &get(r#"this.base + "/items""#))
+        );
+        let got = target_in("class Client", &own, "");
+        assert_eq!(got, "{this.base}/items", "{place}");
+    }
+}
+
+#[test]
+fn supertype_is_the_one_the_class_sees() {
+    let get = format!("rest.getForObject({URL}, X.class);");
+    let inner =
+        format!("static class Inner extends Middle {{ RestTemplate rest; void f() {{ {get} }} }}");
+    let in_job = |fields: &str, url: &str| {
+        format!(
+            "Object f() {{ return new Middle() {{ class Inner {{ {fields} \
+             void go() {{ RestTemplate rest = pick(); rest.getForObject({url}, X.class); }} }} }}; }}"
+        )
+    };
+    let unknown = "{base}/items";
+    let middle = "package p; class Middle { protected String base; }";
+    let member = "package p; class Base { static class Middle { protected String base; } }";
+    let outer = r#"String base = "http://outer";"#;
+    let same = r#"this.base + "/items""#;
+    for (class, body, other, expected) in [
+        ("class Client", format!("{BASE} {inner}"), middle, unknown),
+        (
+            "class Client extends Base",
+            format!("{BASE} {inner}"),
+            member,
+            unknown,
+        ),
+        (
+            "class Client",
+            format!("{BASE} static class Other {{ static class Middle {{}} }} {inner}"),
+            middle,
+            unknown,
+        ),
+        // The own field of a class comes before those of the classes around it.
+        (
+            "class Client",
+            format!("{outer} {}", in_job(BASE, URL)),
+            middle,
+            KNOWN,
+        ),
+        (
+            "class Client",
+            format!("{outer} {}", in_job(BASE, same)),
+            middle,
+            KNOWN,
+        ),
+        (
+            "class Client",
+            format!("{outer} {}", in_job("", URL)),
+            middle,
+            unknown,
+        ),
+        (
+            "class Client",
+            format!(
+                "{BASE} void a() {{ class Job {{ private String base; }} }} void z() {{ \
+                 class Job {{ protected String base; }} \
+                 class In extends Job {{ void go() {{ RestTemplate rest = pick(); {get} }} }} }}"
+            ),
+            "",
+            unknown,
+        ),
+    ] {
+        assert_eq!(target_in(class, &body, other), expected, "{class} {body}");
+    }
+    for (visibility, expected) in [("", KNOWN), ("protected", unknown)] {
+        let job = format!("package lib; public class Job {{ {visibility} String base; }}");
+        let code = format!(
+            "package p; import lib.Job; class Client {{ RestTemplate rest; {BASE} \
+             Job f() {{ return new Job() {{ void go() {{ {get} }} }}; }} }}"
+        );
+        let got = targets(&[("a/p/Client.java", &code), ("a/lib/Job.java", &job)]);
+        assert_eq!(got, [expected], "{visibility}");
+    }
+}
+
+/// A subclass inside its own superclass, and a class of another service with the same name.
+#[test]
+fn inheriting_the_field_itself_does_not_hide_it() {
+    let get = "rest.getForObject(BASE + \"/items\", X.class);";
+    for place in [
+        "Client make() { return new Client() { void go() { GET } }; }",
+        "static class Inner extends Client { static RestTemplate rest; void go() { GET } }",
+    ] {
+        let body = format!(
+            r#"static final String BASE = "http://beta"; {}"#,
+            place.replace("GET", get)
+        );
+        let copy = r#"package p; class Client { static final String BASE = "http://copy"; }"#;
+        let code = format!("package p;\nclass Client {{ static RestTemplate rest; {body} }}\n");
+        let files = [
+            ("a/src/Client.java", code.as_str()),
+            ("b/src/Client.java", copy),
+        ];
+        assert_eq!(targets(&files), [KNOWN], "{place}");
+    }
+}
+
+/// The body of an enum constant inherits from the enum, whose own field comes first.
+#[test]
+fn enum_constant_body_sees_the_field_of_the_enum() {
+    let marker = r#"package p; interface Marker { String base = "http://marker"; }"#;
+    let code = |field: &str| {
+        format!(
+            r#"package p; class Client {{ {BASE} enum Kind implements Marker {{ ONE {{ void go() {{ rest.getForObject(base + "/items", X.class); }} }};
+            static RestTemplate rest; {field} void go() {{}} }} }}"#
+        )
+    };
+    for (field, expected) in [
+        (
+            r#"static String base = "http://enum";"#,
+            "http://enum/items",
+        ),
+        ("", "{base}/items"),
+    ] {
+        let code = code(field);
+        let got = targets(&[("svc/Client.java", &code), ("svc/Marker.java", marker)]);
+        assert_eq!(got, [expected], "{field}");
+    }
+}
+
+#[test]
 fn anonymous_subclass_assigns_the_field_of_its_superclass() {
     let other =
         "package p; class Other { String base; Client c = new Client() {{ base = pick(); }}; }";

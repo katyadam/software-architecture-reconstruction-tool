@@ -7,7 +7,7 @@ use crate::extraction::endpoints::annotations::{
     get_annotations_from_modifiers, is_named, strip_comments,
 };
 
-const TYPE_KINDS: &[&str] = &[
+pub(crate) const TYPE_KINDS: &[&str] = &[
     "class_declaration",
     "interface_declaration",
     "enum_declaration",

@@ -286,6 +286,11 @@ impl<'a> ServiceLookups<'a> {
             return None;
         }
         let own = name.strip_prefix("this.");
+        // `this` in an anonymous class is no object of the class around it.
+        let hash = &self.method.hash;
+        if own.is_some() && types.anonymous.contains_key(hash) {
+            return None;
+        }
         let nested = format!(".{}", self.class());
         let paths = types.constants.keys();
         // Types of one name must agree: the method can be in either.
@@ -295,7 +300,7 @@ impl<'a> ServiceLookups<'a> {
                 // Not the field of an outer class.
                 let own = own.map(|field| format!("{path}.{field}"));
                 let name = own.as_deref().unwrap_or(name);
-                constants::text(name, Some(path), self.file, self.files)
+                constants::text(name, path, hash, self.file, self.files, self.index)
             });
         let text = texts.next()?;
         texts.all(|other| other == text).then_some(text)?

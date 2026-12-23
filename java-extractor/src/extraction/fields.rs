@@ -9,7 +9,7 @@ use crate::extraction::{
     enclosing_lookup::get_hashed_node_value,
     endpoints::{
         annotations::{get_annotations_from_modifiers, is_named},
-        declaring_type::{enclosing_type, type_path},
+        declaring_type::{TYPE_KINDS, enclosing_type, type_path},
     },
 };
 
@@ -59,7 +59,13 @@ pub fn record_changes(root: Node, code: &str, types: &mut DeclaredTypes) {
     let nodes = descendants(root);
     let mut declared = BTreeMap::new();
     for field in nodes.iter().filter(|n| n.kind() == "field_declaration") {
-        declared.extend(record_field(*field, code, types));
+        for (path, is_final) in record_field(*field, code, types) {
+            // Local classes of two methods can have one path; the wider field counts.
+            if declared.contains_key(&path) {
+                types.uninherited.remove(&path);
+            }
+            declared.insert(path, is_final);
+        }
     }
     for component in nodes.iter().filter(|n| is_record_component(**n)) {
         let name = field_text(*component, "name", code);
@@ -70,12 +76,16 @@ pub fn record_changes(root: Node, code: &str, types: &mut DeclaredTypes) {
     for target in nodes.iter().filter_map(|n| assigned_target(*n)) {
         record_assignment(target, code, &declared, &bound, types);
     }
+    for named in nodes.iter().filter(|n| TYPE_KINDS.contains(&n.kind())) {
+        record_anonymous(*named, type_path(*named, code), code, types);
+    }
     for method in nodes
         .iter()
         .filter(|n| matches!(n.kind(), "method_declaration" | "constructor_declaration"))
     {
+        let hash = get_hashed_node_value(*method, code);
+        record_anonymous(*method, hash.clone(), code, types);
         if let Some(names) = outermost_member(*method).and_then(|m| bound.get(&m.id())) {
-            let hash = get_hashed_node_value(*method, code);
             types.bound.entry(hash).or_default().extend(names.clone());
         }
     }
@@ -99,8 +109,12 @@ fn record_field(field: Node, code: &str, types: &mut DeclaredTypes) -> Vec<(Stri
         if is_set || declarator.child_by_field_name("value").is_none() {
             types.assigned.insert(path.clone());
         }
-        if !is_final && !has_modifier(field, "private") {
+        let is_private = has_modifier(field, "private");
+        if !is_private && !is_final {
             types.exposed.insert(path.clone());
+        }
+        if !has_modifier(field, "public") && !has_modifier(field, "protected") {
+            types.uninherited.insert(path.clone(), is_private);
         }
         declared.push((path, is_final));
     }
@@ -174,12 +188,14 @@ fn bound_names(nodes: &[Node], code: &str) -> BoundNames {
             continue;
         };
         if let Some(member) = outermost_member(*node) {
+            let field = node.parent().filter(|p| p.kind() == "field_declaration");
+            // Fields of a named class are found by its path.
+            if field.is_some_and(|f| enclosing_type(f).is_some()) {
+                continue;
+            }
             let names = bound.entry(member.id()).or_default();
             let name = &code[name.byte_range()];
-            if node
-                .parent()
-                .is_some_and(|p| p.kind() == "field_declaration")
-            {
+            if field.is_some() {
                 names.insert(format!("this.{name}"));
             }
             names.insert(name.to_string());
@@ -216,6 +232,21 @@ fn outermost_member(node: Node) -> Option<Node> {
     std::iter::successors(Some(node), |n| n.parent())
         .filter(|n| MEMBERS.contains(&n.kind()))
         .last()
+}
+
+/// Records `Job` of each `new Job<X>() { .. }` between `node` and the next named type under `key`.
+fn record_anonymous(node: Node, key: String, code: &str, types: &mut DeclaredTypes) {
+    let around: Vec<String> = std::iter::successors(node.parent(), |n| n.parent())
+        .take_while(|n| !TYPE_KINDS.contains(&n.kind()))
+        .filter(|n| n.kind() == "class_body")
+        .filter_map(|body| body.parent())
+        .filter(|n| n.kind() == "object_creation_expression")
+        .filter_map(|n| field_text(n, "type", code).split('<').next())
+        .map(|name| name.trim().to_string())
+        .collect();
+    if !around.is_empty() {
+        types.anonymous.entry(key).or_default().extend(around);
+    }
 }
 
 fn descendants(root: Node) -> Vec<Node> {
