@@ -16,7 +16,7 @@ fn evaluated(path: &str, code: &str) -> EvaluatedIR {
     evaluate(&ir, &none, &attrs, &module_consts)
 }
 
-fn targets(path: &str, code: &str) -> Vec<String> {
+pub(super) fn targets(path: &str, code: &str) -> Vec<String> {
     let calls = evaluated(path, code).restcalls.into_iter();
     calls.map(|call| call.target_uri).collect()
 }
@@ -207,7 +207,7 @@ fn methods_with_equal_text_have_the_same_targets() {
 }
 
 /// `(exchange, topic, unresolved)` of each edge.
-fn destinations(path: &str, code: &str) -> Vec<(Option<String>, Option<String>, bool)> {
+pub(super) fn destinations(path: &str, code: &str) -> Vec<(Option<String>, Option<String>, bool)> {
     let edges = evaluated(path, code).message_edges.into_iter();
     edges
         .map(|e| (e.exchange, e.topic, !e.unresolved.is_empty()))

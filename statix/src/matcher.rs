@@ -22,6 +22,11 @@ pub trait CallableMatcher {
         false
     }
 
+    /// `text` with the values that `value_of` knows in its holes.
+    fn fill_holes(&self, text: &str, _value_of: &dyn Fn(&str) -> Option<String>) -> String {
+        text.to_string()
+    }
+
     fn clone_box(&self) -> Box<dyn CallableMatcher>;
 }
 

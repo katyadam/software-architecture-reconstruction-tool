@@ -94,7 +94,7 @@ impl Search {
             },
             false => (i, false),
         };
-        let mut before = passed(&stmts[..reached]);
+        let mut before = passed(&stmts[..reached], true);
         before.extend_from_slice(&stmts[reached..i]);
         before.extend(inner.before);
         let mut later = inner.later;
@@ -111,7 +111,7 @@ impl Search {
             _ => SiteKind::Statement,
         };
         Some(match kind {
-            SiteKind::Statement => path,
+            SiteKind::Statement | SiteKind::Loop | SiteKind::Else => path,
             SiteKind::Finally => Path {
                 after_return: true,
                 ..path
@@ -156,8 +156,10 @@ impl Search {
                     return Some(path);
                 }
                 let mut path = self.path(catch_branch)?;
-                // The error can come from any place in the `try`.
-                let mut before = self.each_optional(try_branch);
+                // The error can come from any place in the `try`, but not from its `else`.
+                let is_else = |stmt: &Stmt| matches!(stmt, Stmt::Site { kind, .. } if *kind == SiteKind::Else);
+                let end = try_branch.iter().position(is_else);
+                let mut before = self.each_optional(&try_branch[..end.unwrap_or(try_branch.len())]);
                 before.append(&mut path.before);
                 Some(Path { before, ..path })
             }
@@ -203,12 +205,13 @@ fn optional(stmts: Vec<Stmt>) -> Stmt {
     }
 }
 
-fn collect_bound<'a>(stmts: &'a [Stmt], bound: &mut Vec<&'a Stmt>) {
+pub(crate) fn collect_bound<'a>(stmts: &'a [Stmt], bound: &mut Vec<&'a Stmt>) {
     for stmt in stmts {
         match stmt {
-            Stmt::Declaration { .. } | Stmt::Assignment { .. } | Stmt::Unread(_) => {
-                bound.push(stmt)
-            }
+            Stmt::Declaration { .. }
+            | Stmt::Assignment { .. }
+            | Stmt::Replay { .. }
+            | Stmt::Unread(_) => bound.push(stmt),
             Stmt::If {
                 then_branch,
                 else_branch,
@@ -238,10 +241,11 @@ pub(crate) fn declared(stmt: &Stmt) -> Option<&String> {
 }
 
 /// `stmts` when control has passed them: a branch that always returns did not run.
-fn passed(stmts: &[Stmt]) -> Vec<Stmt> {
+/// `same_run`: one that ends the run of the loop neither.
+fn passed(stmts: &[Stmt], same_run: bool) -> Vec<Stmt> {
     let only = |branch: &[Stmt]| Stmt::If {
         condition: Expr::Literal("true".to_string()),
-        then_branch: passed(branch),
+        then_branch: passed(branch, same_run),
         else_branch: None,
     };
     stmts
@@ -253,24 +257,35 @@ fn passed(stmts: &[Stmt]) -> Vec<Stmt> {
                 else_branch,
             } => {
                 let other = else_branch.as_deref().unwrap_or_default();
-                match (returns(then_branch), returns(other)) {
+                let is_loop = matches!(
+                    then_branch[..],
+                    [
+                        Stmt::Site {
+                            kind: SiteKind::Loop,
+                            ..
+                        },
+                        ..
+                    ]
+                );
+                let same_run = same_run && !is_loop;
+                match (returns(then_branch, same_run), returns(other, same_run)) {
                     (true, false) => only(other),
                     (false, true) => only(then_branch),
                     _ => Stmt::If {
                         condition: condition.clone(),
-                        then_branch: passed(then_branch),
-                        else_branch: Some(passed(other)),
+                        then_branch: passed(then_branch, same_run),
+                        else_branch: Some(passed(other, same_run)),
                     },
                 }
             }
             Stmt::TryCatch {
                 try_branch,
                 catch_branch,
-            } => match returns(catch_branch) && !returns(try_branch) {
+            } => match returns(catch_branch, same_run) && !returns(try_branch, same_run) {
                 true => only(try_branch),
                 false => Stmt::TryCatch {
-                    try_branch: passed(try_branch),
-                    catch_branch: passed(catch_branch),
+                    try_branch: passed(try_branch, same_run),
+                    catch_branch: passed(catch_branch, same_run),
                 },
             },
             other => other.clone(),
@@ -278,19 +293,23 @@ fn passed(stmts: &[Stmt]) -> Vec<Stmt> {
         .collect()
 }
 
-/// Do all ways through `stmts` return?
-fn returns(stmts: &[Stmt]) -> bool {
+/// Do all ways through `stmts` return? `or_leave`: or end the run of the loop.
+fn returns(stmts: &[Stmt], or_leave: bool) -> bool {
     stmts.iter().any(|stmt| match stmt {
         Stmt::Return(_) => true,
+        Stmt::Leave => or_leave,
         Stmt::If {
             then_branch,
             else_branch,
             ..
-        } => returns(then_branch) && returns(else_branch.as_deref().unwrap_or_default()),
+        } => {
+            returns(then_branch, or_leave)
+                && returns(else_branch.as_deref().unwrap_or_default(), or_leave)
+        }
         Stmt::TryCatch {
             try_branch,
             catch_branch,
-        } => returns(try_branch) && returns(catch_branch),
+        } => returns(try_branch, or_leave) && returns(catch_branch, or_leave),
         _ => false,
     })
 }

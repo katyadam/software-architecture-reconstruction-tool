@@ -22,6 +22,7 @@ use crate::{
     symbolic::{AnalysisContext, SymbolicEvaluator},
 };
 
+mod blocks;
 pub mod call_site;
 pub mod callables;
 pub mod class_hierarchy;
