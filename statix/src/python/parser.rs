@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use models::{
     Parameter,
-    ir::ast::{CallableAst, Expr, NestedRef, Stmt},
+    ir::ast::{CallableAst, Expr, NestedRef, SiteKind, Stmt},
 };
 use tree_sitter::Node;
 
@@ -122,9 +122,9 @@ fn parse_block(
     let mut cursor = node.walk();
 
     for child in node.named_children(&mut cursor) {
-        stmts.push(site(child, false));
+        stmts.push(site(child, SiteKind::Statement));
         for lambda in lambdas_in(child) {
-            stmts.extend(either(vec![vec![site(lambda, true)], vec![]]));
+            stmts.extend(either(vec![vec![site(lambda, SiteKind::Later)], vec![]]));
         }
         match child.kind() {
             // Difference between Python and Java is the declaration style. For Python we are using Declare-on-Write
@@ -460,12 +460,12 @@ fn parse_try(
     // first assigned in the try body produce Declaration (not Assignment) in
     // the except branch, enabling the evaluator to join them correctly.
     let mut bound = HashSet::new();
-    let mut catches = Vec::new();
-    let mut last = Vec::new();
+    let (mut catches, mut last) = (Vec::new(), Vec::new());
     for child in node.named_children(&mut node.walk()) {
         match child.kind() {
             // Their statements are not read, but calls in them see the values of the `try`.
-            "else_clause" | "finally_clause" => last.push(site(child, false)),
+            "else_clause" => last.push(site(child, SiteKind::Statement)),
+            "finally_clause" => last.push(site(child, SiteKind::Finally)),
             // except_clause has no named "body" field in the tree-sitter Python grammar;
             // the suite is always the last named child (block or simple_statement).
             "except_clause" => {

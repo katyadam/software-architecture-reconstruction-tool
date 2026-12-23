@@ -81,6 +81,25 @@ fn java_calls_see_the_values_before_them() {
             r#"xs.forEach(x -> { String url = "A"; GET; url = "B"; GET; });"#,
             &[A, B],
         ),
+        // The handler returned.
+        (
+            r#"String url = "A"; try { run(); } catch (Exception e) { url = "B"; log(url); return; } GET;"#,
+            &[A],
+        ),
+        // A local variable of the `try`.
+        (
+            r#"String url = "A"; try { String b = "B"; url = b; run(); } catch (Exception e) { GET; }"#,
+            &[A, B],
+        ),
+        // `finally` also runs after the `return` of its `try`, but not after others.
+        (
+            r#"String url = "A"; try { if (n > 0) { url = "B"; return; } } finally { GET; }"#,
+            &[A, B],
+        ),
+        (
+            r#"String url = "A"; if (n > 0) { url = "B"; return; } try { run(); } finally { GET; }"#,
+            &[A],
+        ),
         // The field `url`, not the variable of the finished block.
         (
             r#"for (String x : xs) { String url = "A"; log(url); } GET;"#,
@@ -124,6 +143,19 @@ fn python_calls_see_the_values_before_them() {
             "    try:\n        url = A\n    finally:\n        GET\n",
             &[A],
         ),
+        (
+            "    url = A\n    try:\n        if n:\n            url = B\n            return\n    finally:\n        GET\n",
+            &[A, B],
+        ),
+        (
+            "    url = A\n    if n:\n        url = B\n        return\n    try:\n        n()\n    finally:\n        GET\n",
+            &[A],
+        ),
+        // Without a known value the call stays.
+        (
+            "    try:\n        url = n + \"/a\"\n        n()\n        url = n + \"/b\"\n    except ValueError:\n        GET\n",
+            &["url"],
+        ),
         // Runs at an unknown later time.
         (
             "    url = A\n    def send():\n        GET\n    send()\n    url = B\n    send()\n",
@@ -161,6 +193,14 @@ fn methods_with_equal_text_have_the_same_targets() {
     assert_eq!(targets("svc/C.java", &code), [A, A]);
 }
 
+/// `(exchange, topic, unresolved)` of each edge.
+fn destinations(path: &str, code: &str) -> Vec<(Option<String>, Option<String>, bool)> {
+    let edges = evaluated(path, code).message_edges.into_iter();
+    edges
+        .map(|e| (e.exchange, e.topic, !e.unresolved.is_empty()))
+        .collect()
+}
+
 #[test]
 fn topics_in_local_variables_have_the_values_at_the_call() {
     let topics = |path: &str, code: &str| -> Vec<String> {
@@ -175,4 +215,27 @@ fn topics_in_local_variables_have_the_values_at_the_call() {
     assert_eq!(topics("svc/S.java", java), ["a", "b", "c"]);
     let python = "producer = KafkaProducer()\n\ndef send(m):\n    t = \"a\"\n    producer.send(t, m)\n    t = \"b\"\n    producer.send(t, m)\n    t = \"c\"\n";
     assert_eq!(topics("svc/s.py", python), ["a", "b"]);
+}
+
+#[test]
+fn a_topic_without_a_sure_value_stays_unresolved() {
+    for body in [
+        "def send(m, topic=None):\n",
+        "def send(m, names):\n    topic = \".\".join(names)\n",
+        "def send(m):\n    topic = \"ORDERS\".lower()\n",
+    ] {
+        let code = format!("producer = KafkaProducer()\n\n{body}    producer.send(topic, m)\n");
+        let edges = destinations("svc/s.py", &code);
+        assert!(matches!(&edges[..], [(_, _, true)]), "{body}: {edges:?}");
+    }
+}
+
+#[test]
+fn values_of_two_fields_are_not_combined() {
+    let code = r#"package p; import org.springframework.amqp.rabbit.core.RabbitTemplate;
+        class S { RabbitTemplate rabbitTemplate; void send(int n, Object m) { String ex; String rk;
+        if (n > 0) { ex = "orders"; rk = "created"; } else { ex = "payments"; rk = "settled"; }
+        rabbitTemplate.convertAndSend(ex, rk, m); } }"#;
+    let edges = destinations("svc/S.java", code);
+    assert!(matches!(&edges[..], [(_, _, true)]), "{edges:?}");
 }

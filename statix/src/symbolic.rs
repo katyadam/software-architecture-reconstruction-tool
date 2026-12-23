@@ -33,6 +33,8 @@ pub struct AnalysisContext<'a> {
     pub matcher: Arc<dyn CallableMatcher>,
     /// Holds the env values of the running service, for callees too.
     pub deployed: Option<&'a Env>,
+    /// A call of unknown code has no value, not that of its receiver.
+    pub exact: bool,
 }
 
 impl<'a> AnalysisContext<'a> {
@@ -41,6 +43,7 @@ impl<'a> AnalysisContext<'a> {
             callables_map: callables,
             matcher,
             deployed: None,
+            exact: false,
         }
     }
 }
@@ -474,6 +477,8 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                 parsed_callable.metadata.return_type.clone(),
                 result.unwrap_or(Expr::Empty),
             ))
+        } else if self.ctx.exact {
+            Ok((None, Expr::Empty))
         } else {
             Ok((recv_type, recv_val))
         }
@@ -668,7 +673,7 @@ fn fits(expr: &Expr, left: &mut usize) -> bool {
 }
 
 /// Can `value` be part of a text? An early `return ""` or `return null` can't.
-fn has_text(value: &Expr) -> bool {
+pub fn has_text(value: &Expr) -> bool {
     match value {
         Expr::Empty => false,
         Expr::Literal(text) => !matches!(text.as_str(), "" | "None" | "nil"),

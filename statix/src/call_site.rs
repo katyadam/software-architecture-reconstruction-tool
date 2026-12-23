@@ -1,8 +1,6 @@
 //! The statements that can have run when control reaches one call of a function.
 
-use std::collections::BTreeSet;
-
-use models::ir::ast::{Expr, Stmt};
+use models::ir::ast::{Expr, SiteKind, Stmt};
 
 /// A place in a function.
 #[derive(Clone, Copy, Debug)]
@@ -56,6 +54,8 @@ struct Path {
     before: Vec<Stmt>,
     /// Set inside code that runs later.
     later: Option<Later>,
+    /// In a `finally`: branches of its `try` that returned lead there too.
+    after_return: bool,
 }
 
 #[derive(Default)]
@@ -85,41 +85,57 @@ impl Search {
             .enumerate()
             .rev()
             .find_map(|(i, stmt)| Some((i, self.inside(stmt)?)))?;
-        let mut before = passed(&stmts[..i]);
+        // The marker of the `try` comes before its statements.
+        let is_around = |stmt| self.inside(stmt).is_some();
+        let (reached, after_return) = match inner.after_return {
+            true => match stmts[..i].iter().rposition(is_around) {
+                Some(start) => (start, false),
+                None => (0, true),
+            },
+            false => (i, false),
+        };
+        let mut before = passed(&stmts[..reached]);
+        before.extend_from_slice(&stmts[reached..i]);
         before.extend(inner.before);
         let mut later = inner.later;
         if let Some(later) = &mut later {
             later.since.extend(self.each_optional(&stmts[i + 1..]));
         }
-        let path = Path { before, later };
-        if !matches!(
-            stmts,
-            [
-                Stmt::Site {
-                    runs_later: true,
-                    ..
-                },
-                ..
-            ]
-        ) {
-            return Some(path);
-        }
-        let own = path.into_statements();
-        Some(Path {
-            before: vec![],
-            later: Some(Later { since: vec![], own }),
+        let path = Path {
+            before,
+            later,
+            after_return,
+        };
+        let kind = match stmts {
+            [Stmt::Site { kind, .. }, ..] => *kind,
+            _ => SiteKind::Statement,
+        };
+        Some(match kind {
+            SiteKind::Statement => path,
+            SiteKind::Finally => Path {
+                after_return: true,
+                ..path
+            },
+            SiteKind::Later => Path {
+                later: Some(Later {
+                    since: vec![],
+                    own: path.into_statements(),
+                }),
+                ..Path::default()
+            },
         })
     }
 
     /// The path inside `stmt`, if it has the byte.
     fn inside(&self, stmt: &Stmt) -> Option<Path> {
         match stmt {
-            Stmt::Site { span, .. } => {
+            Stmt::Site { span, kind } => {
                 (span.start_byte..span.end_byte)
                     .contains(&self.at)
                     .then(|| Path {
                         before: vec![],
                         later: self.runs_later.then(Later::default),
+                        after_return: *kind == SiteKind::Finally,
                     })
             }
             Stmt::If {
@@ -147,19 +163,24 @@ impl Search {
     fn each_optional(&self, stmts: &[Stmt]) -> Vec<Stmt> {
         let mut bound = Vec::new();
         collect_bound(stmts, &mut bound);
-        let hidden: BTreeSet<&String> = match self.block_scope {
-            true => bound.iter().filter_map(|stmt| declared(stmt)).collect(),
-            false => BTreeSet::new(),
-        };
-        bound
-            .iter()
-            .filter(|stmt| !matches!(stmt, Stmt::Declaration { name, .. } | Stmt::Assignment { name, .. } if hidden.contains(name)))
-            .map(|stmt| Stmt::If {
-                condition: Expr::Empty,
-                then_branch: vec![(*stmt).clone()],
-                else_branch: None,
-            })
-            .collect()
+        let stmts = bound.into_iter().map(|stmt| match stmt {
+            Stmt::Declaration { .. } if self.block_scope => stmt.clone(),
+            _ => optional(vec![stmt.clone()]),
+        });
+        let stmts: Vec<Stmt> = stmts.collect();
+        // One block, so that the variables it declares end with it.
+        match self.block_scope && !stmts.is_empty() {
+            true => vec![optional(stmts)],
+            false => stmts,
+        }
+    }
+}
+
+fn optional(stmts: Vec<Stmt>) -> Stmt {
+    Stmt::If {
+        condition: Expr::Empty,
+        then_branch: stmts,
+        else_branch: None,
     }
 }
 
@@ -221,6 +242,10 @@ fn passed(stmts: &[Stmt]) -> Vec<Stmt> {
                     },
                 }
             }
+            Stmt::TryCatch {
+                try_branch,
+                catch_branch,
+            } if returns(catch_branch) && !returns(try_branch) => only(try_branch),
             other => other.clone(),
         })
         .collect()
@@ -252,7 +277,7 @@ mod tests {
     fn a_byte_without_a_statement_has_no_path() {
         let site = |start, end| Stmt::Site {
             span: SourceSpan::new(start, end),
-            runs_later: false,
+            kind: SiteKind::Statement,
         };
         let stmts = [site(10, 20), Stmt::Return(Expr::Empty), site(30, 40)];
         let steps = |at| path_to(&stmts, at, false, true).map(|path| path.len());

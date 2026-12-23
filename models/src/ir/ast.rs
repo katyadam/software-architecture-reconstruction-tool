@@ -69,10 +69,18 @@ pub enum Stmt {
     /// Marks where the statements after it come from, up to the next marker.
     Site {
         span: SourceSpan,
-        /// First in the code of a lambda: that code runs at an unknown later time.
-        runs_later: bool,
+        kind: SiteKind,
     },
     Empty,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteKind {
+    Statement,
+    /// First in the code of a lambda: that code runs at an unknown later time.
+    Later,
+    /// First in a `finally`: it also runs after a `return` in the `try`.
+    Finally,
 }
 
 #[derive(Clone, Debug)]

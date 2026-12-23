@@ -205,19 +205,23 @@ pub fn symbolic_evaluation_with_env(
         matcher,
         initial_env,
         None,
+        false,
     )
 }
 
 /// Like [`symbolic_evaluation_with_env`], but `final_env` holds the values at `site`. Without
 /// a site, or if no statement is there, those at the end.
+/// `exact`: see [`AnalysisContext::exact`].
 pub fn symbolic_evaluation_at(
     callables_map: &dyn CallableLookup,
     callable_signature: &str,
     matcher: Box<dyn CallableMatcher>,
     initial_env: &HashMap<String, (Option<String>, Expr)>,
     site: Option<CallSite>,
+    exact: bool,
 ) -> Result<symbolic::AnalysisResult, error::EvalError> {
     let mut ctx = AnalysisContext::new(callables_map, matcher.into());
     ctx.deployed = Some(initial_env);
+    ctx.exact = exact;
     SymbolicEvaluator::eval_callable_with_env(callable_signature, &ctx, initial_env, site)
 }

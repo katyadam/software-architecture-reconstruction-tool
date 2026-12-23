@@ -1,6 +1,6 @@
 use models::{
     Parameter,
-    ir::ast::{CallableAst, Expr, Stmt},
+    ir::ast::{CallableAst, Expr, SiteKind, Stmt},
 };
 use tree_sitter::Node;
 
@@ -74,6 +74,9 @@ pub fn parse_expression(text: &str) -> Option<Expr> {
     parse_expr(declarator.child_by_field_name("value")?, &code).ok()
 }
 
+/// Most `break`s and `continue`s of one block that count: each nests the rest one level deeper.
+const MAX_LEAVES: usize = 64;
+
 /// Statements of a block, or of another node with statements in it. What stands after a
 /// `break` or `continue` may not run.
 pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
@@ -84,7 +87,7 @@ pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseEr
             "block" => parse_stmt(part, source)?,
             _ => parse_stmt_or_block(part, source)?,
         });
-        if has_break(part) {
+        if groups.len() < MAX_LEAVES && has_break(part) {
             groups.push(std::mem::take(&mut stmts));
         }
     }
@@ -98,7 +101,7 @@ pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseEr
 /// The statement behind its position marker, after those of the lambdas and `switch` expressions in its parts. Small, as
 /// each level of nested blocks needs its stack frame.
 pub(super) fn parse_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
-    let mut stmts = vec![site(node, false)];
+    let mut stmts = vec![site(node, SiteKind::Statement)];
     stmts.extend(match node.kind() {
         "return_statement" | "assignment_expression" | "local_variable_declaration" => {
             parse_value_stmt(node, source)?
@@ -215,7 +218,11 @@ fn parse_try(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
                     catches.push(parse_block(body, source)?);
                 }
             }
-            "finally_clause" => last = may_run(parse_nested(child, source)),
+            "finally_clause" => {
+                last = vec![site(child, SiteKind::Finally)];
+                last.extend(parse_nested(child, source));
+                last = may_run(last);
+            }
             _ => {}
         }
     }

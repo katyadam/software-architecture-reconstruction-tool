@@ -2,9 +2,12 @@
 
 use models::{
     DestinationField, MessageEdge,
-    ir::project::{Sited, TypedFileRecord},
+    ir::{
+        ast::Expr,
+        project::{Sited, TypedFileRecord},
+    },
 };
-use statix::expr::literals;
+use statix::{expr::literals, symbolic::has_text};
 
 use crate::pipeline::pass3::{callables::FileEvaluation, definitions::is_local};
 
@@ -29,6 +32,18 @@ pub(super) fn reads_locals(file: &TypedFileRecord) -> bool {
     edges.any(|edge| !local_fields(edge, file).is_empty())
 }
 
+/// The known values of `bound` that can stand in `field`.
+fn values_for(field: DestinationField, bound: &Expr) -> Vec<String> {
+    let mut values = literals(std::slice::from_ref(bound));
+    // The empty exchange is the default one. Quotes and holes are syntax in the source form
+    // of a field.
+    values.retain(|v| {
+        let default = v.is_empty() && field == DestinationField::Exchange;
+        (default || has_text(&Expr::Literal(v.clone()))) && !v.contains(['"', '{', '}'])
+    });
+    values
+}
+
 /// `edge` once for each value that its local variables have at the call, as literals. A field
 /// without a value stays. `is_value(name, text)`: is it no source text?
 pub(super) fn with_local_values(
@@ -37,23 +52,32 @@ pub(super) fn with_local_values(
     evaluation: &FileEvaluation<'_>,
     is_value: impl Fn(&str, &str) -> bool,
 ) -> Vec<MessageEdge> {
-    let mut edges = vec![edge.item.clone()];
+    let unchanged = vec![edge.item.clone()];
     let fields = local_fields(edge, file);
     if fields.is_empty() {
-        return edges;
+        return unchanged;
     }
-    let Ok(analysis) = evaluation.at_call(&edge.function_name, &edge.function_hash, edge.offset)
-    else {
-        return edges;
+    let (name, hash) = (&edge.function_name, &edge.function_hash);
+    let Ok(analysis) = evaluation.at_call(name, hash, edge.offset, true) else {
+        return unchanged;
     };
-    for (field, name) in fields {
-        let bound = analysis.final_env.get(name).map(|(_, value)| value);
-        let mut values = literals(bound.map_or(&[], std::slice::from_ref));
-        // Quotes and holes are syntax in the source form of a field.
-        values.retain(|v| !v.is_empty() && !v.contains(['"', '{']) && is_value(name, v));
-        if values.is_empty() {
-            continue;
-        }
+    let values_of = |field, name: &str| -> Vec<String> {
+        let bound = analysis.final_env.get(name);
+        let mut values = bound.map_or(vec![], |(_, value)| values_for(field, value));
+        values.retain(|v| is_value(name, v));
+        values
+    };
+    let mut fields: Vec<(DestinationField, Vec<String>)> = fields
+        .into_iter()
+        .map(|(field, name)| (field, values_of(field, name)))
+        .filter(|(_, values)| !values.is_empty())
+        .collect();
+    // Which values of two fields belong together is not known.
+    if fields.iter().filter(|(_, values)| values.len() > 1).count() > 1 {
+        fields.retain(|(_, values)| values.len() == 1);
+    }
+    let mut edges = unchanged;
+    for (field, values) in fields {
         let with = |edge: &MessageEdge, value: &String| {
             let mut edge = edge.clone();
             *edge.field_mut(field) = Some(format!("\"{value}\""));

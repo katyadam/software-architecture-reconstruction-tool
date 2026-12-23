@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use models::ir::ast::{Expr, Stmt};
+use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
 use super::parser::{parse_block, parse_stmt, parse_stmt_or_block};
@@ -25,7 +25,7 @@ pub(super) fn parse_nested(node: Node, source: &str) -> Vec<Stmt> {
             may_run(parse_parts(node, source))
         }
         "lambda_expression" => {
-            let mut stmts = vec![site(node, true)];
+            let mut stmts = vec![site(node, SiteKind::Later)];
             stmts.extend(lambda_parameters(node, source));
             stmts.extend(without_returns(parse_parts(node, source)));
             may_run(stmts)

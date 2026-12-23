@@ -70,7 +70,12 @@ fn get_resolved_parts(
                 }
             }
             Some((_, Expr::Joined { vals })) => {
-                all_parts.push(literals(vals));
+                let known = literals(vals);
+                all_parts.push(if known.is_empty() {
+                    vec![part.to_string()]
+                } else {
+                    known
+                });
             }
 
             // Used when the target URL is directly an f-string
@@ -135,7 +140,9 @@ fn resolve_fstring(
                 let var_name = expr_str.trim().trim_end_matches(".value");
                 let resolved = match analysis_result.final_env.get(var_name) {
                     Some((_, Expr::Literal(s))) => vec![s.clone()],
-                    Some((_, Expr::Joined { vals })) => literals(vals),
+                    Some((_, Expr::Joined { vals })) if !literals(vals).is_empty() => {
+                        literals(vals)
+                    }
                     Some((dtype, Expr::Var(_))) => dtype
                         .as_deref()
                         .and_then(|t| enums_map.get(t))

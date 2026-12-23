@@ -88,7 +88,7 @@ fn evaluate_single_restcall(
         return vec![(restcall.clone(), OperandBindings::new())];
     }
     let analysis = evaluation
-        .at_call(&restcall.function_name, &restcall.function_hash, offset)
+        .at_call(&restcall.function_name, &restcall.function_hash, offset, false)
         .unwrap_or_else(|_| {
             // Symbolic evaluation needs the enclosing callable's env; when that
             // lookup fails (e.g. a Java test method absent from the callable map)

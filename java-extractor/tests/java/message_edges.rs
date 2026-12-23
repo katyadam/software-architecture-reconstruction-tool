@@ -1,6 +1,5 @@
 use java_extractor::extraction::{
     calls::extractor::CallStatementsExtractor,
-    extractor::Extractor,
     message_edges::{kafka::KafkaIdentificationStrategy, rabbitmq::RabbitMqIdentificationStrategy},
 };
 use models::{CommunicationProtocol, MessageDestinationKind, MessageRole};
