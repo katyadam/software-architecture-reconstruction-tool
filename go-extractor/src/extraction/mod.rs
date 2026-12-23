@@ -109,15 +109,17 @@ pub fn identify_with_package_context(
             )
         })
         .collect();
-    // A fluent chain `b.AddProducer(..).AddConsumer(..)` yields its inner call
-    // twice: as a call itself and inside the outer call's chain.
+    let calls = file.call_statements.iter();
+    file.raw_message_edges = distinct_edges(
+        calls.flat_map(|call| message_edge_strategies::identify_message_edges(file, call)),
+    );
+}
+
+/// A fluent chain `b.AddProducer(..).AddConsumer(..)` yields its inner call
+/// twice: as a call itself and inside the outer call's chain.
+fn distinct_edges(edges: impl Iterator<Item = models::MessageEdge>) -> Vec<models::MessageEdge> {
     let mut seen = std::collections::HashSet::new();
-    file.raw_message_edges = file
-        .call_statements
-        .iter()
-        .flat_map(|call| message_edge_strategies::identify_message_edges(file, call))
-        .filter(|edge| seen.insert(edge.clone()))
-        .collect();
+    edges.filter(|edge| seen.insert(edge.clone())).collect()
 }
 
 pub fn resolve_package_endpoint_handlers(files: &mut [TypedFileRecord]) {

@@ -4,7 +4,9 @@ use models::{
     CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
 };
 
-use super::source_form::{evaluate_to_source, literal_content, string_literals};
+use statix::strings::unquote;
+
+use super::source_form::{bound_source, evaluate_to_source, literal_content, string_literals};
 
 const PRODUCER_METHODS: &[&str] = &["WriteMessages", "Produce", "ProduceSync", "SendMessage"];
 const CONSUMER_METHODS: &[&str] = &["Subscribe", "SubscribeTopics", "ConsumePartition"];
@@ -80,9 +82,8 @@ fn producer_from_record(
         .iter()
         // Producer APIs may take a context before their message records.
         // Only inline message records can provide a statically known topic.
-        .map(|argument| resolve_value(&argument.value, scope))
-        .filter(|argument| argument.contains('{'))
-        .flat_map(|argument| topics_from_field_or_literals(&argument, "Topic", scope))
+        .filter(|argument| resolve_value(&argument.value, scope).contains('{'))
+        .flat_map(|argument| topics_from_field_or_literals(&argument.value, "Topic", scope))
         .map(|topic| edge(MessageRole::Producer, topic, call, file_path))
         .collect()
 }
@@ -134,8 +135,12 @@ fn topics_from_field_or_literals(
     field: &str,
     scope: &HashMap<String, String>,
 ) -> Vec<String> {
+    // Evaluation replaces names inside the expression by values without quotes.
+    let bound = bound_source(raw, scope);
     let raw = resolve_value(raw, scope);
-    let field_value = field_value(&raw, field).map(|value| resolve_value(&value, scope));
+    let field_value = field_value(&bound, field)
+        .or_else(|| field_value(&raw, field))
+        .map(|value| resolve_value(&value, scope));
     let mut topics = field_value
         .as_deref()
         .map(topic_literals)
@@ -152,7 +157,16 @@ fn topics_from_field_or_literals(
         topics = topic_literals(&raw);
     }
     if topics.is_empty() {
-        topics = collection_values(&raw);
+        let sources = collection_values(&bound);
+        let literal = |at: usize| {
+            let value = resolve_value(sources.get(at)?, scope);
+            unquote(&value).is_some().then_some(value)
+        };
+        topics = collection_values(&raw)
+            .into_iter()
+            .enumerate()
+            .map(|(at, value)| literal(at).unwrap_or(value))
+            .collect();
     }
     if topics.is_empty() {
         let candidate = clean_topic(&raw);

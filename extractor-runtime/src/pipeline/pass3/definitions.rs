@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use models::{
-    AssignmentKey, MessageEdge, Scope,
+    Assignment, AssignmentKey, Import, MessageEdge, Scope,
     ir::project::{ImportKind, ProjectIR, TypedFileRecord},
 };
 use statix::strings::unquote;
@@ -12,6 +12,9 @@ use crate::language_rules::rules;
 
 /// Opens a hole in an f-string.
 const HOLE: char = '{';
+
+/// Max lookups on the way to a literal; bounds names that refer to each other.
+const MAX_STEPS: usize = 16;
 
 /// Declared values that are expressions, not literals, as the environments store them:
 /// both kinds are plain text there.
@@ -39,9 +42,19 @@ impl SourceTexts {
         Self(texts)
     }
 
-    /// Whether `text`, the value of `name`, is such an expression or contains a call out
-    /// of one. A single word may also be a literal, so it counts for its own name only.
-    pub fn contain(&self, name: &str, text: &str) -> bool {
+    /// Whether `text`, the value of `name` in `file`, is such an expression or contains a
+    /// call out of one. It is not if the declaration that `name` reads is that literal.
+    /// A single word may also be a literal, so it counts for its own name only.
+    pub fn contain(
+        &self,
+        name: &str,
+        text: &str,
+        file: &TypedFileRecord,
+        project_ir: &ProjectIR,
+    ) -> bool {
+        if declared_literal(name, file, project_ir, MAX_STEPS) == Some(text) {
+            return false;
+        }
         let name = name.rsplit('.').next().unwrap_or(name).to_lowercase();
         let word = text.chars().all(|c| c.is_alphanumeric() || c == '_');
         let whole = self.0.get(text);
@@ -51,6 +64,62 @@ impl SourceTexts {
                 .keys()
                 .any(|source| source.contains('(') && text.contains(source.as_str()))
     }
+}
+
+/// The literal that `name` stands for in `file`, also through other names.
+fn declared_literal<'a>(
+    name: &str,
+    file: &'a TypedFileRecord,
+    project_ir: &'a ProjectIR,
+    steps: usize,
+) -> Option<&'a str> {
+    let steps = steps.checked_sub(1)?;
+    let (assignment, source) = declaration(name, file, project_ir, steps)?;
+    let value = assignment.value.trim();
+    match unquote(value) {
+        Some(literal) => Some(literal),
+        None if assignment.literal => Some(value),
+        None => declared_literal(value, source, project_ir, steps),
+    }
+}
+
+/// The declaration that `name` reads in `file`, with its file: the module's own, else the
+/// imported one, else the project constant with the name's last part.
+fn declaration<'a>(
+    name: &str,
+    file: &'a TypedFileRecord,
+    project_ir: &'a ProjectIR,
+    steps: usize,
+) -> Option<(&'a Assignment, &'a TypedFileRecord)> {
+    let steps = steps.checked_sub(1)?;
+    let file_at = |path: &str| project_ir.files.iter().find(|f| f.file_path == path);
+    if let Some(own) = global(file, name) {
+        return Some((own, file));
+    }
+    if import_of(name, file).is_some() {
+        // Else declared outside the project.
+        let definition = imported(name, file, project_ir)?;
+        let (path, member) = definition.split_once('#')?;
+        return declaration(member, file_at(path)?, project_ir, steps);
+    }
+    if let Some((object, attribute)) = name.split_once('.')
+        && let Some(instance) = global(file, object)
+    {
+        let (class, _) = instance.value.split_once('(')?;
+        return declaration(&format!("{class}.{attribute}"), file, project_ir, steps);
+    }
+    // Class attributes are stored under their bare name.
+    let last = name.rsplit('.').next()?;
+    let constant = || file_at(&project_ir.constants.get(last)?.source_file);
+    let source = global(file, last).map(|_| file).or_else(constant)?;
+    Some((global(source, last)?, source))
+}
+
+fn global<'a>(file: &'a TypedFileRecord, name: &str) -> Option<&'a Assignment> {
+    file.assignments.get(&AssignmentKey {
+        scope: Scope::Global,
+        variable_name: name.to_string(),
+    })
 }
 
 /// `value` without outer quotes; an f-string with holes also without its prefix.
@@ -128,14 +197,18 @@ pub(super) fn definition(
         .or_else(|| imported(name, file, project_ir))
 }
 
+/// The import that `name` starts with, and the rest of `name`.
+fn import_of<'a, 'n>(name: &'n str, file: &'a TypedFileRecord) -> Option<(&'a Import, &'n str)> {
+    file.imports.iter().find_map(|import| {
+        let member = name.strip_prefix(import.codeword.as_str())?;
+        (member.is_empty() || member.starts_with('.')).then_some((import, member))
+    })
+}
+
 /// `name` through the import graph, else as a module-level name of `file` itself.
 fn imported(name: &str, file: &TypedFileRecord, project_ir: &ProjectIR) -> Option<String> {
     let root = name.split('.').next()?;
-    let member = file.imports.iter().find_map(|import| {
-        let member = name.strip_prefix(import.codeword.as_str())?;
-        (member.is_empty() || member.starts_with('.')).then_some((import, member))
-    });
-    let Some((import, member)) = member else {
+    let Some((import, member)) = import_of(name, file) else {
         let mut keys = file.assignments.keys();
         let own = keys.any(|key| key.variable_name == root && key.scope == Scope::Global);
         return own.then(|| format!("{}#{name}", file.file_path));

@@ -25,7 +25,6 @@ use crate::pipeline::pass3::{
 const DESTINATION_SEPARATOR: &str = ":";
 const SELF_ATTRIBUTE_PREFIX: &str = "self.";
 pub(super) const INITIALIZER_FUNCTION_PREFIX: &str = "__init__(";
-const CONDITIONAL_FALLBACK_SEPARATOR: &str = " else ";
 const ATTRIBUTE_SEPARATOR: char = '.';
 const SERVICE_PATH_SEPARATORS: &[char] = &['/', '\\', '-', '_'];
 const ENVIRONMENT_NAME_SEPARATOR: &str = "_";
@@ -218,6 +217,9 @@ impl<'a> Resolver<'a> {
         if let Some(value) = env_lookup_in(raw, file).and_then(|lookup| lookup.value(env)) {
             return Resolved::known(value);
         }
+        if let Some(source) = evaluation_for(file.language).and_then(|e| e.value_source(raw)) {
+            return self.resolve(&source, file, env);
+        }
         let cleaned = statix::strings::clean_python_string(raw.trim());
         if cleaned.is_empty() {
             return Resolved::known(cleaned);
@@ -230,7 +232,6 @@ impl<'a> Resolver<'a> {
             // Extractors may reduce a lookup to the bare name.
             .or_else(|| EnvLookup::of(&cleaned).value(env).map(Resolved::known))
             .or_else(|| self.resolve_by_attr(&cleaned, file, env))
-            .or_else(|| self.resolve_conditional_fallback(&cleaned, file, env))
             .unwrap_or_else(|| Resolved::unknown(cleaned.clone(), &cleaned))
     }
 
@@ -256,7 +257,7 @@ impl<'a> Resolver<'a> {
                 None => Resolved::unknown(text, name),
             };
         }
-        match self.sources.contain(name, &text) {
+        match self.sources.contain(name, &text, file, self.project_ir) {
             true => Resolved::unknown(text, name),
             false => Resolved::known(text),
         }
@@ -282,10 +283,15 @@ impl<'a> Resolver<'a> {
             return None;
         }
 
+        // `self.x = x if x else self.x` says nothing about its own value.
+        let reads_itself = |value: &str| {
+            let name = |c: char| c.is_alphanumeric() || c == '_' || c == ATTRIBUTE_SEPARATOR;
+            value.split(|c| !name(c)).any(|word| word == raw)
+        };
         // Several initializers may set it: lowest signature, never map order (#101).
         file.assignments
             .iter()
-            .filter(|(key, _)| key.variable_name == raw)
+            .filter(|(key, a)| key.variable_name == raw && !reads_itself(&a.value))
             .filter_map(|(key, assignment)| match &key.scope {
                 Scope::Function(name) if name.starts_with(INITIALIZER_FUNCTION_PREFIX) => {
                     Some((name, assignment))
@@ -294,17 +300,6 @@ impl<'a> Resolver<'a> {
             })
             .min_by_key(|(name, _)| *name)
             .map(|(_, assignment)| self.resolve(&assignment.value, file, env))
-    }
-
-    /// Extracts and resolves the fallback branch of a conditional expression.
-    fn resolve_conditional_fallback(
-        &self,
-        raw: &str,
-        file: &TypedFileRecord,
-        env: &Env,
-    ) -> Option<Resolved> {
-        let (_condition, fallback) = raw.split_once(CONDITIONAL_FALLBACK_SEPARATOR)?;
-        Some(self.resolve(fallback, file, env))
     }
 }
 

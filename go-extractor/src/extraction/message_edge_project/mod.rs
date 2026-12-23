@@ -13,6 +13,7 @@ mod definitions;
 mod grpc_provenance;
 mod resolution;
 mod values;
+mod wrapped_literals;
 
 use super::{shared::package_path, source_form::source_call};
 
@@ -20,9 +21,11 @@ use super::{shared::package_path, source_form::source_call};
 /// sites, then drops gRPC producers whose service the project never proves.
 pub(super) fn resolve_message_edges(files: &mut [TypedFileRecord]) {
     let read = |path: &Path| std::fs::read_to_string(path).ok();
+    let originals = wrapped_literals::unwrap(files, read);
     definitions::bind(files, read);
     resolve_variants(files);
     definitions::bind(files, read);
+    wrapped_literals::restore(files, originals);
     grpc_provenance::drop_unproven_producers(files);
 }
 

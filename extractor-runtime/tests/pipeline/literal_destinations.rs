@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use extractor_runtime::pipeline::{
-    build_project_ir, dispatch_syntactic, evaluate, pass3::pass_module::PerFileModuleConsts,
+    build_project_ir, dispatch_syntactic, evaluate,
+    pass3::{pass_attr, pass_module},
 };
 use models::{MessageEdge, MessageRole};
 
@@ -17,17 +18,13 @@ fn edges_with(files: &[(&str, &str)], constants: &[(&str, &str)]) -> Vec<Message
         .map(|(path, code)| dispatch_syntactic(code, path).unwrap().unwrap())
         .collect();
     let ir = build_project_ir(records);
-    let constants = constants
+    let constants: HashMap<String, String> = constants
         .iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-    evaluate(
-        &ir,
-        &constants,
-        &HashMap::new(),
-        &PerFileModuleConsts::default(),
-    )
-    .message_edges
+    let attrs = pass_attr::resolve_all(&ir, &constants);
+    let module_consts = pass_module::resolve_all(&ir, &constants, &attrs);
+    evaluate(&ir, &constants, &attrs, &module_consts).message_edges
 }
 
 fn destinations(files: &[(&str, &str)], role: MessageRole) -> Vec<String> {
@@ -342,4 +339,190 @@ func Publish(ch *amqp.Channel) {
         let got: Vec<_> = got.iter().map(|edge| edge.destination.as_str()).collect();
         assert_eq!(got, ["orders.v1"], "{code}");
     }
+}
+
+/// The producer's destination and whether it is known.
+fn published(files: &[(&str, &str)]) -> (String, bool) {
+    let edge = edges(files)
+        .into_iter()
+        .find(|edge| edge.role == MessageRole::Producer)
+        .expect("a producer");
+    (edge.destination, edge.unresolved.is_empty())
+}
+
+fn known(destination: &str) -> (String, bool) {
+    (destination.to_string(), true)
+}
+
+#[test]
+fn python_literal_in_an_expression_stays_a_literal() {
+    for expression in [
+        r#"None if flag else "payments""#,
+        r#""payments" if flag else "payments""#,
+        r#"None if flag else ("x" if flag > 2 else "payments")"#,
+        r#"("payments")"#,
+        r#"f"payments""#,
+    ] {
+        for constant in ["", "payments = \"other\"\n"] {
+            let code = format!(
+                "{constant}\ndef send(channel, flag):\n    channel.basic_publish(exchange=\"\", routing_key={expression}, body=\"b\")\n"
+            );
+            assert_eq!(
+                published(&[("svc/p.py", &code)]),
+                known("payments"),
+                "{code}"
+            );
+            let code = format!(
+                "{constant}\nclass Sink:\n    def __init__(self, flag):\n        self.topic = {expression}\n\n    def send(self, v):\n        self.producer.send(self.topic, v)\n"
+            );
+            assert_eq!(
+                published(&[("svc/s.py", &code)]),
+                known("payments"),
+                "{code}"
+            );
+        }
+    }
+}
+
+const GO_POINTER: &str = "func strPtr(s string) *string { return &s }";
+
+/// The destination of a Kafka message with the topic `expression`.
+fn go_topic(expression: &str, locals: &str, helper: &str) -> (String, bool) {
+    let code = format!(
+        "package service\n\nimport (\n\t\"fmt\"\n\t\"github.com/aws/aws-sdk-go/aws\"\n\t\"github.com/confluentinc/confluent-kafka-go/kafka\"\n)\n\nfunc Send(p *kafka.Producer) {{\n\tpayment := Payment{{processed: \"other\"}}\n\tsave(payment)\n\t{locals}\n\tp.Produce(&kafka.Message{{TopicPartition: kafka.TopicPartition{{Topic: {expression}}}}}, nil)\n}}\n"
+    );
+    let helper = format!("package service\n\n{helper}\n");
+    published(&[("svc/send.go", &code), ("svc/helper.go", &helper)])
+}
+
+#[test]
+fn go_literal_in_a_call_that_returns_it_stays_a_literal() {
+    for (expression, locals, helper) in [
+        (r#"strPtr("payment.processed")"#, "", GO_POINTER),
+        (
+            r#"ptr("payment.processed")"#,
+            "",
+            "func ptr[T any](v T) *T {\n\tc := v\n\treturn &c\n}",
+        ),
+        (
+            r#"strPtr(fmt.Sprintf("payment.processed"))"#,
+            "",
+            GO_POINTER,
+        ),
+        (r#"aws.String("payment.processed")"#, "", ""),
+        (
+            "topic",
+            r#"topic := strPtr("payment.processed")"#,
+            GO_POINTER,
+        ),
+        (
+            "cfg.Topic",
+            r#"cfg := Config{Topic: strPtr("payment.processed")}"#,
+            GO_POINTER,
+        ),
+        (
+            "cfg.Topic",
+            r#"cfg := Config{Topic: "payment.processed"}"#,
+            "",
+        ),
+    ] {
+        assert_eq!(
+            go_topic(expression, locals, helper),
+            known("payment.processed"),
+            "{expression} {locals}"
+        );
+    }
+}
+
+#[test]
+fn go_literal_in_another_call_is_no_known_value() {
+    for helper in [
+        "",
+        "func strPtr(key string) *string { return settings[key] }",
+        "func strPtr(key string) *string {\n\tif v, ok := settings[key]; ok {\n\t\treturn &v\n\t}\n\treturn &key\n}",
+        "func (s Settings) strPtr(key string) *string { return &key }",
+    ] {
+        let (_, known) = go_topic(r#"strPtr("orders.created")"#, "", helper);
+        assert!(!known, "{helper}");
+    }
+}
+
+#[test]
+fn go_formatted_literal_is_not_looked_up() {
+    for key in [
+        r#"fmt.Sprintf("payment.processed")"#,
+        r#"fmt.Sprintf("%s.processed", "payment")"#,
+    ] {
+        let got = go_published(&format!(
+            "func Publish(ch *amqp.Channel) {{\n    payment := Payment{{processed: \"wrong\"}}\n    save(payment)\n    ch.Publish(\"payment.exchange\", {key}, false, false, nil)\n}}"
+        ));
+        assert_eq!(got, [EXPECTED], "{key}");
+    }
+}
+
+/// The destination of a producer that sends to `name` after `head`. Another file declares
+/// the same names as the unknown value `orders`.
+fn python_sent(head: &str, name: &str, module: &str) -> (String, bool) {
+    let code = format!("{head}\n\ndef send(producer, v):\n    producer.send({name}, v)\n");
+    published(&[
+        (
+            "svc/other.py",
+            "from x import orders\n\nTOPIC = orders\ntopic = orders\n",
+        ),
+        ("svc/send.py", &code),
+        ("svc/conf.py", module),
+    ])
+}
+
+#[test]
+fn literal_is_known_by_the_declaration_that_the_name_reads() {
+    let class = "class Conf:\n    topic: str = \"orders\"\n\nconf = Conf()\n";
+    for (head, name, module) in [
+        ("TOPIC = \"orders\"", "TOPIC", ""),
+        ("T = \"orders\"\nTOPIC = T", "TOPIC", ""),
+        ("from conf import TOPIC", "TOPIC", "TOPIC = \"orders\"\n"),
+        ("import conf", "conf.TOPIC", "TOPIC = \"orders\"\n"),
+        ("from conf import conf", "conf.topic", class),
+    ] {
+        assert_eq!(python_sent(head, name, module), known("orders"), "{head}");
+    }
+}
+
+#[test]
+fn expression_is_unknown_by_the_declaration_that_the_name_reads() {
+    let unknown = "from x import orders\n\nTOPIC = orders\n";
+    for (head, module) in [
+        (unknown, "TOPIC = \"orders\"\n"),
+        ("from conf import TOPIC", unknown),
+        ("from outside import TOPIC", "TOPIC = \"orders\"\n"),
+    ] {
+        let (_, known) = python_sent(head, "TOPIC", module);
+        assert!(!known, "{head}");
+    }
+}
+
+#[test]
+fn python_attribute_that_falls_back_to_itself_is_unknown() {
+    let code = "class Sink(Base):\n    def __init__(self, topic=None):\n        self.topic = topic if topic else self.topic\n\n    def send(self, v):\n        self.producer.send(self.topic, v)\n";
+    assert!(!published(&[("svc/s.py", code)]).1);
+}
+
+#[test]
+fn go_topic_list_keeps_names_without_a_literal() {
+    let consumed = |body: &str| {
+        let code = format!(
+            "package service\n\nimport \"github.com/confluentinc/confluent-kafka-go/kafka\"\n\n{body}\n"
+        );
+        destinations(&[("svc/listen.go", &code)], MessageRole::Consumer)
+    };
+    let subscribe = |setup: &str, topic: &str| {
+        consumed(&format!(
+            "func Listen(c *kafka.Consumer, name string) {{\n\t{setup}\n\tc.SubscribeTopics([]string{{{topic}}}, nil)\n}}\n\nfunc Run(c *kafka.Consumer) {{\n\tListen(c, \"orders.v1\")\n}}"
+        ))
+    };
+    assert_eq!(
+        subscribe("cfg := Config{Topic: \"orders.v1\"}", "cfg.Topic"),
+        ["orders.v1"]
+    );
+    assert_eq!(subscribe("topic := name", "topic"), ["orders.v1"]);
 }
