@@ -418,6 +418,14 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             return Ok((concat_datatype, Expr::Literal(format!("{}{}", ls, rs))));
         }
 
+        // ponytail: Python only, as its URL generator reads no value inside a `+`.
+        if self.ctx.matcher.assignment_declares()
+            && concat_datatype.as_deref() == Some("String")
+            && let Some(texts) = each_concat(&left, &right)
+        {
+            return Ok((concat_datatype, texts));
+        }
+
         Ok((
             concat_datatype,
             Expr::Concat(Box::new(left), Box::new(right)),
@@ -708,6 +716,46 @@ pub fn has_effect(stmts: &[Stmt]) -> bool {
 
 /// Most nodes a joined value can have: each branch that extends a variable doubles its value.
 const MAX_JOINED_NODES: usize = 10_000;
+
+/// `left + right` for each value of a joined side; `None` if none is or they are too many.
+fn each_concat(left: &Expr, right: &Expr) -> Option<Expr> {
+    if !matches!(
+        (left, right),
+        (Expr::Joined { .. }, _) | (_, Expr::Joined { .. })
+    ) {
+        return None;
+    }
+    let (left, right) = (leaves(left), leaves(right));
+    if left.len() * right.len() > MAX_CONCATS {
+        return None;
+    }
+    let concat = |l: &Expr, r: &Expr| match (l, r) {
+        (Expr::Literal(l), Expr::Literal(r)) => Expr::Literal(format!("{l}{r}")),
+        (l, r) => Expr::Concat(Box::new(l.clone()), Box::new(r.clone())),
+    };
+    let vals = left
+        .iter()
+        .flat_map(|l| right.iter().map(move |r| concat(l, r)))
+        .collect();
+    Some(Expr::Joined { vals })
+}
+
+/// The values in `value`, each once.
+fn leaves(value: &Expr) -> Vec<&Expr> {
+    let Expr::Joined { vals } = value else {
+        return vec![value];
+    };
+    let mut found = Vec::new();
+    for leaf in vals.iter().flat_map(leaves) {
+        if !found.contains(&leaf) {
+            found.push(leaf);
+        }
+    }
+    found
+}
+
+/// Most texts that one `+` can give, like the URLs of one call.
+const MAX_CONCATS: usize = 256;
 
 /// Both values; only `b`, the one without the branch, if they are too large.
 fn joined(a: &Expr, b: &Expr) -> Expr {

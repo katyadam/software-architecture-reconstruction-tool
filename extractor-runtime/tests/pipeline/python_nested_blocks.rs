@@ -144,6 +144,24 @@ fn an_old_value_stays_possible() {
     ]);
 }
 
+#[test]
+fn a_text_built_from_several_values_has_all_of_them() {
+    assert_targets(&[
+        (
+            " h = \"http://a\"\n while n:\n  h = n()\n url = h + \"/i\"\n GET\n",
+            &[A],
+        ),
+        (
+            " h = \"http://a\"\n while n:\n  h = \"http://b\"\n url = h + \"/i\"\n GET\n",
+            &[A, B],
+        ),
+        (
+            " h = \"http://a\"\n for x in xs:\n  url = h + \"/i\"\n  GET\n  h = x\n",
+            &[A],
+        ),
+    ]);
+}
+
 /// Each branch copies all values so far.
 #[test]
 fn many_branches_of_a_loop_do_not_explode() {
