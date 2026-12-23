@@ -36,9 +36,13 @@ pub(crate) fn identify(
 }
 
 /// Source form of a destination: a string literal keeps its quotes, so later
-/// passes do not look it up as a name; other text loses stray quotes.
+/// passes do not look it up as a name; so does a concatenation. Other text loses
+/// stray quotes.
 fn clean_java_value(raw: &str) -> String {
     let trimmed = raw.trim();
+    if trimmed.contains('+') {
+        return trimmed.to_string();
+    }
     statix::strings::literal_source(trimmed).unwrap_or_else(|| {
         trimmed
             .trim_matches('"')

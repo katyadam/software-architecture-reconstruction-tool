@@ -154,15 +154,29 @@ fn declaration(chain: &str, dir: &Path, files: &[&TypedFileRecord]) -> Option<De
         let mut globals = f.assignments.iter();
         globals.find(|(key, _)| key.scope == Scope::Global && key.variable_name == variable)
     });
-    if let Some((_, value)) = assigned.filter(|(_, a)| a.literal && path == variable) {
+    // A function of the package may overwrite the initial value.
+    let overwritten = package.iter().any(|f| {
+        let mut keys = f.assignments.keys();
+        keys.any(|key| key.scope != Scope::Global && key.variable_name == variable)
+    });
+    if let Some((_, value)) = assigned.filter(|(_, a)| a.literal && path == variable)
+        && !overwritten
+    {
         return Some(Declared::Literal(source_form(&value.value, true)));
     }
     let typed = |f: &&&TypedFileRecord| {
         let variables = f.declared_types.constants.get(PACKAGE_VARIABLES);
         variables.is_some_and(|v| v.contains_key(variable))
     };
-    let name = settings_field(path.rsplit('.').next()?, &package)
-        .or_else(|| (assigned.is_some() || package.iter().any(typed)).then(|| path.to_string()))?;
+    let own = assigned.is_some() || package.iter().any(typed);
+    let field = settings_field(path.rsplit('.').next()?, &package);
+    let name = match (own, field) {
+        // `config.Topic` may be the variable or, through a local, the field.
+        (true, Some(_)) if path == variable => return None,
+        (_, Some(field)) => field,
+        (true, None) => path.to_string(),
+        (false, None) => return None,
+    };
     Some(Declared::Definition(format!("{}#{name}", dir.display())))
 }
 
@@ -233,6 +247,18 @@ mod tests {
             definition("config.FromEnv", ""),
             Some("p/shared/config#FromEnv".to_string())
         );
+    }
+
+    #[test]
+    fn overwritten_variable_is_no_value() {
+        let config = "package config\n\nvar Topic = \"events\"\n\nfunc init() {\n\tTopic = os.Getenv(\"T\")\n}\n";
+        let declared = |code: &str| {
+            let file: TypedFileRecord = extract_syntactic(code, "p/c.go").unwrap().into();
+            declaration("config.Topic", Path::new("p"), &[&file])
+        };
+        assert!(matches!(declared(config), Some(Declared::Definition(_))));
+        let fixed = config.replace("\tTopic = os", "\t_ = os");
+        assert!(matches!(declared(&fixed), Some(Declared::Literal(_))));
     }
 
     #[test]

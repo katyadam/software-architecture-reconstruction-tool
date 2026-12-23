@@ -48,9 +48,10 @@ impl<'a> PathValues<'a> {
         self.eval_in(expr, file, None, &mut 0)
     }
 
-    /// `eval` for a name that may be a constant of a type in `file` itself.
+    /// `eval` where a name may be a constant of a type in `file` itself.
     pub fn eval_own(&self, expr: &str, file: &TypedFileRecord) -> Option<String> {
-        let class = file.declared_types.declaring(expr);
+        let mut names = split_concat(expr).into_iter();
+        let class = names.find_map(|name| file.declared_types.declaring(name));
         self.eval_in(expr, &file.file_path, class, &mut 0)
     }
 

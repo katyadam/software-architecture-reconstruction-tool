@@ -63,17 +63,24 @@ fn stored(value: &str) -> &str {
     value.trim_matches(['"', '\''])
 }
 
-/// Whether the function of `edge` declares the first word of `name` itself.
+/// Whether the function of `edge` itself declares the first word of `name`, or of an
+/// operand if it is a concatenation.
 pub(super) fn is_local(name: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
-    let root = name.split('.').next().unwrap_or(name).trim();
+    let roots: Vec<&str> = name
+        .split('+')
+        .filter_map(|operand| operand.trim().split('.').next())
+        .collect();
     let assigned = |key: &AssignmentKey| {
-        key.variable_name == root
+        roots.contains(&key.variable_name.as_str())
             && matches!(&key.scope, Scope::Function(name) if *name == edge.function_name)
     };
     file.assignments.keys().any(assigned)
         || file.callables.iter().any(|c| {
             c.metadata.hash == edge.function_hash
-                && c.metadata.parameters.iter().any(|p| p.name == root)
+                && c.metadata
+                    .parameters
+                    .iter()
+                    .any(|p| roots.contains(&p.name.as_str()))
         })
 }
 

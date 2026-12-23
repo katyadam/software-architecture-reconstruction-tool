@@ -122,7 +122,7 @@ impl MessageConnectionStrategy for BindingFallbackStrategy {
                     if producer.service.name == binding.service.name
                         || consumers
                             .iter()
-                            .any(|consumer| queue_matches(binding, consumer).is_some())
+                            .any(|consumer| queue_matches(binding, consumer) == Some(true))
                     {
                         return None;
                     }

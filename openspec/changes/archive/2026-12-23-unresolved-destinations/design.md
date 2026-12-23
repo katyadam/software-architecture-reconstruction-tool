@@ -2,7 +2,7 @@
 
 ## Mark and definition
 
-`MessageEdge.unresolved` lists `{field, definition, guess}`. Pass 3 sets it, because only Pass 3 sees whether a text is a literal, a value or left as source. A later step that gives a field a value clears its mark: Spring placeholders and the user's constants.
+`MessageEdge.unresolved` lists `{field, definition, guess}`. Pass 3 sets it, because only Pass 3 sees whether a text is a literal, a value or left as source. A later step that gives a field its whole value clears its mark: Spring placeholders and the user's constants.
 
 `definition` is `<file or package dir>#<path>` of the declaration the text reads. Two fields agree when both read the same definition, however it is written, or both values are known and equal.
 

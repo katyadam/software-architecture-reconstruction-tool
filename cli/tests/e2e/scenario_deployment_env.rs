@@ -376,6 +376,27 @@ async fn own_constant_is_a_value_and_an_open_f_string_is_not() {
     }
 }
 
+/// One shared class: a concatenation is its value, an open placeholder its declaration.
+#[tokio::test]
+async fn java_expressions_over_a_shared_class_are_links() {
+    let shared = "package shared;\n\npublic class Topics {\n    public static final String PREFIX = \"shop\";\n    public static final String OPEN = \"${orders.queue}\";\n}\n";
+    for queue in ["Topics.PREFIX + \".orders\"", "Topics.OPEN"] {
+        let main = |body: &str| {
+            format!("package s;\n\nimport shared.Topics;\n\nclass Main {{\n    {body}\n}}\n")
+        };
+        let send = format!("void send() {{ rabbitTemplate.convertAndSend({queue}, \"x\"); }}");
+        let listen = format!("@RabbitListener(queues = {queue})\n    void on(String m) {{}}");
+        let got = run(&[
+            ("src/shared/Topics.java", shared),
+            ("src/alpha/Main.java", &main(&send)),
+            ("src/beta/Main.java", &main(&listen)),
+        ])
+        .await;
+        let want = ("alpha -> beta".to_string(), false);
+        assert_eq!(links(&got.sdg), [want], "{queue}");
+    }
+}
+
 /// A parameter is not the constant of the same name.
 #[tokio::test]
 async fn java_parameter_hides_the_constant() {

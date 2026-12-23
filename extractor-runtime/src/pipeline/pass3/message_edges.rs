@@ -6,6 +6,7 @@ use models::{
         ast::Expr,
         project::{ProjectIR, TypedFileRecord},
     },
+    placeholders::OPEN,
 };
 
 use statix::{
@@ -78,7 +79,10 @@ fn resolve_fields(
         let resolved = own
             .map(Resolved::known)
             .unwrap_or_else(|| resolver.resolve(raw, file, env));
-        let mark = resolved.unknown.map(|name| UnresolvedField {
+        // The placeholder step decides later whether this is a value.
+        let open = resolved.text.starts_with(OPEN) && resolved.text.ends_with('}');
+        let unknown = resolved.unknown.or_else(|| open.then(|| raw.to_string()));
+        let mark = unknown.map(|name| UnresolvedField {
             field,
             definition: edge
                 .unresolved(field)
