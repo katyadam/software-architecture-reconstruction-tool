@@ -89,6 +89,17 @@ impl<'a> FileEvaluation<'a> {
         Some(evaluation)
     }
 
+    /// Adds `variant`, the function with this hash but other defaults. Returns its key, which
+    /// `at_call` takes as a hash.
+    pub fn add_variant(&mut self, function_hash: &str, variant: ParsedCallable) -> String {
+        let key = format!("{function_hash}#called");
+        if let Some(captured) = self.captured.get(function_hash).cloned() {
+            self.captured.insert(key.clone(), captured);
+        }
+        self.callables.insert(key.clone(), variant);
+        key
+    }
+
     /// The function with the values its variables have `offset` bytes after its start; at its
     /// end if that is not known.
     pub fn at_call(

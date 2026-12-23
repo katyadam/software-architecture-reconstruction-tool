@@ -182,6 +182,19 @@ impl Search {
     }
 }
 
+/// How often `stmts` bind `name`, also in code that is not read.
+pub fn count_bindings(stmts: &[Stmt], name: &str) -> usize {
+    let mut bound = Vec::new();
+    collect_bound(stmts, &mut bound);
+    let names = bound.into_iter().filter(|stmt| match stmt {
+        Stmt::Declaration { name: n, .. } | Stmt::Assignment { name: n, .. } | Stmt::Unread(n) => {
+            n == name
+        }
+        _ => false,
+    });
+    names.count()
+}
+
 fn optional(stmts: Vec<Stmt>) -> Stmt {
     Stmt::If {
         condition: Expr::Empty,

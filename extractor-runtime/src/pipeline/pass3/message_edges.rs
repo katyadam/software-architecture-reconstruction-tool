@@ -15,11 +15,10 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
-    callables::FileEvaluation,
     definitions::{SourceTexts, definition, initializer_default, is_local},
     env::{ConstantsEnv, Env, build_file_env},
     language_backend::evaluation_for,
-    local_values::{reads_locals, with_local_values},
+    message_files::MessageFiles,
     pass_module::PerFileModuleConsts,
     path_values::PathValues,
 };
@@ -41,40 +40,36 @@ pub(super) fn evaluate_message_edges(
     let constants_env = ConstantsEnv::new(&project_ir.constants, external_constants);
     let resolver = Resolver::new(project_ir, external_constants);
     let global_callables = IndexedCallables::new(&project_ir.callable_map);
+    let (attrs, consts) = (per_file_attrs, per_file_module_consts);
+    let env_of =
+        |file: &TypedFileRecord| build_file_env(file, project_ir, &constants_env, attrs, consts);
+    let files = MessageFiles {
+        project_ir,
+        resolver: &resolver,
+        callables: &global_callables,
+        env_of: &env_of,
+    };
 
     project_ir
         .files
         .iter()
         .filter(|f| !f.raw_message_edges.is_empty())
         .flat_map(|file| {
-            let file_env = build_file_env(
-                file,
-                project_ir,
-                &constants_env,
-                per_file_attrs,
-                per_file_module_consts,
-            );
-            let evaluation = reads_locals(file)
-                .then(|| FileEvaluation::new(file, &global_callables, file_env.clone(), true))
-                .flatten();
-            let is_value = |name: &str, text: &str| {
-                env_lookup_in(text, file).is_none()
-                    && !resolver.sources.contain(name, text, file, project_ir)
-            };
-            let edges = file.raw_message_edges.iter();
-            edges
-                .flat_map(|edge| match &evaluation {
-                    Some(evaluation) => with_local_values(edge, file, evaluation, is_value),
-                    None => vec![edge.item.clone()],
+            let mut opened = files.open(file);
+            file.raw_message_edges
+                .iter()
+                .flat_map(|edge| {
+                    let edges = opened.with_values(edge);
+                    let evaluate = |e| evaluate_single_edge(e, file, &opened.env, &resolver);
+                    edges.iter().map(evaluate).collect::<Vec<_>>()
                 })
-                .map(|edge| evaluate_single_edge(&edge, file, &file_env, &resolver))
                 .collect::<Vec<_>>()
         })
         .collect()
 }
 
 /// `edge` with its fields resolved, each marked if its value is not known.
-fn resolve_fields(
+pub(super) fn resolve_fields(
     edge: &MessageEdge,
     file: &TypedFileRecord,
     env: &Env,
@@ -213,7 +208,7 @@ pub(super) struct Resolver<'a> {
     project_ir: &'a ProjectIR,
     /// Constants of languages with their own scoping.
     values: PathValues<'a>,
-    sources: SourceTexts,
+    pub sources: SourceTexts,
 }
 
 impl<'a> Resolver<'a> {
@@ -320,7 +315,7 @@ impl<'a> Resolver<'a> {
     }
 }
 
-fn env_lookup_in(text: &str, file: &TypedFileRecord) -> Option<EnvLookup> {
+pub(super) fn env_lookup_in(text: &str, file: &TypedFileRecord) -> Option<EnvLookup> {
     evaluation_for(file.language)?.env_lookup(text)
 }
 

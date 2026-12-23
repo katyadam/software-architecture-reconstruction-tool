@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::project::TypedFileRecord;
+use crate::{CallStatement, Callable};
 
 /// An import edge between project files: `(importer, imported)`.
 pub type ImportEdge = (String, String);
@@ -63,6 +64,16 @@ pub trait LanguageRules: Sync {
     fn simple_name<'a>(&self, header: &'a str) -> &'a str {
         let before = header.split('(').next().unwrap_or(header).trim();
         before.split_whitespace().next_back().unwrap_or(before)
+    }
+
+    /// The parameters of `callee` that `call` passes, with the source text of each value. `None`
+    /// if the call does not tell which. Default: no rule.
+    fn passed_arguments(
+        &self,
+        _callee: &Callable,
+        _call: &CallStatement,
+    ) -> Option<Vec<(String, String)>> {
+        None
     }
 
     /// Does `caller` see the file at `subject` without an import that resolves

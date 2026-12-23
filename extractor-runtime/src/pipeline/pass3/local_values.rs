@@ -13,14 +13,16 @@ use statix::{expr::literals, symbolic::has_text};
 
 use crate::pipeline::pass3::{callables::FileEvaluation, definitions::is_local};
 
+/// Whether a field of `edge` holds the name of a variable of its function.
+pub(super) fn has_locals(edge: &MessageEdge, file: &TypedFileRecord) -> bool {
+    !local_fields(edge, file).is_empty()
+}
+
 /// The fields of `edge` that hold the name of a variable of its function.
 fn local_fields<'e>(
-    edge: &'e Sited<MessageEdge>,
+    edge: &'e MessageEdge,
     file: &TypedFileRecord,
 ) -> Vec<(DestinationField, &'e str)> {
-    if edge.offset.is_none() {
-        return vec![];
-    }
     let is_name = |raw: &str| raw.chars().all(|c| c.is_alphanumeric() || c == '_');
     DestinationField::ALL
         .into_iter()
@@ -31,7 +33,7 @@ fn local_fields<'e>(
 
 pub(super) fn reads_locals(file: &TypedFileRecord) -> bool {
     let mut edges = file.raw_message_edges.iter();
-    edges.any(|edge| !local_fields(edge, file).is_empty())
+    edges.any(|edge| edge.offset.is_some() && has_locals(edge, file))
 }
 
 /// The values of `bound` that can stand in `fields`, if all are known.
@@ -58,9 +60,11 @@ fn known_values(bound: &Expr, fields: &[DestinationField]) -> Vec<String> {
 }
 
 /// `edge` once for each value that its local variables have at the call, as literals. A field
-/// stays unless all its values are known. `is_value(name, text)`: is it no source text?
+/// stays unless all its values are known. `function_hash`: names its function, or a variant of it.
+/// `is_value(name, text)`: is it no source text?
 pub(super) fn with_local_values(
     edge: &Sited<MessageEdge>,
+    function_hash: &str,
     file: &TypedFileRecord,
     evaluation: &FileEvaluation<'_>,
     is_value: impl Fn(&str, &str) -> bool,
@@ -71,11 +75,11 @@ pub(super) fn with_local_values(
     for (field, name) in local_fields(edge, file) {
         variables.entry(name).or_default().push(field);
     }
-    if variables.is_empty() {
+    if variables.is_empty() || edge.offset.is_none() {
         return unchanged;
     }
-    let (name, hash) = (&edge.function_name, &edge.function_hash);
-    let Ok(analysis) = evaluation.at_call(name, hash, edge.offset) else {
+    let name = &edge.function_name;
+    let Ok(analysis) = evaluation.at_call(name, function_hash, edge.offset) else {
         return unchanged;
     };
     let values_of = |name: &str, fields: &[DestinationField]| {

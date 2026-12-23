@@ -231,10 +231,9 @@ fn topics_in_local_variables_have_the_values_at_the_call() {
 }
 
 #[test]
-fn a_topic_without_a_sure_value_stays_unresolved() {
+fn a_topic_without_a_known_value_stays_unresolved() {
     for body in [
         "def send(m, topic=None):\n",
-        "def send(m, topic=\"a\"):\n",
         "def send(m):\n    topic = \"a\"\n    topic += \".b\"\n",
         "def send(m):\n    topic = \"a\"\n    for topic, x in m:\n        print(x)\n",
         "def send(m):\n    topic = m.topic\n    if m:\n        topic = \"a\"\n",

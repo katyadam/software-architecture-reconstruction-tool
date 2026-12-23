@@ -1,5 +1,7 @@
 use models::{Parameter, ir::ast::Expr};
 
+use crate::strings::unquote;
+
 /// Callee name of a concatenation whose operands may be unknown, unlike in `Expr::Concat`.
 /// No source identifier starts with `$` by convention.
 pub const CONCAT_CALL: &str = "$concat";
@@ -43,6 +45,13 @@ pub(crate) fn param_default_expr(param: &Parameter) -> Expr {
     // Everything else (function calls, constructors, attribute expressions, …)
     // is treated as a runtime value.
     Expr::Var(param.name.clone())
+}
+
+/// The default of `param` if it is a string literal. Not "true" or "false": the text is true as a
+/// condition, `join` would decide on it.
+pub fn text_default(param: &Parameter) -> Option<String> {
+    let text = unquote(param.initial_value.as_deref()?.trim())?;
+    (!matches!(text.to_lowercase().as_str(), "true" | "false")).then(|| text.to_string())
 }
 
 /// Decide the datatype of a string-concatenation result.
