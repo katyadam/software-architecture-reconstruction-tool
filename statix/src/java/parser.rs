@@ -105,7 +105,10 @@ fn parse_stmt(node: Node, source: &str) -> Result<Stmt, ParseError> {
                         ParseError::FieldNotFound("assignment_expression -> right".to_string()),
                     )?;
 
-                    let value = parse_expr(value_node, source)?;
+                    let mut value = parse_expr(value_node, source)?;
+                    if node_field_text(child_node, "operator", source)? == "+=" {
+                        value = Expr::Concat(Box::new(Expr::Var(name.clone())), Box::new(value));
+                    }
 
                     Ok(Stmt::Assignment { name, value })
                 }
@@ -210,10 +213,10 @@ fn first_operand(node: Node) -> Option<Node> {
         .find(|child| !child.is_extra())
 }
 
-/// A receiver or an argument: `this.host` keeps its name.
+/// A receiver or an argument: `this` and `this.host` keep their name.
 fn parse_operand(node: Node, source: &str) -> Result<Expr, ParseError> {
     match node.kind() {
-        "field_access" => Ok(Expr::Var(node_text(node, source)?)),
+        "field_access" | "this" => Ok(Expr::Var(node_text(node, source)?)),
         _ => parse_expr(node, source),
     }
 }
