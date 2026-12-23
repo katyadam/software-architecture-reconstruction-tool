@@ -687,11 +687,12 @@ class Svc {
 }
 
 #[test]
-fn java_assignment_to_undeclared_variable_returns_eval_error() {
+fn java_assignment_to_a_field_keeps_the_rest_of_the_method() {
     let code = r#"
 class Svc {
     String getUrl() {
-        url = "http://svc";
+        String url = "http://svc";
+        last = url;
         return url;
     }
 }
@@ -702,10 +703,9 @@ class Svc {
         &map,
         "String getUrl()",
         Box::new(JavaCallableMatcher::new()),
-    );
+    )
+    .expect("a field assignment should not fail the method");
 
-    assert!(
-        result.is_err(),
-        "assigning to a variable that was never declared should return EvalError::NonSenseEvaluation"
-    );
+    assert_eq!(result.return_value, Expr::Literal("http://svc".into()));
+    assert!(!result.final_env.contains_key("last"));
 }

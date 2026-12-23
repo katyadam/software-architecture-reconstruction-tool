@@ -1,4 +1,4 @@
 pub mod evaluator;
 pub mod extractor;
 mod source_span;
-mod type_inference;
+pub(in crate::extraction) mod type_inference;

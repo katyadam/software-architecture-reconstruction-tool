@@ -38,8 +38,8 @@ pub mod util;
 pub mod visitor;
 
 /// Parse all methods and return a `ParsedCallable` map keyed by the mangled header
-/// (e.g. `"String getUrl()"`, `"boolean send(String,int)"`).
-/// This is the form expected by `symbolic_evaluation`.
+/// (e.g. `"String getUrl()"`, `"boolean send(String,int)"`), and by the hash of the method text.
+/// Both forms are expected by `symbolic_evaluation`.
 pub fn parse_java(tree: &Tree, code: &str) -> HashMap<String, ParsedCallable> {
     use java::matcher::java_convert_full_header_to_mangled_name;
 
@@ -88,13 +88,13 @@ pub fn parse_java(tree: &Tree, code: &str) -> HashMap<String, ParsedCallable> {
             file_path: String::new(),
         };
 
-        map.insert(
-            mangled_key,
-            ParsedCallable {
-                metadata: callable,
-                ast,
-            },
-        );
+        let parsed = ParsedCallable {
+            metadata: callable,
+            ast,
+        };
+        let text = method_node.utf8_text(code.as_bytes()).unwrap_or_default();
+        map.insert(crate::strings::hash_text(text), parsed.clone());
+        map.insert(mangled_key, parsed);
     }
 
     map

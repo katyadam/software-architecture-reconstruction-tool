@@ -23,6 +23,7 @@
 - Env lookups in code read the service's own deployment: Kubernetes `env`, `configMapKeyRef` and `envFrom`, kustomize overlays, and containers launched by code (`agentic` always, `cli` with `--scrape`) (#140)
 - Python: `urllib.request` calls, unpacked tuples, HTTP methods of class-based Django views (#140)
 - Java: REST calls on `RestOperations`, its variants and project types that extend a REST client; URLs built with `String.format` or in local variables (#169)
+- Java: URL hosts from `LoadBalancerClient.choose` and `DiscoveryClient.getInstances`, URLs from helper methods of the same class (#170)
 
 ## Fixes
 

@@ -280,6 +280,21 @@ mod tests {
     }
 
     #[test]
+    fn own_host_without_a_known_port_is_reflexive() {
+        let own = ["http://shop:8080".to_string()];
+        let all = [own[0].clone(), "http://other:8080".to_string()];
+        for (target, expected) in [
+            ("http://SHOP:{port}/c", true),
+            ("http://shop/c", true),
+            ("http://shop:9090/c", false),
+            ("http://other:{port}/c", false),
+            ("http://{host}:{port}/c", false),
+        ] {
+            assert_eq!(is_reflexive(target, &own, &all), expected, "{target}");
+        }
+    }
+
+    #[test]
     fn host_of_handles_the_shapes_that_occur() {
         assert_eq!(
             host_of("http://ts-travel-service:12346/api/v1"),
