@@ -18,7 +18,8 @@ pub fn import_edges(files: &[&TypedFileRecord]) -> Vec<ImportEdge> {
         let imported = file
             .imports
             .iter()
-            .filter_map(|i| enclosing(&i.orig_module).find_map(|t| nearest(t, file, &declaring)));
+            .filter_map(|i| enclosing(&i.orig_module).find_map(|t| nearest(t, file, &declaring)))
+            .map(|f| f.file_path.as_str());
         let mentioned = file
             .declared_types
             .mentioned
@@ -35,8 +36,10 @@ pub fn import_edges(files: &[&TypedFileRecord]) -> Vec<ImportEdge> {
 }
 
 /// Fully qualified type -> files declaring it.
-fn by_type<'a>(files: &[&'a TypedFileRecord]) -> HashMap<String, Vec<&'a TypedFileRecord>> {
-    let mut out: HashMap<String, Vec<&TypedFileRecord>> = HashMap::new();
+pub type TypeIndex<'a> = HashMap<String, Vec<&'a TypedFileRecord>>;
+
+pub fn by_type<'a>(files: &[&'a TypedFileRecord]) -> TypeIndex<'a> {
+    let mut out = TypeIndex::new();
     for file in files {
         let types = &file.declared_types;
         for path in types.constants.keys() {
@@ -47,11 +50,40 @@ fn by_type<'a>(files: &[&'a TypedFileRecord]) -> HashMap<String, Vec<&'a TypedFi
     out
 }
 
+/// Declaration of the type `name` as `file` writes it: declaring file and path of the type
+/// there. `None` if the project does not declare it.
+pub fn resolve<'a>(
+    name: &str,
+    file: &'a TypedFileRecord,
+    declaring: &TypeIndex<'a>,
+) -> Option<(&'a TypedFileRecord, String)> {
+    let name = name.split('<').next().unwrap_or(name);
+    let types = &file.declared_types;
+    let imported = explicit_import(name, &file.imports);
+    let nested = format!(".{name}");
+    // ponytail: a nested type counts anywhere in the file; pass the enclosing type if it matters.
+    let own = |path: &&String| *path == name || imported.is_none() && path.ends_with(&nested);
+    if let Some(path) = types.constants.keys().find(own) {
+        return Some((file, path.clone()));
+    }
+    let candidates = match imported {
+        Some(imported) => vec![imported],
+        None => std::iter::once(in_package(&types.package, name))
+            .chain(wildcard_candidates(name, &file.imports))
+            .collect(),
+    };
+    candidates.iter().find_map(|qualified| {
+        let declared_in = nearest(qualified, file, declaring)?;
+        let path = declared_in.declared_types.path_of(qualified)?;
+        Some((declared_in, path.to_string()))
+    })
+}
+
 /// File of the type `name` that `file` sees through its package or a wildcard import.
 fn without_import<'a>(
     name: &str,
     file: &TypedFileRecord,
-    declaring: &HashMap<String, Vec<&'a TypedFileRecord>>,
+    declaring: &TypeIndex<'a>,
 ) -> Option<&'a str> {
     let types = &file.declared_types;
     let own = |path: &String| path.rsplit('.').next() == Some(name);
@@ -61,6 +93,7 @@ fn without_import<'a>(
     std::iter::once(in_package(&types.package, name))
         .chain(wildcard_candidates(name, &file.imports))
         .find_map(|t| nearest(&t, file, declaring))
+        .map(|f| f.file_path.as_str())
 }
 
 /// Services often copy a type: the declaring file nearest to the importer, then the lowest
@@ -68,16 +101,19 @@ fn without_import<'a>(
 fn nearest<'a>(
     name: &str,
     importer: &TypedFileRecord,
-    declaring: &HashMap<String, Vec<&'a TypedFileRecord>>,
-) -> Option<&'a str> {
+    declaring: &TypeIndex<'a>,
+) -> Option<&'a TypedFileRecord> {
     declaring
         .get(name)?
         .iter()
         .filter(|f| {
             !f.declared_types.package.is_empty() || same_dir(&f.file_path, &importer.file_path)
         })
-        .map(|f| f.file_path.as_str())
-        .min_by_key(|path| (Reverse(shared_components(path, &importer.file_path)), *path))
+        .copied()
+        .min_by_key(|f| {
+            let shared = shared_components(&f.file_path, &importer.file_path);
+            (Reverse(shared), f.file_path.as_str())
+        })
 }
 
 #[cfg(test)]

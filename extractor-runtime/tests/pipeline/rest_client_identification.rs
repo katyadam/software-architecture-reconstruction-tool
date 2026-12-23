@@ -10,8 +10,16 @@ use models::HttpMethod::{self, *};
 
 /// (method, evaluated target) of every REST call found in `code`.
 fn rest_calls(code: &str) -> Vec<(HttpMethod, String)> {
-    let record = java_extract(code, "svc/Client.java").expect("Java extraction should succeed");
-    let ir = build_project_ir(vec![record]);
+    project_rest_calls(&[("svc/Client.java", code)])
+}
+
+/// Same for a project of several files, given as (path, code).
+fn project_rest_calls(files: &[(&str, &str)]) -> Vec<(HttpMethod, String)> {
+    let records = files
+        .iter()
+        .map(|(path, code)| java_extract(code, path).expect("Java extraction should succeed"))
+        .collect();
+    let ir = build_project_ir(records);
     evaluate(
         &ir,
         &HashMap::new(),
@@ -136,6 +144,268 @@ fn resttemplate_exchange_unchanged() {
         rest_calls(&code),
         one(POST, "http://ts-order-service:12031/api/v1/orders")
     );
+}
+
+// --- Receivers typed by a Spring interface or a project type (java-rest-operations) ---
+
+#[test]
+fn rest_operations_receivers() {
+    for (receiver, call, method, target) in [
+        (
+            "RestOperations",
+            r#"String u = "http://product/p/" + id; return client.getForEntity(u, String.class);"#,
+            GET,
+            "http://product/p/{id}",
+        ),
+        (
+            "OAuth2RestOperations",
+            r#"return client.getForObject(String.format("http://comments/c/%s", id), X.class);"#,
+            GET,
+            "http://comments/c/{id}",
+        ),
+        (
+            "AsyncRestOperations",
+            r#"return client.postForLocation("http://a/b", body);"#,
+            POST,
+            "http://a/b",
+        ),
+        (
+            "org.springframework.web.client.RestOperations",
+            r#"client.delete("http://a/b"); return null;"#,
+            DELETE,
+            "http://a/b",
+        ),
+        (
+            "RestOperations",
+            r#"return client.exchange("http://a/b", HttpMethod.PUT, body, X.class);"#,
+            PUT,
+            "http://a/b",
+        ),
+        (
+            "OAuth2RestTemplate",
+            r#"return client.exchange("http://a/b", HttpMethod.POST, body, X.class);"#,
+            POST,
+            "http://a/b",
+        ),
+        (
+            "OAuth2RestOperations",
+            r#"return client.execute("http://a/b", HttpMethod.PATCH, null, null);"#,
+            PATCH,
+            "http://a/b",
+        ),
+    ] {
+        let code = in_class(receiver, "client", call);
+        assert_eq!(rest_calls(&code), one(method, target), "{receiver}: {call}");
+    }
+}
+
+#[test]
+fn exchange_on_test_rest_template_is_not_a_call() {
+    for receiver in [
+        "TestRestTemplate",
+        "org.springframework.boot.test.web.client.TestRestTemplate",
+    ] {
+        for call in [
+            r#"return client.exchange("http://a/b", HttpMethod.GET, body, X.class);"#,
+            r#"return client.getForObject("http://a/b", X.class);"#,
+        ] {
+            let code = in_class(receiver, "client", call);
+            assert_eq!(rest_calls(&code), vec![], "{receiver}: {call}");
+        }
+    }
+}
+
+/// A project wrapper that extends nothing.
+#[test]
+fn wrapper_named_rest_template_is_a_client() {
+    let client = in_class(
+        "LoggingRestTemplate",
+        "client",
+        r#"return client.getForObject("http://a/b", X.class);"#,
+    );
+    let wrapper = "package p;\nclass LoggingRestTemplate { private Http inner; }";
+    let files = [
+        ("svc/Client.java", client.as_str()),
+        ("svc/LoggingRestTemplate.java", wrapper),
+    ];
+    assert_eq!(project_rest_calls(&files), one(GET, "http://a/b"));
+}
+
+/// `type_code` declares the type `lib.Gateway`; the client calls it through an import.
+fn calls_through_gateway(type_code: &str) -> Vec<(HttpMethod, String)> {
+    let client = r#"
+package p;
+import lib.Gateway;
+public class Client {
+    private Gateway gateway;
+    public Object call() { return gateway.getForObject("http://a/b", X.class); }
+}
+"#;
+    project_rest_calls(&[
+        ("svc/p/Client.java", client),
+        ("svc/lib/Gateway.java", type_code),
+        (
+            "svc/lib/Base.java",
+            "package lib;\npublic abstract class Base<T> implements Runnable, RestOperations {}",
+        ),
+    ])
+}
+
+#[test]
+fn project_subtype_receivers() {
+    for declaration in [
+        "public class Gateway extends RestTemplate {}",
+        "public interface Gateway extends Runnable, OAuth2RestOperations {}",
+        "public class Gateway extends Base<String> { int x; }",
+    ] {
+        assert_eq!(
+            calls_through_gateway(&format!("package lib;\n{declaration}")),
+            one(GET, "http://a/b"),
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
+fn unrelated_project_types_are_not_clients() {
+    for declaration in [
+        "public class Gateway { RestTemplate inner; }",
+        "public class Gateway extends TestRestTemplate {}",
+        "public class Gateway extends Gateway {}",
+        "public class Gateway extends ApiTestRestTemplate {}\nclass ApiTestRestTemplate extends TestRestTemplate {}",
+    ] {
+        let calls = calls_through_gateway(&format!("package lib;\n{declaration}"));
+        assert_eq!(calls, vec![], "{declaration}");
+    }
+}
+
+#[test]
+fn test_client_named_rest_template_is_not_a_client() {
+    let client = in_class(
+        "ApiTestRestTemplate",
+        "client",
+        r#"return client.getForObject("http://a/b", X.class);"#,
+    );
+    let test_client = "package p;\nclass ApiTestRestTemplate extends TestRestTemplate {}";
+    let files = [
+        ("svc/Client.java", client.as_str()),
+        ("svc/ApiTestRestTemplate.java", test_client),
+    ];
+    assert_eq!(project_rest_calls(&files), vec![]);
+}
+
+#[test]
+fn own_method_of_a_client_subtype_is_not_a_call() {
+    let client = in_class(
+        "OrderClient",
+        "client",
+        "client.cancel(id, target); return null;",
+    );
+    let order_client = "package p;\nclass OrderClient extends RestTemplate {}";
+    let files = [
+        ("svc/Client.java", client.as_str()),
+        ("svc/OrderClient.java", order_client),
+    ];
+    assert_eq!(project_rest_calls(&files), vec![]);
+}
+
+#[test]
+fn imported_type_beats_a_nested_type_elsewhere_in_the_file() {
+    let client = r#"
+package p;
+import lib.Gateway;
+class Client {
+    private Gateway gateway;
+    Object call() { return gateway.getForObject("http://a/b", X.class); }
+}
+class Dto { static class Gateway {} }
+"#;
+    let gateway = "package lib;\npublic class Gateway extends RestTemplate {}";
+    let files = [
+        ("svc/p/Client.java", client),
+        ("svc/lib/Gateway.java", gateway),
+    ];
+    assert_eq!(project_rest_calls(&files), one(GET, "http://a/b"));
+}
+
+#[test]
+fn name_alone_does_not_make_a_project_type_a_client() {
+    let client = in_class(
+        "CacheRestOperations",
+        "cache",
+        r#"cache.put("http://a/b", body); return null;"#,
+    );
+    let cache = "package p;\nclass CacheRestOperations { void put(String k, Object v) {} }";
+    let files = [
+        ("svc/Client.java", client.as_str()),
+        ("svc/CacheRestOperations.java", cache),
+    ];
+    assert_eq!(project_rest_calls(&files), vec![]);
+}
+
+// --- URL evaluation (java-rest-operations) ---
+
+#[test]
+fn url_expressions() {
+    for (body, targets) in [
+        (
+            r#"String u = "http://a/" + id; return client.getForObject(u, X.class);"#,
+            vec!["http://a/{id}"],
+        ),
+        (
+            r#"String u = String.format("http://a/%s/b", id); return client.getForObject(u, X.class);"#,
+            vec!["http://a/{id}/b"],
+        ),
+        (
+            r#"String h = "b"; return client.getForObject(String.format("http://%s/c/%s", h, id), X.class);"#,
+            vec!["http://b/c/{id}"],
+        ),
+        (
+            r#"return client.getForObject(String.format("http://a/%s", id + "/x") + "/y", X.class);"#,
+            vec!["http://a/{id}/x/y"],
+        ),
+        (
+            r#"String log = String.format("%s", unknown); String u = "http://a/b"; return client.getForObject(u, X.class);"#,
+            vec!["http://a/b"],
+        ),
+        (
+            r#"String u = "http://a/" + id; if (id != null) { u = "http://b/" + id; } return client.getForObject(u, X.class);"#,
+            vec!["http://b/{id}", "http://a/{id}"],
+        ),
+        // Unknown on every branch: the call stays.
+        (
+            r#"Object k = id; if (id == null) { k = url; } String u = "http://a/" + k; return client.getForObject(u, X.class);"#,
+            vec!["http://a/{value}"],
+        ),
+        (
+            r#"String h = "b"; return client.getForObject(String.format("http://%s/x", h + ":80"), X.class);"#,
+            vec!["http://b:80/x"],
+        ),
+        (
+            r#"return client.getForObject(String.format("%s/x", this.base), X.class);"#,
+            vec!["{this.base}/x"],
+        ),
+        (
+            r#"String u = "http://a" + '/' + id; return client.getForObject(u, X.class);"#,
+            vec!["http://a/{id}"],
+        ),
+        (
+            r#"String u; if (id) { u = "http://x/1"; } else if (url) { u = "http://y/1"; } else { u = "http://x/1"; } return client.getForObject(u, X.class);"#,
+            vec!["http://x/1", "http://y/1"],
+        ),
+        (
+            "return client.getForObject(\"http://a/\" + // the user's id\n id + \"/orders\", X.class);",
+            vec!["http://a/{id}/orders"],
+        ),
+        (
+            r#"String h = "b"; String u = String.format("http://%s/o/%s", /* host */ h, id); return client.getForObject(u, X.class);"#,
+            vec!["http://b/o/{id}"],
+        ),
+    ] {
+        let calls = rest_calls(&in_class("RestTemplate", "client", body));
+        let got: Vec<&str> = calls.iter().map(|(_, target)| target.as_str()).collect();
+        assert_eq!(got, targets, "{body}");
+    }
 }
 
 // --- WebClient (java-webclient-calls) ---

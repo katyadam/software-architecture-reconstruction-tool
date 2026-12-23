@@ -1,3 +1,4 @@
+pub mod client_types;
 pub mod feign;
 mod rest_template;
 pub mod spring;

@@ -3,7 +3,11 @@ use std::str::FromStr;
 use models::{Argument, CallStatement, HttpMethod};
 
 use crate::{
-    extraction::restcalls::identification::HTTP_METHODS, parsing::calls::split_receiver_and_name,
+    extraction::restcalls::identification::{
+        HTTP_METHODS,
+        client_types::{ProjectTypes, is_rest_client},
+    },
+    parsing::calls::split_receiver_and_name,
 };
 
 /// RestTemplate methods whose name fixes the HTTP method.
@@ -18,24 +22,26 @@ const VERB_METHODS: &[(&str, HttpMethod)] = &[
     ("patchForObject", HttpMethod::PATCH),
 ];
 
-/// `RestTemplate` calls. Verb-named methods (`getForObject(url, ...)`) take the verb
-/// from the name; any other call keeps the `exchange(url, HttpMethod.X, ...)` rule.
-pub(super) fn match_call(call: &CallStatement) -> Option<(HttpMethod, String)> {
-    let receiver_type = call.invoked_on.as_deref()?;
-    let url = call.arguments.first()?.value.clone();
-    if let Some(verb) = verb_from_name(&call.function_name) {
-        let is_client =
-            receiver_type.ends_with("RestTemplate") && receiver_type != "TestRestTemplate";
-        return is_client.then_some((verb, url));
-    }
-    if receiver_type != "RestTemplate" {
+/// Calls on `RestTemplate` and its relatives. Verb-named methods (`getForObject(url, ...)`)
+/// take the verb from the name; `exchange` and `execute` take it from the
+/// 2nd argument.
+pub(super) fn match_call(
+    call: &CallStatement,
+    project_types: &ProjectTypes,
+) -> Option<(HttpMethod, String)> {
+    if !is_rest_client(call.invoked_on.as_deref()?, project_types) {
         return None;
     }
-    Some((verb_from_second_arg(&call.arguments)?, url))
+    let url = call.arguments.first()?.value.clone();
+    let (_, name) = split_receiver_and_name(&call.function_name)?;
+    let verb = match name {
+        "exchange" | "execute" => verb_from_second_arg(&call.arguments)?,
+        _ => verb_from_name(name)?,
+    };
+    Some((verb, url))
 }
 
-fn verb_from_name(function_name: &str) -> Option<HttpMethod> {
-    let (_, name) = split_receiver_and_name(function_name)?;
+fn verb_from_name(name: &str) -> Option<HttpMethod> {
     VERB_METHODS
         .iter()
         .find(|(method, _)| *method == name)

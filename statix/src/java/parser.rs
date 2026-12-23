@@ -6,6 +6,7 @@ use tree_sitter::Node;
 
 use crate::{
     error::ParseError,
+    java::string_format::as_concat,
     util::{node_field_text, node_text},
 };
 
@@ -47,6 +48,21 @@ pub(crate) fn parse_callable_parameters(node: Node, source: &str) -> Vec<Paramet
             })
         })
         .collect()
+}
+
+/// Parses the text of a single Java expression.
+pub fn parse_expression(text: &str) -> Option<Expr> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&super::ts_language()).ok()?;
+    let code = format!("class C {{ Object o = {text}; }}");
+    let tree = parser.parse(&code, None)?;
+    if tree.root_node().has_error() {
+        return None;
+    }
+    let class = tree.root_node().named_child(0)?;
+    let field = class.child_by_field_name("body")?.named_child(0)?;
+    let declarator = field.child_by_field_name("declarator")?;
+    parse_expr(declarator.child_by_field_name("value")?, &code).ok()
 }
 
 fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
@@ -195,9 +211,9 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
             parse_expr(inner_node, source)
         }
 
-        "string_literal" => Ok(Expr::Literal(crate::strings::strip_quotes(&node_text(
-            node, source,
-        )?))),
+        "string_literal" | "character_literal" => Ok(Expr::Literal(crate::strings::strip_quotes(
+            &node_text(node, source)?,
+        ))),
 
         "decimal_integer_literal" => Ok(Expr::Literal(crate::strings::strip_quotes(&node_text(
             node, source,
@@ -236,15 +252,26 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
                 .ok_or(ParseError::FieldNotFound("method arguments".to_string()))?;
 
             let mut args = Vec::new();
-            for arg in args_node.named_children(&mut args_node.walk()) {
-                args.push(parse_expr(arg, source)?);
+            for arg in args_node
+                .named_children(&mut args_node.walk())
+                .filter(|arg| !arg.is_extra())
+            {
+                args.push(match parse_expr(arg, source)? {
+                    // `this.host` keeps its name.
+                    Expr::Empty if arg.kind() == "field_access" => {
+                        Expr::Var(node_text(arg, source)?)
+                    }
+                    value => value,
+                });
             }
 
-            Ok(Expr::Call {
-                name,
-                receiver,
-                args,
-            })
+            Ok(
+                as_concat(&name, receiver.as_deref(), &args).unwrap_or(Expr::Call {
+                    name,
+                    receiver,
+                    args,
+                }),
+            )
         }
 
         _ => Ok(Expr::Empty),

@@ -9,7 +9,7 @@ use crate::{
     callables::CallableLookup,
     env_lookup::{ENV_LOOKUP, EnvLookup},
     error::EvalError,
-    expr::{concat_datatype, flatten_attr_to_dot_key, param_default_expr},
+    expr::{CONCAT_CALL, concat_datatype, flatten_attr_to_dot_key, param_default_expr},
     matcher::CallableMatcher,
     visitor::Visitor,
 };
@@ -217,6 +217,22 @@ impl<'a> SymbolicEvaluator<'a> {
 }
 
 impl SymbolicEvaluator<'_> {
+    /// An operand not in the environment keeps its name.
+    fn lenient_concat(&mut self, operands: &[Expr]) -> Expr {
+        operands
+            .iter()
+            .map(|operand| match (self.visit_expr(operand), operand) {
+                (Ok((_, value)), _) => value,
+                (Err(_), Expr::Var(name)) => Expr::Var(name.clone()),
+                (Err(_), _) => Expr::Empty,
+            })
+            .reduce(|left, right| match (left, right) {
+                (Expr::Literal(l), Expr::Literal(r)) => Expr::Literal(l + &r),
+                (left, right) => Expr::Concat(Box::new(left), Box::new(right)),
+            })
+            .unwrap_or_default()
+    }
+
     /// Elements without a value stay empty.
     fn visit_tuple(&mut self, elements: &[(String, Expr)]) -> Expr {
         let fields = elements
@@ -346,6 +362,9 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             // Any text is true as a condition, "false" too: `join` must not decide on it.
             let value = value.filter(|v| !matches!(v.to_lowercase().as_str(), "true" | "false"));
             return Ok((None, value.map_or(Expr::Empty, Expr::Literal)));
+        }
+        if name == CONCAT_CALL {
+            return Ok((Some("String".to_string()), self.lenient_concat(args)));
         }
         let (recv_type, recv_val) = receiver
             .map(|r| self.visit_expr(r).unwrap_or((None, Expr::Empty)))

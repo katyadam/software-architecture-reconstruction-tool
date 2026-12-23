@@ -1,5 +1,5 @@
 use models::{
-    CallStatement, ParsedCallable,
+    CallStatement, ParsedCallable, RestCall,
     api::ExtractionError,
     ir::{language::Language, project::TypedFileRecord, syntax::FileRecord},
 };
@@ -19,9 +19,10 @@ use crate::extraction::{
     extractor::Extractor,
     imports::extractor::ImportsExtractor,
     restcalls::identification::{
-        feign::identify_feign_calls, spring::SpringIdentificationStrategy,
-        strategy::IdentificationStrategy,
+        client_types::project_types, feign::identify_feign_calls,
+        spring::SpringIdentificationStrategy, strategy::IdentificationStrategy,
     },
+    type_imports::{TypeIndex, by_type},
 };
 pub mod assignments;
 pub mod callables;
@@ -139,12 +140,30 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 /// `SpringIdentificationStrategy` requires `CallStatement::invoked_on`, which is
 /// populated by `calls::evaluator::evaluate_invocations` during Pass 2. Running
 /// this at Pass 1 would always find nothing.
-pub fn identify(file: &mut TypedFileRecord) {
-    let strategy = SpringIdentificationStrategy::new();
-    let identified: Vec<_> = file
-        .call_statements
+///
+/// Takes all files: a receiver's type can be declared in another one.
+pub fn identify(files: &mut [TypedFileRecord]) {
+    let java: Vec<&TypedFileRecord> = files
+        .iter()
+        .filter(|f| f.language == Language::Java)
+        .collect();
+    let index = by_type(&java);
+    let identified: Vec<Vec<RestCall>> = files
+        .iter()
+        .map(|file| match file.language {
+            Language::Java => identify_in(file, &index),
+            _ => vec![],
+        })
+        .collect();
+    for (file, calls) in files.iter_mut().zip(identified) {
+        file.raw_restcalls.extend(calls);
+    }
+}
+
+fn identify_in(file: &TypedFileRecord, index: &TypeIndex) -> Vec<RestCall> {
+    let strategy = SpringIdentificationStrategy::with_project_types(project_types(file, index));
+    file.call_statements
         .iter()
         .filter_map(|call| strategy.identify_restcall(&call.metadata, &file.file_path))
-        .collect();
-    file.raw_restcalls.extend(identified);
+        .collect()
 }
