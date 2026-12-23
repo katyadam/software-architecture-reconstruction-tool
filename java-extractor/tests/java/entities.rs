@@ -278,3 +278,13 @@ fn test_entity_with_interface_implementation() {
 
     assert_eq!(entities, expected);
 }
+
+#[test]
+fn comment_inside_a_field_initialiser_is_dropped() {
+    let code = r#"class A { String base = "http://b" /* port */ + ":80"; }"#;
+    let entities = EntitiesExtractor.extract(code, &get_tree(code), "A.java");
+    assert_eq!(
+        entities[0].fields[0].initial_value.as_deref(),
+        Some(r#""http://b"  + ":80""#)
+    );
+}

@@ -1,4 +1,5 @@
 use models::Field;
+use statix::util::node_text_without_comments;
 use tree_sitter::Node;
 
 fn collect_children_by_kind<T>(
@@ -75,8 +76,7 @@ fn parse_field_declaration(node: Node, code: &str) -> Option<Field> {
         }
 
         if let Some(value_node) = decl_node.child_by_field_name("value") {
-            let text = &code[value_node.start_byte()..value_node.end_byte()];
-            initial_value = Some(text.to_string());
+            initial_value = Some(node_text_without_comments(value_node, code));
         }
     }
 

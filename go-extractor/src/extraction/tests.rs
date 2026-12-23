@@ -1233,3 +1233,79 @@ func parse(element Element) {
         record.call_statements
     );
 }
+
+#[test]
+fn comments_are_not_operands() {
+    let code = r#"
+package main
+
+import (
+    "fmt"
+    "net/http"
+)
+
+type Config struct{ Base string }
+
+func base() string { return /* host */ "http://b:80" }
+
+func call() {
+    url := /* full */ "http://b:80/assigned"
+    cfg := Config{Base: /* host */ "http://b:80"}
+    _, _ = http.Get(url)
+    _, _ = http.Get("http://b:80" + /* v1 */ "/concat")
+    _, _ = http.Get((/* a */ "http://b:80/paren"))
+    _, _ = http.Get(fmt.Sprintf(/* f */ "http://%s:80/format", /* host */ "b"))
+    _, _ = http.Get(base() + "/helper")
+    _, _ = http.Get(cfg.Base + "/field")
+}
+"#;
+    let expected = ["assigned", "concat", "paren", "format", "helper", "field"]
+        .map(|path| format!("http://b:80/{path}"));
+    assert_eq!(resolved_rest_uris(code), expected);
+}
+
+#[test]
+fn comment_before_a_route_keeps_the_route() {
+    let code = r#"
+package main
+
+import "net/http"
+
+func list(w http.ResponseWriter, r *http.Request) {}
+
+func main() { http.HandleFunc(/* path */ "GET /items", list) }
+"#;
+    let record = extract_syntactic(code, "main.go").expect("Go extraction should succeed");
+    let uris: Vec<_> = record.endpoints.iter().map(|e| e.uri.as_str()).collect();
+    assert_eq!(uris, ["/items"]);
+}
+
+#[test]
+fn comment_inside_a_struct_argument_is_dropped() {
+    let code = r#"
+package main
+
+func send(w *kafka.Writer) {
+    w.WriteMessages(ctx, kafka.Message{Topic: /* was "old" */ "orders"})
+}
+"#;
+    let record = extract_syntactic(code, "main.go").expect("Go extraction should succeed");
+    let call = record
+        .call_statements
+        .iter()
+        .find(|call| call.metadata.function_name == "w.WriteMessages")
+        .expect("the send call");
+    for text in [&call.metadata.arguments[1].value, &call.raw_arguments[1]] {
+        assert!(!text.contains("old"), "{text}");
+    }
+}
+
+#[test]
+fn plus_in_a_comment_is_not_a_concatenation() {
+    let code = "package main\n\nfunc f() { use(limit * /* +1 */ 2) }\n";
+    let record = extract_syntactic(code, "main.go").expect("Go extraction should succeed");
+    assert_eq!(
+        record.call_statements[0].metadata.arguments[0].value,
+        "limit * 2"
+    );
+}

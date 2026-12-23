@@ -5,7 +5,7 @@ use statix::strings::normalize_whitespace;
 use tree_sitter::Node;
 
 use super::ExtractParams;
-use crate::extraction::shared::{infer_http_method_from_name, node_text};
+use crate::extraction::shared::{infer_http_method_from_name, node_text, operands};
 
 const ROUTER_CONSTRUCTORS: &[&str] = &[
     "chi.NewRouter(",
@@ -285,7 +285,7 @@ pub(super) fn infer_method_from_handler(handler: &str) -> HttpMethod {
 
 pub(super) fn call_arguments(node: Node<'_>) -> Vec<Node<'_>> {
     node.child_by_field_name("arguments")
-        .map(|args| args.named_children(&mut args.walk()).collect::<Vec<_>>())
+        .map(operands)
         .unwrap_or_default()
 }
 

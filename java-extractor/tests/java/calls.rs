@@ -734,3 +734,63 @@ fn test_call_statement_edge_cases() {
         Some("boolean isBlank(String s)")
     );
 }
+
+/// `(function name, argument values)` of every call in `code`.
+fn call_arguments(code: &str) -> Vec<(String, Vec<String>)> {
+    CallStatementsExtractor
+        .extract(code, &get_tree(code), "A.java")
+        .into_iter()
+        .map(|call| {
+            assert!(!call.function_name.contains("/*"), "{}", call.function_name);
+            let name = call.function_name.split('(').next().unwrap_or_default();
+            let values = call.arguments.into_iter().map(|a| a.value).collect();
+            (name.to_string(), values)
+        })
+        .collect()
+}
+
+#[test]
+fn comments_are_not_arguments() {
+    let calls = call_arguments(
+        r#"
+class A {
+    void load() {
+        rest.exchange(
+            // user lookup, "http://c/x"
+            "http://b:8000/x", /* verb */ HttpMethod.GET, null /* 1) body */);
+        new Order(/* id */ 1);
+    }
+}
+"#,
+    );
+    assert_eq!(
+        calls,
+        vec![
+            (
+                s!("rest.exchange"),
+                vec![s!("\"http://b:8000/x\""), s!("HttpMethod.GET"), s!("null")]
+            ),
+            (s!("Order"), vec![s!("1")]),
+        ]
+    );
+}
+
+#[test]
+fn comments_inside_an_argument_are_dropped() {
+    let calls = call_arguments(
+        r#"
+class A {
+    void load() {
+        rest.get(BASE + /* v1 */ "/x");
+        rest.get("http://b/x//y", '"' + "http://b//x");
+    }
+}
+"#,
+    );
+    let split = |value: &str| value.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(split(&calls[0].1[0]), "BASE + \"/x\"");
+    assert_eq!(
+        calls[1].1,
+        vec![s!("\"http://b/x//y\""), s!("'\"' + \"http://b//x\"")]
+    );
+}

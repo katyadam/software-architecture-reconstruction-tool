@@ -54,6 +54,26 @@ pub fn node_text(node: Node, source: &str) -> Result<String, ParseError> {
         .map_err(|err| ParseError::Utf8Encoding(err.to_string()))
 }
 
+/// Source text covered by `node`, with the comments inside it left out.
+pub fn node_text_without_comments(node: Node, code: &str) -> String {
+    let mut text = String::new();
+    let mut start = node.start_byte();
+    let mut pending = vec![node];
+    while let Some(current) = pending.pop() {
+        if current.kind().ends_with("comment") {
+            text.push_str(&code[start..current.start_byte()]);
+            start = current.end_byte();
+            continue;
+        }
+        // Reversed, so nodes pop in source order.
+        let first_child = pending.len();
+        pending.extend(current.children(&mut current.walk()));
+        pending[first_child..].reverse();
+    }
+    text.push_str(&code[start..node.end_byte()]);
+    text
+}
+
 // Lazily-initialized variable, prevents initializing language over and over again, which results in better performance.
 static JAVA_LANGUAGE: Lazy<Language> = Lazy::new(|| tree_sitter_java::LANGUAGE.into());
 

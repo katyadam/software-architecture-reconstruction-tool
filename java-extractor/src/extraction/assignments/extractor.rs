@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 
 use models::{Assignment, AssignmentKey, Scope};
+use statix::util::node_text_without_comments;
 use tree_sitter::{Query, QueryCursor, StreamingIterator};
 
 use crate::{
@@ -49,7 +50,9 @@ impl Extractor<(AssignmentKey, Assignment)> for AssignmentsExtractor {
                 match query.capture_names()[capture.index as usize] {
                     "name" => variable_name = Some(value),
                     "type" => variable_type = Some(value),
-                    "value" => variable_value = Some(value),
+                    "value" => {
+                        variable_value = Some(node_text_without_comments(capture.node, code));
+                    }
                     "assignment" => {
                         if let Some(fn_node) = ["method_declaration", "constructor_declaration"]
                             .iter()

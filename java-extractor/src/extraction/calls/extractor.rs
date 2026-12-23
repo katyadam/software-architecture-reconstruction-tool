@@ -1,6 +1,7 @@
 use std::sync::OnceLock;
 
 use models::{Argument, CallStatement, ParsedCallStatement, source_code::SourceSpan};
+use statix::util::node_text_without_comments;
 use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::{
@@ -73,7 +74,7 @@ impl CallStatementsExtractor {
                     }
                     "args" => {
                         arguments = parse_call_arguments(capture.node, code);
-                        args_string = value;
+                        args_string = node_text_without_comments(capture.node, code);
                     }
                     "name" => name = Some(value),
                     "explicit_constructor_call" => {

@@ -709,3 +709,24 @@ class Svc {
     assert_eq!(result.return_value, Expr::Literal("http://svc".into()));
     assert!(!result.final_env.contains_key("last"));
 }
+
+#[test]
+fn comments_do_not_replace_a_value() {
+    let code = r#"
+class Svc {
+    String getUrl() {
+        String url = (/* host */ "http://svc");
+        return /* the base */ url;
+    }
+}
+"#;
+    let map = parse_java(&get_java_tree(code), code);
+    let result = symbolic_evaluation(
+        &map,
+        "String getUrl()",
+        Box::new(JavaCallableMatcher::new()),
+    )
+    .expect("a comment should not fail the method");
+
+    assert_eq!(result.return_value, Expr::Literal("http://svc".into()));
+}

@@ -9,8 +9,8 @@ use statix::strings::{literal_source, unquote};
 use tree_sitter::Node;
 
 use super::shared::{
-    MAX_EXPANSION_DEPTH, evaluate_expression_text, node_text, parse_index_expression,
-    resolve_scope_value,
+    MAX_EXPANSION_DEPTH, evaluate_expression_text, is_addition, node_text, operands,
+    parse_index_expression, resolve_scope_value,
 };
 
 /// Like `scope_bindings`, with values in source form: a string literal keeps
@@ -66,7 +66,8 @@ pub(super) fn literal_content(source: &str) -> &str {
 /// Whether `node` evaluates to string literals only, given source-form bindings.
 pub(super) fn is_literal_node(node: Node, code: &str, scope: &HashMap<String, String>) -> bool {
     let all_literal = |node: Node| {
-        node.named_children(&mut node.walk())
+        operands(node)
+            .into_iter()
             .all(|child| is_literal_node(child, code, scope))
     };
     match node.kind() {
@@ -74,10 +75,7 @@ pub(super) fn is_literal_node(node: Node, code: &str, scope: &HashMap<String, St
         "identifier" | "selector_expression" => resolve_scope_value(node_text(node, code), scope)
             .is_some_and(|value| unquote(value.trim()).is_some()),
         "parenthesized_expression" => all_literal(node),
-        "binary_expression" => {
-            let operator = node.child_by_field_name("operator");
-            operator.is_some_and(|operator| node_text(operator, code) == "+") && all_literal(node)
-        }
+        "binary_expression" => is_addition(node, code) && all_literal(node),
         // Evaluated by `evaluate_expression_node`.
         "call_expression" => {
             let part = |name| node.child_by_field_name(name);

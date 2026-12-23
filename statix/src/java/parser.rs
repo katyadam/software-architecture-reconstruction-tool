@@ -74,7 +74,7 @@ fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
 fn parse_stmt(node: Node, source: &str) -> Result<Stmt, ParseError> {
     match node.kind() {
         "return_statement" => {
-            let expr = if let Some(expr_node) = node.named_child(0) {
+            let expr = if let Some(expr_node) = first_operand(node) {
                 parse_expr(expr_node, source)?
             } else {
                 Expr::Empty
@@ -200,6 +200,12 @@ fn parse_stmt_or_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError
     }
 }
 
+/// First named child that is not a comment.
+fn first_operand(node: Node) -> Option<Node> {
+    node.named_children(&mut node.walk())
+        .find(|child| !child.is_extra())
+}
+
 /// A receiver or an argument: `this.host` keeps its name.
 fn parse_operand(node: Node, source: &str) -> Result<Expr, ParseError> {
     match node.kind() {
@@ -213,7 +219,7 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         "true" => Ok(Expr::Literal("true".to_string())),
         "false" => Ok(Expr::Literal("false".to_string())),
         "parenthesized_expression" => {
-            let inner_node = node.named_child(0).ok_or(ParseError::FieldNotFound(
+            let inner_node = first_operand(node).ok_or(ParseError::FieldNotFound(
                 "parenthesized expression content".to_string(),
             ))?;
             parse_expr(inner_node, source)

@@ -6,11 +6,17 @@ use models::{
     ir::ast::{CallableAst, Expr, Stmt},
     source_code::SourceSpan,
 };
-use statix::strings::{hash_text, normalize_whitespace, strip_quotes};
+use statix::{
+    strings::{hash_text, normalize_whitespace, strip_quotes},
+    util::node_text_without_comments,
+};
 use tree_sitter::Node;
 
 use super::{
-    shared::{evaluate_expression_node, node_text, simple_callable_name, walk_named},
+    shared::{
+        evaluate_expression_node, first_operand, is_addition, node_text, operands,
+        simple_callable_name, walk_named,
+    },
     source_form::{is_literal_node, source_bindings, source_form},
 };
 
@@ -164,8 +170,7 @@ fn parse_statements(node: Node, code: &str) -> Vec<Stmt> {
                 }
             }
             "return_statement" => {
-                let value = child
-                    .named_child(0)
+                let value = first_operand(child)
                     .map(|value| parse_expression(value, code))
                     .unwrap_or(Expr::Empty);
                 statements.push(Stmt::Return(value));
@@ -201,8 +206,8 @@ fn parse_expression(node: Node, code: &str) -> Expr {
             }
         }
         "binary_expression" => {
-            let children = node.named_children(&mut node.walk()).collect::<Vec<_>>();
-            if children.len() == 2 && node_text(node, code).contains('+') {
+            let children = operands(node);
+            if children.len() == 2 && is_addition(node, code) {
                 Expr::Concat(
                     Box::new(parse_expression(children[0], code)),
                     Box::new(parse_expression(children[1], code)),
@@ -211,16 +216,13 @@ fn parse_expression(node: Node, code: &str) -> Expr {
                 Expr::Empty
             }
         }
-        "parenthesized_expression" | "unary_expression" => node
-            .named_child(0)
+        "parenthesized_expression" | "unary_expression" => first_operand(node)
             .map(|child| parse_expression(child, code))
             .unwrap_or(Expr::Empty),
-        "literal_element" => node
-            .named_child(0)
+        "literal_element" => first_operand(node)
             .map(|child| parse_expression(child, code))
             .unwrap_or(Expr::Empty),
-        "expression_list" => node
-            .named_child(0)
+        "expression_list" => first_operand(node)
             .map(|child| parse_expression(child, code))
             .unwrap_or(Expr::Empty),
         "index_expression" => {
@@ -252,8 +254,8 @@ fn parse_call_expression(node: Node, code: &str) -> Expr {
     let args = node
         .child_by_field_name("arguments")
         .map(|arguments| {
-            arguments
-                .named_children(&mut arguments.walk())
+            operands(arguments)
+                .into_iter()
                 .map(|argument| parse_expression(argument, code))
                 .collect()
         })
@@ -314,8 +316,7 @@ fn collect_composite_literal_fields_at_depth(
     }
     for child in node.named_children(&mut node.walk()) {
         if child.kind() == "keyed_element" {
-            let mut cursor = child.walk();
-            let mut children = child.named_children(&mut cursor);
+            let mut children = operands(child).into_iter();
             let Some(key) = children.next() else {
                 continue;
             };
@@ -385,7 +386,7 @@ fn collect_spec_assignments(
         match child.kind() {
             "identifier" => identifiers.push(child),
             "expression_list" => {
-                values.extend(child.named_children(&mut child.walk()));
+                values.extend(operands(child));
             }
             "interpreted_string_literal"
             | "raw_string_literal"
@@ -601,8 +602,7 @@ fn collect_composite_field_assignments_at_depth(
         if element.kind() != "keyed_element" {
             continue;
         }
-        let mut cursor = element.walk();
-        let mut children = element.named_children(&mut cursor);
+        let mut children = operands(element).into_iter();
         let (Some(key), Some(value)) = (children.next(), children.next()) else {
             continue;
         };
@@ -631,10 +631,10 @@ fn assignment_pairs<'a>(node: Node<'a>, code: &'a str) -> Vec<(String, Node<'a>)
     let mut right_values = Vec::new();
     let mut seen_right = false;
 
-    for child in node.named_children(&mut node.walk()) {
+    for child in operands(node) {
         match child.kind() {
             "expression_list" => {
-                let values: Vec<Node> = child.named_children(&mut child.walk()).collect();
+                let values = operands(child);
                 if !seen_right {
                     left_values.extend(values);
                     seen_right = true;
@@ -681,8 +681,7 @@ fn collect_map_literal_entries(
                 continue;
             }
 
-            let mut keyed_cursor = entry.walk();
-            let mut children = entry.named_children(&mut keyed_cursor);
+            let mut children = operands(entry).into_iter();
             let Some(key_node) = children.next() else {
                 continue;
             };
@@ -902,9 +901,9 @@ fn raw_arguments(node: Option<Node>, code: &str) -> Vec<String> {
     let Some(node) = node else {
         return Vec::new();
     };
-    node.named_children(&mut node.walk())
-        .filter(|arg| arg.kind() != "comment")
-        .map(|arg| normalize_whitespace(node_text(arg, code)))
+    operands(node)
+        .into_iter()
+        .map(|arg| normalize_whitespace(&node_text_without_comments(arg, code)))
         .collect()
 }
 
@@ -912,8 +911,8 @@ fn literal_arguments(node: Option<Node>, code: &str, scope: &HashMap<String, Str
     let Some(node) = node else {
         return Vec::new();
     };
-    node.named_children(&mut node.walk())
-        .filter(|arg| arg.kind() != "comment")
+    operands(node)
+        .into_iter()
         .map(|arg| is_literal_node(arg, code, scope))
         .collect()
 }
@@ -926,8 +925,8 @@ fn parse_arguments(
     let Some(node) = node else {
         return Vec::new();
     };
-    node.named_children(&mut node.walk())
-        .filter(|arg| arg.kind() != "comment")
+    operands(node)
+        .into_iter()
         .map(|arg| Argument {
             assigned_variable: "".to_string(),
             value: evaluate_expression_node(arg, code, scope),
