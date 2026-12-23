@@ -5,7 +5,7 @@ use extractor_runtime::pipeline::{dispatch_syntactic, pass1::MAX_SOURCE_BYTES};
 type Shape = (&'static str, fn(usize) -> String);
 
 /// Nesting shapes that overflowed the stack below 1000 levels.
-const SHAPES: [Shape; 5] = [
+const SHAPES: [Shape; 7] = [
     ("a.go", |n| {
         format!(
             "package main\nfunc f() int {{ return {}1{} }}\n",
@@ -35,6 +35,15 @@ const SHAPES: [Shape; 5] = [
             "class B {{ int f() {{ return 1{}; }} }}\n",
             " + 1".repeat(n)
         )
+    }),
+    ("C.java", |n| {
+        format!(
+            "class C {{ void f() {{ {} g(); }} }}\n",
+            "while (x) ".repeat(n)
+        )
+    }),
+    ("D.java", |n| {
+        format!("class D {{ void f() {{ g({}1); }} }}\n", "x -> ".repeat(n))
     }),
 ];
 
