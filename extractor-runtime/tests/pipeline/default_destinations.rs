@@ -92,6 +92,10 @@ fn callers_in_other_files_need_the_import() {
             &["orders", "payments"],
         ),
         (
+            "def go():\n    from bus import emit\n    emit(1)\n\ndef other():\n    from o import emit\n    emit(1, \"payments\")\n",
+            &["orders"],
+        ),
+        (
             "from other import emit\n\ndef go():\n    emit(1, \"payments\")\n",
             &["orders"],
         ),

@@ -79,6 +79,12 @@ fn imported_from<'p>(
     file: &TypedFileRecord,
     project_ir: &'p ProjectIR,
 ) -> Option<&'p ImportKind> {
+    // Functions of a file can import the same name from different modules.
+    let mut imports = file.imports.iter().filter(|i| i.codeword == symbol);
+    let first = imports.next()?;
+    if imports.any(|i| i.orig_module != first.orig_module) {
+        return None;
+    }
     let target = project_ir.import_graph.lookup(&file.file_path, symbol)?;
     (target.source_file == callee.file_path).then_some(&target.kind)
 }
