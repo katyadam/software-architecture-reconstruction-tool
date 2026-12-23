@@ -45,6 +45,25 @@ impl ServiceKeys {
         let (dir, _) = file.rsplit_once(['/', '\\'])?;
         base_match(&self.base, dir).map(|m| m.rank())
     }
+
+    pub fn has_name(&self, name: &str) -> bool {
+        self.names.contains(&normalized(name))
+    }
+
+    /// Rank and end of the service directory that holds `dir`. Only a match that ends
+    /// below the project root counts, whose path is the first `root` bytes of `dir`.
+    pub fn end_below(&self, dir: &str, root: usize) -> Option<(usize, Reverse<usize>)> {
+        let rank_from = |from: usize| {
+            let (depth, Reverse(end)) = base_match(&self.base, &dir[from..])?.rank();
+            Some((depth, Reverse(from + end)))
+        };
+        let found = rank_from(0)?;
+        if found.1.0 > root {
+            Some(found)
+        } else {
+            rank_from(root)
+        }
+    }
 }
 
 /// Index of the one service that any of the container's names stands for.

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use models::configuration::ServiceDescription;
+use models::ir::language::Language;
 
 use crate::discovery::EXAMPLE_PRIORITY;
 use crate::kubernetes::{Deployed, Deployment};
@@ -21,9 +22,22 @@ pub struct ScopedEnv {
     deployment: Deployment,
 }
 
-/// How near an owner is to a file: directory depth, then, for owners found by
-/// service name, how early the name appears in the path. Higher is nearer.
-pub type Nearness = (usize, Reverse<usize>);
+/// How near an owner is to a file: directory depth, then how the entry came to own
+/// it, then, for owners found by service name, how early the name appears in the path.
+/// Higher is nearer.
+pub type Nearness = (usize, Reverse<(Ownership, usize)>);
+
+/// Best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ownership {
+    /// Its directory, or one named like its compose service: directly below that, or
+    /// the directory of the only configured service of that name.
+    Directory,
+    /// An env file elsewhere in the same configured service.
+    Beside,
+    /// Any directory further down, named like its compose service.
+    Name,
+}
 
 /// An entry in scope of a file.
 #[derive(Debug, Clone, Copy)]
@@ -74,7 +88,7 @@ impl ScopedEnv {
     /// values. Values of other services are never used.
     pub fn lookups(&self, file: &str) -> HashMap<String, Option<String>> {
         let mut values: HashMap<String, Option<String>> = self
-            .own(file)
+            .in_scope(file, false)
             .into_iter()
             .map(|own| (own.name.to_string(), Some(own.value.to_string())))
             .collect();
@@ -143,19 +157,34 @@ impl ScopedEnv {
     }
 
     /// The entries in scope of `file`, one per name, nearest owner first, then by name.
+    /// Env files beside the sources come by the directories they share with `file`.
     /// Example files come after all others.
     /// Empty values are templates to fill in and own nothing.
     /// Equal owners fall back to the merge rules: priority, then discovery order.
-    // ponytail: an env file beside the sources (`svc/config/.env`) owns nothing in
-    // `svc/src`; pass the configured service directories in if that layout matters.
     pub fn own(&self, file: &str) -> Vec<OwnValue<'_>> {
+        self.in_scope(file, true)
+    }
+
+    /// `own`; without `nearest`, env files beside the sources come in the same order for
+    /// every file of a service, as its process has one environment.
+    fn in_scope(&self, file: &str, nearest: bool) -> Vec<OwnValue<'_>> {
         let file = file.replace('\\', "/");
         let dirs: Vec<&str> = components(parent(&file));
-        let mut in_scope: Vec<(Nearness, &EnvEntry)> = self
+        let service = self.deployment.service_dir(parent(&file));
+        let named = service
+            .map(components)
+            .filter(|dir| dir.last().is_some_and(|n| self.deployment.is_sole_name(n)))
+            .map(|dir| dir.len());
+        let mut in_scope: Vec<((Nearness, Reverse<usize>), &EnvEntry)> = self
             .entries
             .iter()
             .filter(|e| !e.value.is_empty())
-            .filter_map(|e| Some((nearness(e, &dirs)?, e)))
+            .filter_map(|e| {
+                let beside = service.and_then(|service| self.beside(e, &dirs, service));
+                let beside = beside.map(|(near, up)| (near, Reverse(if nearest { up } else { 0 })));
+                let above = nearness(e, &dirs, named).map(|near| (near, Reverse(0)));
+                Some((above.max(beside)?, e))
+            })
             .collect();
         in_scope.sort_by_key(|(near, e)| {
             let example = e.priority == EXAMPLE_PRIORITY;
@@ -170,20 +199,46 @@ impl ScopedEnv {
         in_scope.retain(|(_, e)| seen.insert(e.name.as_str()));
         in_scope
             .into_iter()
-            .map(|(nearness, e)| OwnValue {
+            .map(|((nearness, _), e)| OwnValue {
                 name: &e.name,
                 value: &e.value,
                 nearness,
             })
             .collect()
     }
+
+    /// Nearness of an env file anywhere in the directory `service` to a file of that
+    /// service in `dirs`, and the levels up to a directory they share. A nested service
+    /// keeps its own. Values for tests, of example files and with a variable in them are
+    /// no better than what the code says without them.
+    fn beside(&self, entry: &EnvEntry, dirs: &[&str], service: &str) -> Option<(Nearness, usize)> {
+        let example = entry.priority == EXAMPLE_PRIORITY;
+        if entry.service.is_some() || example || has_variable(&entry.value) {
+            return None;
+        }
+        let source = entry.source_path.replace('\\', "/");
+        let (at, base) = (components(parent(&source)), components(service));
+        let below = at.strip_prefix(base.as_slice())?;
+        let name = source.rsplit('/').next()?;
+        // Also `.env.test` and `integration-test/`.
+        let words = format!("{}/{name}", below.join("/")).replace(['.', '-', '_'], "/");
+        if Language::Unknown.is_test_path(&words)
+            || self.deployment.service_dir(parent(&source)) != Some(service)
+        {
+            return None;
+        }
+        let shared = at.iter().zip(dirs).take_while(|(a, b)| a == b).count();
+        let up = dirs.len() - shared;
+        Some(((base.len(), Reverse((Ownership::Beside, 0))), up))
+    }
 }
 
 /// Nearness of `entry` to a file in `dirs`. It configures its owner directory, or
 /// a directory named like its compose service below that (below the compose file
 /// for an image). A name may be as common as `app`, so a match by name counts as
-/// one level below its base only: an env file in the service itself still wins.
-fn nearness(entry: &EnvEntry, dirs: &[&str]) -> Option<Nearness> {
+/// one level below its base only: an env file in the service itself still wins. The
+/// first `named` of `dirs` are a service directory whose name no other service has.
+fn nearness(entry: &EnvEntry, dirs: &[&str], named: Option<usize>) -> Option<Nearness> {
     let source = entry.source_path.replace('\\', "/");
     let owner = entry.owner_dir.as_ref().map(|dir| dir.replace('\\', "/"));
     let base = components(owner.as_deref().unwrap_or(parent(&source)));
@@ -191,9 +246,30 @@ fn nearness(entry: &EnvEntry, dirs: &[&str]) -> Option<Nearness> {
     entry
         .service
         .as_deref()
-        .and_then(|service| below.iter().position(|dir| *dir == service))
-        .map(|at| (base.len() + 1, Reverse(at)))
-        .or(owner.is_some().then_some((base.len(), Reverse(0))))
+        .and_then(|service| {
+            let own = named.filter(|depth| *depth > base.len() + 1 && dirs[depth - 1] == service);
+            if let Some(depth) = own {
+                return Some((depth, Reverse((Ownership::Directory, 1))));
+            }
+            let at = below.iter().position(|dir| *dir == service)?;
+            let how = if at == 0 {
+                Ownership::Directory
+            } else {
+                Ownership::Name
+            };
+            Some((base.len() + 1, Reverse((how, at))))
+        })
+        .or(owner
+            .is_some()
+            .then_some((base.len(), Reverse((Ownership::Directory, 0)))))
+}
+
+/// Whether `$NAME`, `${NAME}` or `$(command)` is still open in `value`.
+fn has_variable(value: &str) -> bool {
+    let starts = |rest: &str| {
+        rest.starts_with(|c: char| matches!(c, '{' | '(' | '_') || c.is_ascii_alphabetic())
+    };
+    value.split('$').skip(1).any(starts)
 }
 
 fn parent(path: &str) -> &str {
@@ -287,6 +363,152 @@ mod tests {
         assert_eq!(constants["B"], "y");
         assert!(!constants.contains_key("C"));
         assert!(!env.contains("URL") && env.contains("B") && env.contains("C"));
+    }
+
+    /// `files` of a project at `root` (nothing is read from disk), with a service per base.
+    fn configured(root: &str, bases: &[&str], files: &[(&str, &str)]) -> ScopedEnv {
+        let services: Vec<_> = bases
+            .iter()
+            .map(|base| ServiceDescription {
+                name: base.to_string(),
+                base_dir_path: base.to_string(),
+                ..Default::default()
+            })
+            .collect();
+        ScopedEnv::new(parse_from_memory(files)).with_deployment(Path::new(root), &services)
+    }
+
+    #[test]
+    fn env_file_beside_the_sources_belongs_to_the_service() {
+        let env = configured(
+            "p",
+            &["a", "a-b", "z"],
+            &[
+                ("p/.env", "URL=root"),
+                ("p/a/.env", "URL=a"),
+                ("p/a-b/config/.env", "URL=a-b"),
+                ("p/tools/config/.env", "URL=tools"),
+                ("p/z/config/.env", "URL=z\nEMPTY="),
+            ],
+        );
+        assert_eq!(value(&env, "p/z/src/s.py", "URL"), "z");
+        assert_eq!(value(&env, "p/z/s.py", "URL"), "z");
+        assert_eq!(value(&env, "p/a/src/s.py", "URL"), "a");
+        assert_eq!(value(&env, "p/a-b/src/s.py", "URL"), "a-b");
+        // Outside every service only the directories above a file count.
+        assert_eq!(value(&env, "p/tools/src/s.py", "URL"), "root");
+        assert_eq!(value(&env, "p/z-old/src/s.py", "URL"), "root");
+        assert!(!env.lookups("p/z/src/s.py").contains_key("EMPTY"));
+    }
+
+    #[test]
+    fn nearer_env_file_of_a_service_wins() {
+        let env = configured(
+            "p",
+            &["z"],
+            &[
+                ("p/z/a/.env", "NEAR=far\nTIE=first\nTOP=beside"),
+                ("p/z/b/.env", "TIE=second"),
+                ("p/z/src/app/conf/.env", "NEAR=near\nTOP=beside"),
+                ("p/z/.env", "TOP=service"),
+            ],
+        );
+        let got = env.for_file("p/z/src/app/core/s.py");
+        assert_eq!(got["NEAR"], "near");
+        assert_eq!(got["TIE"], "first");
+        assert_eq!(got["TOP"], "service");
+        // One process, one environment.
+        for file in ["p/z/src/app/core/s.py", "p/z/lib/s.py"] {
+            assert_eq!(env.lookups(file)["NEAR"].as_deref(), Some("far"));
+        }
+    }
+
+    #[test]
+    fn test_example_and_open_values_do_not_count_beside_the_sources() {
+        let files = [
+            ("tests/z/src/test/resources/.env", "A=x"),
+            ("tests/z/tests/.env", "B=x"),
+            ("tests/z/config/.env.test", "D=x"),
+            ("tests/z/config/integration-test.env", "E=x"),
+            ("tests/z/config/.env.example", "F=x"),
+            ("tests/z/config/dev.env", "G=http://${C}\nH=http://$C"),
+            ("tests/z/config/.env", "C=pa$$@x"),
+        ];
+        let env = configured("tests", &["z"], &files);
+        let got = env.lookups("tests/z/src/main/s.py");
+        assert_eq!(got.into_keys().collect::<Vec<_>>(), ["C"]);
+        assert!(env.lookups("tests/z/tests/s.py").contains_key("B"));
+    }
+
+    #[test]
+    fn nested_service_and_the_outer_one_keep_their_files() {
+        let env = configured(
+            "p",
+            &["z", "z/in"],
+            &[
+                ("p/z/.env", "URL=outer"),
+                ("p/z/config/.env", "URL=beside\nOUTER=x"),
+                ("p/z/in/config/.env", "URL=inner\nINNER=x"),
+            ],
+        );
+        let inner = env.lookups("p/z/in/src/s.py");
+        assert_eq!(inner["URL"].as_deref(), Some("inner"));
+        assert!(!inner.contains_key("OUTER"));
+        let outer = env.lookups("p/z/src/s.py");
+        assert_eq!(outer["URL"].as_deref(), Some("outer"));
+        assert!(outer.contains_key("OUTER") && !outer.contains_key("INNER"));
+    }
+
+    #[test]
+    fn compose_block_beside_the_sources_is_not_shared() {
+        let compose = |name: &str| {
+            format!("services:\n  {name}:\n    image: x\n    environment: {{URL: compose}}\n")
+        };
+        let (db, app, z) = (compose("db"), compose("app"), compose("z"));
+        let own = ("p/z/config/.env", "URL=own");
+        for (path, text, want) in [
+            ("p/z/deploy/docker-compose.yml", &db, "own"),
+            // A common name inside the service.
+            ("p/docker-compose.yml", &app, "own"),
+            ("p/docker-compose.yml", &z, "compose"),
+        ] {
+            let env = configured("p", &["z"], &[(path, text), own]);
+            assert_eq!(value(&env, "p/z/app/s.py", "URL"), want, "{path} {text}");
+        }
+        // Two services called `z`: the block says nothing about either.
+        for (bases, want) in [
+            (&["s/z"][..], "compose"),
+            (&["z/s/z"], "compose"),
+            (&["s/z", "t/z"][..], "own"),
+        ] {
+            let files = [
+                ("p/docker-compose.yml", &*z),
+                (&*format!("p/{}/config/.env", bases[0]), "URL=own"),
+            ];
+            let env = configured("p", bases, &files);
+            let file = format!("p/{}/src/s.py", bases[0]);
+            assert_eq!(value(&env, &file, "URL"), want, "{bases:?}");
+        }
+    }
+
+    #[test]
+    fn service_directories_lie_below_the_project_root() {
+        let files = [
+            ("/z/repo/tools/.env", "URL=tools"),
+            ("/z/repo/z/config/.env", "URL=z"),
+        ];
+        for root in ["/z/repo", "/z/repo/"] {
+            let env = configured(root, &["z"], &files);
+            assert!(env.own("/z/repo/lib/s.py").is_empty());
+            assert_eq!(value(&env, "/z/repo/z/src/s.py", "URL"), "z");
+        }
+        // The whole project, and a base that starts above the root.
+        for base in [".", "repo/z"] {
+            let env = configured("/z/repo", &[base], &files[1..]);
+            assert_eq!(env.own("/z/repo/z/src/s.py").len(), 1, "{base}");
+        }
+        let env = configured(".", &["./z"], &[("./lib/z/config/.env", "URL=z")]);
+        assert!(env.own("./lib/z/src/s.py").is_empty());
     }
 
     #[test]
