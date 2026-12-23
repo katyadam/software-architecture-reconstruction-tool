@@ -5,6 +5,7 @@ use crate::extraction::common::find_enclosing_information;
 use crate::extraction::extractor::ExtractParams;
 use crate::extraction::queries::ENDPOINTS_QUERY;
 use models::Parameter;
+use statix::util::node_text_without_comments;
 use tree_sitter::StreamingIterator;
 use tree_sitter::{Query, QueryCursor};
 
@@ -44,7 +45,10 @@ pub(crate) fn collect_decorator_matches(params: ExtractParams<'_>) -> Vec<Decora
             match query.capture_names()[capture.index as usize] {
                 "function.name" => endpoint.function_name = value,
                 "http.method" => endpoint.http_method = value,
-                "http.uri" => endpoint.uri = normalize_python_route(&clean_python_string(&value)),
+                "http.uri" => {
+                    let route = node_text_without_comments(capture.node, params.code);
+                    endpoint.uri = normalize_python_route(&clean_python_string(&route));
+                }
                 "router.variable" => endpoint.router_variable = Some(value),
                 "decorator" => endpoint.decorator = value,
                 "decorator.args" => endpoint.decorator_args = value,

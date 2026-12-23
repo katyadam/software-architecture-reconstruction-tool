@@ -54,16 +54,46 @@ pub fn node_text(node: Node, source: &str) -> Result<String, ParseError> {
         .map_err(|err| ParseError::Utf8Encoding(err.to_string()))
 }
 
-/// Source text covered by `node`, with the comments inside it left out.
+/// Comments and Python's `\` line continuations: named nodes without a value.
+fn is_trivia(node: Node) -> bool {
+    node.kind().ends_with("comment") || node.kind() == "line_continuation"
+}
+
+/// Named children of `node` without comments and line continuations.
+pub fn named_operands(node: Node) -> Vec<Node> {
+    node.named_children(&mut node.walk())
+        .filter(|child| !is_trivia(*child))
+        .collect()
+}
+
+/// Source text covered by `node`, with the comments inside it left out and the
+/// lines that a `\` continues joined, also inside a string literal.
 pub fn node_text_without_comments(node: Node, code: &str) -> String {
     let mut text = String::new();
     let mut start = node.start_byte();
     let mut pending = vec![node];
     while let Some(current) = pending.pop() {
-        if current.kind().ends_with("comment") {
+        let joins_literal =
+            current.kind() == "escape_sequence" && code[current.byte_range()].ends_with('\n');
+        if is_trivia(current) || joins_literal {
             text.push_str(&code[start..current.start_byte()]);
+            if current.kind() == "line_continuation" {
+                text.push(' '); // It separates tokens.
+            }
             start = current.end_byte();
             continue;
+        }
+        // The Python grammar has no node for a continuation right before a string.
+        if current.kind() == "string_start" {
+            let mut before = &code[start..current.start_byte()];
+            let mut separator = "";
+            while let Some(continued) = before.trim_end().strip_suffix('\\') {
+                before = continued;
+                separator = " ";
+            }
+            text.push_str(before);
+            text.push_str(separator);
+            start = current.start_byte();
         }
         // Reversed, so nodes pop in source order.
         let first_child = pending.len();

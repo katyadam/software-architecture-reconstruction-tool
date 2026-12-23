@@ -998,3 +998,31 @@ fn inline_concat_survives_malformed_targets() {
         assert_eq!(target.as_deref(), expected, "{raw}");
     }
 }
+
+#[test]
+fn inline_concat_ignores_line_continuations() {
+    for (statement, expected) in [
+        (
+            "requests.get(BASE + \\\n        \"/x\")",
+            r#"{BASE} + "/x""#,
+        ),
+        (
+            "requests.get(BASE \\\r\n        + \"/x\")",
+            r#"{BASE} + "/x""#,
+        ),
+        (
+            "requests.get(\\\n        BASE + \"/x\" \\\n    )",
+            r#"{BASE} + "/x""#,
+        ),
+        (
+            "requests.get(timeout=5, \\\n        url=BASE + \\\n        \\\n        \"/x\")",
+            r#"{BASE} + "/x""#,
+        ),
+        (
+            "requests.get(BASE + \"/x\\\n/y\" + TAIL)",
+            r#"{BASE} + "/x/y" + {TAIL}"#,
+        ),
+    ] {
+        assert_eq!(identified(statement), vec![expected], "{statement}");
+    }
+}

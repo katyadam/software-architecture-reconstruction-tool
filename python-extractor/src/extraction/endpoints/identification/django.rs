@@ -5,6 +5,7 @@ use crate::extraction::endpoints::identification::{
 use crate::extraction::extractor::{ExtractParams, Extractor};
 use crate::extraction::module::module_hash;
 use models::{Endpoint, HttpMethod};
+use statix::util::node_text_without_comments;
 
 use super::flask::python_http_method_list;
 
@@ -67,7 +68,7 @@ fn django_urlpattern_endpoint(
     call_node: tree_sitter::Node,
     params: ExtractParams<'_>,
 ) -> Option<Endpoint> {
-    let call_text = &params.code[call_node.start_byte()..call_node.end_byte()];
+    let call_text = node_text_without_comments(call_node, params.code);
     let open = call_text.find('(')?;
     let close = call_text.rfind(')')?;
     let arguments = statix::strings::split_at_top_level(

@@ -2,6 +2,7 @@ pub mod grpc;
 pub mod kafka;
 pub mod rabbitmq;
 
+use statix::util::named_operands;
 use tree_sitter::{Node, Parser};
 
 /// Source form of a destination: a string literal keeps its quotes, so later
@@ -51,9 +52,7 @@ pub fn value_source(expression: &str) -> Option<String> {
 }
 
 fn last_part(node: Node) -> Option<Node> {
-    node.named_children(&mut node.walk())
-        .filter(|part| part.kind() != "comment")
-        .last()
+    named_operands(node).pop()
 }
 
 #[cfg(test)]
