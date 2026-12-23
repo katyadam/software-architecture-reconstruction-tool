@@ -31,7 +31,35 @@ pub fn generate_target_uris(template: &str, analysis_result: &AnalysisResult) ->
     let mut uris = combine(parts.iter().map(|part| resolve_part(part, analysis_result)));
     let mut seen = HashSet::new();
     uris.retain(|uri| seen.insert(uri.clone()));
+    drop_unknown_hosts(&mut uris);
     uris
+}
+
+/// Without its host, a URI says nothing that one with a host and the same path does not.
+fn drop_unknown_hosts(uris: &mut Vec<String>) {
+    let known: HashSet<String> = uris
+        .iter()
+        .filter(|uri| uri.contains("://"))
+        .map(|uri| host_and_path(uri))
+        .filter(|(host, _)| !host.contains('{') && !is_loopback(host))
+        .map(|(_, path)| path.to_string())
+        .collect();
+    uris.retain(|uri| {
+        let (host, path) = host_and_path(uri);
+        !host.contains('{') || !known.contains(path)
+    });
+}
+
+/// `http://shop:80/a/b` -> `shop`, `a/b`; `{base}/a` -> `{base}`, `a`.
+fn host_and_path(uri: &str) -> (&str, &str) {
+    let rest = uri.split_once("://").map_or(uri, |(_, rest)| rest);
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    (authority.split(':').next().unwrap_or(authority), path)
+}
+
+/// The host of a local run says nothing about the deployed one.
+fn is_loopback(host: &str) -> bool {
+    host == "localhost" || host.starts_with("127.")
 }
 
 /// [["a"], ["ba", "ab"], ["c"]] -> ["abac", "aabc"]
@@ -81,10 +109,11 @@ fn resolve_name(name: &str, analysis: &AnalysisResult) -> ResolvedPart {
 }
 
 fn has_text(value: &Expr) -> bool {
-    matches!(
-        value,
-        Expr::Literal(_) | Expr::Concat(..) | Expr::Joined { .. }
-    )
+    match value {
+        Expr::Literal(_) | Expr::Concat(..) => true,
+        Expr::Joined { vals } => vals.iter().any(has_text),
+        _ => false,
+    }
 }
 
 fn values_of(value: &Expr) -> ResolvedPart {

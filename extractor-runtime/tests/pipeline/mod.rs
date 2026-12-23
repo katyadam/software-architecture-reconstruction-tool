@@ -7,6 +7,7 @@ mod entity_field_resolution;
 mod framework_endpoints;
 mod identification;
 mod java_routes;
+mod java_service_lookup;
 mod literal_destinations;
 mod module_resolution;
 mod pass3_evaluation;

@@ -80,7 +80,8 @@ pub fn classify(
 /// its own port (e.g. `loadtus-service` at `http://localhost:10005`), and
 /// blanket-matching loopback would swallow that real cross-service edge:
 ///
-/// 1. `target_uri`'s base uri (`host:port`) matches one of `own_urls` -> reflexive.
+/// 1. `target_uri`'s base uri (`host:port`) matches one of `own_urls` -> reflexive. Without
+///    a known port, as in `http://shop:{port}/x`, the host is enough.
 /// 2. Else it matches an base uri in `all_urls` (some other service owns it) -> not reflexive.
 /// 3. Else the host is a bare loopback address -> reflexive.
 /// 4. Else -> not reflexive.
@@ -91,10 +92,13 @@ pub fn is_reflexive(target_uri: &str, own_urls: &[String], all_urls: &[String]) 
     }
     let base_uri = base_uri.to_ascii_lowercase();
 
-    if own_urls
-        .iter()
-        .any(|url| extract_base_uri(url).to_ascii_lowercase() == base_uri)
-    {
+    let host = host_of(target_uri);
+    let port = &base_uri[host.len()..];
+    let is_port_unknown = port.is_empty() || port.contains('{');
+    if own_urls.iter().any(|url| {
+        extract_base_uri(url).to_ascii_lowercase() == base_uri
+            || is_port_unknown && host_of(url).eq_ignore_ascii_case(host)
+    }) {
         return true;
     }
     if all_urls

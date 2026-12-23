@@ -200,6 +200,14 @@ fn parse_stmt_or_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError
     }
 }
 
+/// A receiver or an argument: `this.host` keeps its name.
+fn parse_operand(node: Node, source: &str) -> Result<Expr, ParseError> {
+    match node.kind() {
+        "field_access" => Ok(Expr::Var(node_text(node, source)?)),
+        _ => parse_expr(node, source),
+    }
+}
+
 fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
     match node.kind() {
         "true" => Ok(Expr::Literal("true".to_string())),
@@ -244,7 +252,7 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
 
             let receiver = node
                 .child_by_field_name("object")
-                .and_then(|n| parse_expr(n, source).ok())
+                .and_then(|n| parse_operand(n, source).ok())
                 .map(Box::new);
 
             let args_node = node
@@ -256,13 +264,7 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
                 .named_children(&mut args_node.walk())
                 .filter(|arg| !arg.is_extra())
             {
-                args.push(match parse_expr(arg, source)? {
-                    // `this.host` keeps its name.
-                    Expr::Empty if arg.kind() == "field_access" => {
-                        Expr::Var(node_text(arg, source)?)
-                    }
-                    value => value,
-                });
+                args.push(parse_operand(arg, source)?);
             }
 
             Ok(

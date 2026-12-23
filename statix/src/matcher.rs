@@ -9,6 +9,13 @@ pub trait CallableMatcher {
         params: &[VarType],
     ) -> Option<String>;
 
+    /// Does an unknown value leave the rest of a method known, and do all returns count?
+    // ponytail: Java only; the URL generators of Python and Go lose a call whose value is
+    // joined without a plain literal, so they need that first.
+    fn keeps_partial_values(&self) -> bool {
+        false
+    }
+
     fn clone_box(&self) -> Box<dyn CallableMatcher>;
 }
 

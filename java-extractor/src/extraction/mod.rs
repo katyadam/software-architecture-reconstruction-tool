@@ -18,9 +18,12 @@ use crate::extraction::{
     entities::extractor::EntitiesExtractor,
     extractor::Extractor,
     imports::extractor::ImportsExtractor,
-    restcalls::identification::{
-        client_types::project_types, feign::identify_feign_calls,
-        spring::SpringIdentificationStrategy, strategy::IdentificationStrategy,
+    restcalls::{
+        evaluation::url_sources,
+        identification::{
+            client_types::project_types, feign::identify_feign_calls,
+            spring::SpringIdentificationStrategy, strategy::IdentificationStrategy,
+        },
     },
     type_imports::{TypeIndex, by_type},
 };
@@ -55,8 +58,6 @@ pub(crate) fn reject_deep_tree(tree: &tree_sitter::Tree) -> Result<(), Extractio
 }
 
 pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, ExtractionError> {
-    use statix::java::matcher::java_convert_full_header_to_mangled_name;
-
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_java::LANGUAGE.into())
@@ -104,8 +105,8 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     let parsed_callables: Vec<ParsedCallable> = callables
         .into_iter()
         .filter_map(|callable| {
-            let mangled = java_convert_full_header_to_mangled_name(&callable.name);
-            let ast = parsed_callables_map.remove(&mangled)?.ast;
+            // Two classes of a file can declare the same header.
+            let ast = parsed_callables_map.remove(&callable.hash)?.ast;
             Some(ParsedCallable {
                 metadata: callable,
                 ast,
@@ -148,15 +149,21 @@ pub fn identify(files: &mut [TypedFileRecord]) {
         .filter(|f| f.language == Language::Java)
         .collect();
     let index = by_type(&java);
-    let identified: Vec<Vec<RestCall>> = files
+    let identified: Vec<Option<(Vec<RestCall>, Vec<ParsedCallable>)>> = files
         .iter()
-        .map(|file| match file.language {
-            Language::Java => identify_in(file, &index),
-            _ => vec![],
+        .map(|file| {
+            (file.language == Language::Java).then(|| {
+                let mut calls = identify_in(file, &index);
+                let callables = url_sources::prepare(file, files, &index, &mut calls);
+                (calls, callables)
+            })
         })
         .collect();
-    for (file, calls) in files.iter_mut().zip(identified) {
-        file.raw_restcalls.extend(calls);
+    for (file, identified) in files.iter_mut().zip(identified) {
+        if let Some((calls, callables)) = identified {
+            file.raw_restcalls.extend(calls);
+            file.callables = callables;
+        }
     }
 }
 

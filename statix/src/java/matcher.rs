@@ -20,6 +20,10 @@ impl crate::matcher::CallableMatcher for JavaCallableMatcher {
         find_closest_callable_impl(callables, name, params)
     }
 
+    fn keeps_partial_values(&self) -> bool {
+        true
+    }
+
     fn clone_box(&self) -> Box<dyn crate::matcher::CallableMatcher> {
         Box::new(self.clone())
     }

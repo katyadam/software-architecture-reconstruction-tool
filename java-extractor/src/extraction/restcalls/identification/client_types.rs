@@ -49,6 +49,19 @@ pub fn project_types(file: &TypedFileRecord, index: &TypeIndex) -> ProjectTypes 
         .collect()
 }
 
+/// Is the type `written` a library type that `is_wanted` names, or a project type that
+/// extends or implements one?
+pub(in crate::extraction) fn has_library_type(
+    written: &str,
+    file: &TypedFileRecord,
+    index: &TypeIndex,
+    is_wanted: impl Fn(&str) -> bool,
+) -> bool {
+    let mut roots = Vec::new();
+    library_supertypes(written, file, index, &mut HashSet::new(), &mut roots);
+    roots.iter().any(|root| is_wanted(root))
+}
+
 /// Library types that `name` extends or implements, directly or through project types;
 /// `name` itself if the project does not declare it.
 fn library_supertypes(

@@ -110,9 +110,7 @@ impl<'a> SymbolicEvaluator<'a> {
                 let joined = if let Some(cond) = sym_cond {
                     self.join(cond, a_val, b_val)?.1
                 } else {
-                    Expr::Joined {
-                        vals: vec![a_val.clone(), b_val.clone()],
-                    }
+                    joined(a_val, b_val)
                 };
                 self.env
                     .get_mut(key)
@@ -149,9 +147,7 @@ impl<'a> SymbolicEvaluator<'a> {
             let joined = if let Some(cond) = sym_cond {
                 self.join(cond, &a_val, &b_val)?.1
             } else {
-                Expr::Joined {
-                    vals: vec![a_val, b_val],
-                }
+                joined(&a_val, &b_val)
             };
             self.env.insert(key, (dtype, joined));
         }
@@ -217,6 +213,15 @@ impl<'a> SymbolicEvaluator<'a> {
 }
 
 impl SymbolicEvaluator<'_> {
+    /// Value of `expr`; what can't be evaluated is unknown or fails the method, as the
+    /// language wants it.
+    fn value_of(&mut self, expr: &Expr) -> Result<Expr, EvalError> {
+        match self.visit_expr(expr) {
+            Err(_) if self.ctx.matcher.keeps_partial_values() => Ok(Expr::Empty),
+            value => value.map(|(_, value)| value),
+        }
+    }
+
     /// An operand not in the environment keeps its name.
     fn lenient_concat(&mut self, operands: &[Expr]) -> Expr {
         operands
@@ -270,28 +275,12 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
     type Error = EvalError;
 
     fn join(&mut self, cond: &Expr, then: &Expr, els: &Expr) -> Result<Self::Out, Self::Error> {
-        match cond {
-            Expr::Literal(lit) => {
-                if lit == "true" || lit == "True" {
-                    Ok((None, then.clone()))
-                } else if lit == "false" || lit == "False" {
-                    Ok((None, els.clone()))
-                } else {
-                    Ok((
-                        None,
-                        Expr::Joined {
-                            vals: vec![then.clone(), els.clone()],
-                        },
-                    ))
-                }
-            }
-            _ => Ok((
-                None,
-                Expr::Joined {
-                    vals: vec![then.clone(), els.clone()],
-                },
-            )),
-        }
+        let value = match cond {
+            Expr::Literal(lit) if lit == "true" || lit == "True" => then.clone(),
+            Expr::Literal(lit) if lit == "false" || lit == "False" => els.clone(),
+            _ => joined(then, els),
+        };
+        Ok((None, value))
     }
 
     fn visit_expr(&mut self, expr: &Expr) -> Result<Self::Out, Self::Error> {
@@ -378,10 +367,14 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             evaluated_args.push(v);
         }
 
-        let closest =
+        // The key of a callable names exactly that one.
+        let closest = if self.ctx.callables_map.contains_key(name) {
+            Some(name.to_string())
+        } else {
             self.ctx
                 .matcher
-                .find_closest_callable(self.ctx.callables_map, name, &arg_types);
+                .find_closest_callable(self.ctx.callables_map, name, &arg_types)
+        };
         if let Some(m_name) = closest
             && let Some(parsed_callable) = self.ctx.callables_map.get(m_name.as_str())
         {
@@ -425,8 +418,13 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         for stmt in stmts {
             match stmt {
                 Stmt::Return(e) => {
-                    let (_, val) = self.visit_expr(e)?;
-                    return Ok(Some(val));
+                    let value = self.value_of(e)?;
+                    collected_returns.retain(has_text);
+                    if collected_returns.is_empty() || !self.ctx.matcher.keeps_partial_values() {
+                        return Ok(Some(value));
+                    }
+                    collected_returns.extend(Some(value).filter(has_text));
+                    break;
                 }
                 Stmt::If {
                     condition,
@@ -472,16 +470,19 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         dtype: &Option<String>,
         value: &Expr,
     ) -> Result<(), EvalError> {
-        let evaluated = self.visit_expr(value)?;
+        let evaluated = self.value_of(value)?;
         self.env
-            .insert(name.to_string(), (dtype.clone(), evaluated.1));
+            .insert(name.to_string(), (dtype.clone(), evaluated));
         Ok(())
     }
 
     fn visit_assignment(&mut self, name: &str, value: &Expr) -> Result<(), EvalError> {
-        let evaluated = self.visit_expr(value)?;
-        update_env(&mut self.env, name, evaluated.1)?;
-        Ok(())
+        let evaluated = self.value_of(value)?;
+        match update_env(&mut self.env, name, evaluated) {
+            // A field: it has no value to follow.
+            Err(_) if self.ctx.matcher.keeps_partial_values() => Ok(()),
+            updated => updated,
+        }
     }
 
     fn visit_if(
@@ -490,7 +491,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         then_b: &[Stmt],
         else_b: &Option<Vec<Stmt>>,
     ) -> Result<Option<Expr>, EvalError> {
-        let (_, sym_cond) = self.visit_expr(cond)?;
+        let sym_cond = self.value_of(cond)?;
 
         let mut then_evaluator = self.branch();
         let mut else_evaluator = self.branch();
@@ -542,6 +543,44 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                 }
             }
         }
+    }
+}
+
+/// Most nodes a joined value can have: each branch that extends a variable doubles its value.
+const MAX_JOINED_NODES: usize = 10_000;
+
+/// Both values; only `b`, the one without the branch, if they are too large.
+fn joined(a: &Expr, b: &Expr) -> Expr {
+    let mut left = MAX_JOINED_NODES;
+    if fits(a, &mut left) && fits(b, &mut left) {
+        Expr::Joined {
+            vals: vec![a.clone(), b.clone()],
+        }
+    } else {
+        b.clone()
+    }
+}
+
+/// Takes the nodes of `expr` from `left`; false once none are left.
+fn fits(expr: &Expr, left: &mut usize) -> bool {
+    if *left == 0 {
+        return false;
+    }
+    *left -= 1;
+    match expr {
+        Expr::Concat(a, b) => fits(a, left) && fits(b, left),
+        Expr::Joined { vals } => vals.iter().all(|value| fits(value, left)),
+        _ => true,
+    }
+}
+
+/// Can `value` be part of a text? An early `return ""` or `return null` can't.
+fn has_text(value: &Expr) -> bool {
+    match value {
+        Expr::Empty => false,
+        Expr::Literal(text) => !matches!(text.as_str(), "" | "None" | "nil"),
+        Expr::Joined { vals } => vals.iter().any(has_text),
+        _ => true,
     }
 }
 
