@@ -18,18 +18,6 @@ pub(super) fn collect_imports(root: Node, code: &str) -> Vec<Import> {
             return;
         };
         let path = strip_quotes(node_text(path_node, code)).to_string();
-        // Go major-version suffix (`chi/v5`, v2+) is not the package name.
-        // shortcut: a package actually named `v2` (k8s.io/api/autoscaling/v2) gets its parent's name.
-        let mut segments = path.rsplit('/');
-        let last = segments.next().unwrap_or(&path);
-        let is_major_version = last
-            .strip_prefix('v')
-            .and_then(|n| n.parse::<u32>().ok())
-            .is_some_and(|n| n >= 2);
-        let default_alias = match segments.next() {
-            Some(package) if is_major_version => package,
-            _ => last,
-        };
         let name = node
             .child_by_field_name("name")
             .map(|name| node_text(name, code));
@@ -37,9 +25,25 @@ pub(super) fn collect_imports(root: Node, code: &str) -> Vec<Import> {
         let orig_name = if name == Some(".") { "*" } else { "" };
         let alias = name
             .filter(|name| !matches!(*name, "_" | "."))
-            .unwrap_or(default_alias);
+            .unwrap_or(default_alias(&path));
 
         imports.push(Import::from_parts(&path, orig_name, alias, "", alias));
     });
     imports
+}
+
+/// Package name that an import path suggests.
+pub(super) fn default_alias(path: &str) -> &str {
+    // Go major-version suffix (`chi/v5`, v2+) is not the package name.
+    // shortcut: a package actually named `v2` (k8s.io/api/autoscaling/v2) gets its parent's name.
+    let mut segments = path.rsplit('/');
+    let last = segments.next().unwrap_or(path);
+    let is_major_version = last
+        .strip_prefix('v')
+        .and_then(|n| n.parse::<u32>().ok())
+        .is_some_and(|n| n >= 2);
+    match segments.next() {
+        Some(package) if is_major_version => package,
+        _ => last,
+    }
 }

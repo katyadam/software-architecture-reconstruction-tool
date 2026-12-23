@@ -19,7 +19,9 @@ pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
                 scope: Scope::Global,
                 variable_name: key.variable_name.clone(),
             };
-            let scope = if file.assignments.contains_key(&global) {
+            // Text is no router: a constant that the local group hides.
+            let declared = file.assignments.get(&global);
+            let scope = if declared.is_some_and(|a| !a.literal) {
                 &Scope::Global
             } else {
                 &key.scope

@@ -57,6 +57,12 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
 fn assigned_names(node: Node, code: &str) -> Vec<String> {
     let targets = match node.kind() {
         "assignment_statement" => node.child_by_field_name("left").map(operands),
+        // With `:=` these declare the names.
+        "range_clause" | "receive_statement"
+            if node.children(&mut node.walk()).any(|c| c.kind() == "=") =>
+        {
+            node.child_by_field_name("left").map(operands)
+        }
         "unary_expression" if node_text(node, code).starts_with('&') => {
             node.child_by_field_name("operand").map(|n| vec![n])
         }

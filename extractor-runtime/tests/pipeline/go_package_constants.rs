@@ -298,3 +298,110 @@ fn one_word_text_is_no_topic_by_itself() {
     assert_eq!(count("c.Subscribe(topic, nil)", &[names]), 0);
     assert_eq!(count("c.Subscribe(Orders, nil)", &[names]), 1);
 }
+
+#[test]
+fn fields_of_package_variables_are_not_shared() {
+    let get = "\thttp.Get(cfg.URL + \"/x\")";
+    let conf = "package main\n\nvar cfg Config\n\nfunc init() {\n\tcfg.URL = \"http://a\"\n}\n";
+    assert_eq!(
+        call("cfg Settings", get, &[("a/conf.go", conf)]),
+        "cfg.URL/x"
+    );
+    // The other file cannot know which `Host` is meant either.
+    let conf = "package main\n\nvar baseURL = \"http://\" + settings.Host\n";
+    let mail = "\tmail.Host = \"mail\"\n\thttp.Get(baseURL + \"/x\")";
+    assert!(!call("", mail, &[("a/conf.go", conf)]).contains("mail"));
+}
+
+#[test]
+fn redeclared_names_do_not_read_the_constant() {
+    let conf = [(
+        "a/conf.go",
+        "package main\n\nconst baseURL = \"http://b\"\n",
+    )];
+    let get = "http.Get(baseURL + \"/x\")";
+    let own = format!("\tbaseURL := baseURL + \"/v1\"\n\t{get}");
+    assert_ne!(call("", &own, &conf), "http://b/x");
+    let pair = format!("\tvar n, baseURL = parse()\n\t{get}");
+    assert_eq!(call("", &pair, &conf), "baseURL/x");
+}
+
+#[test]
+fn variable_changed_by_a_loop_or_known_on_one_platform_is_no_value() {
+    let head = "package main\n\nvar baseURL = \"http://b\"\n\nfunc pick() {\n";
+    for change in [
+        "for _, baseURL = range urls {\n\t}",
+        "select {\n\tcase baseURL = <-urls:\n\t}",
+    ] {
+        let conf = format!("{head}\t{change}\n}}\n");
+        assert_eq!(target("baseURL", &[("a/conf.go", &conf)]), "baseURL/x");
+    }
+    let linux = (
+        "a/c_linux.go",
+        "package main\n\nvar baseURL = \"http://b\"\n",
+    );
+    let windows = (
+        "a/c_windows.go",
+        "package main\n\nvar baseURL = lookup(\"host\")\n",
+    );
+    assert_eq!(target("baseURL", &[linux, windows]), "baseURL/x");
+}
+
+#[test]
+fn import_names() {
+    let root = tempfile::tempdir().expect("tempdir");
+    std::fs::write(root.path().join("go.mod"), "module x.y\n").expect("write");
+    let conf = "package config\n\nconst BaseURL = \"http://b\"\n";
+    let generator = "//go:build ignore\n\npackage main\n";
+    for (import, name) in [
+        ("orders \"x.y/orders/config\"", "orders"),
+        ("\"x.y/orders/config\"", "config"),
+    ] {
+        let main = format!(
+            "package main\n\nimport (\n\t\"net/http\"\n\t{import}\n)\n\nfunc load() {{\n\thttp.Get({name}.BaseURL + \"/x\")\n}}\n"
+        );
+        let files = [
+            ("orders/config/a_gen.go", generator),
+            ("orders/config/c.go", conf),
+            ("main.go", main.as_str()),
+        ];
+        let ir = extract(root.path(), &files, &[]);
+        assert_eq!(ir.restcalls[0].target_uri, "http://b/x", "{import}");
+    }
+}
+
+#[test]
+fn routes_keep_their_routers_and_prefixes() {
+    let uris = |import: &str, body: &str, names: &str| {
+        let main = format!("package main\n\nimport \"{import}\"\n\n{body}\n");
+        let files = [("a/main.go", main.as_str()), ("a/names.go", names)];
+        let ir = extract(Path::new("p"), &files, &[]);
+        let mut uris: Vec<String> = ir.endpoints.iter().map(|e| e.uri.clone()).collect();
+        uris.sort();
+        uris
+    };
+    let api = "package main\n\nconst api = \"/api\"\nconst other = \"/o\"\n";
+    let none = "package main\n";
+    let chi = "github.com/go-chi/chi/v5";
+    let router = "func main() {\n\tapi := chi.NewRouter()\n\tapi.Get(\"/items\", list)\n}";
+    assert_eq!(uris(chi, router, api), ["/items"]);
+    let gin = "github.com/gin-gonic/gin";
+    let group = "func main() {\n\tr := gin.Default()\n\tapi := r.Group(\"/v1\")\n\tapi.GET(\"/items\", list)\n}";
+    assert_eq!(uris(gin, group, none), ["/v1/items"]);
+    assert_eq!(uris(gin, group, api), ["/v1/items"]);
+    // A later local value does not reach the routes before it.
+    let later = "const prefix = \"/api\"\n\nfunc register(r chi.Router) {\n\tr.Get(prefix+other, list)\n\tif v2 {\n\t\tprefix := \"/v2\"\n\t\tuse(prefix)\n\t}\n}";
+    assert_eq!(uris(chi, later, api), ["/api/o"]);
+}
+
+#[test]
+fn one_word_topics_need_a_kafka_import() {
+    let main = "package main\n\nfunc run() {\n\tbus.Subscribe(Created, handle)\n}\n";
+    let names = "package main\n\nconst Created = \"created\"\n";
+    let files = [("a/main.go", main), ("a/names.go", names)];
+    assert!(
+        extract(Path::new("p"), &files, &[])
+            .message_edges
+            .is_empty()
+    );
+}

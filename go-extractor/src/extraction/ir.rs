@@ -918,7 +918,7 @@ fn collect_calls_in_source_order(
 /// Whether `value` mentions `name` as an identifier or selector, as in
 /// `r.Body = wrap(r.Body)`. Text inside string literals never counts, so
 /// `api := router.Group("/api")` is not self-referential.
-fn references_binding(value: Node, code: &str, name: &str) -> bool {
+pub(super) fn references_binding(value: Node, code: &str, name: &str) -> bool {
     if matches!(value.kind(), "identifier" | "selector_expression")
         && node_text(value, code) == name
     {

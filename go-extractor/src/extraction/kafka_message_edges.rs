@@ -30,7 +30,8 @@ pub(super) fn identify_message_edges(
         // Sarama's async producer sends a ProducerMessage into Input().
         "Input" if is_kafka_file => producer_from_record(call, file_path, scope),
         method if CONSUMER_METHODS.contains(&method) => {
-            consumer_from_argument(call, file_path, scope, 0)
+            // Other buses have these methods too: one word is no sign of Kafka there.
+            consumer_topics(call, file_path, scope, 0, is_kafka_file)
         }
         "NewReader" => consumer_from_config(call, file_path, scope),
         // Sarama ConsumerGroup.Consume(ctx, []string{"topic"}, handler).
@@ -121,10 +122,20 @@ fn consumer_from_argument(
     scope: &HashMap<String, String>,
     index: usize,
 ) -> Vec<MessageEdge> {
+    consumer_topics(call, file_path, scope, index, true)
+}
+
+fn consumer_topics(
+    call: &CallStatement,
+    file_path: &str,
+    scope: &HashMap<String, String>,
+    index: usize,
+    is_topic: bool,
+) -> Vec<MessageEdge> {
     call.arguments
         .get(index)
         .into_iter()
-        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, true))
+        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, is_topic))
         .map(|topic| edge(MessageRole::Consumer, topic, call, file_path))
         .collect()
 }

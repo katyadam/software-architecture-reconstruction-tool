@@ -13,6 +13,8 @@ use tree_sitter::Node;
 
 use super::{
     extract,
+    imports::default_alias,
+    ir::references_binding,
     module_imports::Packages,
     shared::{PACKAGE_MEMBER, node_text, operands, package_member, walk_named},
     struct_types::PACKAGE_VARIABLES,
@@ -20,6 +22,9 @@ use super::{
 
 /// Name in the reading file -> declaration; `conf.Base` is stored as [`package_member`].
 pub(super) type OuterNames = BTreeMap<String, Assignment>;
+
+/// Cannot be imported; a generator script may sit in the directory of another package.
+const MAIN: &str = "main";
 
 /// Max files a constant may be built through.
 const MAX_ROUNDS: usize = 8;
@@ -114,15 +119,17 @@ fn sources(files: &mut [TypedFileRecord]) -> Vec<Source> {
 /// Name of an imported package in the importing file: the alias, else the name the package
 /// declares, which may differ from its directory.
 fn qualifier(import: &Import, dir: &Path, files: &[&TypedFileRecord]) -> String {
-    let is_alias = !import.orig_module.split('/').any(|s| s == import.codeword);
-    let mut in_package = files
+    let codeword = &import.codeword;
+    let mut declared = files
         .iter()
-        .filter(|f| directory(f) == dir && !f.file_path.ends_with("_test.go"));
-    let declared = in_package.next().map(|f| &f.declared_types.package);
-    match declared.filter(|name| !is_alias && !name.is_empty()) {
-        Some(name) => name.clone(),
-        None => import.codeword.clone(),
+        .filter(|f| directory(f) == dir && !f.file_path.ends_with("_test.go"))
+        .map(|f| &f.declared_types.package)
+        .filter(|name| !name.is_empty() && *name != MAIN);
+    let is_alias = codeword != default_alias(&import.orig_module);
+    if is_alias || declared.clone().any(|name| name == codeword) {
+        return codeword.clone();
     }
+    declared.next().unwrap_or(codeword).clone()
 }
 
 fn directory(file: &TypedFileRecord) -> &Path {
@@ -177,9 +184,11 @@ fn declarations<'a>(
         let declared = packages.entry(key).or_default();
         for (key, assignment) in &file.assignments {
             let name = &key.variable_name;
-            if key.scope != Scope::Global || outer.contains_key(name) || !is_text(assignment) {
+            // `cfg.URL = x` may run or not, and another file may have its own `cfg`.
+            if key.scope != Scope::Global || outer.contains_key(name) || name.contains('.') {
                 continue;
             }
+            let value = is_text(assignment).then_some(assignment);
             if variables.is_some_and(|v| v.contains_key(name))
                 && changed.contains(&(source.dir.clone(), name.clone()))
             {
@@ -188,11 +197,11 @@ fn declarations<'a>(
             declared
                 .entry(name.clone())
                 .and_modify(|other| {
-                    if other.as_ref() != Some(assignment) {
+                    if other.as_ref() != value {
                         *other = None;
                     }
                 })
-                .or_insert_with(|| Some(assignment.clone()));
+                .or_insert_with(|| value.cloned());
         }
     }
     packages
@@ -206,8 +215,14 @@ fn is_text(assignment: &Assignment) -> bool {
     let setting = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
     assignment.literal
         || is_number(value)
-        || (value.contains([':', '/']) && !value.contains(expression))
+        || (value.contains([':', '/']) && !value.contains(expression) && !has_member(value))
         || (!value.is_empty() && value.chars().all(setting))
+}
+
+/// `http://settings.Host`: the reading file may have another `Host`.
+fn has_member(value: &str) -> bool {
+    let mut parts = value.split('.').skip(1);
+    parts.any(|part| part.starts_with(char::is_uppercase))
 }
 
 /// What the words of `source` name outside the file.
@@ -228,7 +243,7 @@ fn outer_names(
     for (alias, dir) in &source.imports {
         let of_dir = packages
             .iter()
-            .filter(|((d, _, test), _)| d == dir && !test);
+            .filter(|((d, package, test), _)| d == dir && *package != MAIN && !test);
         for (name, value) in of_dir.flat_map(|(_, declared)| declared) {
             if !name.starts_with(char::is_uppercase) {
                 continue;
@@ -284,10 +299,9 @@ pub(super) fn hidden_names(function: Node, code: &str, outer: &OuterNames) -> Ve
         return hidden;
     }
     walk_named(function, &mut |node| {
-        for name in names_without_value(node) {
+        for name in names_without_value(node, code) {
             let name = node_text(name, code);
-            let member = package_member(&format!("{name}."));
-            if outer.keys().any(|o| o == name || o.starts_with(&member)) {
+            if hides(outer, name) {
                 hidden.push(name.to_string());
             }
         }
@@ -295,25 +309,37 @@ pub(super) fn hidden_names(function: Node, code: &str, outer: &OuterNames) -> Ve
     hidden
 }
 
-fn names_without_value(node: Node<'_>) -> Vec<Node<'_>> {
-    let left = || node.child_by_field_name("left").map(operands);
+/// Is `name` in `outer`, or a package that has members there?
+pub(super) fn hides(outer: &OuterNames, name: &str) -> bool {
+    let member = package_member(&format!("{name}."));
+    outer.keys().any(|o| o == name || o.starts_with(&member))
+}
+
+fn names_without_value<'a>(node: Node<'a>, code: &str) -> Vec<Node<'a>> {
+    let field = |name| node.child_by_field_name(name).map(operands);
+    let names = || {
+        node.children_by_field_name("name", &mut node.walk())
+            .collect()
+    };
     match node.kind() {
-        "parameter_declaration" | "variadic_parameter_declaration" => node
-            .children_by_field_name("name", &mut node.walk())
-            .collect(),
-        "var_spec" if node.child_by_field_name("value").is_none() => node
-            .children_by_field_name("name", &mut node.walk())
-            .collect(),
-        "type_switch_statement" => {
-            let alias = node.child_by_field_name("alias").map(operands);
-            alias.unwrap_or_default()
-        }
-        "range_clause" | "receive_statement" => left().unwrap_or_default(),
-        // `n, base := parse()`
-        "short_var_declaration" => {
-            let values = node.child_by_field_name("right").map(operands);
-            let names = left().unwrap_or_default().into_iter();
-            names.skip(values.map_or(0, |v| v.len())).collect()
+        "parameter_declaration" | "variadic_parameter_declaration" => names(),
+        "type_switch_statement" => field("alias").unwrap_or_default(),
+        "range_clause" | "receive_statement" => field("left").unwrap_or_default(),
+        // `n, base := parse()`, `base := base + "/v1"`
+        "short_var_declaration" | "var_spec" | "const_spec" => {
+            let values = field("right")
+                .or_else(|| field("value"))
+                .unwrap_or_default();
+            let names = field("left").unwrap_or_else(names).into_iter();
+            // The field of a `var` also holds the commas.
+            let names = names.filter(Node::is_named).enumerate();
+            names
+                .filter(|(at, name)| {
+                    let own = |v: &Node| references_binding(*v, code, node_text(*name, code));
+                    values.get(*at).is_none_or(own)
+                })
+                .map(|(_, name)| name)
+                .collect()
         }
         _ => Vec::new(),
     }

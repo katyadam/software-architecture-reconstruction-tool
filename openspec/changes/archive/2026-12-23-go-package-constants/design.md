@@ -12,6 +12,7 @@ Alternative: replace constants by their text like Java does (#179). Java keeps e
 
 - Same directory and same package name. `_test.go` files see the others, not the reverse; `x_test` is a package of its own.
 - Imports lead to a directory through `go.mod`, as for service attribution. The name is stored apart from ordinary names, so that a field `c.Base` does not read `conf.Base`.
+- Fields that code sets (`cfg.URL = x`) are not passed on.
 - Two different values of one name (build tags) give none.
 - A variable that non-test code assigns, or whose address it takes, gives none.
 - Only strings, numbers, URLs with unknown parts and names of environment variables are passed on. Other expressions have a meaning only in their own file.

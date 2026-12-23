@@ -66,7 +66,10 @@ fn extract(text: &str, file_path: &str, outer: &OuterNames) -> Result<FileRecord
         root,
         text,
         file_path,
-        &assignments,
+        &endpoints::Names {
+            assignments: &assignments,
+            outer,
+        },
         &imports,
         &callable_lookup,
         &call_statements,
