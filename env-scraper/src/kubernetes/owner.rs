@@ -1,14 +1,15 @@
 //! Which configured service a container or a source file belongs to.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
 
-use models::configuration::ServiceDescription;
+use models::configuration::{ServiceDescription, base_match};
 
 /// Names and directory of a configured service.
 #[derive(Debug)]
 pub struct ServiceKeys {
     names: BTreeSet<String>,
-    dir: Vec<String>,
+    base: String,
 }
 
 impl ServiceKeys {
@@ -27,22 +28,22 @@ impl ServiceKeys {
     }
 
     fn new(service: &ServiceDescription) -> Self {
-        let dir = components(&service.base_dir_path);
+        let base = service.base_dir_path.clone();
+        let mut dirs = base.split(['/', '\\']);
+        let dir = dirs.rfind(|c| !matches!(*c, "" | "."));
         let hosts = service.urls.iter().filter_map(|url| host_label(url));
         let names = hosts
             .chain([service.name.as_str()])
-            .chain(dir.last().map(String::as_str))
+            .chain(dir)
             .map(normalized)
             .collect();
-        Self { names, dir }
+        Self { names, base }
     }
 
-    /// Depth of the service directory if `file` lies below it.
-    pub fn depth_of(&self, file: &str) -> Option<usize> {
-        let mut dirs = components(file);
-        dirs.pop();
-        let below = self.dir.is_empty() || dirs.windows(self.dir.len()).any(|w| w == self.dir);
-        below.then_some(self.dir.len())
+    /// Rank of the service directory if `file` lies below it, see `BaseMatch::rank`.
+    pub fn rank_of(&self, file: &str) -> Option<(usize, Reverse<usize>)> {
+        let (dir, _) = file.rsplit_once(['/', '\\'])?;
+        base_match(&self.base, dir).map(|m| m.rank())
     }
 }
 
@@ -71,12 +72,4 @@ fn host_label(url: &str) -> Option<&str> {
 
 fn normalized(name: &str) -> String {
     name.to_ascii_lowercase().replace('_', "-")
-}
-
-fn components(path: &str) -> Vec<String> {
-    path.replace('\\', "/")
-        .split('/')
-        .filter(|c| !c.is_empty() && *c != ".")
-        .map(str::to_string)
-        .collect()
 }

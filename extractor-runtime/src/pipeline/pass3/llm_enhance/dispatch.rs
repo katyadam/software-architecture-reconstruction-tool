@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use clients::typesafe::{SystemOneRequest, TypeSafeClient};
 use futures_util::stream::{self, StreamExt};
 use log::{debug, info, warn};
-use models::{ConfigurationData, RestCall, ir::project::ProjectIR};
+use models::{ConfigurationData, RestCall, configuration::assign_service, ir::project::ProjectIR};
 use sage::resolver::client::SageClient;
 
 use crate::pipeline::facts::FactCtx;
@@ -262,11 +262,7 @@ async fn query_ddfa(
         return Step::Unresolved { queried: false };
     }
     let state = residual_call_state(rc, bindings, ctx.project_ir, ctx.config);
-    let service_dir = ctx
-        .config
-        .service_descriptions
-        .iter()
-        .find(|s| rc.file_path.contains(&s.base_dir_path))
+    let service_dir = assign_service(&rc.file_path, &ctx.config.service_descriptions)
         .map_or("", |s| s.base_dir_path.as_str());
     let subject = subject(rc, bindings, &state);
     let fctx = FactCtx {

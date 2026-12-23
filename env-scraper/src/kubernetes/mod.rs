@@ -84,10 +84,10 @@ impl Deployment {
     /// Index of the service whose directory is nearest to `file`. Services that
     /// share that directory are not told apart: no owner.
     pub fn service_of(&self, file: &str) -> Option<usize> {
-        let depth = |s: &ServiceEnv| s.keys.depth_of(file);
-        let nearest = self.services.iter().filter_map(depth).max()?;
+        let rank = |s: &ServiceEnv| s.keys.rank_of(file);
+        let nearest = self.services.iter().filter_map(rank).max()?;
         let mut owners =
-            (0..self.services.len()).filter(|at| depth(&self.services[*at]) == Some(nearest));
+            (0..self.services.len()).filter(|at| rank(&self.services[*at]) == Some(nearest));
         owners.next().filter(|_| owners.next().is_none())
     }
 

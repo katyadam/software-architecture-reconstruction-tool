@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use models::{
     Assignment, AssignmentKey, ConfigurationData, Entity, Scope,
+    configuration::{assign_service, base_match},
     ir::project::{ProjectIR, TypedFileRecord},
 };
 
@@ -219,9 +220,15 @@ pub fn fact_path(path: &str, config: &ConfigurationData) -> String {
 /// Same language, and the origin file or the origin service.
 fn scoped_files<'a>(ctx: &FactCtx<'a>) -> impl Iterator<Item = &'a TypedFileRecord> {
     let (origin, dir) = (ctx.origin, ctx.service_dir);
+    let services = &ctx.config.service_descriptions;
+    // Below the directory, but not in a service nested in it.
+    let in_service = move |file: &str| {
+        base_match(dir, file).is_some()
+            && assign_service(file, services).is_none_or(|s| s.base_dir_path == dir)
+    };
     ctx.project_ir.files.iter().filter(move |f| {
         same_language(origin, f)
-            && (f.file_path == origin.file_path || (!dir.is_empty() && f.file_path.contains(dir)))
+            && (f.file_path == origin.file_path || (!dir.is_empty() && in_service(&f.file_path)))
     })
 }
 #[cfg(test)]
@@ -232,7 +239,7 @@ fn ids(ctx: &FactCtx, actions: &[Action]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipeline::facts::test_fixtures::{ORIGIN, world};
+    use crate::pipeline::facts::test_fixtures::{ORIGIN, file, world};
 
     #[test]
     fn first_step_offers_every_kind() {
@@ -258,6 +265,27 @@ mod tests {
         let mut explored = Explored::new(ORIGIN);
         fetch(&ctx, &Action::Callers, &mut explored);
         assert!(!ids(&ctx, &available(&ctx, &explored)).contains(&"callers".to_string()));
+    }
+
+    #[test]
+    fn service_scope_stops_at_siblings_and_nested_services() {
+        let mut w = world();
+        let nested = models::configuration::ServiceDescription {
+            base_dir_path: "proj/caller/nested".to_string(),
+            ..Default::default()
+        };
+        w.config.service_descriptions.push(nested);
+        let mut paths = Vec::new();
+        for dir in ["caller", "caller-old", "caller/nested"] {
+            let path = format!("proj/{dir}/scope.py");
+            w.ir.files
+                .push(file(&path, models::ir::language::Language::Python));
+            paths.push(path);
+        }
+        let ctx = w.ctx();
+        let scoped: Vec<&str> = scoped_files(&ctx).map(|f| f.file_path.as_str()).collect();
+        let found: Vec<bool> = paths.iter().map(|p| scoped.contains(&p.as_str())).collect();
+        assert_eq!(found, [true, false, false]);
     }
 
     #[test]

@@ -3,7 +3,11 @@
 use std::path::Path;
 
 use log::warn;
-use models::{Argument, ConfigurationData, ParsedCallStatement, source_code::SourceSpan};
+use models::{
+    Argument, ConfigurationData, ParsedCallStatement,
+    configuration::{assign_service, base_match},
+    source_code::SourceSpan,
+};
 
 /// `CallStatement` `rc` was identified from: same file, enclosing function and arguments.
 // ponytail: same function + same args on two receivers -> first wins; add a call-site span to RestCall if it bites.
@@ -64,14 +68,11 @@ pub fn strip_args(function_name: &str) -> &str {
 
 /// From service base dir on; file name only otherwise. Never the absolute path.
 pub fn relative_file(file_path: &str, config: &ConfigurationData) -> String {
-    config
-        .service_descriptions
-        .iter()
-        .find_map(|s| {
-            file_path
-                .find(&s.base_dir_path)
-                .map(|i| file_path[i..].to_string())
-        })
+    assign_service(file_path, &config.service_descriptions)
+        .and_then(|s| base_match(&s.base_dir_path, file_path))
+        // The base `.` leaves the whole path.
+        .filter(|m| m.end > 0 || Path::new(file_path).is_relative())
+        .map(|m| file_path[m.start..].to_string())
         .or_else(|| {
             Path::new(file_path)
                 .file_name()
@@ -95,6 +96,31 @@ mod tests {
         );
         assert_eq!(slice_span(code.as_bytes(), &SourceSpan::new(0, 999)), None);
         assert_eq!(slice_span("é".as_bytes(), &SourceSpan::new(0, 1)), None);
+    }
+
+    #[test]
+    fn relative_file_starts_at_the_owning_service() {
+        let relative = |file: &str, bases: &[&str]| {
+            let service_descriptions = bases
+                .iter()
+                .map(|b| models::configuration::ServiceDescription {
+                    base_dir_path: b.to_string(),
+                    ..Default::default()
+                })
+                .collect();
+            let config = ConfigurationData {
+                service_descriptions,
+            };
+            relative_file(file, &config)
+        };
+        assert_eq!(
+            relative("/p/app2/app/x.py", &["app", "app2"]),
+            "app2/app/x.py"
+        );
+        assert_eq!(relative("./src/a/x.py", &["./src/a"]), "./src/a/x.py");
+        assert_eq!(relative("./src/ab/x.py", &["./src/a"]), "x.py");
+        assert_eq!(relative("./src/x.py", &["."]), "./src/x.py");
+        assert_eq!(relative("/home/me/x.py", &["."]), "x.py");
     }
 
     #[test]
