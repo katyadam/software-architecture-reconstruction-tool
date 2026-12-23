@@ -1,18 +1,23 @@
 use std::collections::HashMap;
 
-use models::ir::{
-    ast::{CallableAst, Expr},
-    language::Language,
-    project::TypedFileRecord,
+use models::{
+    ParsedCallable,
+    ir::{ast::Expr, language::Language, project::TypedFileRecord},
 };
 use statix::{
+    call_site::CallSite,
     callables::{CallableLookup, IndexedCallables, LayeredCallables},
-    symbolic_evaluation_with_env,
+    error::EvalError,
+    symbolic::AnalysisResult,
+    symbolic_evaluation_at,
 };
 
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
-    pass3::{env::Env, language_backend::LanguageSpecificEvaluator},
+    pass3::{
+        env::Env,
+        language_backend::{LanguageSpecificEvaluator, evaluation_for},
+    },
 };
 
 /// Build a per-file callable map where local definitions override globals.
@@ -53,49 +58,96 @@ pub(crate) fn build_merged_enums(files: &[TypedFileRecord]) -> HashMap<String, V
     enums
 }
 
-/// For each outer callable that has nested refs, symbolically evaluate it once
-/// (with the constants env) to populate a map from inner callable key -> captured Env.
-pub(super) fn build_captured_scopes<'a>(
-    callables: impl Iterator<Item = (&'a str, &'a CallableAst)>,
-    callables_map: &dyn CallableLookup,
-    evaluator: &dyn LanguageSpecificEvaluator,
-    constants_env: &Env,
+/// Evaluates the functions of one file.
+pub(super) struct FileEvaluation<'a> {
+    callables: LayeredCallables<'a>,
+    pub evaluator: &'static dyn LanguageSpecificEvaluator,
     language: Language,
-) -> HashMap<String, Env> {
-    let mut captured_scopes: HashMap<String, Env> = HashMap::new();
+    pub env: Env,
+    /// By hash of the nested function: the outer variables it reads.
+    captured: HashMap<String, Env>,
+}
 
-    for (name, ast) in callables {
-        if ast.nested.is_empty() {
-            continue;
-        }
-        let mangled = mangle_callable_name(name, language);
-        let Ok(result) = symbolic_evaluation_with_env(
-            callables_map,
-            &mangled,
-            evaluator.matcher(),
-            constants_env,
-        ) else {
-            continue;
+impl<'a> FileEvaluation<'a> {
+    pub fn new(
+        file: &TypedFileRecord,
+        global_callables: &'a IndexedCallables<'a>,
+        env: Env,
+    ) -> Option<Self> {
+        let mut evaluation = Self {
+            callables: build_file_local_callables(file, global_callables),
+            evaluator: evaluation_for(file.language)?,
+            language: file.language,
+            env,
+            captured: HashMap::new(),
         };
-
-        for nested_ref in &ast.nested {
-            let captured: Env = nested_ref
-                .captured
-                .iter()
-                .filter_map(|var| result.final_env.get(var).map(|v| (var.clone(), v.clone())))
-                .filter(|(_, (_, expr))| *expr != Expr::Empty)
-                .collect();
-
-            if !captured.is_empty() {
-                // Key by hash (unique per function body) so sibling inner functions
-                // with the same mangled name get distinct entries. Matches the
-                // lookup key `restcall.function_hash` used above.
-                captured_scopes
-                    .entry(nested_ref.hash.clone())
-                    .or_insert(captured);
-            }
-        }
+        evaluation.captured = evaluation.captured_scopes(&file.callables);
+        Some(evaluation)
     }
 
-    captured_scopes
+    /// The function with the values its variables have `offset` bytes after its start; at its
+    /// end if that is not known.
+    pub fn at_call(
+        &self,
+        function_name: &str,
+        function_hash: &str,
+        offset: Option<u32>,
+    ) -> Result<AnalysisResult, EvalError> {
+        let mut env = self.env.clone();
+        for (name, value) in self.captured.get(function_hash).into_iter().flatten() {
+            env.entry(name.clone()).or_insert_with(|| value.clone());
+        }
+        let site = offset.map(|offset| CallSite {
+            offset,
+            runs_later: false,
+        });
+        self.evaluate(function_name, function_hash, &env, site)
+    }
+
+    /// The hash names exactly one function text; functions with equal headers share the name,
+    /// so that a position says nothing there.
+    fn evaluate(
+        &self,
+        function_name: &str,
+        function_hash: &str,
+        env: &Env,
+        site: Option<CallSite>,
+    ) -> Result<AnalysisResult, EvalError> {
+        let by_hash = !function_hash.is_empty() && self.callables.contains_key(function_hash);
+        let key = match by_hash {
+            true => function_hash.to_string(),
+            false => mangle_callable_name(function_name, self.language),
+        };
+        let site = site.filter(|_| by_hash);
+        symbolic_evaluation_at(&self.callables, &key, self.evaluator.matcher(), env, site)
+    }
+
+    /// A nested function runs at an unknown time after its definition: its outer variables have
+    /// every value from then on.
+    fn captured_scopes(&self, callables: &[ParsedCallable]) -> HashMap<String, Env> {
+        let mut scopes: HashMap<String, Env> = HashMap::new();
+        for ParsedCallable { metadata, ast } in callables {
+            for nested in &ast.nested {
+                let site = CallSite {
+                    offset: nested.start.saturating_sub(ast.start),
+                    runs_later: true,
+                };
+                let Ok(result) =
+                    self.evaluate(&metadata.name, &metadata.hash, &self.env, Some(site))
+                else {
+                    continue;
+                };
+                let captured: Env = nested
+                    .captured
+                    .iter()
+                    .filter_map(|var| Some((var.clone(), result.final_env.get(var)?.clone())))
+                    .filter(|(_, (_, expr))| *expr != Expr::Empty)
+                    .collect();
+                if !captured.is_empty() {
+                    scopes.entry(nested.hash.clone()).or_insert(captured);
+                }
+            }
+        }
+        scopes
+    }
 }

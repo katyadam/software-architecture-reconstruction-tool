@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use models::{
     ParsedCallable, Scope,
     ir::{
-        ast::{CallableAst, Expr},
+        ast::{CallableAst, Expr, Stmt},
         project::{ImportKind, ProjectIR, TypedFileRecord},
     },
 };
@@ -335,6 +335,9 @@ fn run_statements(
     mut env: Env,
 ) -> Env {
     for stmt in module_pc.ast.statements {
+        if matches!(stmt, Stmt::Site { .. }) {
+            continue;
+        }
         callables.insert(
             mangled.to_string(),
             ParsedCallable {
@@ -342,6 +345,7 @@ fn run_statements(
                 ast: CallableAst {
                     statements: vec![stmt],
                     nested: vec![],
+                    start: 0,
                 },
             },
         );

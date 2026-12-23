@@ -135,11 +135,15 @@ pub fn identify_with_package_context(
                 package_callables,
             )
         })
+        .map(Into::into)
         .collect();
     let calls = file.call_statements.iter();
     file.raw_message_edges = distinct_edges(
         calls.flat_map(|call| message_edge_strategies::identify_message_edges(file, call)),
-    );
+    )
+    .into_iter()
+    .map(Into::into)
+    .collect();
 }
 
 /// A fluent chain `b.AddProducer(..).AddConsumer(..)` yields its inner call

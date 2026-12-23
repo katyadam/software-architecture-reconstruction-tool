@@ -3,29 +3,18 @@ use std::collections::{BTreeMap, HashMap};
 use log::info;
 use models::{
     RestCall,
-    ir::{ast::Expr, language::Language, project::ProjectIR},
+    ir::{ast::Expr, project::ProjectIR},
 };
-use statix::{
-    callables::{CallableLookup, IndexedCallables},
-    symbolic::AnalysisResult,
-    symbolic_evaluation_with_env,
-};
+use statix::{callables::IndexedCallables, symbolic::AnalysisResult};
 
-use crate::pipeline::{
-    pass2::callables::mangle_callable_name,
-    pass3::{
-        callables::build_captured_scopes,
-        env::{ConstantsEnv, Env, build_file_env},
-        language_backend::LanguageSpecificEvaluator,
-        pass_module::PerFileModuleConsts,
-        path_values::PathValues,
-    },
+use crate::pipeline::pass3::{
+    callables::{FileEvaluation, build_merged_enums},
+    env::{ConstantsEnv, Env, build_file_env},
+    pass_module::PerFileModuleConsts,
+    path_values::PathValues,
 };
 
-use super::callables::{build_file_local_callables, build_merged_enums};
-use super::language_backend::evaluation_for;
-
-/// Residual operand -> rendered `final_env` binding, e.g. `self._mds_url` -> `settings.mds_url`.
+/// Residual operand -> rendered binding at the call, e.g. `self._mds_url` -> `settings.mds_url`.
 pub type OperandBindings = BTreeMap<String, String>;
 
 /// Bindings are empty unless the output is a residual.
@@ -68,10 +57,6 @@ fn evaluate_file_restcalls(
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> Vec<(RestCall, OperandBindings)> {
-    let callables = build_file_local_callables(file, global_callables);
-    let Some(evaluator) = evaluation_for(file.language) else {
-        return vec![];
-    };
     let file_env = build_file_env(
         file,
         values.project_ir,
@@ -80,69 +65,31 @@ fn evaluate_file_restcalls(
         per_file_module_consts,
     );
 
-    let captured_scopes = build_captured_scopes(
-        file.callables
-            .iter()
-            .map(|pc| (pc.metadata.name.as_str(), &pc.ast)),
-        &callables,
-        evaluator,
-        &file_env,
-        file.language,
-    );
+    let Some(evaluation) = FileEvaluation::new(file, global_callables, file_env) else {
+        return vec![];
+    };
 
     file.raw_restcalls
         .iter()
-        .flat_map(|restcall| {
-            evaluate_single_restcall(
-                &values.with_target(restcall),
-                &callables,
-                evaluator,
-                &captured_scopes,
-                &file_env,
-                merged_enums,
-                file.language,
-            )
+        .flat_map(|call| {
+            let restcall = values.with_target(call);
+            evaluate_single_restcall(&restcall, call.offset, &evaluation, merged_enums)
         })
         .collect()
 }
 
 fn evaluate_single_restcall(
     restcall: &RestCall,
-    callables: &dyn CallableLookup,
-    evaluator: &dyn LanguageSpecificEvaluator,
-    captured_scopes: &HashMap<String, Env>,
-    file_env: &Env,
+    offset: Option<u32>,
+    evaluation: &FileEvaluation<'_>,
     merged_enums: &HashMap<String, Vec<String>>,
-    language: Language,
 ) -> Vec<(RestCall, OperandBindings)> {
     if restcall.function_name.is_empty() {
         return vec![(restcall.clone(), OperandBindings::new())];
     }
-
-    // Prefer hash-keyed lookup to avoid mangled-name collisions between anonymous
-    // functions with identical signatures (e.g. multiple `_` route handlers).
-    let lookup_key =
-        if !restcall.function_hash.is_empty() && callables.contains_key(&restcall.function_hash) {
-            restcall.function_hash.clone()
-        } else {
-            mangle_callable_name(&restcall.function_name, language)
-        };
-
-    // Merge captured outer-scope env (if this callable is nested).
-    let mut eval_env = file_env.clone();
-    if let Some(captured) = captured_scopes.get(&restcall.function_hash) {
-        for (k, v) in captured {
-            eval_env.entry(k.clone()).or_insert_with(|| v.clone());
-        }
-    }
-
-    match symbolic_evaluation_with_env(callables, &lookup_key, evaluator.matcher(), &eval_env) {
-        Ok(analysis) => with_bindings(
-            restcall,
-            evaluator.generate_uris(&restcall.target_uri, &analysis, merged_enums),
-            &analysis.final_env,
-        ),
-        Err(_) => {
+    let analysis = evaluation
+        .at_call(&restcall.function_name, &restcall.function_hash, offset)
+        .unwrap_or_else(|_| {
             // Symbolic evaluation needs the enclosing callable's env; when that
             // lookup fails (e.g. a Java test method absent from the callable map)
             // we can still resolve any part of the template that is a pure string
@@ -156,17 +103,15 @@ fn evaluate_single_restcall(
                 "Symbolic Evaluation for REST call with target url: {} failed -- resolving literals only",
                 restcall.target_uri
             );
-            let fallback_analysis = AnalysisResult {
+            AnalysisResult {
                 return_value: Expr::Empty,
-                final_env: file_env.clone(),
-            };
-            with_bindings(
-                restcall,
-                evaluator.generate_uris(&restcall.target_uri, &fallback_analysis, merged_enums),
-                &fallback_analysis.final_env,
-            )
-        }
-    }
+                final_env: evaluation.env.clone(),
+            }
+        });
+    let uris = evaluation
+        .evaluator
+        .generate_uris(&restcall.target_uri, &analysis, merged_enums);
+    with_bindings(restcall, uris, &analysis.final_env)
 }
 
 fn with_bindings(
@@ -190,7 +135,6 @@ fn with_bindings(
 /// Operands are read off the template, not the residual: residual text is
 /// language-specific (Python drops `+`, f-strings keep `{var}`).
 /// Literal-bound operands were resolved, so they are skipped.
-// ponytail: `final_env` is end-of-function state, not call-site state.
 fn operand_bindings(template: &str, env: &Env) -> OperandBindings {
     template
         .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))

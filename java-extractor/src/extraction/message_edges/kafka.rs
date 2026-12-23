@@ -3,6 +3,7 @@ use std::{collections::HashMap, sync::OnceLock};
 use super::clean_java_value;
 use models::{
     CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
+    ParsedCallStatement, ir::project::Sited,
 };
 use regex::Regex;
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
@@ -106,10 +107,10 @@ impl KafkaIdentificationStrategy {
 
     pub fn identify_from_calls(
         &self,
-        calls: &[CallStatement],
+        calls: &[ParsedCallStatement],
         code: &str,
         file_path: &str,
-    ) -> Vec<MessageEdge> {
+    ) -> Vec<Sited<MessageEdge>> {
         let placeholders = value_placeholders(code);
         let kafka_file = contains_any_marker(code, KAFKA_FILE_MARKERS);
         let streams_file = contains_any_marker(code, KAFKA_STREAM_MARKERS);
@@ -125,7 +126,7 @@ impl KafkaIdentificationStrategy {
 
         calls
             .iter()
-            .filter_map(|call| self.identify_call(call, &ctx))
+            .filter_map(|call| Some(Sited::at(call, self.identify_call(&call.metadata, &ctx)?)))
             .collect()
     }
 

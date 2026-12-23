@@ -2,6 +2,7 @@ use std::sync::OnceLock;
 
 use models::{
     CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
+    ParsedCallStatement, ir::project::Sited,
 };
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
 
@@ -68,12 +69,17 @@ impl RabbitMqIdentificationStrategy {
 
     pub fn identify_from_calls(
         &self,
-        calls: &[CallStatement],
+        calls: &[ParsedCallStatement],
         file_path: &str,
-    ) -> Vec<MessageEdge> {
+    ) -> Vec<Sited<MessageEdge>> {
         calls
             .iter()
-            .filter_map(|call| self.identify_call(call, file_path))
+            .filter_map(|call| {
+                Some(Sited::at(
+                    call,
+                    self.identify_call(&call.metadata, file_path)?,
+                ))
+            })
             .collect()
     }
 

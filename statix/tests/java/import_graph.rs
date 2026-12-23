@@ -51,6 +51,7 @@ fn make_callable(name: &str, return_type: &str, file_path: &str) -> ParsedCallab
         ast: CallableAst {
             statements: vec![],
             nested: vec![],
+            start: 0,
         },
     }
 }

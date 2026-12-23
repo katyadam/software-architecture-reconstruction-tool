@@ -47,6 +47,14 @@ pub struct ParsedCallStatement {
     pub literal_arguments: Vec<bool>,
 }
 
+impl ParsedCallStatement {
+    /// Bytes from the start of the enclosing function, or of the file at module level.
+    pub fn offset(&self) -> u32 {
+        let start = self.function_span.as_ref().map_or(0, |f| f.start_byte);
+        self.call_span.start_byte.saturating_sub(start)
+    }
+}
+
 impl From<ParsedCallStatement> for CallStatement {
     fn from(pc: ParsedCallStatement) -> Self {
         pc.metadata

@@ -38,11 +38,21 @@ class EventMapper {
 }
 "#;
     let tree = get_tree(code);
-    let calls = CallStatementsExtractor.extract(code, &tree, "Messaging.java");
+    let calls = CallStatementsExtractor.extract_parsed(code, &tree);
     let strategy = RabbitMqIdentificationStrategy::new();
     let mut edges = strategy.identify_from_calls(&calls, "Messaging.java");
-    edges.extend(strategy.identify_from_annotations(code, &tree, "Messaging.java"));
-    edges.extend(strategy.identify_from_message_handlers(code, &tree, "Messaging.java"));
+    edges.extend(
+        strategy
+            .identify_from_annotations(code, &tree, "Messaging.java")
+            .into_iter()
+            .map(Into::into),
+    );
+    edges.extend(
+        strategy
+            .identify_from_message_handlers(code, &tree, "Messaging.java")
+            .into_iter()
+            .map(Into::into),
+    );
 
     assert!(edges.iter().any(|edge| {
         edge.role == MessageRole::Producer
@@ -114,10 +124,15 @@ class Messaging {
 }
 "##;
     let tree = get_tree(code);
-    let calls = CallStatementsExtractor.extract(code, &tree, "Messaging.java");
+    let calls = CallStatementsExtractor.extract_parsed(code, &tree);
     let strategy = KafkaIdentificationStrategy::new();
     let mut edges = strategy.identify_from_calls(&calls, code, "Messaging.java");
-    edges.extend(strategy.identify_from_annotations(code, &tree, "Messaging.java"));
+    edges.extend(
+        strategy
+            .identify_from_annotations(code, &tree, "Messaging.java")
+            .into_iter()
+            .map(Into::into),
+    );
 
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
@@ -175,12 +190,12 @@ fn java_kafka_send_requires_a_kafka_client_receiver() {
     let strategy = KafkaIdentificationStrategy::new();
     let producers = |code: &str, file: &str| -> Vec<String> {
         let tree = get_tree(code);
-        let calls = CallStatementsExtractor.extract(code, &tree, file);
+        let calls = CallStatementsExtractor.extract_parsed(code, &tree);
         strategy
             .identify_from_calls(&calls, code, file)
             .into_iter()
             .filter(|edge| edge.role == MessageRole::Producer)
-            .filter_map(|edge| edge.topic)
+            .filter_map(|edge| edge.item.topic)
             .collect()
     };
 

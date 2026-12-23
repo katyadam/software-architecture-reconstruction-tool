@@ -1,8 +1,10 @@
 //! `urllib.request`: `urlopen(url)` and `Request(url)`, also in module-level code,
 //! where such calls cannot be mistaken for a dictionary lookup.
 
-use models::ir::project::TypedFileRecord;
-use models::{Argument, AssignmentKey, CallStatement, HttpMethod, RestCall, Scope};
+use models::ir::project::{Sited, TypedFileRecord};
+use models::{
+    Argument, AssignmentKey, CallStatement, HttpMethod, ParsedCallStatement, RestCall, Scope,
+};
 use statix::strings::unquote;
 use std::str::FromStr;
 
@@ -13,16 +15,17 @@ const REQUEST: &str = "Request";
 const URLOPEN: &str = "urlopen";
 const MODULE: &str = "urllib.request";
 
-pub fn identify(file: &TypedFileRecord) -> Vec<RestCall> {
+pub fn identify(file: &TypedFileRecord) -> Vec<Sited<RestCall>> {
     file.call_statements
         .iter()
-        .map(|call| &call.metadata)
-        .filter(|call| match call.function_name.rsplit('.').next() {
-            Some(REQUEST) => is_urllib(&call.function_name, file),
-            Some(URLOPEN) => is_urllib(&call.function_name, file) && !opens_request(call, file),
-            _ => false,
+        .filter(|ParsedCallStatement { metadata: call, .. }| {
+            match call.function_name.rsplit('.').next() {
+                Some(REQUEST) => is_urllib(&call.function_name, file),
+                Some(URLOPEN) => is_urllib(&call.function_name, file) && !opens_request(call, file),
+                _ => false,
+            }
         })
-        .filter_map(|call| rest_call(call, file))
+        .filter_map(|call| Some(Sited::at(call, rest_call(&call.metadata, file)?)))
         .collect()
 }
 

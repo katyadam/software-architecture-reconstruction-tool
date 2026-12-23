@@ -10,14 +10,17 @@ use models::{
 };
 
 use statix::{
+    callables::IndexedCallables,
     env_lookup::{ENV_READ, EnvLookup, is_env_key},
     strings::unquote,
 };
 
 use crate::pipeline::pass3::{
+    callables::FileEvaluation,
     definitions::{SourceTexts, definition, initializer_default, is_local},
     env::{ConstantsEnv, Env, build_file_env},
     language_backend::evaluation_for,
+    local_values::{reads_locals, with_local_values},
     pass_module::PerFileModuleConsts,
     path_values::PathValues,
 };
@@ -38,6 +41,7 @@ pub(super) fn evaluate_message_edges(
 ) -> Vec<MessageEdge> {
     let constants_env = ConstantsEnv::new(&project_ir.constants, external_constants);
     let resolver = Resolver::new(project_ir, external_constants);
+    let global_callables = IndexedCallables::new(&project_ir.callable_map);
 
     project_ir
         .files
@@ -51,9 +55,20 @@ pub(super) fn evaluate_message_edges(
                 per_file_attrs,
                 per_file_module_consts,
             );
-            file.raw_message_edges
-                .iter()
-                .map(|edge| evaluate_single_edge(edge, file, &file_env, &resolver))
+            let evaluation = reads_locals(file)
+                .then(|| FileEvaluation::new(file, &global_callables, file_env.clone()))
+                .flatten();
+            let is_value = |name: &str, text: &str| {
+                env_lookup_in(text, file).is_none()
+                    && !resolver.sources.contain(name, text, file, project_ir)
+            };
+            let edges = file.raw_message_edges.iter();
+            edges
+                .flat_map(|edge| match &evaluation {
+                    Some(evaluation) => with_local_values(edge, file, evaluation, is_value),
+                    None => vec![edge.item.clone()],
+                })
+                .map(|edge| evaluate_single_edge(&edge, file, &file_env, &resolver))
                 .collect::<Vec<_>>()
         })
         .collect()

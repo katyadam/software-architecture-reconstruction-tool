@@ -104,7 +104,7 @@ fn a_loop_keeps_the_value_of_every_run() {
         let body = format!(
             r#"int i = 1; while (i < n) {{ rest.getForObject("http://a/" + i, X.class); {step}; }}"#
         );
-        assert_eq!(targets_of(&body), ["http://a/1"], "{step}");
+        assert_eq!(targets_of(&body), ["http://a/{i}"], "{step}");
     }
 }
 

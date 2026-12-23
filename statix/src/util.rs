@@ -1,3 +1,4 @@
+use models::{ir::ast::Stmt, source_code::SourceSpan};
 use once_cell::sync::Lazy;
 use tree_sitter::{Language, Node, Parser, Tree};
 
@@ -33,6 +34,14 @@ pub fn tree_depth_exceeds(tree: &Tree, max: usize) -> bool {
             }
             depth -= 1;
         }
+    }
+}
+
+/// Marks the statements that come from `node`.
+pub(crate) fn site(node: Node, runs_later: bool) -> Stmt {
+    Stmt::Site {
+        span: SourceSpan::new(node.start_byte() as u32, node.end_byte() as u32),
+        runs_later,
     }
 }
 

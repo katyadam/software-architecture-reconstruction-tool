@@ -6,7 +6,7 @@ use models::{
     ParsedCallable, RestCall,
     ir::{
         ast::{Expr, Stmt},
-        project::TypedFileRecord,
+        project::{Sited, TypedFileRecord},
     },
 };
 use statix::strings::split_concat;
@@ -20,7 +20,7 @@ pub(crate) fn prepare(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
     index: &TypeIndex,
-    calls: &mut [RestCall],
+    calls: &mut [Sited<RestCall>],
 ) -> Vec<ParsedCallable> {
     let mut methods = file.callables.clone();
     let mut helpers = HashSet::new();

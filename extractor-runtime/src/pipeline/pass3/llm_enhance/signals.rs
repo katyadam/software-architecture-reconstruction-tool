@@ -98,6 +98,7 @@ mod tests {
         CallableAst {
             statements: vec![],
             nested: vec![],
+            start: 0,
         }
     }
 

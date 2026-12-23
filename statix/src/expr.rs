@@ -69,3 +69,21 @@ pub(crate) fn flatten_attr_to_dot_key(object: &Expr, field: &str) -> String {
         _ => field.to_string(),
     }
 }
+
+/// The literals among `vals`, also in joined values inside them, each once.
+pub fn literals(vals: &[Expr]) -> Vec<String> {
+    let mut found = Vec::new();
+    for val in vals {
+        let more = match val {
+            Expr::Literal(text) => vec![text.clone()],
+            Expr::Joined { vals } => literals(vals),
+            _ => vec![],
+        };
+        for text in more {
+            if !found.contains(&text) {
+                found.push(text);
+            }
+        }
+    }
+    found
+}

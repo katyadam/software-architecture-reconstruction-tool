@@ -7,10 +7,11 @@ use models::{
 use tree_sitter::Node;
 
 use crate::{
+    call_site::either,
     error::ParseError,
     python::{env_lookup::env_lookup, matcher::python_convert_full_header_to_mangled_name},
     strings,
-    util::{named_operands, node_field_text, node_text, node_text_without_comments},
+    util::{named_operands, node_field_text, node_text, node_text_without_comments, site},
 };
 
 pub(crate) fn find_function_nodes(root: Node) -> Vec<Node> {
@@ -37,6 +38,7 @@ pub fn parse_python_module_body(root: Node, source: &str) -> CallableAst {
     CallableAst {
         statements,
         nested: vec![],
+        start: 0,
     }
 }
 
@@ -62,6 +64,7 @@ pub(crate) fn parse_python_function(node: Node, code: &str) -> Result<CallableAs
     Ok(CallableAst {
         statements: body,
         nested,
+        start: node.start_byte() as u32,
     })
 }
 
@@ -119,6 +122,10 @@ fn parse_block(
     let mut cursor = node.walk();
 
     for child in node.named_children(&mut cursor) {
+        stmts.push(site(child, false));
+        for lambda in lambdas_in(child) {
+            stmts.extend(either(vec![vec![site(lambda, true)], vec![]]));
+        }
         match child.kind() {
             // Difference between Python and Java is the declaration style. For Python we are using Declare-on-Write
             "expression_statement" => {
@@ -179,6 +186,20 @@ fn parse_block(
         }
     }
     Ok(stmts)
+}
+
+/// The outermost lambdas in the expressions of a statement, not in the blocks below it.
+fn lambdas_in(stmt: Node) -> Vec<Node> {
+    let mut found = Vec::new();
+    let mut pending = vec![stmt];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "lambda" => found.push(node),
+            "block" => {}
+            _ => pending.extend(named_operands(node)),
+        }
+    }
+    found
 }
 
 /// Names bound by `with a() as x, b() as y:`. Tuple targets are skipped.
@@ -438,33 +459,37 @@ fn parse_try(
     // Parse all except_clause children using the pre-try scope so variables
     // first assigned in the try body produce Declaration (not Assignment) in
     // the except branch, enabling the evaluator to join them correctly.
-    let mut except_scope = scope_before;
-    let mut except_stmts: Vec<Stmt> = Vec::new();
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        if child.kind() == "except_clause" {
+    let mut bound = HashSet::new();
+    let mut catches = Vec::new();
+    let mut last = Vec::new();
+    for child in node.named_children(&mut node.walk()) {
+        match child.kind() {
+            // Their statements are not read, but calls in them see the values of the `try`.
+            "else_clause" | "finally_clause" => last.push(site(child, false)),
             // except_clause has no named "body" field in the tree-sitter Python grammar;
             // the suite is always the last named child (block or simple_statement).
-            let count: u32 = child.named_child_count() as u32;
-            if count > 0
-                && let Some(body) = child.named_child(count - 1)
-            {
-                except_stmts.extend(parse_block(body, source, &mut except_scope)?);
+            "except_clause" => {
+                if let Some(body) = child.named_children(&mut child.walk()).last() {
+                    let mut except_scope = scope_before.clone();
+                    catches.push(parse_block(body, source, &mut except_scope)?);
+                    bound.extend(except_scope);
+                }
             }
+            _ => {}
         }
     }
 
-    // Merge all vars from both branches into the outer scope.
-    scope_vars.extend(except_scope);
-
-    if except_stmts.is_empty() {
-        Ok(try_branch)
-    } else {
-        Ok(vec![Stmt::TryCatch {
+    scope_vars.extend(bound);
+    let catch_branch = either(catches);
+    let mut stmts = match catch_branch.is_empty() {
+        true => try_branch,
+        false => vec![Stmt::TryCatch {
             try_branch,
-            catch_branch: except_stmts,
-        }])
-    }
+            catch_branch,
+        }],
+    };
+    stmts.extend(last);
+    Ok(stmts)
 }
 
 /// Walk `node` (a function body block) and collect `NestedRef`s for every
@@ -529,6 +554,7 @@ fn make_nested_ref(
     Some(NestedRef {
         key,
         hash,
+        start: func_node.start_byte() as u32,
         captured: outer_vars.iter().cloned().collect(),
     })
 }

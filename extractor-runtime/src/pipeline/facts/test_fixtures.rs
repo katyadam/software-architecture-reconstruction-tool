@@ -147,6 +147,7 @@ fn callable(name: &str, signature: &str, hash: &str, path: &str, class: &str) ->
         ast: CallableAst {
             statements: vec![],
             nested: vec![],
+            start: 0,
         },
     }
 }
