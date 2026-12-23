@@ -1,11 +1,31 @@
 use models::Parameter;
+use statix::util::{get_python_tree, node_text_without_comments};
 
 fn split_top_level_commas(s: &str) -> Vec<String> {
     statix::strings::split_at_top_level(s, &[',', '\n'], &[('(', ')'), ('[', ']'), ('{', '}')])
 }
 
+/// By syntax tree: a `\` that ends a comment does not continue the line.
+fn join_continued_lines(parameters: &str) -> String {
+    let code = format!("def f{parameters}: pass");
+    let tree = get_python_tree(&code);
+    let node = tree
+        .root_node()
+        .child(0)
+        .and_then(|function| function.child_by_field_name("parameters"));
+    node.map_or_else(
+        || parameters.to_string(),
+        |node| node_text_without_comments(node, &code),
+    )
+}
+
 /// Parse a function parameter list like "(a: int = 3, b: str = Path(..., gt=0))"
 pub fn parse_parameters(parameters_string: &str) -> Vec<Parameter> {
+    // A line break separates parameters below, a continued line does not.
+    let joined = parameters_string
+        .contains('\\')
+        .then(|| join_continued_lines(parameters_string));
+    let parameters_string = joined.as_deref().unwrap_or(parameters_string);
     // Gracefully handle functions with no params: "()" or empty string
     let working_str = parameters_string
         .trim()

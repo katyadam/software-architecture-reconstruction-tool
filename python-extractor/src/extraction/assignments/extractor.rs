@@ -2,6 +2,7 @@ use std::sync::OnceLock;
 
 use log::warn;
 use models::{Assignment, AssignmentKey, Scope};
+use statix::util::node_text_without_comments;
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
 use crate::extraction::{
@@ -46,7 +47,7 @@ impl Extractor for AssignmentsExtractor {
                 match query.capture_names()[capture.index as usize] {
                     "variable" => variable_name = value,
                     "type" => variable_type = value,
-                    "value" => variable_value = value,
+                    "value" => variable_value = node_text_without_comments(node, params.code),
                     "function.name" => function_name = value,
                     "function.params" => function_params = value,
                     "function.return_type" => function_return_type = Some(value),

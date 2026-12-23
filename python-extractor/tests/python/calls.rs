@@ -916,3 +916,17 @@ def f():
         ]
     );
 }
+
+#[test]
+fn line_continuation_separates_tokens() {
+    let code = "def f():\n    send(None if x else\\\n        f\"a\", None if x\\\nelse y)\n";
+    let tree = get_tree(code);
+    let calls = CallsExtractor.extract(ExtractParams::new(&tree, code));
+    let args: Vec<_> = calls[0]
+        .call_statement
+        .arguments
+        .iter()
+        .map(|a| a.value.as_str())
+        .collect();
+    assert_eq!(args, ["None if x else f\"a\"", "None if x else y"]);
+}

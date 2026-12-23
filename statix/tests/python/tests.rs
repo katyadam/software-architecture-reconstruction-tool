@@ -1105,3 +1105,33 @@ class MpsClient:
         Expr::Empty
     );
 }
+
+#[test]
+fn python_line_continuations_do_not_replace_a_value() {
+    let code = r#"
+def url() -> str:
+    host, \
+        path = "http://b", \
+        "/x"
+    literal = "http://\
+b/x"
+    wrapped = (\
+        host + path)
+    return \
+        wrapped
+"#;
+    let tree = get_python_tree(code);
+    let result = symbolic_evaluation(
+        &parse_python(&tree, code),
+        "str url()",
+        Box::new(PythonCallableMatcher::new()),
+    )
+    .expect("evaluation should succeed");
+
+    let literal = |text: &str| Expr::Literal(text.to_string());
+    assert_eq!(
+        result.return_value,
+        Expr::Concat(Box::new(literal("http://b")), Box::new(literal("/x")))
+    );
+    assert_eq!(result.final_env["literal"].1, literal("http://b/x"));
+}

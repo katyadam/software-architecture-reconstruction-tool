@@ -10,7 +10,7 @@ use crate::{
     error::ParseError,
     python::{env_lookup::env_lookup, matcher::python_convert_full_header_to_mangled_name},
     strings,
-    util::{node_field_text, node_text},
+    util::{named_operands, node_field_text, node_text, node_text_without_comments},
 };
 
 pub(crate) fn find_function_nodes(root: Node) -> Vec<Node> {
@@ -170,9 +170,9 @@ fn parse_block(
                 stmts.extend(parse_block(body, source, scope_vars)?);
             }
             "return_statement" => {
-                let expr = child
-                    .named_child(0)
-                    .map_or(Ok(Expr::Empty), |n| parse_expr(n, source))?;
+                let expr = named_operands(child)
+                    .first()
+                    .map_or(Ok(Expr::Empty), |n| parse_expr(*n, source))?;
                 stmts.push(Stmt::Return(expr));
             }
             _ => {}
@@ -211,8 +211,8 @@ fn unpacked_names(assignment: Node, source: &str) -> Vec<String> {
     let Some(left) = left else {
         return vec![];
     };
-    let names: Option<Vec<String>> = left
-        .named_children(&mut left.walk())
+    let names: Option<Vec<String>> = named_operands(left)
+        .into_iter()
         .map(|n| {
             node_text(n, source)
                 .ok()
@@ -249,9 +249,9 @@ fn parse_joined_strings(node: Node, source: &str) -> Result<Expr, ParseError> {
     node.named_children(&mut node.walk())
         .filter(|part| part.kind() == "string")
         .map(|part| {
-            Ok(crate::strings::clean_python_string(&node_text(
-                part, source,
-            )?))
+            Ok(crate::strings::clean_python_string(
+                &node_text_without_comments(part, source),
+            ))
         })
         .collect::<Result<String, ParseError>>()
         .map(Expr::Literal)
@@ -259,9 +259,8 @@ fn parse_joined_strings(node: Node, source: &str) -> Result<Expr, ParseError> {
 
 /// A struct literal without a type whose fields are named by position.
 fn parse_tuple(node: Node, source: &str) -> Result<Expr, ParseError> {
-    let fields = node
-        .named_children(&mut node.walk())
-        .filter(|element| element.kind() != "comment")
+    let fields = named_operands(node)
+        .into_iter()
         .enumerate()
         .map(|(at, element)| Ok((at.to_string(), parse_expr(element, source)?)))
         .collect::<Result<_, ParseError>>()?;
@@ -279,13 +278,12 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
     match node.kind() {
         "tuple" | "expression_list" => parse_tuple(node, source),
         "string" => Ok(Expr::Literal(crate::strings::clean_python_string(
-            &node_text(node, source)?,
+            &node_text_without_comments(node, source),
         ))),
         "concatenated_string" => parse_joined_strings(node, source),
-        "parenthesized_expression" => node
-            .named_children(&mut node.walk())
-            .find(|inner| inner.kind() != "comment")
-            .map_or(Ok(Expr::Empty), |inner| parse_expr(inner, source)),
+        "parenthesized_expression" => named_operands(node)
+            .first()
+            .map_or(Ok(Expr::Empty), |inner| parse_expr(*inner, source)),
         "integer" => Ok(Expr::Literal(node_text(node, source)?)),
         "true" => Ok(Expr::Literal("True".to_string())),
         "false" => Ok(Expr::Literal("False".to_string())),
@@ -321,7 +319,7 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
                 let method_name = node_field_text(function_node, "attribute", source)?;
                 let receiver = parse_expr(receiver_node, source)?;
                 let mut args = Vec::new();
-                for arg in args_node.named_children(&mut args_node.walk()) {
+                for arg in named_operands(args_node) {
                     args.push(parse_expr(arg, source)?);
                 }
                 return Ok(Expr::Call {
@@ -333,7 +331,7 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
 
             let name = node_text(function_node, source)?;
             let mut args = Vec::new();
-            for arg in args_node.named_children(&mut args_node.walk()) {
+            for arg in named_operands(args_node) {
                 args.push(parse_expr(arg, source)?);
             }
             Ok(Expr::Call {

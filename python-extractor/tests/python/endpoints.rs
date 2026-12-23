@@ -448,3 +448,18 @@ fn python_post_process_skips_non_python_files() {
     assert_eq!(files[1].endpoints[0].http_method, HttpMethod::POST);
     assert_eq!(files[1].endpoints[0].uri, "products/");
 }
+
+#[test]
+fn routes_ignore_line_continuations() {
+    for code in [
+        "@app.get(\\\n    \"/items/\\\nlist\" \\\n)\ndef items():\n    pass\n",
+        "@app.route(\"/items/\\\nlist\", \\\n    methods=[\"GET\"])\ndef items():\n    pass\n",
+        "urlpatterns = [path(\\\n    \"/items/\\\nlist\" \\\n    , views.items)]\n",
+    ] {
+        let tree = get_tree(code);
+        let endpoints =
+            EndpointStrategy::extract(&PythonEndpointStrategy, ExtractParams::new(&tree, code));
+        let uris: Vec<_> = endpoints.iter().map(|e| e.uri.as_str()).collect();
+        assert_eq!(uris, ["/items/list"], "{code}");
+    }
+}

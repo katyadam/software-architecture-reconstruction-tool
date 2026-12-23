@@ -4,12 +4,13 @@ use tree_sitter::{Node, Parser};
 
 use crate::env_lookup::EnvLookup;
 use crate::strings::unquote;
+use crate::util::named_operands;
 
 /// The lookup `node` stands for, also inside `str(..)`, `lookup or "d"` and
 /// `"d" if lookup is None else lookup`.
 pub fn env_lookup(mut node: Node, code: &str) -> Option<EnvLookup> {
     while node.kind() == "parenthesized_expression" {
-        node = node.named_child(0)?;
+        node = *named_operands(node).first()?;
     }
     match node.kind() {
         "subscript" => subscript_lookup(node, code),
@@ -67,8 +68,9 @@ fn subscript_lookup(node: Node, code: &str) -> Option<EnvLookup> {
 }
 
 fn conditional_lookup(node: Node, code: &str) -> Option<EnvLookup> {
-    let child = |at: usize| node.named_child(at as _);
-    let (value, condition, otherwise) = (child(0)?, child(1)?, child(2)?);
+    let [value, condition, otherwise] = named_operands(node)[..] else {
+        return None;
+    };
     let mut lookup = env_lookup(otherwise, code)?;
     lookup.default = lookup.default.or_else(|| string(value, code));
     let tested = condition.named_child(0)?;
@@ -82,10 +84,7 @@ fn conditional_lookup(node: Node, code: &str) -> Option<EnvLookup> {
 }
 
 fn call_lookup(node: Node, code: &str) -> Option<EnvLookup> {
-    let mut cursor = node.walk();
-    let args: Vec<Node> = field(node, "arguments")?
-        .named_children(&mut cursor)
-        .collect();
+    let args = named_operands(field(node, "arguments")?);
     let function = text(field(node, "function")?, code);
     if function == "str" {
         return env_lookup(*args.first()?, code).filter(|_| args.len() == 1);
@@ -146,6 +145,9 @@ mod tests {
         for form in [
             "os.environ.get('X', 'd')",
             "getenv('X', default=\"d\")",
+            "os.getenv('X',  # note\n 'd')",
+            "os.getenv('X', \\\n default='d')",
+            "('d' if os.getenv('X') is None \\\n else os.getenv('X'))",
             "os.getenv('X') or 'd'",
             "os.getenv('X', '') or 'd'",
             "'d' if not os.getenv('X') else os.getenv('X')",

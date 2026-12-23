@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use log::warn;
 use models::{Argument, CallStatement};
-use statix::util::node_text_without_comments;
+use statix::util::{named_operands, node_text_without_comments};
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
 use crate::extraction::{
@@ -15,9 +15,8 @@ use crate::extraction::{
 /// One `Argument` per top-level argument of `args` (an `argument_list` node).
 /// Keyword arguments keep their name; comments are skipped, also inside values.
 fn extract_arguments(args: Node, code: &str) -> Vec<Argument> {
-    let mut cursor = args.walk();
-    args.named_children(&mut cursor)
-        .filter(|arg| arg.kind() != "comment")
+    named_operands(args)
+        .into_iter()
         .map(|arg| {
             let (name, value) = match (
                 arg.child_by_field_name("name"),

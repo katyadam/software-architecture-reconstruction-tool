@@ -450,3 +450,22 @@ fn test_callable_edge_cases() {
         .unwrap();
     assert_eq!(double.namespace, Namespace::Class(s!("MathUtils")));
 }
+
+#[test]
+fn line_continuation_does_not_split_a_parameter() {
+    let params = python_extractor::extraction::callables::parser::parse_parameters(
+        "(host=\\\n    \"http://b\", \\\n    port: int = 80,  # C:\\\n    last=1)",
+    );
+    let read: Vec<_> = params
+        .iter()
+        .map(|p| (p.name.as_str(), p.initial_value.as_deref()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("host", Some("\"http://b\"")),
+            ("port", Some("80")),
+            ("last", Some("1"))
+        ]
+    );
+}
