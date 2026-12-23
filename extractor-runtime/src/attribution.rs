@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use models::configuration::{Attribution, ServiceDescription, assign_service};
+use models::configuration::{Attribution, ServiceDescription, assign_service, base_match};
 use models::ir::language::Language;
 use models::ir::language_rules::ProjectFiles;
 use models::ir::project::{ProjectIR, TypedFileRecord};
@@ -57,9 +57,7 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
 /// A test file of `sd`: what only tests import is no part of the service.
 fn is_test(file: &str, sd: &ServiceDescription) -> bool {
     let file = file.replace('\\', "/");
-    let base = sd.base_dir_path.replace('\\', "/");
-    // The base may be a fragment of the path, see `assign_service`.
-    let own = file.split_once(&base).map_or(file.as_str(), |(_, own)| own);
+    let own = base_match(&sd.base_dir_path, &file).map_or(file.as_str(), |m| &file[m.end..]);
     Language::from_path(&file).is_test_path(own)
 }
 
