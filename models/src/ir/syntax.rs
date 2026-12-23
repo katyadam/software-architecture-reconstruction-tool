@@ -49,6 +49,10 @@ pub struct DeclaredTypes {
     pub supertypes: BTreeMap<String, Vec<String>>,
     /// Simple names in the file that can denote a type, declared here or not.
     pub mentioned: BTreeSet<String>,
+    /// Variables the file assigns or takes the address of, as written. Go only.
+    pub assigned: BTreeSet<String>,
+    /// Text of the file, until it is extracted again with the constants of its package. Go only.
+    pub source: String,
 }
 
 impl DeclaredTypes {

@@ -30,13 +30,16 @@ pub(super) fn collect_imports(root: Node, code: &str) -> Vec<Import> {
             Some(package) if is_major_version => package,
             _ => last,
         };
-        let alias = node
+        let name = node
             .child_by_field_name("name")
-            .map(|name| node_text(name, code))
+            .map(|name| node_text(name, code));
+        // `import . "x"`: the names of the package, unqualified.
+        let orig_name = if name == Some(".") { "*" } else { "" };
+        let alias = name
             .filter(|name| !matches!(*name, "_" | "."))
             .unwrap_or(default_alias);
 
-        imports.push(Import::from_parts(&path, "", alias, "", alias));
+        imports.push(Import::from_parts(&path, orig_name, alias, "", alias));
     });
     imports
 }

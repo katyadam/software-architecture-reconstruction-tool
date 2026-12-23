@@ -4,6 +4,8 @@ pub fn resolve_endpoint_handlers(files: &mut [TypedFileRecord]) {
     for language in files.iter().map(|file| file.language).collect::<Vec<_>>() {
         match language {
             Language::Go => {
+                // First: route paths may be constants of another file.
+                go_extractor::extraction::resolve_package_constants(files);
                 go_extractor::extraction::resolve_package_endpoint_handlers(files);
                 break;
             }

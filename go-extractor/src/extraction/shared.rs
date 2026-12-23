@@ -217,18 +217,34 @@ fn contains_any(value: &str, hints: &[&str]) -> bool {
     hints.iter().any(|hint| value.contains(hint))
 }
 
+/// Starts the scope key of a name of an imported package; no Go name starts with it.
+pub(super) const PACKAGE_MEMBER: char = '@';
+
+/// Scope key of `conf.Base` when `conf` is a package: `cfg.Base` is not looked up in it.
+pub(super) fn package_member(name: &str) -> String {
+    format!("{PACKAGE_MEMBER}{name}")
+}
+
 pub(super) fn resolve_scope_value<'a>(
     expr: &str,
     scope: &'a HashMap<String, String>,
 ) -> Option<&'a String> {
-    if let Some(value) = scope.get(expr.trim()) {
+    let name = expr.trim();
+    if let Some(value) = scope.get(name) {
+        return Some(value);
+    }
+    // A local name hides an imported package.
+    if let Some((package, _)) = name.split_once('.')
+        && !scope.contains_key(package)
+        && let Some(value) = scope.get(&package_member(name))
+    {
         return Some(value);
     }
 
-    let field = expr.trim().split('.').next_back()?;
+    let field = name.split('.').next_back()?;
     let mut matches = scope
         .iter()
-        .filter(|(key, _)| key.ends_with(&format!(".{field}")))
+        .filter(|(key, _)| !key.starts_with(PACKAGE_MEMBER) && key.ends_with(&format!(".{field}")))
         .map(|(_, value)| value);
     let value = matches.next()?;
     if matches.next().is_some() {

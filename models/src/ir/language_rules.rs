@@ -41,6 +41,12 @@ pub trait LanguageRules: Sync {
         ConstantName::ByName
     }
 
+    /// May a name in a file that the file does not declare read a same-named constant
+    /// of any project file? Default: yes.
+    fn reads_project_constants(&self) -> bool {
+        true
+    }
+
     /// The project declaration of the constant `name` as `file` sees it: equal
     /// texts mean the same declaration. Default: no rule, the import graph decides.
     fn definition(

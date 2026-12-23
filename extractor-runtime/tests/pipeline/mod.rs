@@ -5,6 +5,7 @@ mod class_hierarchy;
 mod cross_file_resolution;
 mod entity_field_resolution;
 mod framework_endpoints;
+mod go_package_constants;
 mod identification;
 mod java_class_constants;
 mod java_routes;

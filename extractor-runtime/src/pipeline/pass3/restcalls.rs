@@ -15,7 +15,7 @@ use crate::pipeline::{
     pass2::callables::mangle_callable_name,
     pass3::{
         callables::build_captured_scopes,
-        env::{Env, build_constants_env, build_file_env},
+        env::{ConstantsEnv, Env, build_file_env},
         language_backend::LanguageSpecificEvaluator,
         pass_module::PerFileModuleConsts,
         path_values::PathValues,
@@ -36,7 +36,7 @@ pub(super) fn evaluate_restcalls(
     per_file_module_consts: &PerFileModuleConsts,
 ) -> Vec<(RestCall, OperandBindings)> {
     let merged_enums = build_merged_enums(&project_ir.files);
-    let constants_env = build_constants_env(&project_ir.constants, external_constants);
+    let constants_env = ConstantsEnv::new(&project_ir.constants, external_constants);
     let global_callables = IndexedCallables::new(&project_ir.callable_map);
     // No envs: only languages with a constant rule write `uri_parts`.
     let values = PathValues::new(project_ir, external_constants, HashMap::new());
@@ -64,7 +64,7 @@ fn evaluate_file_restcalls(
     values: &PathValues,
     global_callables: &IndexedCallables<'_>,
     merged_enums: &HashMap<String, Vec<String>>,
-    constants_env: &Env,
+    constants_env: &ConstantsEnv,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> Vec<(RestCall, OperandBindings)> {

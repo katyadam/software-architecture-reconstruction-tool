@@ -67,7 +67,7 @@ fn producer_from_argument(
     call.arguments
         .get(index)
         .into_iter()
-        .flat_map(|argument| topics_from_field_or_literals(&argument.value, "Topic", scope))
+        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, true))
         .map(|topic| edge(MessageRole::Producer, topic, call, file_path))
         .collect()
 }
@@ -83,7 +83,7 @@ fn producer_from_record(
         // Producer APIs may take a context before their message records.
         // Only inline message records can provide a statically known topic.
         .filter(|argument| resolve_value(&argument.value, scope).contains('{'))
-        .flat_map(|argument| topics_from_field_or_literals(&argument.value, "Topic", scope))
+        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, false))
         .map(|topic| edge(MessageRole::Producer, topic, call, file_path))
         .collect()
 }
@@ -96,7 +96,7 @@ fn producer_from_config(
 ) -> Vec<MessageEdge> {
     call.arguments
         .iter()
-        .flat_map(|argument| topics_from_field_or_literals(&argument.value, "Topic", scope))
+        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, false))
         .map(|topic| edge(MessageRole::Producer, topic, call, file_path))
         .collect()
 }
@@ -109,7 +109,7 @@ fn consumer_from_config(
 ) -> Vec<MessageEdge> {
     call.arguments
         .iter()
-        .flat_map(|argument| topics_from_field_or_literals(&argument.value, "Topic", scope))
+        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, false))
         .map(|topic| edge(MessageRole::Consumer, topic, call, file_path))
         .collect()
 }
@@ -124,27 +124,30 @@ fn consumer_from_argument(
     call.arguments
         .get(index)
         .into_iter()
-        .flat_map(|argument| topics_from_field_or_literals(&argument.value, "Topic", scope))
+        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, true))
         .map(|topic| edge(MessageRole::Consumer, topic, call, file_path))
         .collect()
 }
 
 /// Extracts explicit field values, string literals, or resolved topic expressions.
+///
+/// `is_topic`: the whole argument is the topic, not a record that may have one.
 fn topics_from_field_or_literals(
     raw: &str,
-    field: &str,
     scope: &HashMap<String, String>,
+    is_topic: bool,
 ) -> Vec<String> {
     // Evaluation replaces names inside the expression by values without quotes.
     let bound = bound_source(raw, scope);
     let raw = resolve_value(raw, scope);
-    let field_value = field_value(&bound, field)
-        .or_else(|| field_value(&raw, field))
+    let field_value = field_value(&bound, "Topic")
+        .or_else(|| field_value(&raw, "Topic"))
         .map(|value| resolve_value(&value, scope));
     let mut topics = field_value
         .as_deref()
         .map(topic_literals)
         .unwrap_or_default();
+    let from_field = !topics.is_empty();
     if topics.is_empty() {
         if let Some(value) = field_value {
             let candidate = clean_topic(&value);
@@ -176,8 +179,21 @@ fn topics_from_field_or_literals(
     }
     topics.sort();
     topics.dedup();
-    topics.retain(|topic| !is_unresolved_identifier(literal_content(topic), scope));
+    topics.retain(|topic| is_topic_text(topic, from_field, is_topic, scope));
     topics
+}
+
+/// One lowercase word may be any text, unless it is in the place of a topic: in the field,
+/// or as the value of a name.
+fn is_topic_text(
+    topic: &str,
+    from_field: bool,
+    is_topic: bool,
+    scope: &HashMap<String, String>,
+) -> bool {
+    let named = is_topic && scope.values().any(|value| value == topic);
+    (unquote(topic).is_some() && (from_field || named))
+        || !is_unresolved_identifier(literal_content(topic), scope)
 }
 
 /// Non-empty string literals of an expression.
@@ -211,7 +227,7 @@ fn is_unresolved_identifier(value: &str, scope: &HashMap<String, String>) -> boo
     };
     first.is_ascii_lowercase()
         && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
-        && !scope.contains_key(value)
+        && scope.get(value).is_none_or(|bound| bound == value)
 }
 
 /// Resolves a Go expression using values known in the enclosing callable scope.
@@ -292,21 +308,21 @@ mod tests {
         assert_eq!(
             topics_from_field_or_literals(
                 "&kafka.Message{TopicPartition: kafka.TopicPartition{Topic: strPtr(\"orders.created\")}}",
-                "Topic",
-                &HashMap::new()
+                &HashMap::new(),
+                true
             ),
             vec!["orders.created"]
         );
         assert_eq!(
             topics_from_field_or_literals(
                 "[]string{\"orders.created\", \"orders.retry\"}",
-                "Topic",
-                &HashMap::new()
+                &HashMap::new(),
+                true
             ),
             vec!["\"orders.created\"", "\"orders.retry\""]
         );
         assert_eq!(
-            topics_from_field_or_literals("[]string{consumer.topic}", "Topic", &HashMap::new()),
+            topics_from_field_or_literals("[]string{consumer.topic}", &HashMap::new(), true),
             vec!["consumer.topic"]
         );
     }
@@ -314,12 +330,12 @@ mod tests {
     #[test]
     /// Verifies bare unresolved identifiers do not create false Kafka topics.
     fn rejects_unresolved_topic_identifiers() {
-        assert!(topics_from_field_or_literals("topic", "Topic", &HashMap::new()).is_empty());
+        assert!(topics_from_field_or_literals("topic", &HashMap::new(), true).is_empty());
         assert_eq!(
             topics_from_field_or_literals(
                 "topic",
-                "Topic",
-                &HashMap::from([(String::from("topic"), String::from("orders.created"))])
+                &HashMap::from([(String::from("topic"), String::from("orders.created"))]),
+                true
             ),
             vec!["orders.created"]
         );

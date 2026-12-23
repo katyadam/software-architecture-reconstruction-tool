@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use models::{
     Assignment, AssignmentKey, Callable, Endpoint, HttpMethod, Import, Namespace,
-    ParsedCallStatement, ParsedCallable,
+    ParsedCallStatement, ParsedCallable, Scope,
 };
 use statix::strings::hash_text;
 use tree_sitter::Node;
@@ -10,6 +10,7 @@ use tree_sitter::Node;
 use super::endpoint_frameworks::{
     ClosureRouter, EndpointMatch, ExtractParams, closure_routers, strategies,
 };
+use super::ir::callable_signature;
 use super::shared::{
     SYNTHETIC_HANDLER_PREFIX, format_http_method, lookup_callable, node_text, scope_bindings,
     walk_named,
@@ -24,7 +25,8 @@ pub(super) fn collect_endpoints(
     callable_lookup: &HashMap<String, Callable>,
     call_statements: &[ParsedCallStatement],
 ) -> (Vec<Endpoint>, Vec<ParsedCallable>) {
-    let globals = scope_bindings(assignments, &models::Scope::Global);
+    let globals = scope_bindings(assignments, &Scope::Global);
+    let local = local_bindings(assignments, &globals);
     let closures = closure_routers(call_statements, imports);
     let mut synthetic_callables = Vec::new();
     let mut synthetic_hashes = HashSet::new();
@@ -35,11 +37,15 @@ pub(super) fn collect_endpoints(
             return;
         }
 
+        let own = enclosing_declaration(node)
+            .filter(|_| !local.is_empty())
+            .and_then(|function| local.get(&callable_signature(function, code)))
+            .map(|own| globals.clone().into_iter().chain(own.clone()).collect());
         if let Some(endpoint) = endpoint_from_call(
             node,
             code,
             file_path,
-            &globals,
+            own.as_ref().unwrap_or(&globals),
             assignments,
             imports,
             &closures,
@@ -52,6 +58,24 @@ pub(super) fn collect_endpoints(
     });
 
     (endpoints, synthetic_callables)
+}
+
+/// Function signature -> its bindings that hide a global or an imported package.
+fn local_bindings(
+    assignments: &HashMap<AssignmentKey, Assignment>,
+    globals: &HashMap<String, String>,
+) -> HashMap<String, HashMap<String, String>> {
+    let mut local: HashMap<String, HashMap<String, String>> = HashMap::new();
+    for (key, assignment) in assignments {
+        let (name, value) = (&key.variable_name, &assignment.value);
+        if let Scope::Function(signature) = &key.scope
+            && (globals.contains_key(name) || value == name)
+        {
+            let own = local.entry(signature.clone()).or_default();
+            own.insert(name.clone(), value.clone());
+        }
+    }
+    local
 }
 
 fn endpoint_from_call(
@@ -92,10 +116,14 @@ fn endpoint_from_call(
 
 /// Name of the nearest enclosing function or method declaration; closures are skipped.
 fn enclosing_function(node: Node, code: &str) -> Option<String> {
-    std::iter::successors(node.parent(), |n| n.parent())
-        .find(|n| matches!(n.kind(), "function_declaration" | "method_declaration"))?
+    enclosing_declaration(node)?
         .child_by_field_name("name")
         .map(|name| node_text(name, code).to_string())
+}
+
+fn enclosing_declaration(node: Node<'_>) -> Option<Node<'_>> {
+    std::iter::successors(node.parent(), |n| n.parent())
+        .find(|n| matches!(n.kind(), "function_declaration" | "method_declaration"))
 }
 
 fn build_endpoint(

@@ -13,7 +13,7 @@ use models::ir::{
 use statix::env_lookup::{ENV_READ, EnvUse, is_env_key, key, unknown_key};
 
 use crate::pipeline::pass3::{
-    env::{Env, build_constants_env, build_file_env},
+    env::{ConstantsEnv, Env, build_file_env},
     language_backend::evaluation_for,
     message_edges::Resolver,
     pass_attr::PerFileAttrMap,
@@ -126,7 +126,7 @@ fn launched(
     if launchers.is_empty() {
         return out;
     }
-    let constants = build_constants_env(&project_ir.constants, external_constants);
+    let constants = ConstantsEnv::new(&project_ir.constants, external_constants);
     let no_module = PerFileModuleConsts::default();
     let resolver = Resolver::new(project_ir, external_constants);
     for (file, launcher, containers) in launchers {

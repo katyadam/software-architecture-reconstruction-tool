@@ -12,6 +12,11 @@ use models::ir::project::TypedFileRecord;
 pub struct GoRules;
 
 impl LanguageRules for GoRules {
+    /// `resolve_package_constants` has given each file all constants it reads.
+    fn reads_project_constants(&self) -> bool {
+        false
+    }
+
     /// A file sees its own package, the subject's directory, without imports.
     /// Go imports packages, not files: an import path ending in the subject's
     /// directory name counts.

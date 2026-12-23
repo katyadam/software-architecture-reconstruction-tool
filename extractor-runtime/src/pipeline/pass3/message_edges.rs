@@ -16,7 +16,7 @@ use statix::{
 
 use crate::pipeline::pass3::{
     definitions::{SourceTexts, definition, initializer_default, is_local},
-    env::{Env, build_constants_env, build_file_env},
+    env::{ConstantsEnv, Env, build_file_env},
     language_backend::evaluation_for,
     pass_module::PerFileModuleConsts,
     path_values::PathValues,
@@ -36,7 +36,7 @@ pub(super) fn evaluate_message_edges(
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> Vec<MessageEdge> {
-    let constants_env = build_constants_env(&project_ir.constants, external_constants);
+    let constants_env = ConstantsEnv::new(&project_ir.constants, external_constants);
     let resolver = Resolver::new(project_ir, external_constants);
 
     project_ir

@@ -11,6 +11,7 @@ mod message_edge_project;
 mod message_edge_strategies;
 mod message_edges;
 pub(crate) mod module_imports;
+mod package_constants;
 mod package_resolution;
 mod project;
 pub mod restcalls;
@@ -23,34 +24,42 @@ use std::{collections::HashMap, path::Path};
 
 use models::{
     api::ExtractionError,
-    assignments::Scope,
+    assignments::{Assignment, AssignmentKey, Scope},
     ir::{language::Language, project::TypedFileRecord, syntax::FileRecord},
 };
 use tree_sitter::{Parser, Tree};
+
+use package_constants::OuterNames;
 
 pub fn should_extract_file(path: &Path) -> bool {
     !files::is_generated(path)
 }
 
 pub fn extract_syntactic(text: &str, file_path: &str) -> Result<FileRecord, ExtractionError> {
+    let mut record = extract(text, file_path, &OuterNames::new())?;
+    record.declared_types.source = text.to_string();
+    Ok(record)
+}
+
+/// `outer`: names the file reads from elsewhere, taken as if it declared them.
+fn extract(text: &str, file_path: &str, outer: &OuterNames) -> Result<FileRecord, ExtractionError> {
     let tree = parse_go_tree(text)?;
     let root = tree.root_node();
 
     let mut callables = Vec::new();
-    let mut callable_lookup = HashMap::new();
     let mut call_statements = Vec::new();
-    let mut assignments = HashMap::new();
+    let mut assignments = global_assignments(outer);
     let imports = imports::collect_imports(root, text);
 
     ir::collect_global_assignments(root, text, &mut assignments);
-    ir::collect_callable_ir(
+    let callable_lookup = ir::collect_callable_ir(
         root,
         text,
         file_path,
         &mut callables,
-        &mut callable_lookup,
         &mut call_statements,
         &mut assignments,
+        outer,
     );
 
     let (endpoints, synthetic_callables) = endpoints::collect_endpoints(
@@ -79,6 +88,21 @@ pub fn extract_syntactic(text: &str, file_path: &str) -> Result<FileRecord, Extr
         declared_types: struct_types::declared_types(root, text),
         raw_restcalls: vec![],
     })
+}
+
+fn global_assignments(outer: &OuterNames) -> HashMap<AssignmentKey, Assignment> {
+    let global = |(name, assignment): (&String, &Assignment)| {
+        let key = AssignmentKey {
+            scope: Scope::Global,
+            variable_name: name.clone(),
+        };
+        let assignment = Assignment {
+            variable_name: name.clone(),
+            ..assignment.clone()
+        };
+        (key, assignment)
+    };
+    outer.iter().map(global).collect()
 }
 
 pub fn identify(file: &mut TypedFileRecord) {
@@ -120,6 +144,12 @@ pub fn identify_with_package_context(
 fn distinct_edges(edges: impl Iterator<Item = models::MessageEdge>) -> Vec<models::MessageEdge> {
     let mut seen = std::collections::HashSet::new();
     edges.filter(|edge| seen.insert(edge.clone())).collect()
+}
+
+/// Gives every file the constants it reads from other files. Runs before anything else
+/// changes the records.
+pub fn resolve_package_constants(files: &mut [TypedFileRecord]) {
+    package_constants::resolve(files);
 }
 
 pub fn resolve_package_endpoint_handlers(files: &mut [TypedFileRecord]) {
