@@ -3,6 +3,7 @@
 mod manifests;
 mod owner;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,8 @@ struct ServiceEnv {
 #[derive(Debug, Default)]
 pub struct Deployment {
     services: Vec<ServiceEnv>,
+    /// Path of the project, with `/` between and none at the end.
+    root: String,
 }
 
 impl Deployment {
@@ -55,7 +58,11 @@ impl Deployment {
                 manifests.read(path.strip_prefix(root).unwrap_or(&path), &text);
             }
         }
-        Self::of(&manifests, services)
+        let root = root.to_string_lossy().replace('\\', "/");
+        Self {
+            root: root.trim_end_matches('/').to_string(),
+            ..Self::of(&manifests, services)
+        }
     }
 
     fn of(manifests: &Manifests, services: &[ServiceDescription]) -> Self {
@@ -78,7 +85,10 @@ impl Deployment {
                 values: manifests.service_values(&containers),
             })
             .collect();
-        Self { services }
+        Self {
+            services,
+            ..Self::default()
+        }
     }
 
     /// Index of the service whose directory is nearest to `file`. Services that
@@ -89,6 +99,24 @@ impl Deployment {
         let mut owners =
             (0..self.services.len()).filter(|at| rank(&self.services[*at]) == Some(nearest));
         owners.next().filter(|_| owners.next().is_none())
+    }
+
+    /// The part of `dir` that names the nearest service directory at or above it, below
+    /// the project root. `dir` starts with the project path and has only `/` as separator.
+    pub fn service_dir<'d>(&self, dir: &'d str) -> Option<&'d str> {
+        if !dir.starts_with(&self.root) {
+            return None;
+        }
+        let ends = self.services.iter();
+        let (_, Reverse(end)) = ends
+            .filter_map(|s| s.keys.end_below(dir, self.root.len()))
+            .max()?;
+        Some(&dir[..end])
+    }
+
+    /// Whether `name` stands for exactly one configured service.
+    pub fn is_sole_name(&self, name: &str) -> bool {
+        self.services.iter().any(|s| s.keys.has_name(name))
     }
 
     pub fn has_manifest(&self, service: usize) -> bool {

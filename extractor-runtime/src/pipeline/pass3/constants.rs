@@ -1,6 +1,9 @@
 use std::{cmp::Reverse, collections::HashMap};
 
-use env_scraper::{ScopedEnv, scoped::OwnValue};
+use env_scraper::{
+    ScopedEnv,
+    scoped::{OwnValue, Ownership},
+};
 use models::ir::{ast::Expr, project::ConstantValue};
 use strsim::levenshtein;
 
@@ -60,7 +63,8 @@ impl<'a> SettingValues<'a> {
     }
 
     /// Explicit value of that exact name, then the service's own (nearest owner,
-    /// exact name before suffix), then any (#101).
+    /// exact name before suffix), then any (#101). A suffix match beside the sources
+    /// comes last: `POSTGRES_HOST` of a sidecar is no `host`.
     pub(crate) fn lookup(&self, attr_name: &str) -> Option<String> {
         let attr = attr_name.to_ascii_lowercase();
         let suffix = format!("_{attr}");
@@ -76,7 +80,12 @@ impl<'a> SettingValues<'a> {
                     .iter()
                     .map(|own| (own, own.name.to_ascii_lowercase()))
                     .filter(|(_, name)| *name == attr || name.ends_with(&suffix))
-                    .min_by_key(|(own, name)| (Reverse(own.nearness), *name != attr))
+                    .min_by_key(|(own, name)| {
+                        let (_, Reverse((how, _))) = own.nearness;
+                        let suffix = *name != attr;
+                        let last = suffix && how == Ownership::Beside;
+                        (last, Reverse(own.nearness), suffix)
+                    })
                     .map(|(own, _)| own.value.to_string())
             })
             .or_else(|| derive_constant_value_by_external_constants(attr_name, &self.all))
