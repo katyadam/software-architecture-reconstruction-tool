@@ -6,6 +6,7 @@ mod cross_file_resolution;
 mod entity_field_resolution;
 mod framework_endpoints;
 mod identification;
+mod java_class_constants;
 mod java_routes;
 mod java_service_lookup;
 mod literal_destinations;

@@ -10,11 +10,10 @@ use models::{
         project::{ProjectIR, TypedFileRecord},
     },
 };
-use statix::strings::{join_url, parenthesized, split_concat};
+use statix::strings::{concat_text, join_url, split_concat};
 
 use crate::language_rules::rules;
 use crate::pipeline::pass3::env::Env;
-use statix::strings::unquote;
 
 /// Max expressions evaluated per path; bounds constants that refer to each other.
 const MAX_EVALS: usize = 64;
@@ -84,49 +83,30 @@ impl<'a> PathValues<'a> {
         if *evals > MAX_EVALS {
             return None;
         }
-        let values = split_concat(expr)
-            .into_iter()
-            .map(|operand| self.eval_operand(operand, file, class, evals))
-            .collect::<Option<Vec<String>>>()?;
-        // `1 + 2` is an addition, not a concatenation.
-        let adds = values.len() > 1 && values[..2].iter().all(|v| is_number(v));
-        (!adds).then(|| values.concat())
+        concat_text(expr, &mut |name| self.eval_name(name, file, class, evals))
     }
 
-    fn eval_operand(
+    fn eval_name(
         &self,
-        operand: &str,
+        name: &str,
         file: &str,
         class: Option<&str>,
         evals: &mut usize,
     ) -> Option<String> {
-        if let Some(literal) = unquote(operand) {
-            return Some(literal.to_string());
-        }
-        if is_number(operand) {
-            return Some(operand.to_string());
-        }
-        if let Some(inner) = parenthesized(operand) {
-            return self.eval_in(inner, file, class, evals);
-        }
         let record = self.by_path.get(file)?;
-        match rules(record.language).constant(operand, class, record, &self.project_ir.files) {
-            ConstantName::ByName => env_literal(operand, self.envs.get(file)?),
+        match rules(record.language).constant(name, class, record, &self.project_ir.files) {
+            ConstantName::ByName => env_literal(name, self.envs.get(file)?),
             ConstantName::Declared { file, class, value } => {
                 self.eval_in(value, file, Some(class), evals)
             }
             // Only a value supplied from outside may still define it.
             ConstantName::Undeclared => self
                 .external_constants
-                .get(operand)
-                .filter(|_| !self.project_ir.constants.contains_key(operand))
+                .get(name)
+                .filter(|_| !self.project_ir.constants.contains_key(name))
                 .map(|v| v.trim_matches(['"', '\'']).to_string()),
         }
     }
-}
-
-fn is_number(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// String value of a name: exact env key.
