@@ -43,7 +43,10 @@ pub(crate) fn has_break(node: Node, own: &[&str]) -> bool {
     while let Some(current) = pending.pop() {
         match current.kind() {
             "break_statement" | "continue_statement" => return true,
-            kind if own.contains(&kind) => {}
+            // The `else` of a loop is outside of it.
+            kind if own.contains(&kind) => {
+                pending.extend(current.child_by_field_name("alternative"))
+            }
             _ => pending.extend(named_operands(current)),
         }
     }
@@ -80,13 +83,16 @@ pub(crate) fn may_repeat(
             _ => {}
         }
     }
-    // `url += x` has a new value in every run.
-    assigned.retain(|(name, value)| {
-        let is_known = !reads(value, name) && !unknown.iter().any(|name| reads(value, name));
-        if !is_known {
-            changed.insert(name);
+    // A value made from another one of the loop can be a new one in every run.
+    let names: BTreeSet<&String> = assigned.iter().map(|(name, _)| *name).collect();
+    for (name, value) in &assigned {
+        if names.iter().any(|other| reads(value, other)) {
+            changed.insert(*name);
         }
-        is_known
+    }
+    // Not `url += x`: it has a new value in every run.
+    assigned.retain(|(name, value)| {
+        !reads(value, name) && !unknown.iter().any(|name| reads(value, name))
     });
     let changed = changed.into_iter().cloned().map(Stmt::Unread);
     let mut stmts: Vec<Stmt> = changed.collect();

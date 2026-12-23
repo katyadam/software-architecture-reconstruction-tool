@@ -74,6 +74,11 @@ fn loops_keep_the_values_of_every_run() {
             " for x in xs:\n  if x:\n   url = \"A\"\n   break\n  url = \"B\"\n GET\n",
             &[A, B],
         ),
+        // The inner `else` goes on with the outer loop.
+        (
+            " for x in xs:\n  url = \"A\"\n  for y in x:\n   pass\n  else:\n   continue\n  url = \"B\"\n GET\n",
+            &[A, B],
+        ),
         // The next page is unknown, the first one is not.
         (
             " url = f\"{BASE}/i\"\n while url:\n  r = GET\n  url = r.json()[\"next\"]\n",
@@ -136,6 +141,19 @@ fn a_pattern_hides_only_the_names_it_binds() {
 }
 
 #[test]
+fn a_guard_sees_what_its_pattern_binds() {
+    let body = " url = \"A\"\n match n:\n  case {\"u\": url} if GET:\n   pass\n";
+    assert_eq!(targets_of(body), ["url"]);
+}
+
+/// Which `h` belongs to which text is not known.
+#[test]
+fn values_of_branches_are_not_combined() {
+    let body = " if n:\n  h = \"a\"\n  url = f\"http://{h}/i\"\n else:\n  h = \"b\"\n  url = f\"http://{h}/j\"\n GET\n";
+    assert_eq!(targets_of(body), ["http://{h}/i", "http://{h}/j"]);
+}
+
+#[test]
 fn finally_always_runs_and_handlers_do_not_see_the_else() {
     assert_targets(&[
         (
@@ -195,10 +213,19 @@ fn topics_of_loops_are_sure() {
         "t += \"s\"",
         "t = t + \"s\"",
         "t = x",
+        "t = f\"{t}s\"",
         "u = t = x",
         "t, v.u = x",
     ] {
         let body = format!(" t = \"orders\"\n for x in xs:\n  producer.send(t, v)\n  {next}\n");
         assert_eq!(topics(&body), [None], "{next}");
     }
+    for block in BLOCKS {
+        let block = block.replace('$', "t += \"s\"\n");
+        let body = format!(" t = \"orders\"\n{block} producer.send(t, v)\n");
+        assert_eq!(topics(&body), [None], "{body}");
+    }
+    let shifted =
+        " t = \"a\"\n u = \"b\"\n while v:\n  producer.send(t, v)\n  t = u\n  u = \"c\"\n";
+    assert_eq!(topics(shifted), [None]);
 }

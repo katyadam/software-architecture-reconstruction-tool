@@ -72,10 +72,12 @@ fn get_resolved_parts(
                 all_parts.push(if known.is_empty() {
                     vec![part.to_string()]
                 } else {
-                    let texts = known.iter();
-                    texts
-                        .flat_map(|s| combined(resolve_text(s, analysis_result, enums_map)))
-                        .collect()
+                    let resolved = |s: String| {
+                        let mut texts = combined(resolve_text(&s, analysis_result, enums_map));
+                        // Which of several values belongs to this text is not known.
+                        texts.pop().filter(|_| texts.is_empty()).unwrap_or(s)
+                    };
+                    known.into_iter().map(resolved).collect()
                 });
             }
 

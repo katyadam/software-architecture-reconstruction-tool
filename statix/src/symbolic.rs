@@ -580,7 +580,8 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         let sym_cond = self.value_of(cond)?;
 
         let else_b = else_b.as_deref().unwrap_or_default();
-        if !has_effect(then_b) && !has_effect(else_b) {
+        // Names that unread code binds count only then.
+        if !self.ctx.exact && !has_effect(then_b) && !has_effect(else_b) {
             return Ok(None);
         }
 

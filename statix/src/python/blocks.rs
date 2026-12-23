@@ -157,6 +157,9 @@ pub(super) fn parse_match(node: Node, source: &str, scope_vars: &mut HashSet<Str
             .into_iter()
             .map(|name| bind_unknown(name, scope_vars))
             .collect();
+        if let Some(guard) = case.child_by_field_name("guard") {
+            stmts.push(site(guard, SiteKind::Statement));
+        }
         if let Some(block) = case.child_by_field_name("consequence") {
             stmts.extend(parse_contained(block, source, scope_vars));
         }
