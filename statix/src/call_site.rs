@@ -111,7 +111,7 @@ impl Search {
             _ => SiteKind::Statement,
         };
         Some(match kind {
-            SiteKind::Statement => path,
+            SiteKind::Statement | SiteKind::Else => path,
             SiteKind::Finally => Path {
                 after_return: true,
                 ..path
@@ -156,8 +156,10 @@ impl Search {
                     return Some(path);
                 }
                 let mut path = self.path(catch_branch)?;
-                // The error can come from any place in the `try`.
-                let mut before = self.each_optional(try_branch);
+                // The error can come from any place in the `try`, but not from its `else`.
+                let is_else = |stmt: &Stmt| matches!(stmt, Stmt::Site { kind, .. } if *kind == SiteKind::Else);
+                let end = try_branch.iter().position(is_else);
+                let mut before = self.each_optional(&try_branch[..end.unwrap_or(try_branch.len())]);
                 before.append(&mut path.before);
                 Some(Path { before, ..path })
             }
@@ -182,17 +184,25 @@ impl Search {
     }
 }
 
-/// How often `stmts` bind `name`, also in code that is not read.
+/// How often `stmts` bind `name`, also in code that is not read. Equal values count once: those
+/// of a loop are there twice.
 pub fn count_bindings(stmts: &[Stmt], name: &str) -> usize {
     let mut bound = Vec::new();
     collect_bound(stmts, &mut bound);
-    let names = bound.into_iter().filter(|stmt| match stmt {
-        Stmt::Declaration { name: n, .. } | Stmt::Assignment { name: n, .. } | Stmt::Unread(n) => {
-            n == name
+    let mut values = Vec::new();
+    let mut unread = 0;
+    for stmt in bound {
+        match stmt {
+            Stmt::Declaration { name: n, value, .. } | Stmt::Assignment { name: n, value } => {
+                if n == name && !values.contains(&value) {
+                    values.push(value);
+                }
+            }
+            Stmt::Unread(n) if n == name => unread += 1,
+            _ => {}
         }
-        _ => false,
-    });
-    names.count()
+    }
+    values.len() + unread
 }
 
 fn optional(stmts: Vec<Stmt>) -> Stmt {
@@ -203,7 +213,7 @@ fn optional(stmts: Vec<Stmt>) -> Stmt {
     }
 }
 
-fn collect_bound<'a>(stmts: &'a [Stmt], bound: &mut Vec<&'a Stmt>) {
+pub(crate) fn collect_bound<'a>(stmts: &'a [Stmt], bound: &mut Vec<&'a Stmt>) {
     for stmt in stmts {
         match stmt {
             Stmt::Declaration { .. } | Stmt::Assignment { .. } | Stmt::Unread(_) => {

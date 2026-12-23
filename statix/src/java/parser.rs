@@ -5,10 +5,11 @@ use models::{
 use tree_sitter::Node;
 
 use crate::{
+    blocks::{MAX_LEAVES, may_run, may_stop_after_each},
     call_site::either,
     error::ParseError,
     java::{
-        blocks::{has_break, may_run, parse_nested, unknown},
+        blocks::{has_break, parse_nested, unknown},
         string_format::as_concat,
     },
     util::{node_field_text, node_text, site},
@@ -74,9 +75,6 @@ pub fn parse_expression(text: &str) -> Option<Expr> {
     parse_expr(declarator.child_by_field_name("value")?, &code).ok()
 }
 
-/// Most `break`s and `continue`s of one block that count: each nests the rest one level deeper.
-const MAX_LEAVES: usize = 64;
-
 /// Statements of a block, or of another node with statements in it. What stands after a
 /// `break` or `continue` may not run.
 pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
@@ -91,11 +89,8 @@ pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseEr
             groups.push(std::mem::take(&mut stmts));
         }
     }
-    while let Some(mut group) = groups.pop() {
-        group.extend(may_run(stmts));
-        stmts = group;
-    }
-    Ok(stmts)
+    groups.push(stmts);
+    Ok(may_stop_after_each(groups))
 }
 
 /// The statement behind its position marker, after those of the lambdas and `switch` expressions in its parts. Small, as

@@ -4,10 +4,11 @@
 
 use std::collections::BTreeSet;
 
-use models::ir::ast::{Expr, SiteKind, Stmt};
+use models::ir::ast::{SiteKind, Stmt};
 use tree_sitter::Node;
 
 use super::parser::{parse_block, parse_stmt, parse_stmt_or_block};
+use crate::blocks::{self, declare_unknown, forget, may_run};
 use crate::call_site::either;
 use crate::util::{named_operands, node_field_text, node_text, site};
 
@@ -82,6 +83,10 @@ fn parse_for(node: Node, source: &str) -> Vec<Stmt> {
     may_run(stmts)
 }
 
+fn may_repeat(node: Node, body: Vec<Stmt>, source: &str) -> Vec<Stmt> {
+    blocks::may_repeat(body, counters(node, source), true)
+}
+
 /// Names that the loop `node` counts with: they have no single value.
 fn counters(node: Node, source: &str) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
@@ -122,47 +127,10 @@ fn counted<'a>(node: Node<'a>, source: &str) -> Option<Node<'a>> {
     counts.then_some(name)
 }
 
-/// Leaves `names` without a value.
-fn forget(stmts: &mut [Stmt], names: &BTreeSet<String>) {
-    for stmt in stmts {
-        match stmt {
-            Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value }
-                if names.contains(name) =>
-            {
-                *value = Expr::Empty;
-            }
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                forget(then_branch, names);
-                forget(else_branch.as_deref_mut().unwrap_or_default(), names);
-            }
-            Stmt::TryCatch {
-                try_branch,
-                catch_branch,
-            } => {
-                forget(try_branch, names);
-                forget(catch_branch, names);
-            }
-            _ => {}
-        }
-    }
-}
-
 /// The variable that `node` (for-each, resource, lambda parameter) declares, without a value.
 pub(super) fn unknown(node: Node, source: &str) -> Option<Stmt> {
     let name = node.child_by_field_name("name").unwrap_or(node);
     node_text(name, source).ok().map(declare_unknown)
-}
-
-fn declare_unknown(name: String) -> Stmt {
-    Stmt::Declaration {
-        name,
-        dtype: None,
-        value: Expr::Empty,
-    }
 }
 
 fn lambda_parameters(node: Node, source: &str) -> Vec<Stmt> {
@@ -224,22 +192,16 @@ fn parse_switch(node: Node, source: &str) -> Vec<Stmt> {
 
 /// Can `node` leave the loop run or the `switch` around it?
 pub(super) fn has_break(node: Node) -> bool {
-    let mut pending = vec![node];
-    while let Some(current) = pending.pop() {
-        match current.kind() {
-            "break_statement" | "continue_statement" => return true,
-            // Theirs leave only them.
-            "for_statement"
-            | "enhanced_for_statement"
-            | "while_statement"
-            | "do_statement"
-            | "switch_expression"
-            | "lambda_expression"
-            | "class_body" => {}
-            _ => pending.extend(named_operands(current)),
-        }
-    }
-    false
+    let own = [
+        "for_statement",
+        "enhanced_for_statement",
+        "while_statement",
+        "do_statement",
+        "switch_expression",
+        "lambda_expression",
+        "class_body",
+    ];
+    blocks::has_break(node, &own)
 }
 
 /// Does the last statement of `node` leave the `switch`?
@@ -264,86 +226,6 @@ fn is_default(case: Node, source: &str) -> bool {
     case.named_children(&mut case.walk())
         .filter(|child| child.kind() == "switch_label")
         .any(|label| node_text(label, source).is_ok_and(|text| text.ends_with("default")))
-}
-
-/// The `body` of the loop `node`: each value that it assigns can come from the run before.
-fn may_repeat(node: Node, mut body: Vec<Stmt>, source: &str) -> Vec<Stmt> {
-    let mut unknown = counters(node, source);
-    forget(&mut body, &unknown);
-    let mut assigned = Vec::new();
-    collect_bound(&body, &mut unknown, &mut assigned);
-    // What the body declares has no value yet.
-    assigned.retain(|(_, value)| !unknown.iter().any(|name| reads(value, name)));
-    let mut stmts: Vec<Stmt> = unknown.into_iter().map(declare_unknown).collect();
-    for (name, value) in assigned {
-        stmts.extend(may_run(vec![Stmt::Assignment { name, value }]));
-    }
-    stmts.extend(body);
-    may_run(stmts)
-}
-
-/// The names that `stmts` declare, and each assignment once. Not `url += x`: that has a new
-/// value in every run.
-fn collect_bound(
-    stmts: &[Stmt],
-    declared: &mut BTreeSet<String>,
-    assigned: &mut Vec<(String, Expr)>,
-) {
-    for stmt in stmts {
-        match stmt {
-            Stmt::Declaration { name, .. } => {
-                declared.insert(name.clone());
-            }
-            Stmt::Assignment { name, value } if !reads(value, name) => {
-                let assignment = (name.clone(), value.clone());
-                if !assigned.contains(&assignment) {
-                    assigned.push(assignment);
-                }
-            }
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                collect_bound(then_branch, declared, assigned);
-                let other = else_branch.as_deref().unwrap_or_default();
-                collect_bound(other, declared, assigned);
-            }
-            Stmt::TryCatch {
-                try_branch,
-                catch_branch,
-            } => {
-                collect_bound(try_branch, declared, assigned);
-                collect_bound(catch_branch, declared, assigned);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn reads(expr: &Expr, name: &str) -> bool {
-    match expr {
-        Expr::Var(read) => read == name,
-        Expr::Concat(left, right) => reads(left, name) || reads(right, name),
-        Expr::Call { receiver, args, .. } => {
-            receiver.iter().any(|r| reads(r, name)) || args.iter().any(|arg| reads(arg, name))
-        }
-        _ => false,
-    }
-}
-
-/// Statements of a block that may not run at all.
-pub(super) fn may_run(stmts: Vec<Stmt>) -> Vec<Stmt> {
-    match stmts.as_slice() {
-        [
-            Stmt::If {
-                condition: Expr::Empty,
-                else_branch: Some(other),
-                ..
-            },
-        ] if other.is_empty() => stmts,
-        _ => either(vec![stmts, vec![]]),
-    }
 }
 
 /// A `return` in a lambda is not one of the method around it.

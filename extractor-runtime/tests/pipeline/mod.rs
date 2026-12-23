@@ -18,5 +18,6 @@ mod java_url_variable;
 mod literal_destinations;
 mod module_resolution;
 mod pass3_evaluation;
+mod python_nested_blocks;
 mod rest_client_identification;
 mod type_inference;

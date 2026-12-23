@@ -6,7 +6,9 @@ use models::{
 };
 use tree_sitter::Node;
 
+use super::blocks::{parse_contained, parse_finally, parse_loop, parse_match};
 use crate::{
+    blocks::{MAX_LEAVES, has_break, may_stop_after_each},
     call_site::either,
     error::ParseError,
     python::{env_lookup::env_lookup, matcher::python_convert_full_header_to_mangled_name},
@@ -113,12 +115,13 @@ pub(crate) fn parse_callable_parameters(node: Node, source: &str) -> Vec<Paramet
     params
 }
 
-fn parse_block(
+pub(super) fn parse_block(
     node: Node,
     source: &str,
     scope_vars: &mut HashSet<String>,
 ) -> Result<Vec<Stmt>, ParseError> {
     let mut stmts = Vec::new();
+    let mut groups = Vec::new();
     let mut cursor = node.walk();
 
     for child in node.named_children(&mut cursor) {
@@ -192,27 +195,45 @@ fn parse_block(
                     .map_or(Ok(Expr::Empty), |n| parse_expr(*n, source))?;
                 stmts.push(Stmt::Return(expr));
             }
+            "for_statement" | "while_statement" => {
+                stmts.extend(parse_loop(child, source, scope_vars));
+            }
+            "match_statement" => stmts.extend(parse_match(child, source, scope_vars)),
             _ => {}
         }
+        if groups.len() < MAX_LEAVES && has_break(child, &OWN_BREAKS) {
+            groups.push(std::mem::take(&mut stmts));
+        }
     }
-    Ok(stmts)
+    groups.push(stmts);
+    Ok(may_stop_after_each(groups))
 }
 
-/// Are the names that a statement binds known, those of the blocks below it included?
+/// Statements whose `break`s leave only them.
+const OWN_BREAKS: [&str; 4] = [
+    "for_statement",
+    "while_statement",
+    "function_definition",
+    "class_definition",
+];
+
+/// Is the value known that a statement gives to its names?
 fn is_read(stmt: Node) -> bool {
-    let augmented = stmt
-        .named_child(0)
-        .is_some_and(|inner| inner.kind() == "augmented_assignment");
-    match stmt.kind() {
-        "for_statement" | "while_statement" | "match_statement" => false,
-        _ => !augmented,
-    }
+    stmt.named_child(0)
+        .is_none_or(|inner| inner.kind() != "augmented_assignment")
+}
+
+/// The names that code below `node` binds, without a value.
+fn unread(node: Node, source: &str) -> Vec<Stmt> {
+    let names = bound_names(node, false, source).into_iter();
+    names.map(Stmt::Unread).collect()
 }
 
 /// The names that code below `node` binds, not that of nested functions and classes.
-fn unread(node: Node, source: &str) -> Vec<Stmt> {
+/// `is_target`: `node` itself is what gets a value.
+pub(super) fn bound_names(node: Node, is_target: bool, source: &str) -> Vec<String> {
     let mut names = Vec::new();
-    let mut pending = vec![(node, false)];
+    let mut pending = vec![(node, is_target)];
     while let Some((node, is_target)) = pending.pop() {
         match node.kind() {
             "identifier" if is_target => names.extend(node_text(node, source)),
@@ -232,7 +253,7 @@ fn unread(node: Node, source: &str) -> Vec<Stmt> {
             }
         }
     }
-    names.into_iter().map(Stmt::Unread).collect()
+    names
 }
 
 /// The outermost lambdas and comprehensions in the expressions of a statement, not in the
@@ -296,12 +317,12 @@ fn unpacked_names(assignment: Node, source: &str) -> Vec<String> {
 }
 
 /// Binds `name` to an unknown value, so reading it later does not fail evaluation.
-fn bind_unknown(name: String, scope_vars: &mut HashSet<String>) -> Stmt {
+pub(super) fn bind_unknown(name: String, scope_vars: &mut HashSet<String>) -> Stmt {
     bind(name, Expr::Empty, scope_vars)
 }
 
 /// The first binding of a name declares it.
-fn bind(name: String, value: Expr, scope_vars: &mut HashSet<String>) -> Stmt {
+pub(super) fn bind(name: String, value: Expr, scope_vars: &mut HashSet<String>) -> Stmt {
     if scope_vars.insert(name.clone()) {
         Stmt::Declaration {
             name,
@@ -343,7 +364,7 @@ fn parse_tuple(node: Node, source: &str) -> Result<Expr, ParseError> {
     })
 }
 
-fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
+pub(super) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
     // Boxed: this function recurses per nesting level, so its frame must stay small.
     if let Some(lookup) = parse_env_lookup(node, source) {
         return Ok(*lookup);
@@ -515,15 +536,13 @@ fn parse_try(
     let (mut catches, mut last) = (Vec::new(), Vec::new());
     for child in node.named_children(&mut node.walk()) {
         match child.kind() {
-            // Only the names they bind are read, but calls in them see the values of the `try`.
             "else_clause" => {
-                try_branch.extend(unread(child, source));
-                try_branch.push(site(child, SiteKind::Statement));
+                try_branch.push(site(child, SiteKind::Else));
+                if let Some(body) = child.child_by_field_name("body") {
+                    try_branch.extend(parse_contained(body, source, scope_vars));
+                }
             }
-            "finally_clause" => {
-                last = unread(child, source);
-                last.push(site(child, SiteKind::Finally));
-            }
+            "finally_clause" => last = parse_finally(child, source, scope_vars),
             // except_clause has no named "body" field in the tree-sitter Python grammar;
             // the suite is always the last named child (block or simple_statement).
             "except_clause" => {

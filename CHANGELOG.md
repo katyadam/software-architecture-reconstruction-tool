@@ -56,6 +56,7 @@
 - Env files anywhere in a service's directory (`svc/config/.env` for code in `svc/src/`) belong to that service, except example files and those for tests; another service's value no longer wins (#181)
 - Java: URL variables declared or changed inside loops, lambdas, `switch`, `synchronized`, `try` with resources, `finally` or an empty `catch` are evaluated; `switch` cases and several `catch` clauses are alternatives (#244)
 - Java, Python: a REST call sees the values its variables have at the call, not at the end of the method; Kafka and RabbitMQ destinations in local variables have a value (#246)
+- Python: URL and topic variables bound inside `for`, `while`, `match`, `finally` or the `else` of a loop or `try` have a value; loop targets and `match` captures hide outer names; a URL with several possible values keeps the constants in its f-strings (#249)
 
 # 0.6.0
 

@@ -83,6 +83,8 @@ pub enum SiteKind {
     Later,
     /// First in a `finally`: it also runs after a `return` in the `try`.
     Finally,
+    /// First in the `else` of a `try`: its handlers do not handle errors from there on.
+    Else,
 }
 
 #[derive(Clone, Debug)]
