@@ -6,7 +6,10 @@ use tree_sitter::Node;
 
 use crate::{
     error::ParseError,
-    java::string_format::as_concat,
+    java::{
+        blocks::{either, has_break, may_run, parse_nested, unknown},
+        string_format::as_concat,
+    },
     util::{node_field_text, node_text},
 };
 
@@ -69,51 +72,53 @@ pub fn parse_expression(text: &str) -> Option<Expr> {
     parse_expr(declarator.child_by_field_name("value")?, &code).ok()
 }
 
-fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
-    node.named_children(&mut node.walk())
-        .map(|stmt| parse_stmt(stmt, source))
-        .collect()
+/// Statements of a block, or of another node with statements in it.
+pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
+    let mut stmts = Vec::new();
+    let mut may_leave = false;
+    for part in node.named_children(&mut node.walk()) {
+        let parsed = match node.kind() {
+            "block" => parse_stmt(part, source)?,
+            _ => parse_stmt_or_block(part, source)?,
+        };
+        stmts.extend(if may_leave { may_run(parsed) } else { parsed });
+        may_leave |= has_break(part);
+    }
+    Ok(stmts)
 }
 
-fn parse_stmt(node: Node, source: &str) -> Result<Stmt, ParseError> {
+/// The statement, after those of the lambdas and `switch` expressions in its parts. Small, as
+/// each level of nested blocks needs its stack frame.
+pub(super) fn parse_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
+    match node.kind() {
+        "return_statement" | "assignment_expression" | "local_variable_declaration" => {
+            parse_value_stmt(node, source)
+        }
+        "if_statement" => parse_if(node, source),
+        "try_statement" | "try_with_resources_statement" => parse_try(node, source),
+        _ => Ok(parse_nested(node, source)),
+    }
+}
+
+/// A statement that gives a value: `return`, an assignment or a declaration.
+fn parse_value_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
+    let mut stmts = Vec::new();
     match node.kind() {
         "return_statement" => {
-            let expr = if let Some(expr_node) = first_operand(node) {
-                parse_expr(expr_node, source)?
-            } else {
-                Expr::Empty
-            };
-            Ok(Stmt::Return(expr))
+            let expr = parse_value(first_operand(node), source, &mut stmts)?;
+            stmts.push(Stmt::Return(expr));
         }
 
-        "expression_statement" => {
-            let child_node = node.child(0).ok_or(ParseError::UnsupportedNode(
-                "expression_statement should have some child".to_string(),
-            ))?;
-
-            match child_node.kind() {
-                "assignment_expression" => {
-                    let name_node =
-                        child_node
-                            .child_by_field_name("left")
-                            .ok_or(ParseError::FieldNotFound(
-                                "assignment_expression -> left".to_string(),
-                            ))?;
-                    let name = source[name_node.start_byte()..name_node.end_byte()].to_string();
-
-                    let value_node = child_node.child_by_field_name("right").ok_or(
-                        ParseError::FieldNotFound("assignment_expression -> right".to_string()),
-                    )?;
-
-                    let mut value = parse_expr(value_node, source)?;
-                    if node_field_text(child_node, "operator", source)? == "+=" {
-                        value = Expr::Concat(Box::new(Expr::Var(name.clone())), Box::new(value));
-                    }
-
-                    Ok(Stmt::Assignment { name, value })
-                }
-                _ => Ok(Stmt::Empty),
+        "assignment_expression" => {
+            let name = node_field_text(node, "left", source)?;
+            let right = node.child_by_field_name("right");
+            let mut value = parse_value(right, source, &mut stmts)?;
+            match node_field_text(node, "operator", source)?.as_str() {
+                "=" => {}
+                "+=" => value = Expr::Concat(Box::new(Expr::Var(name.clone())), Box::new(value)),
+                _ => value = Expr::Empty,
             }
+            stmts.push(Stmt::Assignment { name, value });
         }
         "local_variable_declaration" => {
             let declarator = node
@@ -123,87 +128,100 @@ fn parse_stmt(node: Node, source: &str) -> Result<Stmt, ParseError> {
 
             let datatype = node_field_text(node, "type", source)?;
             let name = node_field_text(declarator, "name", source)?;
-
-            let value = if let Some(value_node) = declarator.child_by_field_name("value") {
-                parse_expr(value_node, source)?
-            } else {
-                Expr::Empty
-            };
-
-            Ok(Stmt::Declaration {
+            let value = declarator.child_by_field_name("value");
+            let value = parse_value(value, source, &mut stmts)?;
+            stmts.push(Stmt::Declaration {
                 name,
                 dtype: Some(datatype),
                 value,
-            })
+            });
         }
 
-        "if_statement" => {
-            let condition_node =
-                node.child_by_field_name("condition")
-                    .ok_or(ParseError::FieldNotFound(
-                        "if statement should have condition".to_string(),
-                    ))?;
-            let condition = parse_expr(condition_node, source)?;
-
-            let then_branch_node =
-                node.child_by_field_name("consequence")
-                    .ok_or(ParseError::FieldNotFound(
-                        "if statement should have then block".to_string(),
-                    ))?;
-            let then_branch = parse_stmt_or_block(then_branch_node, source)?;
-
-            let else_branch: Option<Vec<Stmt>> =
-                if let Some(n) = node.child_by_field_name("alternative") {
-                    let else_statements = parse_stmt_or_block(n, source)?;
-                    Some(else_statements)
-                } else {
-                    None
-                };
-
-            Ok(Stmt::If {
-                condition,
-                then_branch,
-                else_branch,
-            })
-        }
-
-        "try_statement" => {
-            let try_body_node = node
-                .child_by_field_name("body")
-                .ok_or(ParseError::FieldNotFound("try body".to_string()))?;
-            let try_branch = parse_block(try_body_node, source)?;
-
-            // Collect all catch_clause children (not a named field on try_statement).
-            let mut catch_branch: Vec<Stmt> = Vec::new();
-            let mut cursor = node.walk();
-            for child in node.named_children(&mut cursor) {
-                if child.kind() == "catch_clause"
-                    && let Some(body) = child.child_by_field_name("body")
-                {
-                    catch_branch.extend(parse_block(body, source)?);
-                }
-            }
-
-            if catch_branch.is_empty() {
-                // try with no catch: treat as a plain block
-                Ok(Stmt::Empty)
-            } else {
-                Ok(Stmt::TryCatch {
-                    try_branch,
-                    catch_branch,
-                })
-            }
-        }
-
-        _ => Ok(Stmt::Empty),
+        _ => {}
     }
+    Ok(stmts)
 }
 
-fn parse_stmt_or_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
+/// The value of `node`; the statements inside it go to `stmts`.
+fn parse_value(
+    node: Option<Node>,
+    source: &str,
+    stmts: &mut Vec<Stmt>,
+) -> Result<Expr, ParseError> {
+    let Some(node) = node else {
+        return Ok(Expr::Empty);
+    };
+    stmts.extend(may_run(parse_nested(node, source)));
+    parse_expr(node, source)
+}
+
+fn parse_if(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
+    let mut stmts = Vec::new();
+    let condition_node = node
+        .child_by_field_name("condition")
+        .ok_or(ParseError::FieldNotFound(
+            "if statement should have condition".to_string(),
+        ))?;
+    stmts.extend(may_run(parse_nested(condition_node, source)));
+    let condition = parse_expr(condition_node, source)?;
+
+    let then_branch_node =
+        node.child_by_field_name("consequence")
+            .ok_or(ParseError::FieldNotFound(
+                "if statement should have then block".to_string(),
+            ))?;
+    let then_branch = parse_stmt_or_block(then_branch_node, source)?;
+
+    let else_branch: Option<Vec<Stmt>> = if let Some(n) = node.child_by_field_name("alternative") {
+        let else_statements = parse_stmt_or_block(n, source)?;
+        Some(else_statements)
+    } else {
+        None
+    };
+
+    stmts.push(Stmt::If {
+        condition,
+        then_branch,
+        else_branch,
+    });
+    Ok(stmts)
+}
+
+fn parse_try(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
+    let mut try_branch = Vec::new();
+    let mut catches = Vec::new();
+    let mut last = Vec::new();
+    for child in node.named_children(&mut node.walk()) {
+        match child.kind() {
+            "resource_specification" => {
+                for resource in child.named_children(&mut child.walk()) {
+                    try_branch.extend(parse_nested(resource, source));
+                    try_branch.extend(unknown(resource, source));
+                }
+            }
+            "block" => try_branch.extend(parse_block(child, source)?),
+            "catch_clause" => {
+                if let Some(body) = child.child_by_field_name("body") {
+                    catches.push(parse_block(body, source)?);
+                }
+            }
+            "finally_clause" => last = may_run(parse_nested(child, source)),
+            _ => {}
+        }
+    }
+    let mut stmts = vec![Stmt::TryCatch {
+        try_branch,
+        catch_branch: either(catches),
+    }];
+    stmts.extend(last);
+    Ok(stmts)
+}
+
+pub(super) fn parse_stmt_or_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
     if node.kind() == "block" {
         parse_block(node, source)
     } else {
-        Ok(vec![parse_stmt(node, source)?])
+        parse_stmt(node, source)
     }
 }
 
