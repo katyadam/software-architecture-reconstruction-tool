@@ -15,7 +15,7 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
-    definitions::{SourceTexts, definition, is_local},
+    definitions::{SourceTexts, definition, initializer_default, is_local},
     env::{Env, build_constants_env, build_file_env},
     language_backend::evaluation_for,
     pass_module::PerFileModuleConsts,
@@ -24,7 +24,7 @@ use crate::pipeline::pass3::{
 
 const DESTINATION_SEPARATOR: &str = ":";
 const SELF_ATTRIBUTE_PREFIX: &str = "self.";
-const INITIALIZER_FUNCTION_PREFIX: &str = "__init__(";
+pub(super) const INITIALIZER_FUNCTION_PREFIX: &str = "__init__(";
 const CONDITIONAL_FALLBACK_SEPARATOR: &str = " else ";
 const ATTRIBUTE_SEPARATOR: char = '.';
 const SERVICE_PATH_SEPARATORS: &[char] = &['/', '\\', '-', '_'];
@@ -310,21 +310,6 @@ impl<'a> Resolver<'a> {
 
 fn env_lookup_in(text: &str, file: &TypedFileRecord) -> Option<EnvLookup> {
     evaluation_for(file.language)?.env_lookup(text)
-}
-
-/// Literal default of the initializer parameter `name`, if all initializers agree.
-fn initializer_default(name: &str, file: &TypedFileRecord) -> Option<String> {
-    let mut defaults = file
-        .callables
-        .iter()
-        .filter(|c| c.metadata.name.starts_with(INITIALIZER_FUNCTION_PREFIX))
-        .flat_map(|c| &c.metadata.parameters)
-        .filter(|p| p.name == name)
-        .map(|p| unquote(p.initial_value.as_deref()?));
-    let first = defaults.next()??;
-    defaults
-        .all(|other| other == Some(first))
-        .then(|| first.to_string())
 }
 
 /// Resolves an exact name from the evaluated environment.

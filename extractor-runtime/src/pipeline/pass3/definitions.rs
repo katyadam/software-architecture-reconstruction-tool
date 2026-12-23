@@ -63,6 +63,25 @@ fn stored(value: &str) -> &str {
     value.trim_matches(['"', '\''])
 }
 
+/// Literal default of the initializer parameter `name`, if all initializers agree.
+pub(super) fn initializer_default(name: &str, file: &TypedFileRecord) -> Option<String> {
+    let mut defaults = file
+        .callables
+        .iter()
+        .filter(|c| {
+            c.metadata
+                .name
+                .starts_with(super::message_edges::INITIALIZER_FUNCTION_PREFIX)
+        })
+        .flat_map(|c| &c.metadata.parameters)
+        .filter(|p| p.name == name)
+        .map(|p| unquote(p.initial_value.as_deref()?));
+    let first = defaults.next()??;
+    defaults
+        .all(|other| other == Some(first))
+        .then(|| first.to_string())
+}
+
 /// Whether the function of `edge` itself declares the first word of `name`, or of an
 /// operand if it is a concatenation.
 pub(super) fn is_local(name: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
