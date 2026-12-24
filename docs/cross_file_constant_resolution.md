@@ -89,7 +89,7 @@ The result is `PerFileModuleConsts`: `HashMap<file_path, HashMap<var_name, liter
 
 **Known behavior:** `rstrip("/")` currently acts as identity — the symbolic
 evaluator returns the receiver unchanged for unknown method calls on a string
-(`statix/src/symbolic.rs::visit_call`). URIs therefore keep any trailing slash
+(`statix/src/symbolic/visitor.rs::visit_call`). URIs therefore keep any trailing slash
 present in the class field default.
 
 **UPPER_SNAKE_CASE clash:** `pass2::collect_constants` captures `UPPER_SNAKE_CASE`
