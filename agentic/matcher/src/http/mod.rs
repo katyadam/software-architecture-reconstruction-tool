@@ -13,7 +13,7 @@ use models::interaction_kind::{
 };
 
 use crate::services::Services;
-use segments::{has_evidence, is_var, literals, match_tag, segments};
+use segments::{has_evidence, has_word_evidence, is_var, literals, match_tag, segments};
 
 /// How a candidate was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,15 +61,16 @@ pub fn candidates<'a>(
     let c = segments(target);
     let leading_hole = !target.contains("://") && c.first().is_some_and(|s| is_var(s));
 
-    let found = scope
+    let mut found: Vec<Found> = scope
         .iter()
         .filter_map(|e| {
             let s = segments(path(e));
-            match_tag(&c, &s, leading_hole, host_known)
-                .filter(|_| has_evidence(&c, &s, host_known))
-                .map(|t| (*e, t, s))
+            match_tag(&c, &s, leading_hole, host_known).map(|t| (*e, t, s))
         })
         .collect();
+    let is_sure = |s: &[&str]| has_evidence(&c, s, host_known);
+    let any_sure = found.iter().any(|(_, _, s)| is_sure(s));
+    found.retain(|(_, _, s)| is_sure(s) || !any_sure && has_word_evidence(&c, s));
 
     let mut kept = drop_dominated(&c, drop_suffix_if_full(found));
     kept.sort_by(|(a, _), (b, _)| sort_key(a).cmp(&sort_key(b)));

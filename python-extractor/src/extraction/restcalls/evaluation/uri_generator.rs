@@ -14,7 +14,7 @@ use statix::{
 
 use super::helper_calls::bind_url;
 use crate::extraction::restcalls::identification::method_call::{
-    is_call_without_path, url_argument,
+    is_call_without_path, is_dotted_name, is_text_without_path, url_argument,
 };
 
 type ResolvedPart = Vec<String>;
@@ -35,12 +35,14 @@ const MAX_TARGET_URIS: usize = 256;
 /// 3 possible values respectively produce 6 URIs. At most `MAX_TARGET_URIS` (256) are
 /// returned: the first ones in that combination order.
 ///
-/// The value of [`URL`], if it is a path, counts instead of the template.
+/// The value of [`URL`], if it is a path, counts instead of the template. A template that is
+/// text without a path gives only the results that are a target.
 pub fn generate_target_uris(
     template: &str,
     analysis_result: &AnalysisResult,
     enums_map: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
+    let needs_path = is_text_without_path(template);
     // Like `d.get("key")`, unless a helper gives a path.
     let template = match has_path(analysis_result.final_env.get(URL)) {
         true => URL,
@@ -50,7 +52,11 @@ pub fn generate_target_uris(
     let resolved_parts: Vec<ResolvedPart> =
         get_resolved_parts(template, analysis_result, enums_map);
 
-    combine(resolved_parts)
+    let mut uris = combine(resolved_parts);
+    if needs_path {
+        uris.retain(|uri| is_target(uri));
+    }
+    uris
 }
 
 /// `template` with the names of a concatenation as holes: `self.base + path` ->
@@ -149,6 +155,36 @@ fn has_path(bound: Option<&(Option<String>, Expr)>) -> bool {
             text.contains("://") || text.starts_with('/') || is_open
         })
     })
+}
+
+/// `http://beta/x`, `/x`, or `/x` after an unknown base: `{base}/x`, `os.environ["BASE"]/x`. Not
+/// `key:http://beta/x`, and not `http://beta{path}`, which has no known path.
+fn is_target(uri: &str) -> bool {
+    let has_holes = uri.contains(['{', '}']);
+    let is_known = |path: &str| {
+        let mut texts = path.split(['{', '}']).step_by(2);
+        texts.any(|text| text.contains(char::is_alphanumeric))
+    };
+    path_of(uri).is_some_and(|path| !has_holes || is_known(path))
+}
+
+/// The path of a URL or after an unknown base, `None` for other text.
+fn path_of(uri: &str) -> Option<&str> {
+    let mut rest = uri;
+    while let Some((_, after)) = rest.strip_prefix('{').and_then(|hole| hole.split_once('}')) {
+        rest = after;
+    }
+    if rest.starts_with('/') {
+        return Some(rest);
+    }
+    let schemes = [rest.strip_prefix("://"), uri.strip_prefix("http://")];
+    let schemes = schemes.into_iter().chain([uri.strip_prefix("https://")]);
+    if let Some(address) = schemes.flatten().next() {
+        return Some(address.split_once('/').map_or("", |(_, path)| path));
+    }
+    // The value of a constant can be source text: `os.getenv("BASE", "http://beta")`.
+    let (base, path) = uri.split_once(")/").or_else(|| uri.split_once("]/"))?;
+    is_dotted_name(base.split(['(', '[']).next()?).then_some(path)
 }
 
 /// Each text that has one value of every part.

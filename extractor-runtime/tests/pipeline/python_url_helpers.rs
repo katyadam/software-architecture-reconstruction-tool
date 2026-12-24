@@ -226,3 +226,61 @@ fn names_of_the_module_of_the_helper() {
     let got = in_class("self.url()", "", url, "", &[]);
     assert_eq!(got, [[URL], [URL]]);
 }
+
+/// `call` after some constants, in a function with the parameters `v` and `cache`.
+fn glued(call: &str) -> Vec<String> {
+    let names = "import requests\n\nBASE = 'http://beta'\nPATH = '/items'\nKEY = 'items'\nSLASH = 'http://beta/'\n\ndef make():\n    return 'http://beta/items'\n";
+    let code = format!("{names}\ndef go(v, cache):\n    {call}\n");
+    targets(&[("svc/client.py", &code)])
+}
+
+/// The slash of a URL can be in the values only (#322).
+#[test]
+fn parts_glued_without_a_slash() {
+    for (url, expected) in [
+        ("f'{BASE}{PATH}'", URL),
+        ("f'{BASE}{PATH}{v.query}'", "http://beta/items{v.query}"),
+        ("f'{BASE}' + PATH", URL),
+        ("BASE + f'{PATH}'", URL),
+        ("f'{v.base}{PATH}'", "{v.base}/items"),
+        ("f'{v.scheme}{v.host}{PATH}'", "{v.scheme}{v.host}/items"),
+        ("f'{BASE}'", "http://beta"),
+        ("f'{make()}'", URL),
+    ] {
+        assert_eq!(glued(&format!("requests.get({url})")), [expected], "{url}");
+    }
+    for base in ["os.environ['BASE']", "os.getenv('BASE', 'http://beta')"] {
+        let code = format!(
+            "BASE = {base}\n\ndef go(v):\n    requests.get(f'{{BASE}}{{v.path}}')\n    requests.get(f'{{BASE}}{{PATH}}')\n\nPATH = '/items'\n"
+        );
+        let found = targets(&[("svc/client.py", &code)]);
+        assert_eq!(found, [format!("{base}/items")]);
+    }
+    let wrapper = "BASE = 'http://beta'\n\ndef fetch(path):\n    requests.get(f'{BASE}{path}')\n\nfetch('/items')\n";
+    assert_eq!(targets(&[("svc/client.py", wrapper)]), [URL]);
+    let module = "from urllib.request import urlopen\n\nBASE = 'http://beta'\nPATH = '/items'\nurlopen(f'{BASE}{PATH}')\n";
+    assert_eq!(targets(&[("svc/client.py", module)]), [URL]);
+}
+
+#[test]
+fn glued_parts_that_are_no_url() {
+    for key in [
+        "f'{v.a}{v.b}'",
+        "f'{KEY}'",
+        "f'user:{v.id}'",
+        "KEY + '_key'",
+        "KEY + f'{v.id}_key'",
+        "f'page:{BASE}{PATH}'",
+        "f'{v.id}:{PATH}'",
+        "f'{BASE}{v.path}'",
+        "f'page_{BASE}{PATH}'",
+        "f'{v.id}{BASE}{PATH}'",
+        "f'page:{v.id}{PATH}'",
+        "f'{SLASH}{v.path}'",
+        "f'page:{make()}'",
+    ] {
+        assert!(glued(&format!("cache.get({key})")).is_empty(), "{key}");
+    }
+    let body = "KEY = 'items'\n\nclass C:\n    x = conf.get(f'{KEY}{KEY}')\n";
+    assert!(targets(&[("svc/client.py", body)]).is_empty());
+}

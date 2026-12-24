@@ -928,14 +928,27 @@ fn inline_concat_literal_with_plus_takes_plain_path() {
 }
 
 #[test]
-fn inline_concat_without_path_literal_is_not_a_restcall() {
+fn text_without_names_or_path_is_not_a_restcall() {
     for statement in [
-        r#"settings.get(BASE + "_key")"#,
-        r#"settings.get(BASE + '_key')"#,
-        r#"settings.get(BASE + f"{a}_key")"#,
+        r#"settings.get("key")"#,
+        r#"settings.get(f"key")"#,
+        r#"settings.get("a" + "b")"#,
         r#"settings.get(lookup(a) + "_key")"#,
     ] {
         assert_eq!(identified(statement), Vec::<String>::new(), "{statement}");
+    }
+}
+
+/// Their values decide later if they are a URL.
+#[test]
+fn names_glued_without_a_path_are_kept() {
+    for (statement, expected) in [
+        (r#"requests.get(f"{BASE}{path}")"#, r#"f"{BASE}{path}""#),
+        ("requests.get(rf'{BASE}{path}')", r#"f"{BASE}{path}""#),
+        (r#"requests.get(BASE + "x")"#, r#"{BASE} + "x""#),
+        (r#"requests.get(f"{BASE}" + path)"#, r#"f"{BASE}" + {path}"#),
+    ] {
+        assert_eq!(identified(statement), vec![expected], "{statement}");
     }
 }
 
