@@ -224,5 +224,5 @@ fn names_of_the_module_of_the_helper() {
     // The object of the helper is that of the caller.
     let url = "    def __init__(self):\n        self.host = 'http://beta'\n\n    def url(self):\n        return f'{self.host}/items'\n";
     let got = in_class("self.url()", "", url, "", &[]);
-    assert_eq!(got, [["{self.host}/items"], ["{self.host}/items"]]);
+    assert_eq!(got, [[URL], [URL]]);
 }

@@ -4,7 +4,8 @@ use models::{
     DestinationField, MessageDestinationKind, MessageEdge, ParsedCallStatement, ParsedCallable,
     ir::project::{ProjectIR, Sited, TypedFileRecord},
 };
-use statix::{callables::IndexedCallables, expr::text_default, strings::unquote};
+use statix::{callables::IndexedCallables, expr::text_default, objects::Object, strings::unquote};
+use std::collections::HashMap;
 
 use crate::{
     language_rules::rules,
@@ -13,7 +14,8 @@ use crate::{
         callers::{bindings_at, calls_of},
         definitions::declares,
         env::Env,
-        local_values::{has_locals, reads_locals, with_local_values},
+        evaluations::Evaluations,
+        local_values::{has_locals, reads_locals, reads_objects, with_local_values},
         message_edges::{Resolver, env_lookup_in, resolve_fields},
     },
 };
@@ -24,6 +26,7 @@ pub(super) struct MessageFiles<'a> {
     pub resolver: &'a Resolver<'a>,
     pub callables: &'a IndexedCallables<'a>,
     pub env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
+    pub evaluations: &'a Evaluations<'a>,
 }
 
 /// One file with the values of its names.
@@ -32,11 +35,24 @@ pub(super) struct MessageFile<'a> {
     file: &'a TypedFileRecord,
     pub env: Env,
     evaluation: Option<FileEvaluation<'a>>,
+    /// What each function of an edge sees of the objects that it can run on.
+    objects: HashMap<String, Vec<Object>>,
 }
 
 impl<'a> MessageFiles<'a> {
     pub fn open(&'a self, file: &'a TypedFileRecord) -> MessageFile<'a> {
-        self.open_with(file, reads_locals(file))
+        let functions = file
+            .raw_message_edges
+            .iter()
+            .map(|e| e.function_hash.as_str());
+        let objects = self
+            .evaluations
+            .objects_of(file, &functions.collect::<Vec<_>>());
+        let evaluates = reads_locals(file) || reads_objects(file, &objects);
+        MessageFile {
+            objects,
+            ..self.open_with(file, evaluates)
+        }
     }
 
     fn open_with(&'a self, file: &'a TypedFileRecord, evaluates: bool) -> MessageFile<'a> {
@@ -52,15 +68,50 @@ impl<'a> MessageFiles<'a> {
             file,
             env,
             evaluation,
+            objects: HashMap::new(),
         }
     }
 }
 
 impl MessageFile<'_> {
-    /// `edge` once for each combination of values its local variables can have: with the defaults
-    /// of the parameters, and with the arguments of each call of its function.
+    /// `edge` once for each combination of values that its names can have, for each object that its
+    /// function can run on.
     pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Vec<MessageEdge> {
-        let mut edges = self.with_values_in(edge, &edge.function_hash);
+        let objects = self.objects.get(&edge.function_hash).cloned();
+        let objects = objects.unwrap_or_else(|| vec![Object::new()]);
+        let mut found: Vec<_> = objects
+            .iter()
+            .flat_map(|object| self.with_object(edge, object))
+            .collect();
+        // The default of a parameter is a possible value, also if each object got another one.
+        if objects.iter().any(|object| !object.is_empty()) {
+            let defaults = self.with_object(edge, &Object::new()).into_iter();
+            found.extend(defaults.filter(|e| *e != edge.item && !has_locals(e, self.file)));
+            found.extend(self.setting_like(edge));
+        }
+        let mut edges = Vec::new();
+        for edge in found {
+            if !edges.contains(&edge) {
+                edges.push(edge);
+            }
+        }
+        edges
+    }
+
+    /// `edge` if a field reads like a setting without a known value. Other code can make an object
+    /// with that one, so the edge stays, marked as unresolved.
+    fn setting_like(&self, edge: &MessageEdge) -> Option<MessageEdge> {
+        let resolved = resolve_fields(edge, self.file, &self.env, self.files.resolver);
+        let is_lookup = |text: &str| env_lookup_in(text, self.file).is_some();
+        let mut unknown = resolved.unresolved.iter();
+        unknown
+            .any(|u| u.guess || resolved.field(u.field).is_some_and(is_lookup))
+            .then(|| edge.clone())
+    }
+
+    /// With the defaults of the parameters, and with the arguments of each call of the function.
+    fn with_object(&mut self, edge: &Sited<MessageEdge>, object: &Object) -> Vec<MessageEdge> {
+        let mut edges = self.with_values_in(edge, &edge.function_hash, object);
         if edges == [edge.item.clone()] {
             return edges;
         }
@@ -80,7 +131,7 @@ impl MessageFile<'_> {
                 break;
             };
             let key = evaluation.add_variant(&edge.function_hash, variant);
-            for called in self.with_values_in(edge, &key) {
+            for called in self.with_values_in(edge, &key, object) {
                 if !has_locals(&called, self.file) && !edges.contains(&called) {
                     edges.push(called);
                 }
@@ -90,7 +141,12 @@ impl MessageFile<'_> {
     }
 
     /// `function_hash`: names the function, or a variant of it.
-    fn with_values_in(&self, edge: &Sited<MessageEdge>, function_hash: &str) -> Vec<MessageEdge> {
+    fn with_values_in(
+        &self,
+        edge: &Sited<MessageEdge>,
+        function_hash: &str,
+        object: &Object,
+    ) -> Vec<MessageEdge> {
         let MessageFiles {
             project_ir,
             resolver,
@@ -102,7 +158,8 @@ impl MessageFile<'_> {
         };
         match &self.evaluation {
             Some(evaluation) => {
-                with_local_values(edge, function_hash, self.file, evaluation, is_value)
+                let function = (function_hash, object);
+                with_local_values(edge, function, self.file, evaluation, is_value)
             }
             None => vec![edge.item.clone()],
         }
@@ -181,7 +238,8 @@ impl MessageFile<'_> {
             ..edge.clone()
         };
         let edge = Sited::at(call, edge);
-        let edges = self.with_values_in(&edge, &edge.function_hash).into_iter();
+        let edges = self.with_values_in(&edge, &edge.function_hash, &Object::new());
+        let edges = edges.into_iter();
         edges
             .filter(|edge| edge.topic.as_deref().is_some_and(is_known))
             .map(|edge| resolve_fields(&edge, self.file, &self.env, self.files.resolver))

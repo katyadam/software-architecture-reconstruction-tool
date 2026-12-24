@@ -20,8 +20,8 @@ use statix::{
 };
 
 use super::{
-    helpers::{Class, Helper, KEY, is_self, passed, simple_name},
-    names::Names,
+    helpers::{Helper, KEY, is_self, passed, simple_name},
+    names::{Class, Names},
 };
 use crate::extraction::{
     module::MODULE_CALLABLE_NAME, restcalls::identification::method_call::url_argument,
@@ -99,7 +99,7 @@ pub(super) struct Scope<'a> {
 
 impl<'a> Scope<'a> {
     /// Classes with textually equal methods share the hash: the call can be in either.
-    fn of_caller(file: &'a TypedFileRecord, hash: &str) -> Self {
+    pub(super) fn of_caller(file: &'a TypedFileRecord, hash: &str) -> Self {
         let classes = file.declared_types.classes.iter();
         let mut owners = classes.filter(|(_, class)| class.has_method(hash));
         let owner = owners.next().filter(|_| owners.next().is_none());

@@ -1,0 +1,308 @@
+//! Which objects a method runs on, and what their attributes are: `self.x` gets its value in the
+//! constructor, in the body of the class or in another method.
+
+use std::collections::HashMap;
+
+use models::{
+    ParsedCallStatement, ParsedCallable,
+    ir::{ast::Expr, project::TypedFileRecord},
+};
+use statix::{
+    objects::{Env, Evaluate, Object},
+    python::parser::{KEYWORD, parse_expression},
+    symbolic::{has_text, leaves},
+};
+
+use super::{
+    helper_calls::Scope,
+    helpers::simple_name,
+    names::{Class, Names, is_same},
+    object_values::{Made, Values, field},
+};
+
+/// How many objects are followed that make each other.
+const MAX_MAKERS: usize = 3;
+
+/// A call that makes an object, and the file it is in.
+type Maker<'a> = (&'a TypedFileRecord, &'a ParsedCallStatement);
+
+/// The names that each of `functions`, hashes in `file`, sees: once per kind of object that it
+/// can run on, as the values of two objects do not belong together.
+pub fn objects_of<'a>(
+    file: &'a TypedFileRecord,
+    functions: &[&str],
+    files: &'a [TypedFileRecord],
+    evaluate: &dyn Evaluate,
+) -> HashMap<String, Vec<Object>> {
+    let values = Values {
+        names: Names::new(files),
+        evaluate,
+    };
+    let finder = Finder { values, files };
+    let of_classes = finder.class_variables(file);
+    let mut objects = HashMap::new();
+    for hash in functions {
+        objects.entry(hash.to_string()).or_insert_with(|| {
+            let mut found = Vec::new();
+            for names in finder.seen_by(file, hash, MAX_MAKERS) {
+                let mut object = known(names);
+                object.extend(of_classes.clone());
+                if !found.contains(&object) {
+                    found.push(object);
+                }
+            }
+            found
+        });
+    }
+    objects
+}
+
+/// Those of `names` whose values are all known.
+fn known(names: Env) -> Object {
+    let text = |value: &Expr| match value {
+        Expr::Literal(text) if has_text(value) => Some(text.clone()),
+        _ => None,
+    };
+    let texts = |value: &Expr| {
+        leaves(value)
+            .into_iter()
+            .map(text)
+            .collect::<Option<Vec<_>>>()
+    };
+    let names = names.into_iter();
+    names
+        .filter_map(|(name, (_, value))| Some((name, texts(&value)?)))
+        .collect()
+}
+
+struct Finder<'a, 'e> {
+    values: Values<'a, 'e>,
+    files: &'a [TypedFileRecord],
+}
+
+impl<'a> Finder<'a, '_> {
+    /// The attributes of each object that the function `hash` of `file` can run on, in a
+    /// constructor also its parameters. One without names if it is in no class.
+    fn seen_by(&self, file: &'a TypedFileRecord, hash: &str, depth: usize) -> Vec<Env> {
+        let method = method_around(file, hash);
+        let class = method.and_then(|method| {
+            let scope = Scope::of_caller(file, &method.metadata.hash);
+            Some((method, scope.class?))
+        });
+        let (Some((method, class)), true) = (class, depth > 0) else {
+            return vec![Env::new()];
+        };
+        let subclasses = self.subclasses(class).into_iter();
+        let mut classes: Vec<_> = subclasses.filter(|c| self.runs(*c, method)).collect();
+        classes.push(class);
+        // An abstract class: nobody makes it, but its subclasses.
+        classes.retain(|c| !self.makers(*c).is_empty() || self.subclasses(*c).is_empty());
+        if classes.is_empty() {
+            classes.push(class);
+        }
+        let made = classes.into_iter().flat_map(|c| self.made(c, depth));
+        let made = made.map(|made| {
+            let mut names = made.attributes;
+            let mut arguments = made.arguments.into_iter();
+            if let Some((_, own)) = arguments.find(|(of, _)| of == hash) {
+                names.extend(own);
+            }
+            names
+        });
+        made.collect()
+    }
+
+    /// Can `method`, which `class` inherits, run on an object of `class`?
+    fn runs(&self, class: Class<'a>, method: &ParsedCallable) -> bool {
+        let name = simple_name(&method.metadata);
+        let Some(((file, _), own)) = self.values.names.method_of(class, name) else {
+            return true;
+        };
+        let end = format!(".{name}");
+        own.metadata.hash == method.metadata.hash
+            || calls_in(file, &own.metadata.hash)
+                .any(|call| call.metadata.function_name.ends_with(&end))
+    }
+
+    fn subclasses(&self, class: Class<'a>) -> Vec<Class<'a>> {
+        let all = self.files.iter().flat_map(|file| {
+            let classes = file.declared_types.classes.iter();
+            let derived = classes.filter(|(_, declared)| !declared.bases.is_empty());
+            derived.map(move |(name, _)| (file, name.as_str()))
+        });
+        all.filter(|other| !is_same(*other, class))
+            .filter(|other| {
+                let mut lineage = self.values.names.lineage(*other).into_iter();
+                lineage.any(|base| is_same(base, class))
+            })
+            .collect()
+    }
+
+    /// The objects of exactly `class`. If no call is known to make one, it has the defaults.
+    fn made(&self, class: Class<'a>, depth: usize) -> Vec<Made> {
+        let makers = self.makers(class);
+        let mut made: Vec<Made> = Vec::new();
+        let mut add = |object: Made| {
+            if !made.contains(&object) {
+                made.push(object);
+            }
+        };
+        for (file, call) in &makers {
+            for args in self.arguments(file, call, depth - 1) {
+                add(self.values.object(class, Some(&args)));
+            }
+        }
+        if makers.is_empty() {
+            add(self.values.object(class, None));
+        }
+        let mut related: Vec<_> = self.values.names.lineage(class);
+        related.extend(makers.iter().map(|(file, _)| (*file, "")));
+        for object in &mut made {
+            self.forget_assigned(&mut object.attributes, &related);
+        }
+        made
+    }
+
+    /// The calls that make an object of `class`. Those of tests say nothing about the running
+    /// system.
+    fn makers(&self, class: Class<'a>) -> Vec<Maker<'a>> {
+        let (declaring, name) = class;
+        let is_test = |file: &TypedFileRecord| file.language.is_test_path(&file.file_path);
+        let files = self.files.iter();
+        let files = files.filter(|file| !is_test(file) || is_test(declaring));
+        let calls = files.flat_map(|file| {
+            let is_alias = |called: &str| {
+                let mut imports = file.imports.iter();
+                imports.any(|i| i.codeword == called && i.orig_name == name)
+            };
+            let makes = move |call: &&ParsedCallStatement| {
+                let call = &call.metadata;
+                let called = call.function_name.as_str();
+                if called == "cls" {
+                    return std::ptr::eq(file, declaring)
+                        && call.enclosing_class_name.as_deref() == Some(name);
+                }
+                let last = called.rsplit('.').next().unwrap_or(called);
+                (last == name || is_alias(called))
+                    && self
+                        .values
+                        .names
+                        .class(file, called)
+                        .is_some_and(|c| is_same(c, class))
+            };
+            let calls = file.call_statements.iter().filter(makes);
+            calls.map(move |call| (file, call))
+        });
+        calls.collect()
+    }
+
+    /// The arguments of `call`, once per object that its function can run on.
+    fn arguments(
+        &self,
+        file: &'a TypedFileRecord,
+        call: &ParsedCallStatement,
+        depth: usize,
+    ) -> Vec<Vec<Expr>> {
+        let evaluate = self.values.evaluate;
+        let hash = call.metadata.enclosing_function_hash.as_deref();
+        let function = hash.and_then(|hash| evaluate.function(file, hash));
+        let Some(function) = function else {
+            return vec![self.values.arguments(file, call, &evaluate.names_of(file))];
+        };
+        let objects = self
+            .seen_by(file, &function.metadata.hash, depth)
+            .into_iter();
+        let arguments = objects.map(|known| {
+            let names = evaluate.names_at(file, &function, Some(call.offset()), &known);
+            self.values.arguments(file, call, &names)
+        });
+        arguments.collect()
+    }
+
+    /// `C.x` for each class that `file` can name.
+    fn class_variables(&self, file: &'a TypedFileRecord) -> Object {
+        let own = file.declared_types.classes.keys();
+        let imported = file.imports.iter().map(|import| &import.codeword);
+        let mut object = Object::new();
+        for name in own.chain(imported) {
+            let Some(class) = self.values.names.class(file, name) else {
+                continue;
+            };
+            let mut variables = self.values.class_body(class);
+            self.values.forget_unsure(class, &mut variables);
+            self.forget_assigned(&mut variables, &self.values.names.lineage(class));
+            let variables = known(variables).into_iter();
+            object.extend(variables.map(|(key, texts)| {
+                let variable = key.split_once('.').map_or("", |(_, variable)| variable);
+                (format!("{name}.{variable}"), texts)
+            }));
+        }
+        object
+    }
+
+    /// Drops the attributes that a file sets from outside, if it knows one of `related`.
+    fn forget_assigned(&self, attributes: &mut Env, related: &[Class<'a>]) {
+        let is_related = |file| related.iter().any(|(other, _)| std::ptr::eq(file, *other));
+        for file in self.files {
+            let mut assigned = file.declared_types.assigned.iter().map(|name| field(name));
+            if file.language.is_test_path(&file.file_path)
+                || !assigned.any(|name| attributes.contains_key(&name))
+            {
+                continue;
+            }
+            let imports = || {
+                let mut imports = file.imports.iter();
+                imports.any(|import| {
+                    let target = self.values.names.imported(&import.codeword, file);
+                    target.is_some_and(|(target, _)| is_related(target))
+                })
+            };
+            if is_related(file) || imports() {
+                for name in &file.declared_types.assigned {
+                    attributes.remove(&field(name));
+                }
+            }
+        }
+    }
+}
+
+/// The function `hash`, or the outermost one around it.
+fn method_around<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<&'a ParsedCallable> {
+    let mut callables = file.callables.iter();
+    let mut function = callables.find(|c| c.metadata.hash == hash)?;
+    // Equal texts can contain each other's hash only by a longer text.
+    while let Some(outer) = file.callables.iter().find(|c| {
+        let mut nested = c.ast.nested.iter();
+        nested.any(|n| n.hash == function.metadata.hash)
+    }) {
+        function = outer;
+    }
+    Some(function)
+}
+
+/// The calls in the function `hash` of `file`.
+pub(super) fn calls_in<'a>(
+    file: &'a TypedFileRecord,
+    hash: &str,
+) -> impl Iterator<Item = &'a ParsedCallStatement> {
+    let calls = file.call_statements.iter();
+    calls.filter(move |c| c.metadata.enclosing_function_hash.as_deref() == Some(hash))
+}
+
+/// The arguments of `call`, not evaluated. `*args` are a keyword without a name, as in the parser.
+pub(super) fn arguments_of(call: &ParsedCallStatement) -> Vec<Expr> {
+    let arguments = call.metadata.arguments.iter();
+    let arguments = arguments.map(|argument| {
+        let (name, value) = (&argument.assigned_variable, argument.value.trim());
+        let is_splat = value.starts_with('*');
+        let value = parse_expression(value).unwrap_or_default();
+        if name.is_empty() && !is_splat {
+            return value;
+        }
+        Expr::StructLiteral {
+            type_name: Some(KEYWORD.to_string()),
+            fields: vec![(name.clone(), value)],
+        }
+    });
+    arguments.collect()
+}

@@ -5,13 +5,14 @@ use std::{
 };
 
 use models::{
-    Callable,
+    Callable, ParsedCallable,
     ir::ast::{Expr, Stmt},
 };
 
 use crate::{
     call_site::{CallSite, Ends, declared, end, finally_returns, never_passed, path_to},
     callables::CallableLookup,
+    callees::KEEPS_TEXT,
     env_lookup::{ENV_LOOKUP, EnvLookup},
     error::EvalError,
     expr::{
@@ -44,6 +45,9 @@ pub struct AnalysisContext<'a> {
     /// Of a method without partial values only the last `return` counts: for names that can hold
     /// one value.
     pub last_return: bool,
+    /// A name without a value, one that unread code binds, and a call that no extractor bound are
+    /// unknown and do not fail the function.
+    pub tolerant: bool,
     /// Bound helpers that can still be evaluated: methods that call each other can have very many paths.
     helpers_left: Cell<usize>,
 }
@@ -59,6 +63,7 @@ impl<'a> AnalysisContext<'a> {
             deployed: None,
             exact: false,
             last_return: false,
+            tolerant: false,
             helpers_left: Cell::new(MAX_HELPERS),
         }
     }
@@ -312,7 +317,18 @@ impl<'a> SymbolicEvaluator<'a> {
         let callable = ctx.callables_map.get(callable_name).ok_or_else(|| {
             EvalError::NonSenseEvaluation(format!("Method {} not found", callable_name))
         })?;
+        Self::eval_function(callable_name, callable, ctx, initial_env, site, operands)
+    }
 
+    /// [`Self::eval_callable_with_env`] for `callable`, known as `callable_name`.
+    pub fn eval_function(
+        callable_name: &str,
+        callable: &'a ParsedCallable,
+        ctx: &'a AnalysisContext<'a>,
+        initial_env: &Env,
+        site: Option<CallSite>,
+        operands: &[(String, Expr)],
+    ) -> Result<AnalysisResult, EvalError> {
         let mut env = initial_env.clone();
         for param in &callable.metadata.parameters {
             let inserted_expr = match ctx.exact {
@@ -352,6 +368,13 @@ impl<'a> SymbolicEvaluator<'a> {
 }
 
 impl SymbolicEvaluator<'_> {
+    /// Value of `expr` where the names have the values in `env`.
+    pub fn eval_expression(expr: &Expr, ctx: &AnalysisContext<'_>, env: Env) -> Expr {
+        let mut evaluator = SymbolicEvaluator::new(env, ctx);
+        let value = evaluator.visit_expr(expr);
+        value.map_or(Expr::Empty, |(_, value)| evaluator.filled(&value))
+    }
+
     /// Value of `expr`; what can't be evaluated is unknown or fails the method, as the
     /// language wants it.
     fn value_of(&mut self, expr: &Expr) -> Result<Expr, EvalError> {
@@ -404,12 +427,22 @@ impl SymbolicEvaluator<'_> {
         }
     }
 
+    /// What the method `name` sees of the names here: the fields, if it runs on the same object.
+    /// The extractor binds no other methods.
+    fn shared_with(&self, name: &str) -> Env {
+        let own = self.env.iter();
+        let own = own.filter(|(field, _)| is_bound(name) && is_own_field(field));
+        own.map(|(field, value)| (field.clone(), value.clone()))
+            .collect()
+    }
+
     /// Key of the method that a call of `name` reaches.
     fn callee(&self, name: &str, arg_types: &[VarType]) -> Option<String> {
         let callables = self.ctx.callables_map;
         // The key of a callable names exactly that one.
         match callables.contains_key(name) {
             true => Some(name.to_string()),
+            false if self.ctx.tolerant => None,
             false => self
                 .ctx
                 .matcher
@@ -526,6 +559,10 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             Expr::StructLiteral { .. } => Ok((None, Expr::Empty)),
             Expr::Empty => Ok((None, Expr::Empty)),
             Expr::Joined { vals } => Ok((None, Expr::Joined { vals: vals.clone() })),
+            // The key would be the bare name of the field.
+            Expr::Attr { object, .. } if self.ctx.tolerant && !is_name(object) => {
+                Ok((None, Expr::Empty))
+            }
             Expr::Attr { object, field } => {
                 let dot_key = flatten_attr_to_dot_key(object, field);
                 match self.env.get(&dot_key).cloned() {
@@ -544,6 +581,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         self.env
             .get(name)
             .cloned()
+            .or_else(|| self.ctx.tolerant.then_some((None, Expr::Empty)))
             .ok_or(EvalError::NonSenseEvaluation(format!(
                 "variable: {name} not found in environment"
             )))
@@ -623,7 +661,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             let mut visited = self.visited.clone();
             visited.insert(m_name.clone());
             let mut local_evaluator = SymbolicEvaluator {
-                env: HashMap::new(),
+                env: self.shared_with(name),
                 ctx: self.ctx,
                 visited,
                 own: self
@@ -654,6 +692,8 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                 parsed_callable.metadata.return_type.clone(),
                 result.unwrap_or(Expr::Empty),
             ))
+        } else if self.ctx.tolerant && !KEEPS_TEXT.contains(&name) {
+            Ok((None, Expr::Empty))
         } else {
             Ok((recv_type, recv_val))
         }
@@ -696,7 +736,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         match stmt {
             Stmt::Declaration { name, dtype, value } => self.visit_declaration(name, dtype, value),
             Stmt::Assignment { name, value } => self.visit_assignment(name, value),
-            Stmt::Unread(name) if self.ctx.exact => {
+            Stmt::Unread(name) if self.ctx.exact || self.ctx.tolerant => {
                 self.env.insert(name.clone(), (None, Expr::Empty));
                 Ok(())
             }
@@ -821,6 +861,18 @@ fn is_bound(name: &str) -> bool {
     name.starts_with('$')
 }
 
+fn is_name(object: &Expr) -> bool {
+    match object {
+        Expr::Attr { object, .. } => is_name(object),
+        object => matches!(object, Expr::Var(_)),
+    }
+}
+
+/// Is `name` one of a field of the object that the method runs on?
+pub fn is_own_field(name: &str) -> bool {
+    name.starts_with("self.")
+}
+
 fn is_same_class(a: &Callable, b: &Callable) -> bool {
     a.namespace == b.namespace && a.file_path == b.file_path
 }
@@ -901,7 +953,7 @@ pub(crate) fn each_concat(left: &Expr, right: &Expr) -> Option<Expr> {
 }
 
 /// The values in `value`, each once.
-pub(crate) fn leaves(value: &Expr) -> Vec<&Expr> {
+pub fn leaves(value: &Expr) -> Vec<&Expr> {
     let Expr::Joined { vals } = value else {
         return vec![value];
     };

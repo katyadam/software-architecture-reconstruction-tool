@@ -1,0 +1,37 @@
+//! What an extractor needs to find the values that the fields of an object can have.
+
+use std::collections::{BTreeMap, HashMap};
+
+use models::{
+    ParsedCallable,
+    ir::{ast::Expr, project::TypedFileRecord},
+};
+
+/// Names with their types and values.
+pub type Env = HashMap<String, (Option<String>, Expr)>;
+
+/// The texts that each name can stand for in a function that runs on one object. Values of two
+/// objects are never in one: they do not belong together.
+pub type Object = BTreeMap<String, Vec<String>>;
+
+/// Evaluates the code of any file of the project.
+pub trait Evaluate {
+    /// The function `hash` of `file`, with the calls of helpers bound.
+    fn function(&self, file: &TypedFileRecord, hash: &str) -> Option<ParsedCallable>;
+
+    /// The names that `function` of `file` sees `offset` bytes after its start, or at its end.
+    /// `known`: values from before, also of parameters.
+    fn names_at(
+        &self,
+        file: &TypedFileRecord,
+        function: &ParsedCallable,
+        offset: Option<u32>,
+        known: &Env,
+    ) -> Env;
+
+    /// The names that the module `file` itself sees.
+    fn names_of(&self, file: &TypedFileRecord) -> Env;
+
+    /// The value of `expr` in `file` where the names have the values in `names`.
+    fn value(&self, file: &TypedFileRecord, expr: &Expr, names: &Env) -> Expr;
+}
