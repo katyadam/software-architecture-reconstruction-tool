@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use models::path_words::shares_word;
+use models::path_words::{shares_word, starts_with_same_word};
 use serde::{Deserialize, Serialize};
 use strsim::levenshtein;
 use utoipa::ToSchema;
@@ -48,7 +48,9 @@ pub fn candidates<'a>(
         })
         .collect();
     let shares_literal = found.iter().any(|(_, _, s)| !literals(&c, s).is_empty());
-    found.retain(|(_, _, s)| has_evidence(&c, s, host_known));
+    let is_sure = |s: &[&str]| has_evidence(&c, s, host_known);
+    let any_sure = found.iter().any(|(_, _, s)| is_sure(s));
+    found.retain(|(_, _, s)| is_sure(s) || !any_sure && has_word_evidence(&c, s));
 
     let mut kept = drop_dominated(&c, drop_suffix_if_full(found));
     if kept.is_empty() {
@@ -136,6 +138,14 @@ fn has_evidence(c: &[&str], s: &[&str], host_known: bool) -> bool {
     let shared = literals(c, s);
     let mut pairs = c.iter().rev().zip(s.iter().rev());
     !shared.is_empty() && (host_known || pairs.any(|(x, y)| shares_word(x, y)))
+}
+
+/// Weaker evidence, for a call without any other: the same word before a hole, `/users{query}` and
+/// `/users`. Not in a first segment that stands for the base url.
+fn has_word_evidence(c: &[&str], s: &[&str]) -> bool {
+    let base = usize::from(s.len() > c.len());
+    let mut pairs = c.iter().skip(base).rev().zip(s.iter().rev());
+    pairs.any(|(x, y)| starts_with_same_word(x, y))
 }
 
 /// Old Levenshtein argmin over `scope`, kept within `DISSIMILARITY_PERCENT`; ties -> smallest `sort_key`.
@@ -648,10 +658,55 @@ mod tests {
             ("{url}/v1/users{query}", "/v1/users"),
             ("http://alias:8080/v1/users-{a}", "/v1/users-{x}"),
             ("{url}/v1/{a}.json", "/v1/{x}.json"),
+            ("{url}/v1/{a}:cancel", "/v1/{x}:cancel"),
             ("{url}/v1/{a}-report-{b}", "/v1/{x}-report-{y}"),
         ] {
             assert!(reached_by_path(target, uri), "{target} {uri}");
         }
+    }
+
+    #[test]
+    fn word_beside_a_hole_is_evidence() {
+        for (target, uri) in [
+            ("{url}/users{query}", "/users"),
+            ("http://beta:8080/users{query}", "/users"),
+            ("http://alias:8080/users{query}", "/users"),
+            ("{url}/user-{a}", "/user-{x}"),
+            ("/users{query}", "/users"),
+        ] {
+            assert!(reached_by_path(target, uri), "{target} {uri}");
+        }
+    }
+
+    #[test]
+    fn weak_text_beside_a_hole_is_no_evidence() {
+        for (target, uri) in [
+            ("{url}/user-{a}", "/order-{x}"),
+            ("{url}/user{query}", "/users"),
+            ("{url}/{a}.json", "/{x}.json"),
+            ("{url}/v{n}/{a}", "/v{n}/{x}"),
+            ("{url}/v1{query}", "/v1"),
+            ("{url}/v1.{n}/{a}", "/v1.{n}/{x}"),
+            ("{url}/:id", "/:id"),
+            ("{url}/${a.path}/{b}", "/${c.path}/{x}"),
+            // The first segment can be the base url.
+            ("/users{query}", "/admin/users"),
+        ] {
+            assert!(!reached_by_path(target, uri), "{target} {uri}");
+        }
+    }
+
+    #[test]
+    fn equal_segment_beats_a_word_beside_a_hole() {
+        let eps = [
+            ep(&svc("beta", 8080), HttpMethod::GET, "/orders/users"),
+            ep(&svc("gamma", 8080), HttpMethod::GET, "/api/{kind}/users"),
+        ];
+        let c = call(HttpMethod::GET, "{url}/orders/users{query}");
+        assert_eq!(
+            run(&c, &eps),
+            vec![("/orders/users".into(), MatchTag::Suffix)]
+        );
     }
 
     /// A call that shares only a version with one endpoint is not linked to a similar one.

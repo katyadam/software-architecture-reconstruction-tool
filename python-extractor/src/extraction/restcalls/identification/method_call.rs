@@ -44,6 +44,12 @@ pub(crate) fn is_call_without_path(raw: &str) -> bool {
         && !raw.contains('/')
 }
 
+/// Names and quoted text without a `/`, as in `f"{BASE}{path}"`: only values can make a URI of it.
+pub(crate) fn is_text_without_path(template: &str) -> bool {
+    let mut operands = template.split('+').map(str::trim);
+    !template.contains('/') && operands.any(|operand| leading_literal(operand).is_some())
+}
+
 /// Target argument of an HTTP call. `None` for text that cannot be a URI.
 pub(super) fn target_uri(call_args: &[Argument]) -> Option<String> {
     let raw = url_argument(call_args)?;
@@ -67,6 +73,7 @@ pub(super) fn target_uri(call_args: &[Argument]) -> Option<String> {
 }
 
 /// Inline `BASE + "/x"` as the template pass 3 evaluates, names as `{BASE}` holes.
+/// Without a `/` also `f"{BASE}{path}"`, see [`is_text_without_path`].
 /// `None`: other form, take the plain path.
 fn concat_target(raw: &str) -> Option<String> {
     // Pass 3 splits on every `+`, so a `+` in quoted text cannot survive it.
@@ -81,7 +88,8 @@ fn concat_target(raw: &str) -> Option<String> {
 
     // No bracket tracking: a `+` inside brackets leaves fragments that fail below.
     let operands: Vec<&str> = raw.split('+').map(str::trim).collect();
-    if operands.len() < 2 || leading_literal(operands[0]).is_some() {
+    let is_plain = operands.len() < 2 || leading_literal(operands[0]).is_some();
+    if raw.contains('/') && is_plain {
         return None;
     }
 
@@ -103,11 +111,12 @@ fn concat_target(raw: &str) -> Option<String> {
         })
         .collect::<Option<Vec<_>>>()?
         .join(" + ");
-    has_path.then_some(template)
+    let has_names = template.contains('{');
+    (has_path || has_names && is_text_without_path(&template)).then_some(template)
 }
 
 /// `BASE`, `self.base`, `a.b.c`.
-fn is_dotted_name(text: &str) -> bool {
+pub(crate) fn is_dotted_name(text: &str) -> bool {
     text.split('.').all(|name| {
         let mut chars = name.chars();
         chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
@@ -155,7 +164,8 @@ impl IdentificationStrategy for MethodCallIdentificationStrategy {
             return None;
         }
         // Calls in a class body are not evaluated.
-        if call.enclosing_function_name.is_none() && is_call_without_path(&target_uri) {
+        let needs_values = is_call_without_path(&target_uri) || is_text_without_path(&target_uri);
+        if call.enclosing_function_name.is_none() && needs_values {
             return None;
         }
         Some(RestCall {

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use models::path_words::shares_word;
+use models::path_words::{shares_word, starts_with_same_word};
 
 use super::MatchTag;
 
@@ -37,6 +37,14 @@ pub(super) fn has_evidence(c: &[&str], s: &[&str], host_known: bool) -> bool {
     let mut pairs = c.iter().rev().zip(s.iter().rev());
     !shared.is_empty() && (host_known || pairs.any(|(x, y)| shares_word(x, y)))
         || (host_known && c.is_empty() && s.is_empty())
+}
+
+/// Weaker evidence, for a call without any other: the same word before a hole, `/users{query}` and
+/// `/users`. Not in a first segment that stands for the base url.
+pub(super) fn has_word_evidence(c: &[&str], s: &[&str]) -> bool {
+    let base = usize::from(s.len() > c.len());
+    let mut pairs = c.iter().skip(base).rev().zip(s.iter().rev());
+    pairs.any(|(x, y)| starts_with_same_word(x, y))
 }
 
 /// Path segments without scheme, authority, query or fragment.
