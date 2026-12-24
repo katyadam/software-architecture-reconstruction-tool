@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use models::path_words::shares_word;
+
 use super::MatchTag;
 
 /// Tag for call segments `c` against endpoint segments `s`, `None` if they do not match.
@@ -28,9 +30,13 @@ pub(super) fn match_tag(
 }
 
 /// True when some aligned position is literal on both sides; `{a}/{b}` unifies with anything.
+/// With an unknown host, a word must agree too: any API can have the same version.
 /// Two root paths are evidence too, once the host is known.
 pub(super) fn has_evidence(c: &[&str], s: &[&str], host_known: bool) -> bool {
-    !literals(c, s).is_empty() || (host_known && c.is_empty() && s.is_empty())
+    let shared = literals(c, s);
+    let mut pairs = c.iter().rev().zip(s.iter().rev());
+    !shared.is_empty() && (host_known || pairs.any(|(x, y)| shares_word(x, y)))
+        || (host_known && c.is_empty() && s.is_empty())
 }
 
 /// Path segments without scheme, authority, query or fragment.
