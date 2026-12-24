@@ -54,6 +54,7 @@ pub struct DeclaredTypes {
     /// Go: variables the file assigns or takes the address of, as written.
     /// Java: fields declared here (`Outer.field`) whose declaration does not give their value,
     /// and the bare name of each field of another object or type that the file assigns.
+    /// Python: only those bare names.
     pub assigned: BTreeSet<String>,
     /// Fields declared here (`Outer.field`) that other files can assign. Java only.
     pub exposed: BTreeSet<String>,
@@ -78,6 +79,12 @@ pub struct DeclaredClass {
     /// Name -> hash of each definition in the body of the class, empty for one that is no plain
     /// method.
     pub methods: BTreeMap<String, Vec<String>>,
+    /// The variables that the body of the class sets, in that order, with the source of the
+    /// value, empty for one that is not a plain assignment.
+    pub variables: Vec<(String, String)>,
+    /// Attributes that a method sets in a way that its statements do not show, like
+    /// `self.x += 1` or `cls.x = 1`.
+    pub unread: BTreeSet<String>,
 }
 
 impl DeclaredClass {

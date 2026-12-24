@@ -10,13 +10,15 @@ use models::{
     ir::{ast::Expr, language::Language, project::TypedFileRecord},
 };
 use python_extractor::extraction::restcalls::evaluation::{
-    helper_calls::bind_helpers as python_bind_helpers, uri_generator as python_uris,
+    helper_calls::bind_helpers as python_bind_helpers, objects::objects_of as python_objects_of,
+    uri_generator as python_uris,
 };
 use statix::{
     env_lookup::{EnvLookup, EnvUse},
     go::matcher::GoCallableMatcher,
     java::matcher::JavaCallableMatcher,
     matcher::CallableMatcher,
+    objects::{Evaluate, Object},
     python::{env_lookup::env_lookup_in, matcher::PythonCallableMatcher},
     symbolic::AnalysisResult,
 };
@@ -50,6 +52,15 @@ pub(crate) trait LanguageSpecificEvaluator {
         file: &TypedFileRecord,
         files: &[TypedFileRecord],
     ) -> Vec<(String, ParsedCallable)>;
+    /// The names that each of `functions`, hashes in `file`, sees of the object that it runs on:
+    /// once per kind of object.
+    fn objects_of<'a>(
+        &self,
+        file: &'a TypedFileRecord,
+        functions: &[&str],
+        files: &'a [TypedFileRecord],
+        evaluate: &dyn Evaluate,
+    ) -> HashMap<String, Vec<Object>>;
     /// The environment lookup an expression text stands for.
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup>;
     /// The part of an expression text that gives its value, if not the whole.
@@ -61,6 +72,12 @@ pub(crate) trait LanguageSpecificEvaluator {
 type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
 type CallOperands = fn(&RestCall, &TypedFileRecord, &[TypedFileRecord]) -> Vec<(String, Expr)>;
 type BoundHelpers = fn(&TypedFileRecord, &[TypedFileRecord]) -> Vec<(String, ParsedCallable)>;
+type ObjectsOf = for<'a> fn(
+    &'a TypedFileRecord,
+    &[&str],
+    &'a [TypedFileRecord],
+    &dyn Evaluate,
+) -> HashMap<String, Vec<Object>>;
 type UriGenerator = fn(&str, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 
 struct EvaluatorStrategy {
@@ -68,6 +85,7 @@ struct EvaluatorStrategy {
     uri_generator: UriGenerator,
     call_operands: CallOperands,
     bound_helpers: BoundHelpers,
+    objects_of: ObjectsOf,
     env_lookup: fn(&str) -> Option<EnvLookup>,
     value_source: fn(&str) -> Option<String>,
     env_use: fn(&str) -> EnvUse,
@@ -104,6 +122,16 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.bound_helpers)(file, files)
     }
 
+    fn objects_of<'a>(
+        &self,
+        file: &'a TypedFileRecord,
+        functions: &[&str],
+        files: &'a [TypedFileRecord],
+        evaluate: &dyn Evaluate,
+    ) -> HashMap<String, Vec<Object>> {
+        (self.objects_of)(file, functions, files, evaluate)
+    }
+
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup> {
         (self.env_lookup)(expression)
     }
@@ -122,6 +150,7 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: |template, analysis, _enums| java_generate_target_uris(template, analysis),
     call_operands: java_call_operands,
     bound_helpers: |_, _| vec![],
+    objects_of: |_, _, _, _| HashMap::new(),
     env_lookup: |_| None,
     value_source: |_| None,
     env_use: |_| EnvUse::default(),
@@ -132,6 +161,7 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: python_uris::generate_target_uris,
     call_operands: python_uris::call_operands,
     bound_helpers: python_bind_helpers,
+    objects_of: python_objects_of,
     env_lookup: env_lookup_in,
     value_source: python_extractor::extraction::message_edges::value_source,
     env_use: python_extractor::extraction::container_env::env_use,
@@ -143,6 +173,7 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     // The extractor already puts the text of helpers in the target.
     call_operands: |_, _, _| vec![],
     bound_helpers: |_, _| vec![],
+    objects_of: |_, _, _, _| HashMap::new(),
     // The extractor already reduces lookups to the bare name.
     env_lookup: |_| None,
     value_source: |_| None,

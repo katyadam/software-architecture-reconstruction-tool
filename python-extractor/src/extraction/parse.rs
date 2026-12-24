@@ -5,7 +5,7 @@ use models::{
         ast::CallableAst,
         language::Language,
         project::{Sited, TypedFileRecord},
-        syntax::{DeclaredTypes, FileRecord},
+        syntax::FileRecord,
     },
 };
 use statix::parse_python;
@@ -16,7 +16,7 @@ use crate::extraction::{
     callables::extractor::CallablesExtractor,
     calls::{PythonCallStatement, extractor::CallsExtractor},
     endpoints::{EndpointStrategy, PythonEndpointStrategy},
-    entities::{classes::declared_classes, extractor::EntitiesExtractor},
+    entities::{classes::declared_types, extractor::EntitiesExtractor},
     enums::identification::EnumIdentificator,
     extractor::{ExtractParams, Extractor},
     imports::extractor::ImportsExtractor,
@@ -122,10 +122,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         enums,
         raw_message_edges: vec![],
         route_facts: vec![],
-        declared_types: DeclaredTypes {
-            classes: declared_classes(tree.root_node(), code),
-            ..Default::default()
-        },
+        declared_types: declared_types(tree.root_node(), code),
         raw_restcalls: vec![],
     })
 }

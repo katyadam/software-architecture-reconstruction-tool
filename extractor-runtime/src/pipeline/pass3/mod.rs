@@ -4,6 +4,7 @@ mod constants;
 mod definitions;
 mod env;
 pub mod env_lookups;
+mod evaluations;
 pub(crate) mod language_backend;
 mod llm_enhance;
 mod local_values;

@@ -20,6 +20,7 @@ mod literal_destinations;
 mod module_resolution;
 mod pass3_evaluation;
 mod paths_that_end;
+mod python_attributes;
 mod python_nested_blocks;
 mod python_url_helpers;
 mod rest_client_identification;

@@ -20,8 +20,8 @@ use statix::{
 };
 
 use super::{
-    helpers::{Class, Helper, KEY, is_self, passed, simple_name},
-    names::Names,
+    helpers::{Helper, KEY, is_self, passed, simple_name},
+    names::{Class, Names, is_same},
 };
 use crate::extraction::{
     module::MODULE_CALLABLE_NAME, restcalls::identification::method_call::url_argument,
@@ -99,7 +99,7 @@ pub(super) struct Scope<'a> {
 
 impl<'a> Scope<'a> {
     /// Classes with textually equal methods share the hash: the call can be in either.
-    fn of_caller(file: &'a TypedFileRecord, hash: &str) -> Self {
+    pub(super) fn of_caller(file: &'a TypedFileRecord, hash: &str) -> Self {
         let classes = file.declared_types.classes.iter();
         let mut owners = classes.filter(|(_, class)| class.has_method(hash));
         let owner = owners.next().filter(|_| owners.next().is_none());
@@ -112,10 +112,13 @@ impl<'a> Scope<'a> {
     }
 
     /// The helper, if the caller can have another `name`: a variable of the helper, or a constant
-    /// that both files declare.
-    fn owner_of(&self, name: &str) -> Option<&str> {
+    /// or class that both files know.
+    fn owner_of(&self, name: &str, names: &Names<'a>) -> Option<&str> {
         let ParsedCallable { metadata, .. } = self.helper?;
+        let class = |file| names.class(file, name);
+        let is_class = |c| class(self.file).is_some_and(|own| is_same(own, c));
         let is_own = self.is_variable(name)
+            || class(self.caller).is_some_and(|c| !is_class(c))
             || constant(self.caller, name).is_some_and(|c| constant(self.file, name) != Some(c));
         is_own.then(|| simple_name(metadata))
     }
@@ -142,15 +145,15 @@ impl<'a> Scope<'a> {
     }
 
     /// The text for `expr` where it has no value.
-    fn hole(&self, expr: &Expr) -> String {
+    fn hole(&self, expr: &Expr, names: &Names<'a>) -> String {
         match expr {
             Expr::Literal(text) => text.clone(),
             Expr::Var(name) => match self.constant_text(name) {
                 Some(text) => text.to_string(),
-                None => self.named_hole(name),
+                None => self.named_hole(name, names),
             },
             Expr::Attr { object, field } => {
-                self.named_hole(&flatten_attr_to_dot_key(object, field))
+                self.named_hole(&flatten_attr_to_dot_key(object, field), names)
             }
             Expr::Call { name, .. } => format!("{{{name}()}}"),
             _ => "{unknown()}".to_string(),
@@ -158,9 +161,9 @@ impl<'a> Scope<'a> {
     }
 
     /// `()`: the URL generator reads `{url.value}` as the variable `url`.
-    fn named_hole(&self, name: &str) -> String {
+    fn named_hole(&self, name: &str, names: &Names<'a>) -> String {
         let variable = name.split('.').next().unwrap_or(name);
-        match self.owner_of(variable) {
+        match self.owner_of(variable, names) {
             Some(helper) => format!("{{{helper}().{name}}}"),
             None => format!("{{{name}}}"),
         }
@@ -299,7 +302,7 @@ impl<'a> Binder<'a> {
         let mut args = Vec::new();
         for part in operands(sum) {
             args.push(self.expr(part, scope));
-            args.push(Expr::Literal(scope.hole(part)));
+            args.push(Expr::Literal(scope.hole(part, &self.names)));
         }
         call(name, args)
     }
@@ -345,9 +348,9 @@ impl<'a> Binder<'a> {
             let value = self.expr(&parse_expression(hole)?, scope);
             return gives_text(&value).then(|| (value, format!("{{{hole}}}")));
         }
-        if scope.owner_of(first).is_some() || scope.constant_text(variable).is_some() {
+        if scope.owner_of(first, &self.names).is_some() || scope.constant_text(variable).is_some() {
             let value = parse_expression(variable)?;
-            let unknown = scope.hole(&value);
+            let unknown = scope.hole(&value, &self.names);
             return Some((value, unknown));
         }
         None

@@ -9,26 +9,35 @@ use models::{
         project::{Sited, TypedFileRecord},
     },
 };
-use statix::{expr::literals, symbolic::has_text};
+use statix::{expr::literals, objects::Object, symbolic::has_text};
 
 use crate::pipeline::pass3::{callables::FileEvaluation, definitions::is_local};
 
 /// Whether a field of `edge` holds the name of a variable of its function.
 pub(super) fn has_locals(edge: &MessageEdge, file: &TypedFileRecord) -> bool {
-    !local_fields(edge, file).is_empty()
+    !local_fields(edge, file, &Object::new()).is_empty()
 }
 
-/// The fields of `edge` that hold the name of a variable of its function.
+/// The fields of `edge` that hold the name of a variable of its function or one in `object`.
 fn local_fields<'e>(
     edge: &'e MessageEdge,
     file: &TypedFileRecord,
+    object: &Object,
 ) -> Vec<(DestinationField, &'e str)> {
     let is_name = |raw: &str| raw.chars().all(|c| c.is_alphanumeric() || c == '_');
     DestinationField::ALL
         .into_iter()
         .filter_map(|field| Some((field, edge.field(field)?.trim())))
-        .filter(|(_, raw)| is_name(raw) && is_local(raw, edge, file))
+        .filter(|(_, raw)| object.contains_key(*raw) || is_name(raw) && is_local(raw, edge, file))
         .collect()
+}
+
+/// Whether a field of `edge` holds a name in one of `objects`.
+pub(super) fn reads_objects(edge: &MessageEdge, objects: &[Object]) -> bool {
+    let mut fields = DestinationField::ALL
+        .into_iter()
+        .filter_map(|f| edge.field(f));
+    fields.any(|raw| objects.iter().any(|object| object.contains_key(raw.trim())))
 }
 
 pub(super) fn reads_locals(file: &TypedFileRecord) -> bool {
@@ -60,11 +69,12 @@ fn known_values(bound: &Expr, fields: &[DestinationField]) -> Vec<String> {
 }
 
 /// `edge` once for each value that its local variables have at the call, as literals. A field
-/// stays unless all its values are known. `function_hash`: names its function, or a variant of it.
+/// stays unless all its values are known. `function`: the name of its function, or of a variant
+/// of it, and what that sees of the object that it runs on.
 /// `is_value(name, text)`: is it no source text?
 pub(super) fn with_local_values(
     edge: &Sited<MessageEdge>,
-    function_hash: &str,
+    (function_hash, object): (&str, &Object),
     file: &TypedFileRecord,
     evaluation: &FileEvaluation<'_>,
     is_value: impl Fn(&str, &str) -> bool,
@@ -72,18 +82,23 @@ pub(super) fn with_local_values(
     let unchanged = vec![edge.item.clone()];
     // Fields with the same variable have the same value.
     let mut variables: BTreeMap<&str, Vec<DestinationField>> = BTreeMap::new();
-    for (field, name) in local_fields(edge, file) {
+    for (field, name) in local_fields(edge, file, object) {
         variables.entry(name).or_default().push(field);
     }
     if variables.is_empty() || edge.offset.is_none() {
         return unchanged;
     }
     let name = &edge.function_name;
-    let Ok(analysis) = evaluation.at_call(name, function_hash, edge.offset, &[]) else {
-        return unchanged;
-    };
+    let names = evaluation
+        .at_call(name, function_hash, edge.offset, &[], object)
+        .map(|analysis| analysis.final_env)
+        .unwrap_or_else(|_| {
+            // Of an object, the values from before the function are known.
+            variables.retain(|name, _| object.contains_key(*name));
+            evaluation.names_in(function_hash, object)
+        });
     let values_of = |name: &str, fields: &[DestinationField]| {
-        let bound = analysis.final_env.get(name);
+        let bound = names.get(name);
         let mut values = bound.map_or(vec![], |(_, value)| known_values(value, fields));
         values.retain(|v| is_value(name, v));
         values
@@ -94,12 +109,8 @@ pub(super) fn with_local_values(
         .filter(|(values, _)| !values.is_empty())
         .collect();
     // Which values of two variables belong together is not known.
-    if variables
-        .iter()
-        .filter(|(values, _)| values.len() > 1)
-        .count()
-        > 1
-    {
+    let several = variables.iter().filter(|(values, _)| values.len() > 1);
+    if several.count() > 1 {
         variables.retain(|(values, _)| values.len() == 1);
     }
     let mut edges = unchanged;

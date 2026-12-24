@@ -17,6 +17,7 @@ use statix::{
 use crate::pipeline::pass3::{
     definitions::{SourceTexts, definition, initializer_default, is_local},
     env::{ConstantsEnv, Env, build_file_env},
+    evaluations::Evaluations,
     language_backend::evaluation_for,
     message_files::MessageFiles,
     pass_module::PerFileModuleConsts,
@@ -43,11 +44,13 @@ pub(super) fn evaluate_message_edges(
     let (attrs, consts) = (per_file_attrs, per_file_module_consts);
     let env_of =
         |file: &TypedFileRecord| build_file_env(file, project_ir, &constants_env, attrs, consts);
+    let evaluations = Evaluations::new(&project_ir.files, &global_callables, &env_of, true);
     let files = MessageFiles {
         project_ir,
         resolver: &resolver,
         callables: &global_callables,
         env_of: &env_of,
+        evaluations: &evaluations,
     };
 
     project_ir

@@ -8,8 +8,8 @@ use statix::{
     call_site::CallSite,
     callables::{CallableLookup, IndexedCallables, LayeredCallables},
     error::EvalError,
-    symbolic::AnalysisResult,
-    symbolic_evaluation_at,
+    objects::Object,
+    symbolic::{AnalysisContext, AnalysisResult, SymbolicEvaluator},
 };
 
 use crate::pipeline::{
@@ -64,6 +64,8 @@ pub(super) struct FileEvaluation<'a> {
     pub evaluator: &'static dyn LanguageSpecificEvaluator,
     language: Language,
     pub env: Env,
+    /// The functions of the file.
+    own: Vec<ParsedCallable>,
     /// By hash of the nested function: the outer variables it reads.
     captured: HashMap<String, Env>,
     /// Only values that are sure, see `AnalysisContext::exact`.
@@ -83,6 +85,7 @@ impl<'a> FileEvaluation<'a> {
             evaluator: evaluation_for(file.language)?,
             language: file.language,
             env,
+            own: file.callables.clone(),
             captured: HashMap::new(),
             exact,
         };
@@ -92,7 +95,7 @@ impl<'a> FileEvaluation<'a> {
                 evaluation.callables.insert(key, method);
             }
         }
-        evaluation.captured = evaluation.captured_scopes(&file.callables);
+        evaluation.captured = evaluation.captured_scopes(&evaluation.env, None);
         Some(evaluation)
     }
 
@@ -108,23 +111,110 @@ impl<'a> FileEvaluation<'a> {
     }
 
     /// The function with the values its variables have `offset` bytes after its start; at its
-    /// end if that is not known. `operands`: see [`symbolic_evaluation_at`].
+    /// end if that is not known. `operands`: expressions there with their source, which is the
+    /// name of their value if a method they call gives a text. `object`: what the function sees
+    /// of the object that it runs on.
     pub fn at_call(
         &self,
         function_name: &str,
         function_hash: &str,
         offset: Option<u32>,
         operands: &[(String, Expr)],
+        object: &Object,
     ) -> Result<AnalysisResult, EvalError> {
+        let env = self.names_in(function_hash, object);
+        let site = offset.map(at);
+        // An argument of the constructor counts instead of the parameter.
+        let key = self.key(function_name, function_hash);
+        let own = self.callables.get(&key);
+        let own = own.filter(|f| {
+            f.metadata
+                .parameters
+                .iter()
+                .any(|p| object.contains_key(&p.name))
+        });
+        if let Some(mut function) = own.cloned() {
+            let parameters = &mut function.metadata.parameters;
+            parameters.retain(|p| !object.contains_key(&p.name));
+            let context = self.context(&env);
+            return SymbolicEvaluator::eval_function(
+                &key, &function, &context, &env, site, operands,
+            );
+        }
+        self.evaluate(function_name, function_hash, &env, site, operands)
+    }
+
+    /// The names that the function starts with, but for its parameters.
+    pub fn names_in(&self, function_hash: &str, object: &Object) -> Env {
         let mut env = self.env.clone();
-        for (name, value) in self.captured.get(function_hash).into_iter().flatten() {
+        for (name, values) in object {
+            let literal = |text: &String| Expr::Literal(text.clone());
+            let value = match &values[..] {
+                [text] => literal(text),
+                texts => Expr::Joined {
+                    vals: texts.iter().map(literal).collect(),
+                },
+            };
+            let value = (Some("String".to_string()), value);
+            // A constant that the user gives for an attribute counts more.
+            if !name.contains('.') || !env.contains_key(name) {
+                env.insert(name.clone(), value);
+            }
+        }
+        let of_object = match object.is_empty() {
+            true => HashMap::new(),
+            false => self.captured_scopes(&env, Some(function_hash)),
+        };
+        let captured = of_object.get(function_hash);
+        let captured = captured.or_else(|| self.captured.get(function_hash));
+        for (name, value) in captured.into_iter().flatten() {
             env.entry(name.clone()).or_insert_with(|| value.clone());
         }
-        let site = offset.map(|offset| CallSite {
-            offset,
-            runs_later: false,
-        });
-        self.evaluate(function_name, function_hash, &env, site, operands)
+        env
+    }
+
+    fn context<'c>(&'c self, env: &'c Env) -> AnalysisContext<'c> {
+        let mut context = AnalysisContext::new(&self.callables, self.evaluator.matcher().into());
+        context.deployed = Some(env);
+        context.exact = self.exact;
+        context
+    }
+
+    fn key(&self, function_name: &str, function_hash: &str) -> String {
+        match self.has(function_hash) {
+            true => function_hash.to_string(),
+            false => mangle_callable_name(function_name, self.language),
+        }
+    }
+
+    fn has(&self, function_hash: &str) -> bool {
+        !function_hash.is_empty() && self.callables.contains_key(function_hash)
+    }
+
+    pub fn function(&self, hash: &str) -> Option<ParsedCallable> {
+        self.callables.get(hash).cloned()
+    }
+
+    /// See [`statix::objects::Evaluate::names_at`].
+    pub fn names_at(&self, function: &ParsedCallable, offset: Option<u32>, known: &Env) -> Env {
+        let mut function = function.clone();
+        let hash = function.metadata.hash.clone();
+        let mut env = self.names_in(&hash, &Object::new());
+        env.extend(known.clone());
+        let parameters = &mut function.metadata.parameters;
+        parameters.retain(|p| !known.contains_key(&p.name));
+        let mut context = self.context(&env);
+        context.tolerant = true;
+        let site = offset.map(at);
+        let result = SymbolicEvaluator::eval_function(&hash, &function, &context, &env, site, &[]);
+        result.map_or_else(|_| Env::new(), |result| result.final_env)
+    }
+
+    /// See [`statix::objects::Evaluate::value`].
+    pub fn value(&self, expr: &Expr, names: &Env) -> Expr {
+        let mut context = self.context(&self.env);
+        context.tolerant = true;
+        SymbolicEvaluator::eval_expression(expr, &context, names.clone())
     }
 
     /// The hash names exactly one function text; functions with equal headers share the name,
@@ -137,35 +227,25 @@ impl<'a> FileEvaluation<'a> {
         site: Option<CallSite>,
         operands: &[(String, Expr)],
     ) -> Result<AnalysisResult, EvalError> {
-        let by_hash = !function_hash.is_empty() && self.callables.contains_key(function_hash);
-        let key = match by_hash {
-            true => function_hash.to_string(),
-            false => mangle_callable_name(function_name, self.language),
-        };
-        let site = site.filter(|_| by_hash);
-        symbolic_evaluation_at(
-            &self.callables,
-            &key,
-            self.evaluator.matcher(),
-            env,
-            site,
-            operands,
-            self.exact,
-        )
+        let site = site.filter(|_| self.has(function_hash));
+        let key = self.key(function_name, function_hash);
+        let context = self.context(env);
+        SymbolicEvaluator::eval_callable_with_env(&key, &context, env, site, operands)
     }
 
     /// A nested function runs at an unknown time after its definition: its outer variables have
-    /// every value from then on.
-    fn captured_scopes(&self, callables: &[ParsedCallable]) -> HashMap<String, Env> {
+    /// every value from then on. `only`: the hash of the nested function, for all if `None`.
+    fn captured_scopes(&self, env: &Env, only: Option<&str>) -> HashMap<String, Env> {
         let mut scopes: HashMap<String, Env> = HashMap::new();
-        for ParsedCallable { metadata, ast } in callables {
-            for nested in &ast.nested {
+        for ParsedCallable { metadata, ast } in &self.own {
+            let nested = ast.nested.iter();
+            for nested in nested.filter(|n| only.is_none_or(|hash| n.hash == hash)) {
                 let site = CallSite {
                     offset: nested.start.saturating_sub(ast.start),
                     runs_later: true,
                 };
                 let Ok(result) =
-                    self.evaluate(&metadata.name, &metadata.hash, &self.env, Some(site), &[])
+                    self.evaluate(&metadata.name, &metadata.hash, env, Some(site), &[])
                 else {
                     continue;
                 };
@@ -181,5 +261,12 @@ impl<'a> FileEvaluation<'a> {
             }
         }
         scopes
+    }
+}
+
+fn at(offset: u32) -> CallSite {
+    CallSite {
+        offset,
+        runs_later: false,
     }
 }

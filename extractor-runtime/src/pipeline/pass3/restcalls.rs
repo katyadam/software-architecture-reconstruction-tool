@@ -3,13 +3,17 @@ use std::collections::{BTreeMap, HashMap};
 use log::info;
 use models::{
     RestCall,
-    ir::{ast::Expr, project::ProjectIR},
+    ir::{
+        ast::Expr,
+        project::{ProjectIR, TypedFileRecord},
+    },
 };
-use statix::{callables::IndexedCallables, symbolic::AnalysisResult};
+use statix::{callables::IndexedCallables, objects::Object, symbolic::AnalysisResult};
 
 use crate::pipeline::pass3::{
     callables::{FileEvaluation, build_merged_enums},
     env::{ConstantsEnv, Env, build_file_env},
+    evaluations::Evaluations,
     pass_module::PerFileModuleConsts,
     path_values::PathValues,
 };
@@ -29,47 +33,32 @@ pub(super) fn evaluate_restcalls(
     let global_callables = IndexedCallables::new(&project_ir.callable_map);
     // No envs: only languages with a constant rule write `uri_parts`.
     let values = PathValues::new(project_ir, external_constants, HashMap::new());
+    let (attrs, consts) = (per_file_attrs, per_file_module_consts);
+    let env_of =
+        |file: &TypedFileRecord| build_file_env(file, project_ir, &constants_env, attrs, consts);
+    let evaluations = Evaluations::new(&project_ir.files, &global_callables, &env_of, false);
 
     project_ir
         .files
         .iter()
         .filter(|f| !f.raw_restcalls.is_empty())
-        .flat_map(|file| {
-            evaluate_file_restcalls(
-                file,
-                &values,
-                &global_callables,
-                &merged_enums,
-                &constants_env,
-                per_file_attrs,
-                per_file_module_consts,
-            )
-        })
+        .flat_map(|file| evaluate_file_restcalls(file, &values, &evaluations, &merged_enums))
         .collect()
 }
 
-fn evaluate_file_restcalls(
-    file: &models::ir::project::TypedFileRecord,
-    values: &PathValues,
-    global_callables: &IndexedCallables<'_>,
+fn evaluate_file_restcalls<'a>(
+    file: &'a TypedFileRecord,
+    values: &PathValues<'a>,
+    evaluations: &Evaluations<'a>,
     merged_enums: &HashMap<String, Vec<String>>,
-    constants_env: &ConstantsEnv,
-    per_file_attrs: &HashMap<String, HashMap<String, String>>,
-    per_file_module_consts: &PerFileModuleConsts,
 ) -> Vec<(RestCall, OperandBindings)> {
-    let file_env = build_file_env(
-        file,
-        values.project_ir,
-        constants_env,
-        per_file_attrs,
-        per_file_module_consts,
-    );
-
     let files = &values.project_ir.files;
-    let Some(evaluation) = FileEvaluation::new(file, global_callables, file_env, false, files)
-    else {
+    let Some(evaluation) = evaluations.open(file) else {
         return vec![];
     };
+    let functions = file.raw_restcalls.iter().map(|c| c.function_hash.as_str());
+    let objects = evaluations.objects_of(file, &functions.collect::<Vec<_>>());
+    let no_object = [Object::new()];
 
     file.raw_restcalls
         .iter()
@@ -77,14 +66,28 @@ fn evaluate_file_restcalls(
             let restcall = values.with_target(call);
             let evaluator = evaluation.evaluator;
             let operands = evaluator.call_operands(&restcall, file, files);
-            evaluate_single_restcall(&restcall, call.offset, &operands, &evaluation, merged_enums)
+            let objects = objects.get(&call.function_hash);
+            let mut found = Vec::new();
+            for object in objects.map_or(&no_object[..], |objects| objects) {
+                let calls = evaluate_single_restcall(
+                    &restcall,
+                    (call.offset, object),
+                    &operands,
+                    &evaluation,
+                    merged_enums,
+                );
+                let is_new = |call: &_| object.is_empty() || !found.contains(call);
+                let calls: Vec<_> = calls.into_iter().filter(is_new).collect();
+                found.extend(calls);
+            }
+            found
         })
         .collect()
 }
 
 fn evaluate_single_restcall(
     restcall: &RestCall,
-    offset: Option<u32>,
+    (offset, object): (Option<u32>, &Object),
     operands: &[(String, Expr)],
     evaluation: &FileEvaluation<'_>,
     merged_enums: &HashMap<String, Vec<String>>,
@@ -98,6 +101,7 @@ fn evaluate_single_restcall(
             &restcall.function_hash,
             offset,
             operands,
+            object,
         )
         .unwrap_or_else(|_| {
             // Symbolic evaluation needs the enclosing callable's env; when that
@@ -115,7 +119,7 @@ fn evaluate_single_restcall(
             );
             AnalysisResult {
                 return_value: Expr::Empty,
-                final_env: evaluation.env.clone(),
+                final_env: evaluation.names_in(&restcall.function_hash, object),
             }
         });
     let uris = evaluation

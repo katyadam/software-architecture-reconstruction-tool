@@ -10,7 +10,10 @@ use crate::extraction::module_imports::Modules;
 /// Longest chain of base classes that is followed.
 const MAX_BASES: usize = 16;
 
-type Method<'a> = (&'a TypedFileRecord, &'a ParsedCallable);
+pub(super) type Class<'a> = (&'a TypedFileRecord, &'a str);
+
+/// With the class that declares it.
+pub(super) type Method<'a> = (Class<'a>, &'a ParsedCallable);
 
 pub(super) struct Names<'a>(Modules<'a>);
 
@@ -33,14 +36,15 @@ impl<'a> Names<'a> {
         name: &str,
         depth: usize,
     ) -> Result<Option<Method<'a>>, Unsure> {
-        let declared = file.declared_types.classes.get(class).ok_or(Unsure)?;
+        let classes = &file.declared_types.classes;
+        let (class, declared) = classes.get_key_value(class).ok_or(Unsure)?;
         if let Some(hashes) = declared.methods.get(name) {
             let [hash] = &hashes[..] else {
                 return Err(Unsure); // Overloads, or a property with its setter.
             };
             let mut callables = file.callables.iter();
             let method = callables.find(|c| c.metadata.hash == *hash).ok_or(Unsure)?;
-            return Ok(Some((file, method)));
+            return Ok(Some(((file, class), method)));
         }
         self.find_in_bases(file, declared, name, depth)
     }
@@ -67,7 +71,7 @@ impl<'a> Names<'a> {
         let mut found: Option<Method<'a>> = None;
         for base in declared.bases.iter().filter(|base| *base != "object") {
             let method = match self.class(file, base) {
-                Some(base) => self.find((base.0, &base.1), name, depth),
+                Some(base) => self.find(base, name, depth),
                 None => Err(Unsure),
             };
             match (method, found) {
@@ -84,22 +88,38 @@ impl<'a> Names<'a> {
         Ok(found)
     }
 
+    /// `class` and its known base classes, in the order in which Python looks for a name.
+    pub fn lineage(&self, class: Class<'a>) -> Vec<Class<'a>> {
+        let mut found: Vec<Class<'a>> = Vec::new();
+        let mut pending = vec![class];
+        while let Some((file, class)) = pending.pop() {
+            // ponytail: depth first; a class with two bases of one base needs the real order.
+            if found.iter().any(|known| is_same((file, class), *known)) {
+                continue;
+            }
+            found.push((file, class));
+            let bases = file.declared_types.classes[class].bases.iter().rev();
+            pending.extend(bases.filter_map(|base| self.class(file, base)));
+        }
+        found
+    }
+
     /// The class that `file` calls `written`.
-    fn class(
-        &self,
-        file: &'a TypedFileRecord,
-        written: &str,
-    ) -> Option<(&'a TypedFileRecord, String)> {
+    pub fn class(&self, file: &'a TypedFileRecord, written: &str) -> Option<Class<'a>> {
         let written = written.split('[').next().unwrap_or(written).trim();
-        if file.declared_types.classes.contains_key(written) {
-            return Some((file, written.to_string()));
+        let declared = |file: &'a TypedFileRecord, name: &str| {
+            let (name, _) = file.declared_types.classes.get_key_value(name)?;
+            Some((file, name.as_str()))
+        };
+        if let Some(own) = declared(file, written) {
+            return Some(own);
         }
         let (module, name) = match written.rsplit_once('.') {
             Some((module, name)) => (module, Some(name)),
             None => (written, None),
         };
         let (declaring, import) = self.imported(module, file)?;
-        Some((declaring, name.unwrap_or(&import.orig_name).to_string()))
+        declared(declaring, name.unwrap_or(&import.orig_name))
     }
 
     /// The file that `importer` gets `codeword` from, and the import.
@@ -112,4 +132,8 @@ impl<'a> Names<'a> {
         let import = imports.find(|import| import.codeword == codeword)?;
         Some((self.0.target_of(import, importer)?, import))
     }
+}
+
+pub(super) fn is_same((file, class): Class<'_>, other: Class<'_>) -> bool {
+    std::ptr::eq(file, other.0) && class == other.1
 }

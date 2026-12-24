@@ -11,12 +11,13 @@ use statix::{
     python::parser::KEYWORD,
 };
 
-use super::{helper_calls::Scope, names::Names};
+use super::{
+    helper_calls::Scope,
+    names::{Class, Names},
+};
 
 /// Start of the keys of bound methods; no source name starts like this.
 pub(super) const KEY: &str = "$helper:";
-
-pub(super) type Class<'a> = (&'a TypedFileRecord, &'a str);
 
 /// A helper and the class of its object.
 pub(super) struct Helper<'a> {
@@ -44,7 +45,7 @@ impl<'a> Names<'a> {
         if !scope.helper.is_none_or(is_own) {
             return None;
         }
-        let (file, callable) = self.super_method_of((file, class), name)?;
+        let ((file, _), callable) = self.super_method_of((file, class), name)?;
         Some(Helper {
             file,
             class: scope.class,
@@ -92,7 +93,7 @@ impl<'a> Names<'a> {
     }
 
     fn method(&self, class: Class<'a>, name: &str) -> Option<Helper<'a>> {
-        let (file, callable) = self.method_of(class, name)?;
+        let ((file, _), callable) = self.method_of(class, name)?;
         Some(Helper {
             file,
             class: Some(class),
@@ -158,7 +159,11 @@ pub(super) fn passed(parameters: &[Parameter], args: &[Expr]) -> Option<Vec<Expr
         let (at, value) = match arg {
             Expr::StructLiteral { type_name, fields } if type_name.as_deref() == Some(KEYWORD) => {
                 let (name, value) = fields.first()?;
-                (parameters.iter().position(|p| p.name == *name)?, value)
+                let is_other = |p: &Parameter| p.name.starts_with("**") && !name.is_empty();
+                match parameters.iter().position(|p| p.name == *name) {
+                    None if parameters.iter().any(is_other) => continue,
+                    at => (at?, value),
+                }
             }
             value => (positional.next()?.0, value),
         };

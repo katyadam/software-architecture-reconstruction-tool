@@ -1,13 +1,27 @@
-//! The base classes and methods of each class.
+//! The base classes, methods and variables of each class.
 
 use std::collections::BTreeMap;
 
-use models::ir::syntax::DeclaredClass;
-use statix::{strings::hash_text, util::named_operands};
+use models::ir::syntax::{DeclaredClass, DeclaredTypes};
+use statix::{
+    strings::hash_text,
+    util::{named_operands, node_text_without_comments},
+};
 use tree_sitter::Node;
 
+use super::attributes::mark_assigned;
+
+pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
+    let mut types = DeclaredTypes {
+        classes: declared_classes(root, code),
+        ..Default::default()
+    };
+    mark_assigned(&mut types, root, code);
+    types
+}
+
 /// By name; classes of the same name are one with the methods of all.
-pub fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
+fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
     let mut classes: BTreeMap<String, DeclaredClass> = BTreeMap::new();
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
@@ -15,6 +29,7 @@ pub fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClas
         let Some(name) = name_of(node, "class_definition", code) else {
             continue;
         };
+        let is_second = classes.contains_key(name);
         let class = classes.entry(name.to_string()).or_default();
         let bases = node.child_by_field_name("superclasses");
         let bases = bases.map(named_operands).unwrap_or_default().into_iter();
@@ -30,14 +45,37 @@ pub fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClas
                 let hashes = class.methods.entry(name.to_string()).or_default();
                 hashes.push(hash_text(&code[method.byte_range()]));
             } else {
+                class.variables.extend(variables_in(member, code));
                 // `find = other` and methods in an `if`: no definition that is known to count.
                 for name in names_in(member, code) {
                     class.methods.entry(name).or_default().push(String::new());
                 }
             }
         }
+        if is_second {
+            let variables = class.variables.iter().map(|(name, _)| name.clone());
+            class.unread.extend(variables);
+        }
     }
     classes
+}
+
+/// The variables that a statement in the body of a class sets, with their source.
+fn variables_in(statement: Node, code: &str) -> Vec<(String, String)> {
+    let plain = statement.named_child(0).and_then(|assignment| {
+        let name = assignment.child_by_field_name("left")?;
+        let value = assignment.child_by_field_name("right")?;
+        let is_plain = assignment.kind() == "assignment"
+            && name.kind() == "identifier"
+            && value.kind() != "assignment";
+        let name = || code[name.byte_range()].to_string();
+        is_plain.then(|| (name(), node_text_without_comments(value, code)))
+    });
+    if let Some(plain) = plain {
+        return vec![plain];
+    }
+    let names = names_in(statement, code).into_iter();
+    names.map(|name| (name, String::new())).collect()
 }
 
 /// The methods and variables that a statement in the body of a class binds.
