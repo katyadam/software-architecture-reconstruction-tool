@@ -81,6 +81,8 @@ pub enum Stmt {
     },
     /// `break` or `continue`.
     Leave,
+    /// `throw` or `raise`.
+    Raise,
     Empty,
 }
 

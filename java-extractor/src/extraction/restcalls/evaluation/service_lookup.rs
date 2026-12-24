@@ -100,7 +100,7 @@ impl<'a> ServiceLookups<'a> {
                     self.rewrite_statements(catch_branch);
                 }
                 Stmt::Return(value) => *value = self.rewrite(value),
-                Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Leave | Stmt::Empty => {}
+                Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Leave | Stmt::Raise | Stmt::Empty => {}
             }
         }
     }

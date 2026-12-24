@@ -94,7 +94,7 @@ impl Search {
             },
             false => (i, false),
         };
-        let mut before = passed(&stmts[..reached], true);
+        let mut before = passed(&stmts[..reached], Ends::BEFORE_CALL);
         before.extend_from_slice(&stmts[reached..i]);
         before.extend(inner.before);
         let mut later = inner.later;
@@ -240,12 +240,48 @@ pub(crate) fn declared(stmt: &Stmt) -> Option<&String> {
     }
 }
 
-/// `stmts` when control has passed them: a branch that always returns did not run.
-/// `same_run`: one that ends the run of the loop neither.
-fn passed(stmts: &[Stmt], same_run: bool) -> Vec<Stmt> {
+/// The statements that end a path.
+#[derive(Clone, Copy)]
+struct Ends {
+    /// `break` and `continue`: the path ends the run of the loop.
+    leave: bool,
+    /// `throw` and `raise`: no handler around them goes on.
+    raise: bool,
+    /// `return`, also with a handler around it that goes on: what runs before it can fail.
+    any_return: bool,
+}
+
+impl Ends {
+    const BEFORE_CALL: Self = Self {
+        leave: true,
+        raise: true,
+        any_return: true,
+    };
+    const BEFORE_NEXT_RUN: Self = Self {
+        leave: false,
+        raise: true,
+        any_return: false,
+    };
+}
+
+/// Does no way through `stmts` lead behind them?
+pub(crate) fn never_passed(stmts: &[Stmt]) -> bool {
+    end(stmts, Ends::BEFORE_NEXT_RUN)
+}
+
+/// The statements of a loop `body` that can have run before its next run.
+pub(crate) fn before_next_run(body: &[Stmt]) -> Vec<Stmt> {
+    match never_passed(body) {
+        true => vec![],
+        false => passed(body, Ends::BEFORE_NEXT_RUN),
+    }
+}
+
+/// `stmts` when control has passed them: a branch that always ends the path did not run.
+fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
     let only = |branch: &[Stmt]| Stmt::If {
         condition: Expr::Literal("true".to_string()),
-        then_branch: passed(branch, same_run),
+        then_branch: passed(branch, ends),
         else_branch: None,
     };
     stmts
@@ -257,59 +293,57 @@ fn passed(stmts: &[Stmt], same_run: bool) -> Vec<Stmt> {
                 else_branch,
             } => {
                 let other = else_branch.as_deref().unwrap_or_default();
-                let is_loop = matches!(
-                    then_branch[..],
-                    [
-                        Stmt::Site {
-                            kind: SiteKind::Loop,
-                            ..
-                        },
-                        ..
-                    ]
-                );
-                let same_run = same_run && !is_loop;
-                match (returns(then_branch, same_run), returns(other, same_run)) {
+                let leave = ends.leave && !is_loop(then_branch);
+                let ends = Ends { leave, ..ends };
+                match (end(then_branch, ends), end(other, ends)) {
                     (true, false) => only(other),
                     (false, true) => only(then_branch),
                     _ => Stmt::If {
                         condition: condition.clone(),
-                        then_branch: passed(then_branch, same_run),
-                        else_branch: Some(passed(other, same_run)),
+                        then_branch: passed(then_branch, ends),
+                        else_branch: Some(passed(other, ends)),
                     },
                 }
             }
             Stmt::TryCatch {
                 try_branch,
                 catch_branch,
-            } => match returns(catch_branch, same_run) && !returns(try_branch, same_run) {
-                true => only(try_branch),
-                false => Stmt::TryCatch {
-                    try_branch: passed(try_branch, same_run),
-                    catch_branch: passed(catch_branch, same_run),
-                },
+            } => match end(catch_branch, ends) {
+                true if !end(try_branch, ends) => only(try_branch),
+                handlers_end => {
+                    let raise = ends.raise && handlers_end;
+                    Stmt::TryCatch {
+                        try_branch: passed(try_branch, Ends { raise, ..ends }),
+                        catch_branch: passed(catch_branch, ends),
+                    }
+                }
             },
             other => other.clone(),
         })
         .collect()
 }
 
-/// Do all ways through `stmts` return? `or_leave`: or end the run of the loop.
-fn returns(stmts: &[Stmt], or_leave: bool) -> bool {
+/// The marker can stand behind the values of the run before.
+fn is_loop(stmts: &[Stmt]) -> bool {
+    let mut stmts = stmts.iter();
+    stmts.any(|stmt| matches!(stmt, Stmt::Site { kind, .. } if *kind == SiteKind::Loop))
+}
+
+/// Do all ways through `stmts` end the path?
+fn end(stmts: &[Stmt], ends: Ends) -> bool {
     stmts.iter().any(|stmt| match stmt {
-        Stmt::Return(_) => true,
-        Stmt::Leave => or_leave,
+        Stmt::Return(_) => ends.any_return || ends.raise,
+        Stmt::Raise => ends.raise,
+        Stmt::Leave => ends.leave,
         Stmt::If {
             then_branch,
             else_branch,
             ..
-        } => {
-            returns(then_branch, or_leave)
-                && returns(else_branch.as_deref().unwrap_or_default(), or_leave)
-        }
+        } => end(then_branch, ends) && end(else_branch.as_deref().unwrap_or_default(), ends),
         Stmt::TryCatch {
             try_branch,
             catch_branch,
-        } => returns(try_branch, or_leave) && returns(catch_branch, or_leave),
+        } => end(try_branch, ends) && end(catch_branch, ends),
         _ => false,
     })
 }

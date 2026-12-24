@@ -198,8 +198,6 @@ pub(super) fn has_break(node: Node) -> bool {
         "while_statement",
         "do_statement",
         "switch_expression",
-        "lambda_expression",
-        "class_body",
     ];
     blocks::has_break(node, &own)
 }
@@ -228,12 +226,12 @@ fn is_default(case: Node, source: &str) -> bool {
         .any(|label| node_text(label, source).is_ok_and(|text| text.ends_with("default")))
 }
 
-/// A `return` in a lambda is not one of the method around it.
+/// A `return` or `throw` in a lambda is not one of the method around it.
 fn without_returns(stmts: Vec<Stmt>) -> Vec<Stmt> {
     stmts
         .into_iter()
         .filter_map(|stmt| match stmt {
-            Stmt::Return(_) => None,
+            Stmt::Return(_) | Stmt::Raise => None,
             Stmt::If {
                 condition,
                 then_branch,

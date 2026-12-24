@@ -105,6 +105,10 @@ pub(super) fn parse_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseErr
         "try_statement" | "try_with_resources_statement" => parse_try(node, source)?,
         _ => parse_nested(node, source),
     });
+    let is_exit = || node_text(node, source).is_ok_and(|text| text.starts_with("System.exit("));
+    if node.kind() == "throw_statement" || node.kind() == "expression_statement" && is_exit() {
+        stmts.push(Stmt::Raise);
+    }
     Ok(stmts)
 }
 
@@ -221,9 +225,14 @@ fn parse_try(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
             _ => {}
         }
     }
+    let catch_branch = match catches.is_empty() {
+        // Without a handler the error goes on.
+        true => vec![Stmt::Raise],
+        false => either(catches),
+    };
     let mut stmts = vec![Stmt::TryCatch {
         try_branch,
-        catch_branch: either(catches),
+        catch_branch,
     }];
     stmts.extend(last);
     Ok(stmts)

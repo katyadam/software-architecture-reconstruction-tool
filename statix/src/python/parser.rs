@@ -7,11 +7,12 @@ use models::{
 use tree_sitter::Node;
 
 use super::blocks::{
-    in_function, keeps_old_value, parse_contained, parse_finally, parse_loop, parse_match,
+    in_function, is_exit, keeps_old_value, parse_contained, parse_finally, parse_loop, parse_match,
+    suppresses,
 };
 use crate::{
     blocks::{MAX_LEAVES, has_break, may_run, may_stop_after_each},
-    call_site::either,
+    call_site::{either, never_passed},
     error::ParseError,
     python::{env_lookup::env_lookup, matcher::python_convert_full_header_to_mangled_name},
     strings,
@@ -155,6 +156,8 @@ pub(super) fn parse_block(
                 ))?;
                 if inner.kind() == "assignment" {
                     stmts.extend(parse_assignment(inner, source, scope_vars)?);
+                } else if is_exit(inner, source) {
+                    stmts.push(Stmt::Raise);
                 }
             }
             "if_statement" => {
@@ -163,22 +166,14 @@ pub(super) fn parse_block(
             "try_statement" => {
                 stmts.extend(parse_try(child, source, scope_vars)?);
             }
-            // `with` / `async with`: no block scope in Python, so the body joins the current scope.
-            "with_statement" => {
-                let body = child
-                    .child_by_field_name("body")
-                    .ok_or(ParseError::FieldNotFound("with body".to_string()))?;
-                for name in with_aliases(child, source)? {
-                    stmts.push(bind_unknown(name, scope_vars));
-                }
-                stmts.extend(parse_block(body, source, scope_vars)?);
-            }
+            "with_statement" => stmts.extend(parse_with(child, source, scope_vars)?),
             "return_statement" => {
                 let expr = named_operands(child)
                     .first()
                     .map_or(Ok(Expr::Empty), |n| parse_expr(*n, source))?;
                 stmts.push(Stmt::Return(expr));
             }
+            "raise_statement" => stmts.push(Stmt::Raise),
             "break_statement" | "continue_statement" => stmts.push(Stmt::Leave),
             "for_statement" | "while_statement" if in_function(child) => {
                 stmts.extend(parse_loop(child, source, scope_vars));
@@ -194,6 +189,30 @@ pub(super) fn parse_block(
     }
     groups.push(stmts);
     Ok(may_stop_after_each(groups))
+}
+
+/// `with` / `async with`: no block scope in Python, so the body joins the current scope.
+fn parse_with(
+    node: Node,
+    source: &str,
+    scope_vars: &mut HashSet<String>,
+) -> Result<Vec<Stmt>, ParseError> {
+    let body = node
+        .child_by_field_name("body")
+        .ok_or(ParseError::FieldNotFound("with body".to_string()))?;
+    let mut stmts = Vec::new();
+    for name in with_aliases(node, source)? {
+        stmts.push(bind_unknown(name, scope_vars));
+    }
+    let body = parse_block(body, source, scope_vars)?;
+    match suppresses(node, source) {
+        true => stmts.push(Stmt::TryCatch {
+            try_branch: body,
+            catch_branch: vec![],
+        }),
+        false => stmts.extend(body),
+    }
+    Ok(stmts)
 }
 
 fn parse_assignment(
@@ -245,12 +264,7 @@ fn parse_assignment(
 }
 
 /// Statements whose `break`s leave only them.
-pub(super) const OWN_BREAKS: [&str; 4] = [
-    "for_statement",
-    "while_statement",
-    "function_definition",
-    "class_definition",
-];
+pub(super) const OWN_BREAKS: [&str; 2] = ["for_statement", "while_statement"];
 
 /// Is the value known that a statement gives to its names?
 fn is_read(stmt: Node) -> bool {
@@ -605,11 +619,13 @@ fn parse_try(
 
 /// `other`: the statements of the `else`.
 fn handled(mut try_branch: Vec<Stmt>, other: Vec<Stmt>, catch_branch: Vec<Stmt>) -> Vec<Stmt> {
-    // Handlers without an effect are left out, so the way around the `else` must stay.
-    try_branch.extend(match has_effect(&catch_branch) {
-        true => other,
-        false => may_run(other),
-    });
+    // Handlers without an effect can be left out, so the way around the `else` must stay.
+    try_branch.extend(
+        match has_effect(&catch_branch) || never_passed(&catch_branch) {
+            true => other,
+            false => may_run(other),
+        },
+    );
     match catch_branch.is_empty() {
         true => try_branch,
         false => vec![Stmt::TryCatch {

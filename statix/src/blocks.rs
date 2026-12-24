@@ -6,7 +6,7 @@ use models::ir::ast::{Expr, Stmt};
 use tree_sitter::Node;
 
 use crate::{
-    call_site::{collect_bound, either},
+    call_site::{before_next_run, collect_bound, either},
     util::named_operands,
 };
 
@@ -39,15 +39,27 @@ pub(crate) fn may_stop_after_each(mut groups: Vec<Vec<Stmt>>) -> Vec<Stmt> {
 
 /// Can `node` leave the loop run around it? Nodes of the kinds `own` have `break`s of their own.
 pub(crate) fn has_break(node: Node, own: &[&str]) -> bool {
-    let mut pending = vec![node];
-    while let Some(current) = pending.pop() {
+    let has_label = |node| !named_operands(node).is_empty();
+    // Do a `break`, a `continue` and a `yield` there leave the run?
+    let mut pending = vec![(node, [true; 3])];
+    while let Some((current, [breaks, continues, yields])) = pending.pop() {
+        let parts = named_operands(current).into_iter();
         match current.kind() {
-            "break_statement" | "continue_statement" => return true,
-            // The `else` of a loop is outside of it.
+            "break_statement" if breaks || has_label(current) => return true,
+            "continue_statement" if continues || has_label(current) => return true,
+            "yield_statement" if yields => return true,
+            "function_definition" | "class_definition" | "lambda_expression" | "class_body" => {}
             kind if own.contains(&kind) => {
-                pending.extend(current.child_by_field_name("alternative"))
+                // The `else` of a loop is outside of it.
+                let other = current.child_by_field_name("alternative");
+                let is_switch = kind == "switch_expression";
+                let inside = [false, continues && is_switch, yields && !is_switch];
+                pending.extend(parts.map(|part| match Some(part) == other {
+                    true => (part, [breaks, continues, yields]),
+                    false => (part, inside),
+                }));
             }
-            _ => pending.extend(named_operands(current)),
+            _ => pending.extend(parts.map(|part| (part, [breaks, continues, yields]))),
         }
     }
     false
@@ -61,8 +73,9 @@ pub(crate) fn may_repeat(
     block_scope: bool,
 ) -> Vec<Stmt> {
     forget(&mut body, &counters);
+    let lasting = before_next_run(&body);
     let mut bound = Vec::new();
-    collect_bound(&body, &mut bound);
+    collect_bound(&lasting, &mut bound);
     let mut unknown = counters;
     let mut assigned: Vec<(&String, &Expr)> = Vec::new();
     for stmt in &bound {
@@ -83,7 +96,7 @@ pub(crate) fn may_repeat(
     assigned.retain(|(name, value)| {
         !reads(value, name) && !unknown.iter().any(|name| reads(value, name))
     });
-    let mut stmts = unsure(&body);
+    let mut stmts = unsure(&lasting);
     stmts.extend(unknown.into_iter().map(declare_unknown));
     stmts.extend(assigned.into_iter().map(|(name, value)| Stmt::Replay {
         name: name.clone(),
@@ -154,7 +167,7 @@ pub(crate) fn each_value(stmts: &mut [Stmt], change: &mut impl FnMut(Option<&str
                 each_value(try_branch, change);
                 each_value(catch_branch, change);
             }
-            Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Leave | Stmt::Empty => {}
+            Stmt::Site { .. } | Stmt::Unread(_) | Stmt::Leave | Stmt::Raise | Stmt::Empty => {}
         }
     }
 }
