@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use strsim::levenshtein;
 use utoipa::ToSchema;
 
-use crate::sdg::interaction_kind::{host_of, is_reflexive};
+use crate::sdg::interaction_kind::{host_of, is_reflexive, limiting_host};
 use crate::sdg::model::{AssignedEndpoint, AssignedRestCall};
 
 /// How a request's endpoint was chosen.
@@ -63,7 +63,7 @@ const DISSIMILARITY_PERCENT: f32 = 0.3;
 /// Candidate with its tag and endpoint path segments.
 type Found<'a, 's> = (&'a AssignedEndpoint, MatchTag, Vec<&'s str>);
 
-/// Same-method endpoints in the services `call` can reach; true when the host is known.
+/// Same-method endpoints in the services `call` can reach; true when its host limits them.
 fn scope<'a>(
     call: &AssignedRestCall,
     endpoints: &'a [AssignedEndpoint],
@@ -71,20 +71,18 @@ fn scope<'a>(
 ) -> (Vec<&'a AssignedEndpoint>, bool) {
     let target = &call.data.target_uri;
     let own = &call.service;
-    let host = host_of(target).to_ascii_lowercase();
 
     let same_method = || {
         endpoints
             .iter()
             .filter(|e| e.data.http_method == call.data.http_method)
     };
-    let owns_host = |e: &AssignedEndpoint| {
-        !host.is_empty()
-            && e.service.name != own.name
+    let owns_host = |e: &AssignedEndpoint, host: &str| {
+        e.service.name != own.name
             && e.service
                 .urls
                 .iter()
-                .any(|u| host_of(u).eq_ignore_ascii_case(&host))
+                .any(|u| host_of(u).eq_ignore_ascii_case(host))
     };
 
     if is_reflexive(target, &own.urls, all_urls) {
@@ -94,8 +92,11 @@ fn scope<'a>(
                 .collect(),
             true,
         )
-    } else if same_method().any(owns_host) {
-        (same_method().filter(|e| owns_host(e)).collect(), true)
+    } else if let Some(host) = limiting_host(target, &call.data.file_path, all_urls) {
+        (
+            same_method().filter(|e| owns_host(e, &host)).collect(),
+            true,
+        )
     } else {
         (
             same_method()
@@ -449,7 +450,7 @@ mod tests {
         )];
         let c = call(
             HttpMethod::GET,
-            "http://ts-station-service.default.svc.cluster.local/api/v1/stationservice/stations",
+            "http://station-alias/api/v1/stationservice/stations",
         );
         assert_eq!(
             run(&c, &eps),
@@ -543,5 +544,57 @@ mod tests {
             "/api/v1/routeservice/routes",
         )];
         assert!(run(&call(HttpMethod::GET, "{requestUrl}"), &eps).is_empty());
+    }
+
+    /// Services that a GET of `/items` on `host` reaches; `beta` and `decoy` serve it, `idle` serves nothing.
+    fn reached(host: &str) -> Vec<String> {
+        let eps = [
+            ep(&svc("beta", 8080), HttpMethod::GET, "/items"),
+            ep(&svc("decoy", 8080), HttpMethod::GET, "/items"),
+            ep(&svc("idle", 8080), HttpMethod::POST, "/items"),
+        ];
+        let c = call(HttpMethod::GET, &format!("http://{host}/items"));
+        candidates(&c, &eps, &all_urls(&eps))
+            .into_iter()
+            .map(|(e, _)| e.service.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn cluster_name_is_its_service() {
+        for host in [
+            "beta.shop",
+            "beta.shop:8080",
+            "beta.shop.svc",
+            "beta.shop.svc.cluster.local:8080",
+        ] {
+            assert_eq!(reached(host), ["beta"], "{host}");
+        }
+    }
+
+    #[test]
+    fn known_host_without_the_endpoint_reaches_nobody() {
+        assert!(reached("idle:8080").is_empty());
+    }
+
+    #[test]
+    fn public_host_reaches_nobody() {
+        for host in ["api.example.com", "beta.example.com:443", "api.example.io"] {
+            assert!(reached(host).is_empty(), "{host}");
+        }
+    }
+
+    #[test]
+    fn other_unknown_host_falls_back_to_the_path() {
+        for host in [
+            "alias:8080",
+            "test-beta",
+            "10.0.0.5:8080",
+            "alias.shop",
+            "{host}",
+            "{env}.example.com",
+        ] {
+            assert_eq!(reached(host), ["beta", "decoy"], "{host}");
+        }
     }
 }

@@ -1,0 +1,54 @@
+## ADDED Requirements
+
+### Requirement: A configured host limits the call
+A REST call whose host is the host of a configured url SHALL be matched only against endpoints of the services with that host, also if they have no endpoint that fits. All configuration entries with one name SHALL count as one service. A caller's own host in one of these forms SHALL NOT link the call to another service. The host SHALL count as configured also when written as `<host>.<namespace>`, `<host>.<namespace>.svc` or `<host>.<namespace>.svc.<cluster domain>`. Hosts SHALL be compared as a whole, without case. `cli` and `agentic-cli` SHALL use the same rule.
+
+#### Scenario: Kubernetes name
+- **WHEN** a call targets `http://beta.shop.svc.cluster.local:8080/items`, `beta` has the url `http://beta:8080`, and `beta` and `decoy` serve `/items`
+- **THEN** only `beta` is linked
+
+#### Scenario: Service without the endpoint
+- **WHEN** a call targets `http://idle:8080/items`, `idle` is configured with that host and serves nothing, and `decoy` serves `/items`
+- **THEN** the call has no candidate
+
+#### Scenario: Similar name
+- **WHEN** a call targets `http://test-beta:8080/items`
+- **THEN** the host does not count as `beta`
+
+#### Scenario: Two entries with one name
+- **WHEN** one entry of `beta` holds the endpoint `/items`, another entry of `beta` has the url `http://beta-admin`, and a call targets `http://beta-admin/items`
+- **THEN** `beta` is linked
+
+### Requirement: A public host is outside the project
+A REST call whose literal host is a public name that no configured url has SHALL have no candidate. A name SHALL be public if it ends in `com`, `org`, `net`, `edu`, `gov` or `mil`, or has at least three labels and a two-letter ending, and is no `<name>.<namespace>.svc` name.
+
+#### Scenario: External API
+- **WHEN** a call targets `https://api.example.com/items` and `beta` serves `/items`
+- **THEN** the call has no candidate
+
+#### Scenario: Public name that starts like a service
+- **WHEN** a call targets `http://beta.example.com/items`
+- **THEN** the call has no candidate
+
+#### Scenario: Configured public name
+- **WHEN** `shop` has the url `https://shop.example.com` and a call targets `https://shop.example.com/items`
+- **THEN** the call is matched against the endpoints of `shop`
+
+### Requirement: Any other host leaves the choice to the path
+A REST call whose host is missing, partly unknown, no lower-case DNS name, an IP address or another name that is not configured SHALL be matched by its path against the endpoints of all other services. Loopback hosts keep their own rule.
+
+#### Scenario: Alias
+- **WHEN** a call targets `http://stock:8080/items`, no service has the host `stock`, and `beta` serves `/items`
+- **THEN** `beta` is linked
+
+#### Scenario: Host with a hole
+- **WHEN** a call targets `http://{env}.example.com/items`
+- **THEN** every other service that serves `/items` is linked
+
+#### Scenario: Python name without a value
+- **WHEN** Python code calls `"http://" + env + ".example.com" + PATH`, `PATH` is `/items` and `env` has no value
+- **THEN** the target is `http://{env}.example.com/items`, and every other service that serves `/items` is linked
+
+#### Scenario: Host in Go code
+- **WHEN** Go code calls `http://env.example.com/items` or `http://beta.addr/items`, which can stem from the variables `env` and `beta.addr`
+- **THEN** neither the public name nor `<host>.<namespace>` decides, and every other service that serves `/items` is linked

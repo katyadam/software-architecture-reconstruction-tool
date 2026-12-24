@@ -47,6 +47,7 @@ fn get_resolved_parts(
     enums_map: &HashMap<String, Vec<String>>,
 ) -> Vec<ResolvedPart> {
     let mut all_parts = Vec::new();
+    let mut unknown = Vec::new();
 
     for part in template.split('+') {
         let part = part.trim();
@@ -89,10 +90,39 @@ fn get_resolved_parts(
             _ if part.contains('{') => {
                 all_parts.extend(resolve_fstring(part, analysis_result, enums_map));
             }
-            _ => all_parts.push(vec![part.to_string()]),
+            _ => {
+                let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+                if part.chars().all(is_name) {
+                    unknown.push(all_parts.len());
+                }
+                all_parts.push(vec![part.to_string()]);
+            }
         }
     }
+    mark_names_in_host(&mut all_parts, &unknown);
     all_parts
+}
+
+/// Writes the names without a value, at `unknown`, as `{name}` in a host with a dot:
+/// `"http://" + env + ".example.com"` is not the host `env.example.com`.
+fn mark_names_in_host(parts: &mut [ResolvedPart], unknown: &[usize]) {
+    let first = |part: &ResolvedPart| part.first().cloned().unwrap_or_default();
+    let uri: String = parts.iter().map(first).collect();
+    let Some(start) = uri.find("://").map(|at| at + 3) else {
+        return;
+    };
+    let host = uri[start..].split(['/', '?', '#', ':']).next();
+    let Some(host) = host.filter(|host| host.contains('.')) else {
+        return;
+    };
+    let mut at = 0;
+    for (index, part) in parts.iter_mut().enumerate() {
+        let text = first(part);
+        if unknown.contains(&index) && (start..start + host.len()).contains(&at) {
+            *part = vec![format!("{{{text}}}")];
+        }
+        at += text.len();
+    }
 }
 
 /// Parses a Python f-string character-by-character and resolves it into a list
@@ -196,6 +226,41 @@ mod tests {
         // `"a+" + x` splits on `+` into `"a`, `"` and `x`; the lone `"` used to panic.
         let uris = generate_target_uris("\"a+\" + x", &empty_result(), &HashMap::new());
         assert_eq!(uris, vec!["\"a\"x".to_string()]);
+    }
+
+    #[test]
+    fn unknown_name_in_a_dotted_host_is_a_hole() {
+        let mut env = empty_result();
+        joined(&mut env, "PATH", &["/items"]);
+        joined(&mut env, "known", &["prod"]);
+        for (template, expected) in [
+            (
+                r#""http://" + env + ".example.com" + PATH"#,
+                "http://{env}.example.com/items",
+            ),
+            (
+                r#""http://" + beta.addr + PATH"#,
+                "http://{beta.addr}/items",
+            ),
+            (
+                r#""http://" + known + ".example.com" + PATH"#,
+                "http://prod.example.com/items",
+            ),
+            (
+                r#""http://api.example.com/" + id"#,
+                "http://api.example.com/id",
+            ),
+            (r#""http://" + host + PATH"#, "http://host/items"),
+            (r#"base + PATH"#, "base/items"),
+            // The outer quotes are gone if the chain starts and ends with a literal.
+            (
+                r#"http://" + env + ".example.com/items"#,
+                r#"http://"{env}".example.com/items"#,
+            ),
+        ] {
+            let uris = generate_target_uris(template, &env, &HashMap::new());
+            assert_eq!(uris, vec![expected.to_string()], "{template}");
+        }
     }
 
     #[test]

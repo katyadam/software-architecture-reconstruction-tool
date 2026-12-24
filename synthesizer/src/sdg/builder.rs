@@ -91,13 +91,12 @@ impl SdgBuilderImpl {
             warn!("[sdg] outside every configured service, not linked: {unassigned:?}");
         }
 
-        let assigned_endpoints =
-            self.get_assigned_endpoints(endpoints, &configuration.service_descriptions);
+        let with_all_urls = with_urls_of_name(&configuration.service_descriptions);
+        let assigned_endpoints = self.get_assigned_endpoints(endpoints, &with_all_urls);
         let services = self
             .map_endpoints_to_services(&assigned_endpoints, &configuration.service_descriptions);
 
-        let mut assigned_restcalls =
-            self.get_assigned_restcalls(restcalls, &configuration.service_descriptions);
+        let mut assigned_restcalls = self.get_assigned_restcalls(restcalls, &with_all_urls);
         self.substitute_constants_in_restcalls(&mut assigned_restcalls, constants)?;
 
         // Every URL of every configured service, flattened -- lets is_reflexive
@@ -300,6 +299,21 @@ impl SdgBuilderImpl {
         }
         (pairs, unmatched)
     }
+}
+
+/// The entries, each with the urls of all entries that have its name.
+fn with_urls_of_name(entries: &[ServiceDescription]) -> Vec<ServiceDescription> {
+    let urls = |name: &str| {
+        let same = entries.iter().filter(|e| e.name == name);
+        same.flat_map(|e| e.urls.clone()).collect()
+    };
+    entries
+        .iter()
+        .map(|e| ServiceDescription {
+            urls: urls(&e.name),
+            ..e.clone()
+        })
+        .collect()
 }
 
 /// Kind of one request; `own_urls` are the caller's urls.
