@@ -11,6 +11,7 @@ mod llm_enhance;
 mod local_values;
 mod message_edges;
 mod message_files;
+mod object_origins;
 pub mod pass_attr;
 pub mod pass_module;
 mod path_values;

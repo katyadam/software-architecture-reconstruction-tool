@@ -1,6 +1,6 @@
 //! Values in code that several services share: each counts for the services that give it (#293).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 
 use agentic_matcher::plan;
@@ -128,6 +128,73 @@ fn shared_code_makes_the_object() {
     ];
     let got = points(&client(GET), &files);
     assert_eq!(got, ["alpha a/items", "omega b/items", "theta d/items"]);
+}
+
+/// Two values that are not known in different ways, and two that do not matter.
+#[test]
+fn what_a_service_gives_is_judged_by_what_counts() {
+    let theta = "C('http://' + v.host)";
+    let got = points_of(GET, ["C('http://a')", "C('http://b')", theta]);
+    assert_eq!(got[..2], ["alpha http://a/items", "omega http://b/items"]);
+    assert_eq!(got[2..4], ["theta http://a/items", "theta http://b/items"]);
+    let path = "requests.get(f'{self.base}/{key}')";
+    let got = points_of(path, ["C('a')", "C('b')", "C('b')"]);
+    assert_eq!(got, ["alpha a/{key}", "omega b/{key}", "theta b/{key}"]);
+    let publish = "ch.basic_publish(exchange=self.base, routing_key=key.name, body=1)";
+    let got = points_of(publish, ["C('a')", "C('b')", "C('b')"]);
+    let expected = ["alpha a:key.name", "omega b:key.name", "theta b:key.name"];
+    assert_eq!(got, expected);
+}
+
+/// Both results with a fallback, the first of which every service has.
+#[test]
+fn a_common_result_says_nothing_about_the_others() {
+    let used = "if key:\n            url = 'f/items'\n        else:\n            \
+                url = self.base + '/items'\n        requests.get(url)";
+    let got = points_of(used, ["C('a')", "C('b')", "C(v.url)"]);
+    let of = |service: &str| {
+        let own = got.iter().filter_map(|p| p.strip_prefix(service));
+        own.filter(|target| target.contains("items"))
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(of("alpha "), ["a/items", "f/items"].into());
+    assert_eq!(of("omega "), ["b/items", "f/items"].into());
+    assert_eq!(of("theta "), ["a/items", "b/items", "f/items"].into());
+}
+
+#[test]
+fn an_object_in_shared_code_does_not_replace_an_unknown_one() {
+    let shared = client(GET) + "\n\ndefault = C('d')\n";
+    let (alpha, theta) = (uses("C('a')"), uses("C(v.url)"));
+    let files = [("alpha/m.py", alpha.as_str()), ("theta/m.py", &theta)];
+    let got = points(&shared, &files);
+    let all = [
+        "alpha a/items",
+        "alpha d/items",
+        "theta a/items",
+        "theta d/items",
+    ];
+    assert_eq!(got[..4], all, "{got:?}");
+}
+
+#[test]
+fn a_factory_of_another_service() {
+    let make = "from common.client import C\n\n\ndef make():\n    return C('d')\n";
+    let omega = uses("C('b')") + "\n\nfrom alpha.factory import make\n\nmake().load()\n";
+    let alpha = uses("C('a')");
+    let files = [
+        ("alpha/factory.py", make),
+        ("alpha/m.py", alpha.as_str()),
+        ("omega/m.py", &omega),
+    ];
+    let got = points(&client(GET), &files);
+    let expected = [
+        "alpha a/items",
+        "alpha d/items",
+        "omega b/items",
+        "omega d/items",
+    ];
+    assert_eq!(got, expected);
 }
 
 /// The edge belongs to the caller of the method, its exchange to the maker of the object.

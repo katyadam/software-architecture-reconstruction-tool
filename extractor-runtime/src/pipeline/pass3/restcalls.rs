@@ -5,20 +5,17 @@ use models::{
     RestCall,
     ir::{
         ast::Expr,
-        origins::{Site, Variant, join_sites, merge, no_origin},
+        origins::{Files, Origin, Site, join_sites, merge},
         project::{ProjectIR, TypedFileRecord},
     },
 };
-use statix::{
-    callables::IndexedCallables,
-    objects::{MadeObject, Object},
-    symbolic::AnalysisResult,
-};
+use statix::{callables::IndexedCallables, objects::Object, symbolic::AnalysisResult};
 
 use crate::pipeline::pass3::{
     callables::{FileEvaluation, build_merged_enums},
     env::{ConstantsEnv, Env, build_file_env},
     evaluations::Evaluations,
+    object_origins::origins_of,
     pass_module::PerFileModuleConsts,
     path_values::PathValues,
 };
@@ -62,14 +59,14 @@ fn evaluate_file_restcalls<'a>(
     values: &PathValues<'a>,
     evaluations: &Evaluations<'a>,
     merged_enums: &HashMap<String, Vec<String>>,
-) -> Vec<(String, Vec<(Evaluated, Variant)>)> {
+) -> Vec<(String, Vec<(Evaluated, Vec<Origin>)>)> {
     let files = &values.project_ir.files;
     let Some(evaluation) = evaluations.open(file) else {
         return vec![];
     };
     let functions = file.raw_restcalls.iter().map(|c| c.function_hash.as_str());
     let objects = evaluations.objects_of(file, &functions.collect::<Vec<_>>());
-    let no_object = [(Object::new(), no_origin())];
+    let no_object = [(Object::new(), vec![Files::new()])];
 
     file.raw_restcalls
         .iter()
@@ -83,37 +80,22 @@ fn evaluate_file_restcalls<'a>(
                 let at = (call.offset, object);
                 evaluate_single_restcall(&restcall, at, &operands, &evaluation, merged_enums)
             };
-            let mut found: Vec<(Evaluated, Variant)> = Vec::new();
-            for (object, origins) in objects {
-                let calls = evaluate(object);
-                // Not if a name counts that only another object has a value for.
-                let filled = with_names_of(object, objects);
-                let is_known = filled.len() == object.len() || evaluate(&filled) == calls;
+            let mut found: Vec<(Evaluated, Vec<Origin>)> = Vec::new();
+            for made in objects {
+                let calls = evaluate(&made.0);
+                let origins = origins_of(&calls, made, objects, evaluate);
                 let before = found.len();
                 for result in calls {
                     let mut others = found[..before].iter_mut();
-                    match others.find(|(other, _)| !object.is_empty() && *other == result) {
-                        Some((_, variant)) => merge(&mut variant.origins, origins),
-                        None => {
-                            let origins = origins.clone();
-                            found.push((result, Variant { origins, is_known }));
-                        }
+                    match others.find(|(other, _)| !made.0.is_empty() && *other == result) {
+                        Some((_, known)) => merge(known, origins.clone()),
+                        None => found.push((result, origins.clone())),
                     }
                 }
             }
             (file.file_path.clone(), found)
         })
         .collect()
-}
-
-/// `object` with the values that `others` have for the names it has none for.
-fn with_names_of(object: &Object, others: &[MadeObject]) -> Object {
-    let mut filled = object.clone();
-    for (name, values) in others.iter().flat_map(|(other, _)| other) {
-        let value = filled.entry(name.clone());
-        value.or_insert_with(|| values.clone());
-    }
-    filled
 }
 
 fn evaluate_single_restcall(

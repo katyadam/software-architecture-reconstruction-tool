@@ -7,7 +7,7 @@ use models::{
     ParsedCallStatement, ParsedCallable,
     ir::{
         ast::Expr,
-        origins::{Origins, add, no_origin},
+        origins::{Files, add},
         project::TypedFileRecord,
     },
 };
@@ -54,7 +54,7 @@ pub fn objects_of<'a>(
             for (names, origins) in finder.seen_by(file, hash, MAX_MAKERS) {
                 let mut object = known(names);
                 object.extend(of_classes.clone());
-                add(&mut found, object, &origins);
+                add(&mut found, object, origins);
             }
             found
         });
@@ -86,7 +86,12 @@ struct Finder<'a, 'e> {
 impl<'a> Finder<'a, '_> {
     /// What the function `hash` of `file` sees of each object that it can run on, and of the
     /// others that have a name there. With the files that make the first one.
-    fn seen_by(&self, file: &'a TypedFileRecord, hash: &str, depth: usize) -> Vec<(Env, Origins)> {
+    fn seen_by(
+        &self,
+        file: &'a TypedFileRecord,
+        hash: &str,
+        depth: usize,
+    ) -> Vec<(Env, Vec<Files>)> {
         let own = self.own_seen_by(file, hash, depth).into_iter();
         own.map(|(own, origins)| (self.with_named(file, hash, own), origins))
             .collect()
@@ -125,14 +130,14 @@ impl<'a> Finder<'a, '_> {
         file: &'a TypedFileRecord,
         hash: &str,
         depth: usize,
-    ) -> Vec<(Env, Origins)> {
+    ) -> Vec<(Env, Vec<Files>)> {
         let method = method_around(file, hash);
         let class = method.and_then(|method| {
             let scope = Scope::of_caller(file, &method.metadata.hash);
             Some((method, scope.class?))
         });
         let (Some((method, class)), true) = (class, depth > 0) else {
-            return vec![(Env::new(), no_origin())];
+            return vec![(Env::new(), vec![Files::new()])];
         };
         let subclasses = self.subclasses(class).into_iter();
         let mut classes: Vec<_> = subclasses
@@ -171,18 +176,18 @@ impl<'a> Finder<'a, '_> {
     }
 
     /// The objects of exactly `class`. If no call is known to make one, it has the defaults.
-    fn made(&self, class: Class<'a>, depth: usize) -> Vec<(Made, Origins)> {
+    fn made(&self, class: Class<'a>, depth: usize) -> Vec<(Made, Vec<Files>)> {
         let makers = self.makers(class);
         let mut made = Vec::new();
         for (file, call) in &makers {
             for (args, origins) in self.arguments(file, call, depth - 1) {
                 let object = self.values.object(class, Some(&args), MAX_CHAIN);
-                add(&mut made, object, &origins);
+                add(&mut made, object, origins);
             }
         }
         if makers.is_empty() {
             let object = self.values.object(class, None, MAX_CHAIN);
-            add(&mut made, object, &vec![[class.0.file_path.clone()].into()]);
+            add(&mut made, object, vec![[class.0.file_path.clone()].into()]);
         }
         let mut related: Vec<_> = self.values.names.lineage(class);
         related.extend(makers.iter().map(|(file, _)| (*file, "")));
@@ -239,7 +244,7 @@ impl<'a> Finder<'a, '_> {
         file: &'a TypedFileRecord,
         call: &ParsedCallStatement,
         depth: usize,
-    ) -> Vec<(Vec<Expr>, Origins)> {
+    ) -> Vec<(Vec<Expr>, Vec<Files>)> {
         let evaluate = self.values.evaluate;
         let mut callables = file.callables.iter();
         let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);

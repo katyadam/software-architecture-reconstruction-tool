@@ -25,6 +25,8 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
         .map(|f| (f, assign_service(&f.file_path, services)))
         .collect();
     let mut imported_by: HashMap<String, Vec<String>> = HashMap::new();
+    let mut reached_by: HashMap<String, Vec<String>> = HashMap::new();
+    let all = import_graph(&project.files.iter().collect::<Vec<_>>());
     for sd in services {
         // Other services' files are neither taken nor followed, and their copies of a
         // shared type or module must not hide the shared one.
@@ -40,18 +42,24 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
             .map(|(f, _)| f.file_path.as_str())
             .collect();
         let graph = import_graph(&visible);
-        let seeds = own.iter().copied().filter(|f| !is_test(f, sd));
-        for file in reached(seeds, &graph) {
+        let seeds = || own.iter().copied().filter(|f| !is_test(f, sd));
+        let add = |file: &str, users: &mut HashMap<String, Vec<String>>| {
             if own.contains(file) {
-                continue;
+                return;
             }
-            let owners = imported_by.entry(file.to_string()).or_default();
-            if !owners.contains(&sd.name) {
-                owners.push(sd.name.clone());
+            let users = users.entry(file.to_string()).or_default();
+            if !users.contains(&sd.name) {
+                users.push(sd.name.clone());
             }
+        };
+        for file in reached(seeds(), &graph) {
+            add(file, &mut imported_by);
+        }
+        for file in reached(seeds(), &all) {
+            add(file, &mut reached_by);
         }
     }
-    Attribution::new(imported_by)
+    Attribution::new(imported_by).with_reached(reached_by)
 }
 
 /// A test file of `sd`: what only tests import is no part of the service.

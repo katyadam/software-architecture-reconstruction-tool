@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use models::{
     ParsedCallable,
-    ir::{ast::Expr, origins::Origins, project::TypedFileRecord},
+    ir::{ast::Expr, origins::Files, project::TypedFileRecord},
 };
 
 /// Names with their types and values.
@@ -14,8 +14,8 @@ pub type Env = HashMap<String, (Option<String>, Expr)>;
 /// objects are never in one: they do not belong together.
 pub type Object = BTreeMap<String, Vec<String>>;
 
-/// An object, and the files that make it.
-pub type MadeObject = (Object, Origins);
+/// An object, and each set of files that makes it.
+pub type MadeObject = (Object, Vec<Files>);
 
 /// Evaluates the code of any file of the project.
 pub trait Evaluate {

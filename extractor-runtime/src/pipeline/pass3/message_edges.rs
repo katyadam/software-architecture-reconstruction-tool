@@ -4,7 +4,7 @@ use models::{
     DestinationField, MessageDestinationKind, MessageEdge, MessageRole, Scope, UnresolvedField,
     ir::{
         ast::Expr,
-        origins::{Site, Variant, join_sites},
+        origins::{Site, join_sites},
         project::{ProjectIR, TypedFileRecord},
     },
     placeholders::OPEN,
@@ -63,8 +63,7 @@ pub(super) fn evaluate_message_edges(
             let found = opened.with_values(edge).into_iter();
             let found = found.map(|(edge, origins)| {
                 let edge = evaluate_single_edge(&edge, file, &opened.env, &resolver);
-                let is_known = edge.unresolved.is_empty();
-                (edge, Variant { origins, is_known })
+                (edge, origins)
             });
             (file.file_path.clone(), found.collect())
         });
