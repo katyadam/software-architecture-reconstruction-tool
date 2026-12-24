@@ -26,10 +26,12 @@ use crate::pipeline::{
     pass2::callables::mangle_callable_name,
     pass3::{
         callables::build_file_local_callables,
-        env::build_constants_env,
-        env_lookups::{same_environment, without_environment},
+        environment::{
+            env_lookups::{same_environment, without_environment},
+            file_env::build_constants_env,
+            pass_attr::PerFileAttrMap,
+        },
         language_backend::evaluation_for,
-        pass_attr::PerFileAttrMap,
     },
 };
 

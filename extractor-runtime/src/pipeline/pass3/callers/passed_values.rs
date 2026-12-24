@@ -21,15 +21,14 @@ use statix::{
     symbolic::is_own_field,
 };
 
-use crate::{
-    language_rules::rules,
-    pipeline::pass3::{
-        argument_texts::{ArgumentTexts, is_known, is_unknown},
-        callers::Callers,
-        evaluations::Evaluations,
-        pass_module::MODULE_CALLABLE_NAME,
-        wrappers::{FunctionId, inside, with_argument, without_value},
-    },
+use super::{
+    argument_texts::{ArgumentTexts, is_known, is_unknown},
+    call_sites::Callers,
+    wrappers::{FunctionId, inside, with_argument, without_value},
+};
+use crate::language_rules::rules;
+use crate::pipeline::pass3::{
+    environment::pass_module::MODULE_CALLABLE_NAME, values::evaluations::Evaluations,
 };
 
 /// A path that no source has, to see whether a parameter matters.
@@ -41,7 +40,7 @@ type Passed<T> = Vec<(T, Vec<Route>)>;
 
 /// How a value gets to a function.
 #[derive(Clone, Default, PartialEq)]
-pub(super) struct Route {
+pub(crate) struct Route {
     pub files: Files,
     /// The calls that pass on a known value.
     calls: BTreeSet<CallId>,
@@ -50,7 +49,7 @@ pub(super) struct Route {
 /// The results of a function that runs on this object, with these defaults of its parameters.
 type Evaluate<'e, T> = &'e dyn Fn(&Object, Option<&ParsedCallable>) -> Vec<T>;
 
-pub(super) struct PassedValues<'e, 'a> {
+pub(crate) struct PassedValues<'e, 'a> {
     pub evaluations: &'e Evaluations<'a>,
     callers: Callers<'a>,
     pub enums: &'a HashMap<String, Vec<String>>,

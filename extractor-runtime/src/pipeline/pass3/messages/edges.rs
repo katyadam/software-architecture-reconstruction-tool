@@ -16,25 +16,28 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
-    callers::Callers,
-    definitions::{SourceTexts, definition, initializer_default, is_local},
-    env::{ConstantsEnv, Env, build_file_env},
-    evaluations::Evaluations,
+    callers::call_sites::Callers,
+    environment::{
+        file_env::{ConstantsEnv, Env, build_file_env},
+        pass_module::PerFileModuleConsts,
+    },
     language_backend::evaluation_for,
-    message_destination::final_destination,
-    message_files::MessageFiles,
-    pass_module::PerFileModuleConsts,
-    path_values::PathValues,
+    messages::{destination::final_destination, files::MessageFiles},
+    values::{
+        definitions::{SourceTexts, definition, initializer_default, is_local},
+        evaluations::Evaluations,
+        path_values::PathValues,
+    },
 };
 
 const SELF_ATTRIBUTE_PREFIX: &str = "self.";
-pub(super) const INITIALIZER_FUNCTION_PREFIX: &str = "__init__(";
+pub(crate) const INITIALIZER_FUNCTION_PREFIX: &str = "__init__(";
 const ATTRIBUTE_SEPARATOR: char = '.';
 const SERVICE_PATH_SEPARATORS: &[char] = &['/', '\\', '-', '_'];
 const ENVIRONMENT_NAME_SEPARATOR: &str = "_";
 
 /// Resolves all message edges using project-wide and per-file constant environments.
-pub(super) fn evaluate_message_edges(
+pub(crate) fn evaluate_message_edges(
     project_ir: &ProjectIR,
     external_constants: &HashMap<String, String>,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
@@ -151,7 +154,7 @@ fn evaluate_single_edge(
 }
 
 /// A destination field after resolution.
-pub(super) struct Resolved {
+pub(crate) struct Resolved {
     pub text: String,
     /// The name or expression that gave no known value; `text` is only the best there is.
     pub unknown: Option<String>,
@@ -178,7 +181,7 @@ impl Resolved {
 }
 
 /// Resolves destination values against one project.
-pub(super) struct Resolver<'a> {
+pub(crate) struct Resolver<'a> {
     project_ir: &'a ProjectIR,
     /// Constants of languages with their own scoping.
     pub values: PathValues<'a>,

@@ -29,7 +29,7 @@ wrong.** They are ingested:
   `scraper/service.rs` -> persisted to PostgreSQL.
 
 So the blocker is **not** ingestion. The real gap is **key reconciliation** —
-see §3. (`pass3/env.rs` builds an *in-source* symbol table only; that is a
+see §3. (`pass3/environment/file_env.rs` builds an *in-source* symbol table only; that is a
 separate layer from `external_constants`, which is what carries the scraped
 values.)
 

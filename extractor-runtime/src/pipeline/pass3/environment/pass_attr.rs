@@ -15,7 +15,7 @@ use models::{
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use crate::pipeline::pass3::{constants::SettingValues, env_lookups};
+use crate::pipeline::pass3::environment::{constants::SettingValues, env_lookups};
 
 /// Dotted attribute key (`"settings.cds_url"`) -> stripped literal default.
 type AttrMap = HashMap<String, String>;

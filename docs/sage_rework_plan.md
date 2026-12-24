@@ -95,7 +95,7 @@ matcher and are resolved to a **service** (deterministic class/acronym match,
 LLM closed-set fallback). We do **not** build a constructor-injection pass, and
 we do **not** ask the LLM to generate the URL value.
 
-**Why this is sound** (from the env-build investigation, `env.rs` +
+**Why this is sound** (from the env-build investigation, `file_env.rs` +
 `constants.rs` + `pass_attr.rs`):
 
 - `self.`-attribute values resolve today **only** when `external_constants`
@@ -150,7 +150,7 @@ matcher's foundation, best de-risked before Phase 2 commits to it.
    parser drops — both strengthen what symbolic eval *already* resolves.
 
 **Files:** new signal extractor + scorer modules; ground-truth fixtures;
-`pass3/restcalls.rs`, `pass3/env.rs`, `pass3/constants.rs` (read/measure).
+`pass3/restcalls.rs`, `pass3/environment/file_env.rs`, `pass3/environment/constants.rs` (read/measure).
 **Output (all written to `sage_rework_results.md`):** ground truth + scorer in
 the repo; the signal extractor validated; baseline buckets; the silent-recall
 number; the strong-vs-thin split; committed gate thresholds.

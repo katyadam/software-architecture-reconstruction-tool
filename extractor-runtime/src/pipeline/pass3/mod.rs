@@ -1,26 +1,12 @@
-mod argument_texts;
 pub(crate) mod callables;
 mod callers;
-mod constants;
-mod definitions;
-mod destination_fields;
-mod env;
-pub mod env_lookups;
-mod evaluations;
+mod environment;
 pub(crate) mod language_backend;
 mod llm_enhance;
-mod local_values;
-mod message_destination;
-mod message_edges;
-mod message_files;
-mod object_origins;
-pub mod pass_attr;
-pub mod pass_module;
-mod passed_values;
-mod path_values;
+mod messages;
 mod restcalls;
 mod route_prefixes;
-mod wrappers;
+mod values;
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,10 +17,11 @@ use models::{
 };
 
 use crate::pipeline::pass3::{
+    environment::pass_module::{MODULE_CALLABLE_NAME, PerFileModuleConsts},
     llm_enhance::evaluate_restcalls_with_llm,
-    pass_module::{MODULE_CALLABLE_NAME, PerFileModuleConsts},
 };
 
+pub use environment::{env_lookups, pass_attr, pass_module};
 pub use llm_enhance::{DdfaMode, Resolver};
 pub use restcalls::OperandBindings;
 
@@ -165,7 +152,7 @@ fn assemble(
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> EvaluatedIR {
-    let (message_edges, message_sites) = message_edges::evaluate_message_edges(
+    let (message_edges, message_sites) = messages::edges::evaluate_message_edges(
         project_ir,
         external_constants,
         per_file_attrs,

@@ -6,11 +6,11 @@ use models::{ParsedCallable, ir::project::TypedFileRecord};
 const MAX_WRAPPERS: usize = 4;
 
 /// File and hash.
-pub(super) type FunctionId = (String, String);
+pub(crate) type FunctionId = (String, String);
 
 /// `around`, functions whose calls are followed already, and the function `hash` of `file`. `None`
 /// if its calls are not to be followed.
-pub(super) fn inside(
+pub(crate) fn inside(
     around: &[FunctionId],
     file: &TypedFileRecord,
     hash: &str,
@@ -21,7 +21,7 @@ pub(super) fn inside(
 }
 
 /// `function` with `value` as the default of `parameter`, `None` if it is not known.
-pub(super) fn with_argument(
+pub(crate) fn with_argument(
     mut function: ParsedCallable,
     parameter: &str,
     value: Option<&str>,

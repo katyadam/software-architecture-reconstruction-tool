@@ -20,15 +20,17 @@ use crate::{
     language_rules::rules,
     pipeline::pass3::{
         callables::FileEvaluation,
-        callers::{CallsOf, bindings_at},
-        definitions::declares,
-        destination_fields::{fields_of, is_read, is_source, sent_from, with_fields},
-        env::Env,
-        evaluations::Evaluations,
-        local_values::{has_locals, is_call, reads_locals, reads_objects, with_local_values},
-        message_edges::{Resolver, env_lookup_in, resolve_fields},
-        object_origins::origins_of,
-        wrappers::{FunctionId, inside, with_argument},
+        callers::{
+            call_sites::{CallsOf, bindings_at},
+            wrappers::{FunctionId, inside, with_argument},
+        },
+        environment::file_env::Env,
+        messages::{
+            destination_fields::{fields_of, is_read, is_source, sent_from, with_fields},
+            edges::{Resolver, env_lookup_in, resolve_fields},
+            local_values::{has_locals, is_call, reads_locals, reads_objects, with_local_values},
+        },
+        values::{definitions::declares, evaluations::Evaluations, object_origins::origins_of},
     },
 };
 

@@ -158,7 +158,7 @@ pass3::evaluate (restcalls path)
 |---|---|
 | `python-extractor/src/extraction/module/` | Synthesizes the `<module>()` callable |
 | `python-extractor/src/extraction/parse.rs` | Appends it to `parsed_callables` |
-| `extractor-runtime/src/pipeline/pass_module.rs` | Stage A: per-file module body evaluation |
+| `extractor-runtime/src/pipeline/pass3/environment/pass_module.rs` | Stage A: per-file module body evaluation |
 | `extractor-runtime/src/pipeline/pass3/restcalls.rs` | Stage B: `build_file_env`, `evaluate_file_restcalls` |
 | `extractor-runtime/src/pipeline/pass3/mod.rs` | Threads `PerFileModuleConsts` into `evaluate`; filters `<module>()` from `EvaluatedIR.callables` |
 | `cli/src/main.rs`, `extractor-runtime/src/api/service.rs` | Call sites: `pass_module::resolve_all` |

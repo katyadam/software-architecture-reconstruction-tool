@@ -5,7 +5,7 @@ use models::{
     ir::project::TypedFileRecord,
 };
 
-use crate::pipeline::pass3::local_values::is_call;
+use crate::pipeline::pass3::messages::local_values::is_call;
 
 /// `edge` as one of the function that `origin` is in, if that is in another file: a service that
 /// only shares the file of `edge` does not send it.

@@ -13,13 +13,13 @@ use models::{
 use statix::strings::{concat_text, join_url, split_concat};
 
 use crate::language_rules::rules;
-use crate::pipeline::pass3::env::Env;
+use crate::pipeline::pass3::environment::file_env::Env;
 
 /// Max expressions evaluated per path; bounds constants that refer to each other.
 const MAX_EVALS: usize = 64;
 
 /// Path values, each evaluated in the file that wrote it.
-pub(super) struct PathValues<'a> {
+pub(crate) struct PathValues<'a> {
     pub project_ir: &'a ProjectIR,
     external_constants: &'a HashMap<String, String>,
     by_path: HashMap<&'a str, &'a TypedFileRecord>,
@@ -117,7 +117,7 @@ fn env_literal(name: &str, env: &Env) -> Option<String> {
     }
 }
 
-pub(super) fn is_raw_fstring(value: &str) -> bool {
+pub(crate) fn is_raw_fstring(value: &str) -> bool {
     value.starts_with("f\"") || value.starts_with("f'")
 }
 

@@ -24,7 +24,7 @@ use crate::pipeline::pass3::{
 /// is kept on the way.
 const MAX_FOUND: usize = 64;
 
-pub(super) struct Evaluations<'a> {
+pub(crate) struct Evaluations<'a> {
     pub files: &'a [TypedFileRecord],
     callables: &'a IndexedCallables<'a>,
     env_of: &'a dyn Fn(&TypedFileRecord) -> Env,

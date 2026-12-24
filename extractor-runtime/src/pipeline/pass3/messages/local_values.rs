@@ -15,7 +15,9 @@ use statix::{
     symbolic::has_text,
 };
 
-use crate::pipeline::pass3::{callables::FileEvaluation, definitions::is_local, env::Env};
+use crate::pipeline::pass3::{
+    callables::FileEvaluation, environment::file_env::Env, values::definitions::is_local,
+};
 
 /// Whether a field of `edge` holds the name of a variable of its function.
 pub(super) fn has_locals(edge: &MessageEdge, file: &TypedFileRecord) -> bool {
