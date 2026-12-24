@@ -73,6 +73,7 @@
 - Python: a helper reads the text constants of its own module, also in `HOST + path` and in another file (#283)
 - Python: the holes of an f-string that a helper returns get the values of the helper's own names (#273)
 - Python, `agentic`: an object that one service makes of a class in shared code gives its address or topic to that service only; a service without a known value of its own keeps all (#293)
+- A REST call to an unknown host needs more than an equal version segment (`v1`, `v1.0`) to be linked: `http://vault:8200/v1/{engine}/{key}` no longer links every service with a `/v1/...` endpoint (#313)
 
 # 0.6.0
 
