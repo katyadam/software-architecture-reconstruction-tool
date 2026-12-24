@@ -16,7 +16,7 @@ use crate::{
         callables::FileEvaluation,
         callers::{bindings_at, calls_of},
         definitions::declares,
-        destination_fields::{fields_of, is_read, sent_from, with_fields},
+        destination_fields::{fields_of, is_read, is_source, sent_from, with_fields},
         env::Env,
         evaluations::Evaluations,
         local_values::{has_locals, is_call, reads_locals, reads_objects, with_local_values},
@@ -134,29 +134,32 @@ impl MessageFile<'_> {
         around: &[FunctionId],
     ) -> Vec<MessageEdge> {
         let mut edges = self.with_values_in(edge, &edge.function_hash, object);
-        let mut callables = self.file.callables.iter();
-        let function = callables.find(|c| c.metadata.hash == edge.function_hash);
-        let Some(function) = function else {
+        // With its helper calls bound.
+        let evaluation = self.evaluation.as_ref();
+        let Some(function) = evaluation.and_then(|e| e.function(&edge.function_hash)) else {
             return edges;
         };
         let parameters = &function.metadata.parameters;
         let is_changed = edges != [edge.item.clone()];
         let is_wrapper = parameters
             .iter()
-            .any(|p| is_read(&p.name, edge) || is_changed && text_default(p).is_some());
+            .any(|p| self.is_origin(&p.name, edge) || is_changed && text_default(p).is_some());
         let id = (self.file.file_path.clone(), edge.function_hash.clone());
         if !is_wrapper || around.len() == MAX_WRAPPERS || around.contains(&id) {
             return edges;
         }
+        let is_open = |edge: &MessageEdge, file| {
+            has_locals(edge, file) || parameters.iter().any(|p| is_read(&p.name, edge))
+        };
         let around = [around, &[id]].concat();
         let mut called = Vec::new();
-        for (variant, origin) in self.called_variants(function, edge, &around) {
+        for (variant, origin) in self.called_variants(&function, edge, &around) {
             let Some(evaluation) = &mut self.evaluation else {
                 break;
             };
             let key = evaluation.add_variant(&edge.function_hash, variant);
             let known = self.with_values_in(edge, &key, object).into_iter();
-            for edge in known.filter(|edge| !has_locals(edge, self.file)) {
+            for edge in known.filter(|edge| !is_open(edge, self.file)) {
                 let edge = sent_from(edge, &origin);
                 if !called.contains(&edge) {
                     called.push(edge);
@@ -165,7 +168,7 @@ impl MessageFile<'_> {
         }
         // The name of a parameter is no destination if a caller tells its value.
         if !called.is_empty() {
-            edges.retain(|edge| !has_locals(edge, self.file) && !called.contains(edge));
+            edges.retain(|edge| !is_open(edge, self.file) && !called.contains(edge));
         }
         edges.extend(called);
         edges
@@ -195,6 +198,11 @@ impl MessageFile<'_> {
             }
             None => vec![edge.item.clone()],
         }
+    }
+
+    /// Can the value of `parameter` reach a destination of `edge`?
+    fn is_origin(&self, parameter: &str, edge: &MessageEdge) -> bool {
+        is_read(parameter, edge) || is_source(parameter, edge, self.file)
     }
 
     /// The fields of `edge` that call a helper, by their text.
@@ -259,10 +267,15 @@ impl MessageFile<'_> {
             .collect();
         let matters = |name: &str| {
             let mut parameters = function.metadata.parameters.iter();
-            parameters.any(|p| p.name == name && text_default(p).is_some()) || is_read(name, edge)
+            parameters.any(|p| p.name == name && text_default(p).is_some())
+                || self.is_origin(name, edge)
         };
-        let others = passed.iter().filter(|(p, _)| !is_field(p) && matters(p));
+        let others: Vec<_> = passed
+            .iter()
+            .filter(|(p, _)| !is_field(p) && matters(p))
+            .collect();
         let others: Vec<_> = others
+            .into_iter()
             .map(|(parameter, source)| {
                 let fields = [(DestinationField::Topic, source.clone())];
                 let found = self.argument_values(&fields, call, edge, around);

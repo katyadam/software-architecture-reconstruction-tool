@@ -13,6 +13,7 @@ use models::{
 use statix::{expr::flatten_attr_to_dot_key, java::parser::parse_expression};
 
 use super::targets::{Call, Method, Targets};
+use crate::extraction::restcalls::evaluation::url_sources::is_in_one_class;
 
 /// Methods by the name that the evaluator calls them with.
 type Bound = Vec<(String, ParsedCallable)>;
@@ -21,7 +22,8 @@ type Bound = Vec<(String, ParsedCallable)>;
 pub fn bind_helpers(file: &TypedFileRecord, files: &[TypedFileRecord]) -> Bound {
     let mut binder = Binder::new(files);
     let mut bound = Vec::new();
-    for method in &file.callables {
+    let mut methods = file.callables.iter();
+    while let Some(method) = methods.find(|m| is_in_one_class(&m.metadata.hash, file)) {
         let before = binder.found.len();
         let with_calls = binder.method(method);
         if binder.found.len() > before {
@@ -40,7 +42,8 @@ pub fn bind_call(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> Option<(Expr, Bound)> {
-    let caller = file.callables.iter().find(|m| m.metadata.hash == hash)?;
+    let mut methods = file.callables.iter();
+    let caller = methods.find(|m| m.metadata.hash == hash && is_in_one_class(hash, file))?;
     let caller = Callable {
         name: name.to_string(),
         ..caller.metadata.clone()

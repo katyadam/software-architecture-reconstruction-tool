@@ -198,7 +198,8 @@ impl<'a> Targets<'a> {
             .collect();
         match &methods[..] {
             [] => Ok(None),
-            [method] => Ok(Some(*method)),
+            // A method does not tell which of two types of that name it is in.
+            [method] if paths_of(&method.1.metadata, file).count() == 1 => Ok(Some(*method)),
             _ => Err(Unsure),
         }
     }

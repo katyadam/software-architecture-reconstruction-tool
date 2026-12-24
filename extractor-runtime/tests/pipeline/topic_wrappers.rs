@@ -203,6 +203,68 @@ fn the_type_of_the_object_decides() {
 }
 
 #[test]
+fn wrappers_that_call_helpers() {
+    let helper = "def pre(x):\n    return \"pre.\" + x\n\n";
+    for wrapper in [
+        "def wrap(topic):\n    producer.send(pre(topic), 1)\n",
+        "def wrap(topic):\n    t = pre(topic)\n    producer.send(t, 1)\n",
+        "def wrap(topic=\"a\"):\n    t = pre(topic)\n    producer.send(t, 1)\n",
+    ] {
+        let code = format!("{helper}{wrapper}\nwrap(\"a\")\n");
+        assert_eq!(python(&code), ["s.py: pre.a"], "{wrapper}");
+        // The other one is `emit`.
+        assert_eq!(
+            unresolved(&[("s.py", &format!("{PY}{code}"))]),
+            1,
+            "{wrapper}"
+        );
+    }
+    let unknown = "def push(ws, msg):\n    ws.send(json.dumps(msg))\n";
+    let caller = "from bus import push\n\ndef go(ws):\n    push(ws, \"a\")\n";
+    assert_eq!(unresolved(&[("bus.py", unknown), ("m.py", caller)]), 1);
+}
+
+#[test]
+fn java_helpers_that_return_constants() {
+    for value in ["T", "Topics.ORDERS", "T + \".b\""] {
+        let code = java_file(
+            "S",
+            &format!(
+                "  static final String T = \"a\";\n  String topicOf() {{ return {value}; }}\n  void go() {{ kafkaTemplate.send(topicOf(), \"x\"); }}"
+            ),
+        );
+        let topics =
+            "package a;\npublic class Topics { public static final String ORDERS = \"a\"; }\n";
+        let expected = if value.contains('+') {
+            "S.java: a.b"
+        } else {
+            "S.java: a"
+        };
+        assert_eq!(
+            known(&[("S.java", &code), ("Topics.java", topics)]),
+            [expected],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn java_types_that_share_a_name() {
+    let send = "kafkaTemplate.send(topicOf(), m);";
+    let class = |name: &str, topic: &str| {
+        format!(
+            "class {name} {{ KafkaTemplate<String, String> kafkaTemplate; void go(String m) {{ {send} }} String topicOf() {{ return \"{topic}\"; }} }}\n"
+        )
+    };
+    let import = "import org.springframework.kafka.core.KafkaTemplate;\n";
+    let code = format!("{import}{}{}", class("A", "a"), class("B", "b"));
+    assert!(known(&[("S.java", &code)]).is_empty());
+
+    let nested = "class A { static class Sender extends Base { } }\nclass B { static class Sender { KafkaTemplate<String, String> kafkaTemplate; void emit(String t) { kafkaTemplate.send(t, 1); } } }\nclass C { A.Sender sender; void go() { sender.emit(\"a\"); } }\n";
+    assert!(known(&[("S.java", &format!("{import}{nested}"))]).is_empty());
+}
+
+#[test]
 fn exchange_and_routing_key_belong_together() {
     let code = "package a;\npublic class S {\n  private RabbitTemplate template;\n  void emit(String e, String k, Object m) { template.convertAndSend(e, k, m); }\n  void outer(String a, String b) { emit(a, b, 1); }\n  void go() { outer(\"shop\", \"created\"); outer(\"bank\", \"settled\"); emit(\"shop\", read(), 1); }\n}\n";
     assert_eq!(

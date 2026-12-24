@@ -173,7 +173,7 @@ fn is_subtype(class: &str, parent: &str, files: &[TypedFileRecord]) -> bool {
 }
 
 /// Classes with textually equal methods share the hash: the call can be in either.
-fn is_in_one_class(method_hash: &str, file: &TypedFileRecord) -> bool {
+pub(crate) fn is_in_one_class(method_hash: &str, file: &TypedFileRecord) -> bool {
     let calls = file.call_statements.iter().map(|c| &c.metadata);
     let mut classes = calls
         .filter(|c| c.enclosing_function_hash.as_deref() == Some(method_hash))
