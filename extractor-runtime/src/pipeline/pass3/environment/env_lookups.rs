@@ -13,11 +13,13 @@ use models::ir::{
 use statix::env_lookup::{ENV_READ, EnvUse, hole, is_env_key, key, unknown_key};
 
 use crate::pipeline::pass3::{
-    env::{ConstantsEnv, Env, build_file_env},
+    environment::{
+        file_env::{ConstantsEnv, Env, build_file_env},
+        pass_attr::PerFileAttrMap,
+        pass_module::PerFileModuleConsts,
+    },
     language_backend::evaluation_for,
-    message_edges::Resolver,
-    pass_attr::PerFileAttrMap,
-    pass_module::PerFileModuleConsts,
+    messages::edges::Resolver,
 };
 
 /// Variable name -> value, `None` when it is set to an unknown value.
@@ -173,7 +175,7 @@ pub(super) fn resolve_constants(env: &mut Env, file: &TypedFileRecord) {
 /// Constants that are declared as a lookup without a known value become a hole, like the lookup
 /// itself in a URL: `{os.environ["BASE"]}` (#327). Those with a default in the code keep their
 /// text.
-pub(super) fn mark_unknown(env: &mut Env, file: &TypedFileRecord) {
+pub(crate) fn mark_unknown(env: &mut Env, file: &TypedFileRecord) {
     let Some(evaluator) = evaluation_for(file.language) else {
         return;
     };

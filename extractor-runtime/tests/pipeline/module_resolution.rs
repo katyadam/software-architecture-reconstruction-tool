@@ -34,7 +34,7 @@ fn run_pipeline(
 ///
 /// `.rstrip("/")` is identity in the current evaluator (unknown method on a
 /// string receiver returns the receiver unchanged — see
-/// `statix/src/symbolic.rs::visit_call`), so the URI keeps its trailing slash.
+/// `statix/src/symbolic/visitor.rs::visit_call`), so the URI keeps its trailing slash.
 /// This test validates propagation, not string-method semantics.
 #[test]
 fn single_file_derived_global() {

@@ -15,7 +15,7 @@ use statix::{
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
     pass3::{
-        env::Env,
+        environment::file_env::Env,
         language_backend::{LanguageSpecificEvaluator, evaluation_for},
     },
 };

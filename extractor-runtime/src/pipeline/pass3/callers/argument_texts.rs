@@ -14,7 +14,7 @@ use statix::{
     symbolic::{AnalysisResult, has_text},
 };
 
-use crate::pipeline::pass3::{callables::FileEvaluation, passed_values::PassedValues};
+use crate::pipeline::pass3::{callables::FileEvaluation, callers::passed_values::PassedValues};
 
 /// Most combinations of the values of one call.
 const MAX_VALUES: usize = 256;
@@ -172,7 +172,7 @@ fn marked(text: &str) -> String {
 }
 
 /// `text`, made of arguments, with its holes as in the source.
-pub(super) fn text_of(text: &str) -> String {
+pub(crate) fn text_of(text: &str) -> String {
     text.replace("{$", "{")
 }
 

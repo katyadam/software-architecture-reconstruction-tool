@@ -8,7 +8,7 @@ use statix::objects::{MadeObject, Object};
 
 /// The origins of `found`, what `evaluate` gives for `object`, one of `objects`. They are not known
 /// if it changes with a value that only another object has.
-pub(super) fn origins_of<T: PartialEq>(
+pub(crate) fn origins_of<T: PartialEq>(
     found: &T,
     (object, files): &MadeObject,
     objects: &[MadeObject],

@@ -16,16 +16,14 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
-    argument_texts::text_of,
     callables::{FileEvaluation, build_merged_enums},
-    callers::Callers,
-    env::{ConstantsEnv, Env, build_file_env},
-    env_lookups::mark_unknown,
-    evaluations::Evaluations,
-    object_origins::origins_of,
-    pass_module::PerFileModuleConsts,
-    passed_values::PassedValues,
-    path_values::PathValues,
+    callers::{argument_texts::text_of, call_sites::Callers, passed_values::PassedValues},
+    environment::{
+        env_lookups::mark_unknown,
+        file_env::{ConstantsEnv, Env, build_file_env},
+        pass_module::PerFileModuleConsts,
+    },
+    values::{evaluations::Evaluations, object_origins::origins_of, path_values::PathValues},
 };
 
 /// Residual operand -> rendered binding at the call, e.g. `self._mds_url` -> `settings.mds_url`.

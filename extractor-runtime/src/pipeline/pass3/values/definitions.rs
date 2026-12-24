@@ -14,11 +14,11 @@ use crate::language_rules::rules;
 const HOLE: char = '{';
 
 /// Max lookups on the way to a literal; bounds names that refer to each other.
-pub(super) const MAX_STEPS: usize = 16;
+pub(crate) const MAX_STEPS: usize = 16;
 
 /// Declared values that are expressions, not literals, as the environments store them:
 /// both kinds are plain text there.
-pub(super) struct SourceTexts(HashMap<String, HashSet<String>>);
+pub(crate) struct SourceTexts(HashMap<String, HashSet<String>>);
 
 impl SourceTexts {
     pub fn of(project_ir: &ProjectIR) -> Self {
@@ -85,7 +85,7 @@ fn declared_literal<'a>(
 
 /// The declaration that `name` reads in `file`, with its file: the module's own, else the
 /// imported one, else the project constant with the name's last part.
-pub(super) fn declaration<'a>(
+pub(crate) fn declaration<'a>(
     name: &str,
     file: &'a TypedFileRecord,
     project_ir: &'a ProjectIR,
@@ -133,14 +133,14 @@ fn stored(value: &str) -> &str {
 }
 
 /// Literal default of the initializer parameter `name`, if all initializers agree.
-pub(super) fn initializer_default(name: &str, file: &TypedFileRecord) -> Option<String> {
+pub(crate) fn initializer_default(name: &str, file: &TypedFileRecord) -> Option<String> {
     let mut defaults = file
         .callables
         .iter()
         .filter(|c| {
             c.metadata
                 .name
-                .starts_with(super::message_edges::INITIALIZER_FUNCTION_PREFIX)
+                .starts_with(crate::pipeline::pass3::messages::edges::INITIALIZER_FUNCTION_PREFIX)
         })
         .flat_map(|c| &c.metadata.parameters)
         .filter(|p| p.name == name)
@@ -153,7 +153,7 @@ pub(super) fn initializer_default(name: &str, file: &TypedFileRecord) -> Option<
 
 /// Whether the function of `edge` itself declares the first word of `name`, or of an
 /// operand if it is a concatenation.
-pub(super) fn is_local(name: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
+pub(crate) fn is_local(name: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
     let roots: Vec<&str> = name
         .split('+')
         .filter_map(|operand| operand.trim().split('.').next())
@@ -181,7 +181,7 @@ fn is_value(source: &str) -> bool {
 
 /// The project declaration that `name` reads in the function of `edge`; equal for two files only if both read
 /// the same one. `None` for expressions and for names declared outside the project.
-pub(super) fn definition(
+pub(crate) fn definition(
     name: &str,
     edge: &MessageEdge,
     file: &TypedFileRecord,
@@ -198,7 +198,7 @@ pub(super) fn definition(
 }
 
 /// Whether the module `file` itself binds the first word of `name`, also by an import.
-pub(super) fn declares(name: &str, file: &TypedFileRecord) -> bool {
+pub(crate) fn declares(name: &str, file: &TypedFileRecord) -> bool {
     let root = name.split('.').next().unwrap_or(name);
     global(file, root).is_some() || import_of(name, file).is_some()
 }

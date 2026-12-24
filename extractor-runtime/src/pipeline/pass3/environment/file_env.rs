@@ -13,16 +13,16 @@ use statix::strings::unquote;
 use crate::language_rules::rules;
 use crate::pipeline::{
     pass2::constants::declared_constants,
-    pass3::{
+    pass3::environment::{
         constants::constants_to_env, env_lookups::resolve_constants,
         pass_module::PerFileModuleConsts,
     },
 };
 
-pub(super) type Env = HashMap<String, (Option<String>, Expr)>;
+pub(crate) type Env = HashMap<String, (Option<String>, Expr)>;
 
 /// The constants a file starts with, by whether its language finds them by name alone.
-pub(super) struct ConstantsEnv {
+pub(crate) struct ConstantsEnv {
     project: Env,
     external: Env,
 }
@@ -39,7 +39,7 @@ impl ConstantsEnv {
     }
 }
 
-pub(super) fn build_file_env(
+pub(crate) fn build_file_env(
     file: &TypedFileRecord,
     project_ir: &ProjectIR,
     constants_env: &ConstantsEnv,
@@ -250,7 +250,7 @@ mod tests {
     };
 
     use super::build_file_env;
-    use crate::pipeline::pass3::pass_module::PerFileModuleConsts;
+    use crate::pipeline::pass3::environment::pass_module::PerFileModuleConsts;
 
     fn rec(path: &str) -> TypedFileRecord {
         TypedFileRecord {

@@ -211,7 +211,7 @@ path-parameter placeholders, and produces:
 | File | Role |
 |---|---|
 | `extractor-runtime/src/pipeline/pass3/restcalls.rs` | `build_file_env` with the new attr-propagation loop |
-| `extractor-runtime/src/pipeline/pass_attr.rs` | Emits `per_file_attrs` keyed by binding-site file |
+| `extractor-runtime/src/pipeline/pass3/environment/pass_attr.rs` | Emits `per_file_attrs` keyed by binding-site file |
 | `python-extractor/src/extraction/restcalls/evaluation/uri_generator.rs` | `get_resolved_parts` fallback arm for inline f-strings |
 | `python-extractor/src/extraction/restcalls/identification/method_call.rs` | `identify_target_uri` / `clean_python_string` — strips `f"..."` wrapper |
 | `cli/tests/fixtures/cross-file/` | Fixture demonstrating the full three-file chain |

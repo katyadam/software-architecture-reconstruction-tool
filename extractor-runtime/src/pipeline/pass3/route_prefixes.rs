@@ -15,9 +15,11 @@ use models::{
 use statix::strings::unquote;
 
 use crate::pipeline::pass3::{
-    env::{ConstantsEnv, Env, build_file_env},
-    pass_module::PerFileModuleConsts,
-    path_values::{PathValues, is_raw_fstring},
+    environment::{
+        file_env::{ConstantsEnv, Env, build_file_env},
+        pass_module::PerFileModuleConsts,
+    },
+    values::path_values::{PathValues, is_raw_fstring},
 };
 
 /// Endpoints of all files, one per distinct resolved prefix.
@@ -282,7 +284,7 @@ mod tests {
     };
 
     use super::evaluate_endpoints;
-    use crate::pipeline::pass3::pass_module::PerFileModuleConsts;
+    use crate::pipeline::pass3::environment::pass_module::PerFileModuleConsts;
 
     fn rec(path: &str) -> TypedFileRecord {
         TypedFileRecord {

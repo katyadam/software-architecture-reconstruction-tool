@@ -48,7 +48,7 @@ Walk (`extractor-runtime/src/pipeline/pass2/route_prefixes.rs`) runs in `build_p
 4. Depth cap 8 and a visited `(file, scope, var)` guard; a cut branch contributes nothing.
 5. At most 256 chains per merge, first in sort order, with a warning. This bounds memory only: walk time stays exponential in mounts per level.
 
-Evaluation (`extractor-runtime/src/pipeline/pass3/route_prefixes.rs`) runs in `evaluate` and `evaluate_with_llm`, using the file env that REST calls use (`pass3/env.rs`), for the file where each expression is written:
+Evaluation (`extractor-runtime/src/pipeline/pass3/route_prefixes.rs`) runs in `evaluate` and `evaluate_with_llm`, using the file env that REST calls use (`pass3/environment/file_env.rs`), for the file where each expression is written:
 
 1. Quoted literal (`"`, `'`, backtick, no inner quote) -> content.
 2. Otherwise exact env key, dotted keys included (`settings.base`). Own and imported constants beat same-named project constants; external-only names keep priority.

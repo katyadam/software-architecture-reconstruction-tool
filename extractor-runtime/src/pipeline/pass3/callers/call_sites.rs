@@ -15,14 +15,14 @@ use statix::call_site::count_bindings;
 
 use crate::{
     language_rules::rules,
-    pipeline::pass3::definitions::{MAX_STEPS, declaration, declares},
+    pipeline::pass3::values::definitions::{MAX_STEPS, declaration, declares},
 };
 
 /// See [`Callers::calls_of`].
-pub(super) type CallsOf<'a> = dyn Fn(&Callable, Language) -> Vec<CallIn<'a>> + 'a;
+pub(crate) type CallsOf<'a> = dyn Fn(&Callable, Language) -> Vec<CallIn<'a>> + 'a;
 
 /// The calls of the project, looked up by what they run.
-pub(super) struct Callers<'p> {
+pub(crate) struct Callers<'p> {
     project_ir: &'p ProjectIR,
     by_language: RefCell<HashMap<Language, Rc<dyn FindCalls<'p> + 'p>>>,
 }
@@ -218,7 +218,7 @@ fn defines(function: &ParsedCallable, nested_hash: &str) -> bool {
 }
 
 /// How often the function around `call`, and the functions around that, bind `name`.
-pub(super) fn bindings_at(name: &str, call: &CallStatement, file: &TypedFileRecord) -> usize {
+pub(crate) fn bindings_at(name: &str, call: &CallStatement, file: &TypedFileRecord) -> usize {
     let hash = call.enclosing_function_hash.as_deref().unwrap_or_default();
     bindings_in(name, hash, file)
 }

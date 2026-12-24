@@ -750,7 +750,7 @@ Business view, oracle edges (empaia 16, train-ticket 92). Jev errors 0.
 - **New finding — empaia extraction is nondeterministic** (same binary,
   N recall 0.69–0.81, 333–480 requests). Cause:
   `derive_constant_value_by_external_constants`
-  (`extractor-runtime/src/pipeline/pass3/constants.rs`) returns the first
+  (`extractor-runtime/src/pipeline/pass3/environment/constants.rs`) returns the first
   exact-or-suffix hit while iterating a `HashMap`. `--scrape` adds
   `PYTEST_{CDS,ES,JS,AS,HS}_URL=localhost:...`, which tie with
   `es_url`/`self._es_url` etc. Only `medical-data-service`'s outgoing edges
