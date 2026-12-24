@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
 use go_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as go_generate_target_uris;
+use java_extractor::extraction::calls::helper_calls::{
+    bind_call as java_bind_call, bind_helpers as java_bind_helpers,
+};
 use java_extractor::extraction::restcalls::evaluation::{
     uri_generator::generate_target_uris as java_generate_target_uris,
     url_sources::call_operands as java_call_operands,
@@ -10,7 +13,8 @@ use models::{
     ir::{ast::Expr, language::Language, project::TypedFileRecord},
 };
 use python_extractor::extraction::restcalls::evaluation::{
-    helper_calls::bind_helpers as python_bind_helpers, objects::objects_of as python_objects_of,
+    helper_calls::{bind_call as python_bind_call, bind_helpers as python_bind_helpers},
+    objects::objects_of as python_objects_of,
     uri_generator as python_uris,
 };
 use statix::{
@@ -46,12 +50,23 @@ pub(crate) trait LanguageSpecificEvaluator {
         files: &[TypedFileRecord],
     ) -> Vec<(String, Expr)>;
     /// Methods of `file` with the calls of helpers bound to what they run, by hash, and those
-    /// helpers. The keys in the values of `call_operands` name them too.
+    /// helpers. The keys in the values of `call_operands` name them too. `exact`: for the
+    /// evaluation of values that have to be sure.
     fn bound_helpers(
         &self,
         file: &TypedFileRecord,
         files: &[TypedFileRecord],
+        exact: bool,
     ) -> Vec<(String, ParsedCallable)>;
+    /// `source`, a call in the function with this name and hash, bound like `bound_helpers` does,
+    /// and the helpers it runs. `None` if it runs no known one.
+    fn bound_call(
+        &self,
+        source: &str,
+        function: (&str, &str),
+        file: &TypedFileRecord,
+        files: &[TypedFileRecord],
+    ) -> Option<BoundCall>;
     /// The names that each of `functions`, hashes in `file`, sees of the object that it runs on:
     /// once per kind of object.
     fn objects_of<'a>(
@@ -69,9 +84,12 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn env_use(&self, code: &str) -> EnvUse;
 }
 
+pub(crate) type BoundCall = (Expr, Vec<(String, ParsedCallable)>);
+
 type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
 type CallOperands = fn(&RestCall, &TypedFileRecord, &[TypedFileRecord]) -> Vec<(String, Expr)>;
-type BoundHelpers = fn(&TypedFileRecord, &[TypedFileRecord]) -> Vec<(String, ParsedCallable)>;
+type BoundHelpers = fn(&TypedFileRecord, &[TypedFileRecord], bool) -> Vec<(String, ParsedCallable)>;
+type BindCall = fn(&str, (&str, &str), &TypedFileRecord, &[TypedFileRecord]) -> Option<BoundCall>;
 type ObjectsOf = for<'a> fn(
     &'a TypedFileRecord,
     &[&str],
@@ -85,6 +103,7 @@ struct EvaluatorStrategy {
     uri_generator: UriGenerator,
     call_operands: CallOperands,
     bound_helpers: BoundHelpers,
+    bound_call: BindCall,
     objects_of: ObjectsOf,
     env_lookup: fn(&str) -> Option<EnvLookup>,
     value_source: fn(&str) -> Option<String>,
@@ -118,8 +137,19 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         &self,
         file: &TypedFileRecord,
         files: &[TypedFileRecord],
+        exact: bool,
     ) -> Vec<(String, ParsedCallable)> {
-        (self.bound_helpers)(file, files)
+        (self.bound_helpers)(file, files, exact)
+    }
+
+    fn bound_call(
+        &self,
+        source: &str,
+        function: (&str, &str),
+        file: &TypedFileRecord,
+        files: &[TypedFileRecord],
+    ) -> Option<BoundCall> {
+        (self.bound_call)(source, function, file, files)
     }
 
     fn objects_of<'a>(
@@ -149,7 +179,12 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(JavaCallableMatcher::new()),
     uri_generator: |template, analysis, _enums| java_generate_target_uris(template, analysis),
     call_operands: java_call_operands,
-    bound_helpers: |_, _| vec![],
+    // REST calls find their helpers by name and in `call_operands`.
+    bound_helpers: |file, files, exact| match exact {
+        true => java_bind_helpers(file, files),
+        false => vec![],
+    },
+    bound_call: java_bind_call,
     objects_of: |_, _, _, _| HashMap::new(),
     env_lookup: |_| None,
     value_source: |_| None,
@@ -160,7 +195,8 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(PythonCallableMatcher::new()),
     uri_generator: python_uris::generate_target_uris,
     call_operands: python_uris::call_operands,
-    bound_helpers: python_bind_helpers,
+    bound_helpers: |file, files, _| python_bind_helpers(file, files),
+    bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
     objects_of: python_objects_of,
     env_lookup: env_lookup_in,
     value_source: python_extractor::extraction::message_edges::value_source,
@@ -172,7 +208,8 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: go_generate_target_uris,
     // The extractor already puts the text of helpers in the target.
     call_operands: |_, _, _| vec![],
-    bound_helpers: |_, _| vec![],
+    bound_helpers: |_, _, _| vec![],
+    bound_call: |_, _, _, _| None,
     objects_of: |_, _, _, _| HashMap::new(),
     // The extractor already reduces lookups to the bare name.
     env_lookup: |_| None,

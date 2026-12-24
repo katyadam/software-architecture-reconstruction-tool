@@ -169,7 +169,7 @@ fn inherits<'a>(
     false
 }
 
-fn supertypes<'a>(
+pub(crate) fn supertypes<'a>(
     path: &str,
     file: &'a TypedFileRecord,
     index: &TypeIndex<'a>,

@@ -12,8 +12,8 @@ use statix::{
 };
 
 use super::{
-    helper_calls::Scope,
     names::{Class, Names},
+    scope::Scope,
 };
 
 /// Start of the keys of bound methods; no source name starts like this.

@@ -89,14 +89,16 @@ impl<'a> FileEvaluation<'a> {
             captured: HashMap::new(),
             exact,
         };
-        // Exact values come from no call.
-        if !exact {
-            for (key, method) in evaluation.evaluator.bound_helpers(file, files) {
-                evaluation.callables.insert(key, method);
-            }
-        }
+        evaluation.add_helpers(evaluation.evaluator.bound_helpers(file, files, exact));
         evaluation.captured = evaluation.captured_scopes(&evaluation.env, None);
         Some(evaluation)
+    }
+
+    /// Adds methods by the key that bound calls name them with.
+    pub fn add_helpers(&mut self, helpers: Vec<(String, ParsedCallable)>) {
+        for (key, method) in helpers {
+            self.callables.insert(key, method);
+        }
     }
 
     /// Adds `variant`, the function with this hash but other defaults. Returns its key, which

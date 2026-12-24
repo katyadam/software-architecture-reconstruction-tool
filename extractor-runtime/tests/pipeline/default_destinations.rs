@@ -8,7 +8,7 @@ use extractor_runtime::pipeline::{
 };
 use models::MessageEdge;
 
-fn edges(files: &[(&str, &str)]) -> Vec<MessageEdge> {
+pub fn edges(files: &[(&str, &str)]) -> Vec<MessageEdge> {
     let records = files
         .iter()
         .map(|(path, code)| dispatch_syntactic(code, path).unwrap().unwrap());

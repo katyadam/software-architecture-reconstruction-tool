@@ -2,7 +2,10 @@
 
 use models::{
     AssignmentKey, CallStatement, Callable, Namespace, ParsedCallStatement, ParsedCallable, Scope,
-    ir::project::{ImportKind, ProjectIR, TypedFileRecord},
+    ir::{
+        language::Language,
+        project::{ImportKind, ProjectIR, TypedFileRecord},
+    },
 };
 
 use statix::call_site::count_bindings;
@@ -12,20 +15,28 @@ use crate::{
     pipeline::pass3::definitions::{MAX_STEPS, declaration, declares},
 };
 
-/// The calls in `file` that run `callee`. Those of tests say nothing about the running system.
-pub(super) fn calls_of<'f>(
+/// The calls that run `callee`, each with its file. Those of tests say nothing about the
+/// running system.
+pub(super) fn calls_of<'p>(
     callee: &Callable,
-    file: &'f TypedFileRecord,
-    project_ir: &ProjectIR,
-) -> Vec<&'f ParsedCallStatement> {
-    let is_test = |path: &str| file.language.is_test_path(path);
-    if is_test(&file.file_path) && !is_test(&callee.file_path) {
-        return vec![];
+    language: Language,
+    project_ir: &'p ProjectIR,
+) -> Vec<(&'p TypedFileRecord, &'p ParsedCallStatement)> {
+    let is_test = |path: &str| language.is_test_path(path);
+    let counts = |file: &TypedFileRecord| is_test(&callee.file_path) || !is_test(&file.file_path);
+    if let Some(mut calls) = rules(language).calls_of(callee, &project_ir.files) {
+        calls.retain(|(file, _)| counts(file));
+        return calls;
     }
-    let calls = file.call_statements.iter();
-    calls
-        .filter(|call| runs(&call.metadata, callee, file, project_ir))
-        .collect()
+    let files = project_ir.files.iter();
+    let files = files.filter(|file| file.language == language && counts(file));
+    let calls = files.flat_map(|file| {
+        let calls = file.call_statements.iter();
+        calls
+            .filter(|call| runs(&call.metadata, callee, file, project_ir))
+            .map(move |call| (file, call))
+    });
+    calls.collect()
 }
 
 fn runs(

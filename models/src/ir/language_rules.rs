@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::project::TypedFileRecord;
-use crate::{CallStatement, Callable};
+use crate::{CallStatement, Callable, ParsedCallStatement};
 
 /// An import edge between project files: `(importer, imported)`.
 pub type ImportEdge = (String, String);
@@ -73,6 +73,16 @@ pub trait LanguageRules: Sync {
         _callee: &Callable,
         _call: &CallStatement,
     ) -> Option<Vec<(String, String)>> {
+        None
+    }
+
+    /// The calls in `files` that run `callee`, each with its file. Default: no rule, names and
+    /// imports decide.
+    fn calls_of<'a>(
+        &self,
+        _callee: &Callable,
+        _files: &'a [TypedFileRecord],
+    ) -> Option<Vec<(&'a TypedFileRecord, &'a ParsedCallStatement)>> {
         None
     }
 

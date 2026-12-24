@@ -1,0 +1,220 @@
+//! Destinations passed to wrappers (#257) and returned by helpers (#276).
+
+use super::default_destinations::edges;
+
+/// `file: destination` of each edge with known values.
+fn known(files: &[(&str, &str)]) -> Vec<String> {
+    let edges = edges(files).into_iter();
+    let edges = edges.filter(|e| e.unresolved.is_empty());
+    let mut found: Vec<_> = edges
+        .map(|e| format!("{}: {}", e.file_path, e.destination))
+        .collect();
+    found.sort();
+    found
+}
+
+fn unresolved(files: &[(&str, &str)]) -> usize {
+    let edges = edges(files);
+    edges.iter().filter(|e| !e.unresolved.is_empty()).count()
+}
+
+const PY: &str = "producer = KafkaProducer()\nORDERS = \"orders\"\n\ndef emit(v, topic):\n    producer.send(topic, v)\n\n";
+
+/// The Python file with `code` after a wrapper.
+fn python(code: &str) -> Vec<String> {
+    known(&[("s.py", &format!("{PY}{code}"))])
+}
+
+fn java_file(class: &str, body: &str) -> String {
+    format!(
+        "package a;\nimport org.springframework.kafka.core.KafkaTemplate;\npublic class {class} {{\n  private KafkaTemplate<String, String> kafkaTemplate;\n{body}\n}}\n"
+    )
+}
+
+const EMIT: &str = "  void emit(String t, String m) { kafkaTemplate.send(t, m); }\n";
+
+/// The class `S` with a wrapper, `members` and `body` in a method.
+fn java(members: &str, body: &str) -> Vec<String> {
+    let code = java_file(
+        "S",
+        &format!("{EMIT}{members}\n  void go(int n) {{ {body} }}"),
+    );
+    known(&[("S.java", &code)])
+}
+
+#[test]
+fn python_wrappers() {
+    for (code, expected) in [
+        (
+            "def go():\n    emit(1, \"a\")\n    emit(1, topic=\"b\")\n",
+            &["s.py: a", "s.py: b"] as &[_],
+        ),
+        ("def go():\n    emit(1, ORDERS)\n", &["s.py: orders"]),
+        ("emit(1, \"a\")\n", &["s.py: a"]),
+        (
+            "def go():\n    emit(1, read())\n    emit(1, \"a\")\n",
+            &["s.py: a"],
+        ),
+        (
+            "def outer(name):\n    emit(1, name)\n\ndef go():\n    outer(\"a\")\n",
+            &["s.py: a"],
+        ),
+        (
+            "def again(topic):\n    emit(1, topic)\n    again(topic)\n",
+            &[],
+        ),
+        ("def go():\n    emit(1, read())\n", &[]),
+    ] {
+        assert_eq!(python(code), expected, "{code}");
+    }
+    assert_eq!(
+        unresolved(&[("s.py", &format!("{PY}emit(1, read())\n"))]),
+        1
+    );
+    assert_eq!(unresolved(&[("s.py", &format!("{PY}emit(1, \"a\")\n"))]), 0);
+}
+
+#[test]
+fn python_helpers() {
+    let send = "\n\ndef go(n):\n    producer.send(name(n), 1)\n";
+    for (helper, expected) in [
+        ("def name(n):\n    return ORDERS", &["s.py: orders"] as &[_]),
+        (
+            "def name(n):\n    if n:\n        return \"a\"\n    return \"b\"",
+            &["s.py: a", "s.py: b"],
+        ),
+        (
+            "def name(n):\n    if n:\n        return \"a\"\n    return None",
+            &["s.py: a"],
+        ),
+        (
+            "def name(n):\n    if n:\n        return \"a\"\n    return n.topic",
+            &[],
+        ),
+        (
+            "def name(n):\n    if n:\n        return \"a\"\n    return f\"{n}.b\"",
+            &[],
+        ),
+        ("def name(n):\n    return name(n)", &[]),
+    ] {
+        assert_eq!(python(&format!("{helper}{send}")), expected, "{helper}");
+    }
+    let consumer = "def name():\n    return \"a\"\n\nc = KafkaConsumer(name())\n";
+    assert_eq!(known(&[("c.py", consumer)]), ["c.py: a"]);
+}
+
+#[test]
+fn java_wrappers() {
+    for (members, body, expected) in [
+        (
+            "",
+            "emit(\"a\", \"x\"); this.emit(\"b\", \"x\");",
+            &["S.java: a", "S.java: b"] as &[_],
+        ),
+        (
+            "  static final String T = \"a\";",
+            "emit(T, \"x\");",
+            &["S.java: a"],
+        ),
+        (
+            "  void outer(String x) { emit(x, \"m\"); }",
+            "outer(\"a\");",
+            &["S.java: a"],
+        ),
+        (
+            "  void emit(String t, int m) { }",
+            "emit(\"a\", \"x\"); emit(\"b\", 1);",
+            &["S.java: a"],
+        ),
+        (
+            "  void emit(String t, Object m) { log(t); }",
+            "emit(\"a\", read());",
+            &[],
+        ),
+        ("", "emit(read(), \"x\");", &[]),
+        ("", "find().emit(\"a\", \"x\");", &[]),
+    ] {
+        assert_eq!(java(members, body), expected, "{members} {body}");
+    }
+}
+
+#[test]
+fn java_helpers() {
+    for (members, body, expected) in [
+        (
+            "  String topicOf() { return \"a\"; }",
+            "kafkaTemplate.send(topicOf(), \"x\");",
+            &["S.java: a"] as &[_],
+        ),
+        (
+            "  String topicOf() { return \"a\"; }",
+            "String t = topicOf(); kafkaTemplate.send(t, \"x\");",
+            &["S.java: a"],
+        ),
+        (
+            "  String topicOf() { return \"a\"; }",
+            "emit(topicOf(), \"x\");",
+            &["S.java: a"],
+        ),
+        (
+            "  String topicOf(int n) { if (n > 0) { return \"a\"; } return read(n); }",
+            "kafkaTemplate.send(topicOf(n), \"x\");",
+            &[],
+        ),
+        (
+            "  String topicOf(String n) { return \"pre.\" + n; }",
+            "kafkaTemplate.send(topicOf(\"a\"), \"x\");",
+            &["S.java: pre.a"],
+        ),
+    ] {
+        assert_eq!(java(members, body), expected, "{members} {body}");
+    }
+}
+
+#[test]
+fn the_type_of_the_object_decides() {
+    let caller = |body: &str| {
+        format!(
+            "package a;\npublic class C {{\n  private Bus bus;\n  private Mail mail;\n  void go() {{ {body} }}\n}}\n"
+        )
+    };
+    let bus = java_file("Bus", EMIT);
+    let mail = "package a;\npublic class Mail { void emit(String t, String m) { log(t); } }\n";
+    let calls = caller("bus.emit(\"a\", \"x\"); mail.emit(\"b\", \"x\");");
+    let files = [
+        ("p/Bus.java", &*bus),
+        ("p/Mail.java", mail),
+        ("p/C.java", &*calls),
+    ];
+    assert_eq!(known(&files), ["p/C.java: a"]);
+
+    let interface = "package a;\npublic interface Bus { void emit(String t, String m); }\n";
+    let one = java_file("One implements Bus", EMIT);
+    let two = java_file("Two implements Bus", EMIT).replace("(t, m)", "(t, m + t)");
+    let calls = caller("bus.emit(\"a\", \"x\");");
+    let files = [
+        ("p/Bus.java", interface),
+        ("p/C.java", &*calls),
+        ("p/One.java", &*one),
+        ("p/Two.java", &*two),
+    ];
+    assert_eq!(known(&files[..3]), ["p/C.java: a"]);
+    assert!(known(&files).is_empty());
+}
+
+#[test]
+fn exchange_and_routing_key_belong_together() {
+    let code = "package a;\npublic class S {\n  private RabbitTemplate template;\n  void emit(String e, String k, Object m) { template.convertAndSend(e, k, m); }\n  void outer(String a, String b) { emit(a, b, 1); }\n  void go() { outer(\"shop\", \"created\"); outer(\"bank\", \"settled\"); emit(\"shop\", read(), 1); }\n}\n";
+    assert_eq!(
+        known(&[("S.java", code)]),
+        ["S.java: bank:settled", "S.java: shop:created"]
+    );
+}
+
+#[test]
+fn shared_code_sends_for_its_callers() {
+    let one = "from lib.bus import emit\n\ndef go():\n    emit(1, \"a\")\n";
+    let two = "from lib.bus import emit\n\ndef go():\n    emit(1, \"b\")\n";
+    let files = [("lib/bus.py", PY), ("one/m.py", one), ("two/m.py", two)];
+    assert_eq!(known(&files), ["one/m.py: a", "two/m.py: b"]);
+}

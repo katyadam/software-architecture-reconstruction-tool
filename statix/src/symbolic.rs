@@ -19,7 +19,7 @@ use crate::{
         CONCAT_CALL, concat_datatype, flatten_attr_to_dot_key, literals, param_default_expr,
         text_default,
     },
-    helper_text::{FILL_CALL, JOIN_CALL},
+    helper_text::{FILL_CALL, JOIN_CALL, has_hole},
     matcher::CallableMatcher,
     visitor::Visitor,
 };
@@ -39,8 +39,8 @@ pub struct AnalysisContext<'a> {
     pub matcher: Arc<dyn CallableMatcher>,
     /// Holds the env values of the running service, for callees too.
     pub deployed: Option<&'a Env>,
-    /// Only values that are known: none for calls and for names that unread code binds, and for
-    /// a parameter only its text default.
+    /// Only values that are known: none for calls that no extractor bound and for names that
+    /// unread code binds, and for a parameter only its text default.
     pub exact: bool,
     /// Of a method without partial values only the last `return` counts: for names that can hold
     /// one value.
@@ -506,6 +506,10 @@ impl SymbolicEvaluator<'_> {
 
     /// The value of a block that returned one of `before`, or else `last`.
     fn returned(&self, mut before: Vec<Expr>, last: Expr) -> Option<Expr> {
+        if self.ctx.exact {
+            before.push(last);
+            return one_of(before);
+        }
         let is_partial = self.ctx.matcher.keeps_partial_values();
         // `None` is no text, also not as one of several values.
         let is_none = matches!(&last, Expr::Literal(text) if text == "None");
@@ -632,11 +636,12 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if name == CONCAT_CALL {
             return Ok((Some("String".to_string()), self.lenient_concat(args)));
         }
-        if self.ctx.exact {
-            return Ok((None, Expr::Empty));
-        }
         if matches!(name, JOIN_CALL | FILL_CALL) {
             return Ok((Some("String".to_string()), self.visit_join(name, args)?));
+        }
+        // Only the extractor is sure which method a call runs.
+        if self.ctx.exact && !(is_bound(name) && self.ctx.callables_map.contains_key(name)) {
+            return Ok((None, Expr::Empty));
         }
         let on_this = receiver.is_none_or(|r| matches!(r, Expr::Var(name) if name == "this"));
         let (recv_type, recv_val) = receiver
@@ -690,7 +695,8 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             let result = local_evaluator
                 .visit_statements(&parsed_callable.ast.statements)
                 .unwrap_or(None)
-                .map(|value| local_evaluator.filled(&value));
+                .map(|value| local_evaluator.filled(&value))
+                .filter(|value| !self.ctx.exact || !has_hole(value));
 
             Ok((
                 parsed_callable.metadata.return_type.clone(),
@@ -801,6 +807,11 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             (else_evaluator, else_ends),
             Some(&sym_cond),
         )?;
+
+        // A branch that returns nothing is no unknown value.
+        if self.ctx.exact {
+            return Ok(one_of(then_ret.into_iter().chain(else_ret).collect()));
+        }
 
         if then_ret.is_some() || else_ret.is_some() {
             let (_, evaluated_ite) = self.join(

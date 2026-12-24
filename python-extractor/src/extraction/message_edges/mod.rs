@@ -2,19 +2,29 @@ pub mod grpc;
 pub mod kafka;
 pub mod rabbitmq;
 
-use statix::util::named_operands;
+use statix::{python::env_lookup::env_lookup_in, util::named_operands};
 use tree_sitter::{Node, Parser};
 
 /// Source form of a destination: a string literal keeps its quotes, so later
 /// passes do not look it up as a name; so does an expression that `value_source`
-/// reduces. Other text loses its string syntax.
+/// reduces, or that calls something with a text. Other text loses its string syntax.
 /// The `r`, `b` and `u` prefixes do not change the value, `f` does.
 fn clean_value(raw: &str) -> String {
     let raw = raw.trim();
     let body = raw.trim_start_matches(['r', 'b', 'u', 'R', 'B', 'U']);
     statix::strings::literal_source(body)
-        .or_else(|| value_source(raw).map(|_| raw.to_string()))
+        .or_else(|| (is_call(raw) || value_source(raw).is_some()).then(|| raw.to_string()))
         .unwrap_or_else(|| statix::strings::clean_python_string(raw))
+}
+
+/// `name(..)`, but no environment lookup: that is reduced to its name.
+fn is_call(raw: &str) -> bool {
+    let in_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+    raw.ends_with(')')
+        && raw
+            .split_once('(')
+            .is_some_and(|(name, _)| !name.is_empty() && name.chars().all(in_name))
+        && env_lookup_in(raw).is_none()
 }
 
 /// The part of an expression that gives its value: the content of parentheses, the
