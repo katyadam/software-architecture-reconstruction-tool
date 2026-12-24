@@ -73,7 +73,9 @@ fn evaluate_file_restcalls(
         .iter()
         .flat_map(|call| {
             let restcall = values.with_target(call);
-            evaluate_single_restcall(&restcall, call.offset, &evaluation, merged_enums)
+            let evaluator = evaluation.evaluator;
+            let operands = evaluator.call_operands(&restcall, file, &values.project_ir.files);
+            evaluate_single_restcall(&restcall, call.offset, &operands, &evaluation, merged_enums)
         })
         .collect()
 }
@@ -81,6 +83,7 @@ fn evaluate_file_restcalls(
 fn evaluate_single_restcall(
     restcall: &RestCall,
     offset: Option<u32>,
+    operands: &[(String, Expr)],
     evaluation: &FileEvaluation<'_>,
     merged_enums: &HashMap<String, Vec<String>>,
 ) -> Vec<(RestCall, OperandBindings)> {
@@ -88,7 +91,12 @@ fn evaluate_single_restcall(
         return vec![(restcall.clone(), OperandBindings::new())];
     }
     let analysis = evaluation
-        .at_call(&restcall.function_name, &restcall.function_hash, offset)
+        .at_call(
+            &restcall.function_name,
+            &restcall.function_hash,
+            offset,
+            operands,
+        )
         .unwrap_or_else(|_| {
             // Symbolic evaluation needs the enclosing callable's env; when that
             // lookup fails (e.g. a Java test method absent from the callable map)

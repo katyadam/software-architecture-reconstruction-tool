@@ -86,6 +86,7 @@ fn resolve_part(part: &str, analysis: &AnalysisResult) -> ResolvedPart {
         return vec![part[1..part.len() - 1].to_string()];
     }
     if part.starts_with("String.format")
+        && !analysis.final_env.contains_key(part)
         && let Some(format) = parse_expression(part)
         && matches!(&format, Expr::Call { name, .. } if name == CONCAT_CALL)
     {

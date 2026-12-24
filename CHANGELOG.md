@@ -63,6 +63,8 @@
 - Java, Python: what a helper method assigns on a path that throws or returns does not count for its other returns (#269)
 - Python: a helper gives the values of all its returns, not only of the last one; `return None` is no value (#265)
 - A REST call to a configured host is linked to that service only, also if the service has no such endpoint (#204) or the host is a Kubernetes name like `beta.ns.svc.cluster.local` (#275); in Java and Python, a call to a public host outside the configuration is linked to nobody (#274)
+- Java, Python: a helper called inside the URL argument (`getForObject(find(n), ..)`, `requests.get(find(n) + "/items")`) gives the same URLs as through a local variable, if it is clear which function is called (#273)
+- Python: the holes of an f-string that a helper returns get the values of the helper's own names (#273)
 
 # 0.6.0
 
