@@ -22,7 +22,7 @@ use statix::{
     go::matcher::GoCallableMatcher,
     java::matcher::JavaCallableMatcher,
     matcher::CallableMatcher,
-    objects::{Evaluate, Object},
+    objects::{Evaluate, MadeObject},
     python::{env_lookup::env_lookup_in, matcher::PythonCallableMatcher},
     symbolic::AnalysisResult,
 };
@@ -75,7 +75,7 @@ pub(crate) trait LanguageSpecificEvaluator {
         functions: &[&str],
         files: &'a [TypedFileRecord],
         evaluate: &dyn Evaluate,
-    ) -> HashMap<String, Vec<Object>>;
+    ) -> HashMap<String, Vec<MadeObject>>;
     /// The environment lookup an expression text stands for.
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup>;
     /// The part of an expression text that gives its value, if not the whole.
@@ -95,7 +95,7 @@ type ObjectsOf = for<'a> fn(
     &[&str],
     &'a [TypedFileRecord],
     &dyn Evaluate,
-) -> HashMap<String, Vec<Object>>;
+) -> HashMap<String, Vec<MadeObject>>;
 type UriGenerator = fn(&str, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 
 struct EvaluatorStrategy {
@@ -158,7 +158,7 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         functions: &[&str],
         files: &'a [TypedFileRecord],
         evaluate: &dyn Evaluate,
-    ) -> HashMap<String, Vec<Object>> {
+    ) -> HashMap<String, Vec<MadeObject>> {
         (self.objects_of)(file, functions, files, evaluate)
     }
 

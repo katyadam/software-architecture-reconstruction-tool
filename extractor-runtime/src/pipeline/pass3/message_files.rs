@@ -4,10 +4,16 @@ use models::{
     DestinationField, MessageEdge, ParsedCallStatement, ParsedCallable,
     ir::{
         ast::Expr,
+        origins::{Origins, add, no_origin},
         project::{ProjectIR, Sited, TypedFileRecord},
     },
 };
-use statix::{callables::IndexedCallables, expr::text_default, objects::Object, strings::unquote};
+use statix::{
+    callables::IndexedCallables,
+    expr::text_default,
+    objects::{MadeObject, Object},
+    strings::unquote,
+};
 use std::collections::HashMap;
 
 use crate::{
@@ -46,7 +52,7 @@ pub(super) struct MessageFile<'a> {
     pub env: Env,
     evaluation: Option<FileEvaluation<'a>>,
     /// What each function of an edge sees of the objects that it can run on.
-    objects: HashMap<String, Vec<Object>>,
+    objects: HashMap<String, Vec<MadeObject>>,
 }
 
 impl<'a> MessageFiles<'a> {
@@ -91,25 +97,25 @@ impl<'a> MessageFiles<'a> {
 
 impl MessageFile<'_> {
     /// `edge` once for each combination of values that its names can have, for each object that its
-    /// function can run on.
-    pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Vec<MessageEdge> {
+    /// function can run on. With the files that make the object.
+    pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Vec<(MessageEdge, Origins)> {
         let objects = self.objects.get(&edge.function_hash).cloned();
-        let objects = objects.unwrap_or_else(|| vec![Object::new()]);
-        let mut found: Vec<_> = objects
-            .iter()
-            .flat_map(|object| self.with_object(edge, object, &[]))
-            .collect();
+        let objects = objects.unwrap_or_else(|| vec![(Object::new(), no_origin())]);
+        let mut edges = Vec::new();
+        for (object, origins) in &objects {
+            for edge in self.with_object(edge, object, &[]) {
+                add(&mut edges, edge, origins);
+            }
+        }
         // The default of a parameter is a possible value, also if each object got another one.
         if reads_objects(edge, &objects) {
             let defaults = self.with_object(edge, &Object::new(), &[]).into_iter();
             let is_open = |e: &_| has_locals(e, self.file) || reads_objects(e, &objects);
-            found.extend(defaults.filter(|e| !is_open(e)));
-            found.extend(self.setting_like(edge));
-        }
-        let mut edges = Vec::new();
-        for edge in found {
-            if !edges.contains(&edge) {
-                edges.push(edge);
+            for edge in defaults
+                .filter(|e| !is_open(e))
+                .chain(self.setting_like(edge))
+            {
+                add(&mut edges, edge, &no_origin());
             }
         }
         edges

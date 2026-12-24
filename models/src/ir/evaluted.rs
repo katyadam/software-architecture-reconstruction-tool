@@ -1,6 +1,6 @@
 use crate::{
     CallStatement, Callable, CodeElementsAggregate, ConfigRoute, Endpoint, Entity, MessageEdge,
-    ResolvedCallEdge, RestCall,
+    ResolvedCallEdge, RestCall, ir::origins::Site,
 };
 
 /// Pass 3 output: fully resolved, ready for synthesis.
@@ -17,6 +17,10 @@ pub struct EvaluatedIR {
     pub resolved_call_edges: Vec<ResolvedCallEdge>,
     /// Gateway and proxy routes from configuration; not synthesized.
     pub config_routes: Vec<ConfigRoute>,
+    /// The sites in `restcalls` whose values come from other files; not synthesized.
+    pub restcall_sites: Vec<Site>,
+    /// The same for `message_edges`.
+    pub message_sites: Vec<Site>,
 }
 
 impl From<EvaluatedIR> for CodeElementsAggregate {

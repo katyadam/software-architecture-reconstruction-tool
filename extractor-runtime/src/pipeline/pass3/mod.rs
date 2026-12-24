@@ -71,14 +71,13 @@ pub fn evaluate_with_bindings(
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> (EvaluatedIR, Vec<OperandBindings>) {
-    let (restcalls, bindings): (Vec<_>, Vec<_>) = restcalls::evaluate_restcalls(
+    let (restcalls, restcall_sites) = restcalls::evaluate_restcalls(
         project_ir,
         external_constants,
         per_file_attrs,
         per_file_module_consts,
-    )
-    .into_iter()
-    .unzip();
+    );
+    let (restcalls, bindings): (Vec<_>, Vec<_>) = restcalls.into_iter().unzip();
     let ir = assemble(
         project_ir,
         restcalls,
@@ -86,6 +85,10 @@ pub fn evaluate_with_bindings(
         per_file_attrs,
         per_file_module_consts,
     );
+    let ir = EvaluatedIR {
+        restcall_sites,
+        ..ir
+    };
     (ir, bindings)
 }
 
@@ -105,6 +108,7 @@ pub async fn evaluate_with_llm(
         per_file_attrs,
         per_file_module_consts,
     )
+    .0
     .into_iter()
     .unzip();
 
@@ -135,7 +139,7 @@ fn assemble(
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> EvaluatedIR {
-    let message_edges = message_edges::evaluate_message_edges(
+    let (message_edges, message_sites) = message_edges::evaluate_message_edges(
         project_ir,
         external_constants,
         per_file_attrs,
@@ -172,5 +176,7 @@ fn assemble(
             .collect(),
         resolved_call_edges: vec![],
         config_routes: vec![],
+        restcall_sites: vec![],
+        message_sites,
     }
 }

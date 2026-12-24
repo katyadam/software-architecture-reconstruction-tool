@@ -12,7 +12,7 @@ use models::{
 };
 use statix::{
     callables::IndexedCallables,
-    objects::{Env, Evaluate, Object},
+    objects::{Env, Evaluate, MadeObject},
 };
 
 use crate::pipeline::pass3::callables::FileEvaluation;
@@ -78,7 +78,7 @@ impl<'a> Evaluations<'a> {
         &self,
         file: &'a TypedFileRecord,
         functions: &[&str],
-    ) -> HashMap<String, Vec<Object>> {
+    ) -> HashMap<String, Vec<MadeObject>> {
         self.open(file).map_or_else(HashMap::new, |evaluation| {
             let evaluator = evaluation.evaluator;
             evaluator.objects_of(file, functions, self.files, self)

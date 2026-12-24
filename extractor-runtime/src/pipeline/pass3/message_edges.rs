@@ -4,6 +4,7 @@ use models::{
     DestinationField, MessageDestinationKind, MessageEdge, MessageRole, Scope, UnresolvedField,
     ir::{
         ast::Expr,
+        origins::{Site, Variant, join_sites},
         project::{ProjectIR, TypedFileRecord},
     },
     placeholders::OPEN,
@@ -37,7 +38,7 @@ pub(super) fn evaluate_message_edges(
     external_constants: &HashMap<String, String>,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
-) -> Vec<MessageEdge> {
+) -> (Vec<MessageEdge>, Vec<Site>) {
     let constants_env = ConstantsEnv::new(&project_ir.constants, external_constants);
     let resolver = Resolver::new(project_ir, external_constants);
     let global_callables = IndexedCallables::new(&project_ir.callable_map);
@@ -54,22 +55,21 @@ pub(super) fn evaluate_message_edges(
         evaluations: &evaluations,
     };
 
-    project_ir
-        .files
-        .iter()
-        .filter(|f| !f.raw_message_edges.is_empty())
-        .flat_map(|file| {
-            let mut opened = files.open(file);
-            file.raw_message_edges
-                .iter()
-                .flat_map(|edge| {
-                    let edges = opened.with_values(edge);
-                    let evaluate = |e| evaluate_single_edge(e, file, &opened.env, &resolver);
-                    edges.iter().map(evaluate).collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    let with_edges = project_ir.files.iter();
+    let with_edges = with_edges.filter(|f| !f.raw_message_edges.is_empty());
+    join_sites(with_edges.flat_map(|file| {
+        let mut opened = files.open(file);
+        let edges = file.raw_message_edges.iter().map(|edge| {
+            let found = opened.with_values(edge).into_iter();
+            let found = found.map(|(edge, origins)| {
+                let edge = evaluate_single_edge(&edge, file, &opened.env, &resolver);
+                let is_known = edge.unresolved.is_empty();
+                (edge, Variant { origins, is_known })
+            });
+            (file.file_path.clone(), found.collect())
+        });
+        edges.collect::<Vec<_>>()
+    }))
 }
 
 /// `edge` with its fields resolved, each marked if its value is not known.
