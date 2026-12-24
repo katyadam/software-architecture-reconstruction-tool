@@ -46,6 +46,8 @@ impl InteractionKind {
     }
 }
 
+mod call_host;
 mod classify;
 
+pub use call_host::limiting_host;
 pub use classify::{InteractionSignals, classify, host_of, is_reflexive};

@@ -236,7 +236,7 @@ fn unconfigured_host_falls_back_to_full_path_match() {
     )];
     let c = call(
         HttpMethod::GET,
-        "http://ts-station-service.default.svc.cluster.local/api/v1/stationservice/stations",
+        "http://station-alias/api/v1/stationservice/stations",
     );
     assert_eq!(
         run(&c, &eps),
@@ -370,4 +370,71 @@ fn unassigned_receiver_skipped() {
         )
         .is_empty()
     );
+}
+
+/// Services that a GET of `/items` on `host` reaches; `beta` and `decoy` serve it, `idle` serves nothing.
+fn reached(host: &str) -> Vec<String> {
+    let eps = [
+        ep(&svc("beta", 8080), HttpMethod::GET, "/items"),
+        ep(&svc("decoy", 8080), HttpMethod::GET, "/items"),
+        ep(&svc("idle", 8080), HttpMethod::POST, "/items"),
+    ];
+    let c = call(HttpMethod::GET, &format!("http://{host}/items"));
+    found(&c, &eps)
+        .into_iter()
+        .map(|(e, _)| e.service.0.clone())
+        .collect()
+}
+
+#[test]
+fn cluster_name_is_its_service() {
+    for host in [
+        "beta.shop",
+        "beta.shop:8080",
+        "beta.shop.svc",
+        "beta.shop.svc.cluster.local:8080",
+    ] {
+        assert_eq!(reached(host), ["beta"], "{host}");
+    }
+}
+
+#[test]
+fn known_host_without_the_endpoint_reaches_nobody() {
+    assert!(reached("idle:8080").is_empty());
+}
+
+#[test]
+fn public_host_reaches_nobody() {
+    for host in ["api.example.com", "beta.example.com:443", "api.example.io"] {
+        assert!(reached(host).is_empty(), "{host}");
+    }
+}
+
+#[test]
+fn other_unknown_host_falls_back_to_the_path() {
+    for host in [
+        "alias:8080",
+        "test-beta",
+        "10.0.0.5:8080",
+        "alias.shop",
+        "{host}",
+        "{env}.example.com",
+    ] {
+        assert_eq!(reached(host), ["beta", "decoy"], "{host}");
+    }
+}
+
+#[test]
+fn host_of_any_entry_with_the_name() {
+    let (first, last) = (svc("beta", 8080), svc("beta", 8080));
+    let last = ServiceDescription {
+        urls: vec!["http://beta-admin".into()],
+        ..last
+    };
+    let eps = [
+        ep(&first, HttpMethod::GET, "/items"),
+        ep(&last, HttpMethod::GET, "/admin"),
+    ];
+    let c = call(HttpMethod::GET, "http://beta:8080/items");
+    assert_eq!(run(&c, &eps), vec![("/items".into(), MatchTag::Exact)]);
 }

@@ -8,7 +8,9 @@ use std::collections::BTreeSet;
 use agentic_models::{Address, ConnectionPoint, Fact, FactId, InteractionKind};
 use agentic_tools::address_key;
 use models::HttpMethod;
-use models::interaction_kind::{InteractionSignals, classify, host_of, is_reflexive};
+use models::interaction_kind::{
+    InteractionSignals, classify, host_of, is_reflexive, limiting_host,
+};
 
 use crate::services::Services;
 use segments::{has_evidence, is_var, literals, match_tag, segments};
@@ -77,7 +79,7 @@ pub fn candidates<'a>(
 /// Candidate with its tag and endpoint path segments.
 type Found<'a, 's> = (&'a ConnectionPoint, MatchTag, Vec<&'s str>);
 
-/// Same-method endpoints in the services `call` can reach; true when the host is known.
+/// Same-method endpoints in the services `call` can reach; true when its host limits them.
 fn scope<'a>(
     call: &ConnectionPoint,
     target: &str,
@@ -85,7 +87,6 @@ fn scope<'a>(
     services: &Services,
 ) -> (Vec<&'a ConnectionPoint>, bool) {
     let own = &call.service;
-    let host = host_of(target).to_ascii_lowercase();
 
     let same_method = || {
         endpoints
@@ -95,19 +96,21 @@ fn scope<'a>(
             // Unassigned receivers have no service to link to, as for RPC and channels.
             .filter(|e| !e.service.0.is_empty())
     };
-    let owns_host = |e: &ConnectionPoint| {
-        !host.is_empty()
-            && e.service != *own
+    let owns_host = |e: &ConnectionPoint, host: &str| {
+        e.service != *own
             && services
                 .urls(&e.service)
                 .iter()
-                .any(|u| host_of(u).eq_ignore_ascii_case(&host))
+                .any(|u| host_of(u).eq_ignore_ascii_case(host))
     };
 
     if is_reflexive(target, services.urls(own), services.all_urls()) {
         (same_method().filter(|e| e.service == *own).collect(), true)
-    } else if same_method().any(owns_host) {
-        (same_method().filter(|e| owns_host(e)).collect(), true)
+    } else if let Some(host) = limiting_host(target, services.all_urls()) {
+        (
+            same_method().filter(|e| owns_host(e, &host)).collect(),
+            true,
+        )
     } else {
         (same_method().filter(|e| e.service != *own).collect(), false)
     }
