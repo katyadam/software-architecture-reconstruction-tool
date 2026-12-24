@@ -155,7 +155,7 @@ fn is_function(callable: &ParsedCallable, name: &str) -> bool {
 }
 
 /// Does `import` name the module or package `file`, not something in it?
-fn is_module(file: &TypedFileRecord, import: &Import) -> bool {
+pub(super) fn is_module(file: &TypedFileRecord, import: &Import) -> bool {
     let module = import.orig_module.trim_start_matches('.').replace('.', "/");
     let path = format!("/{}", file.file_path.trim_end_matches(".py"));
     let path = path.trim_end_matches("/__init__");

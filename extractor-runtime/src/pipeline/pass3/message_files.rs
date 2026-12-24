@@ -75,7 +75,8 @@ impl<'a> MessageFiles<'a> {
         let evaluation = evaluates
             .then(|| {
                 let files = &self.project_ir.files;
-                FileEvaluation::new(file, self.callables, env.clone(), true, files)
+                let env = (env.clone(), self.evaluations.given);
+                FileEvaluation::new(file, self.callables, env, true, files)
             })
             .flatten();
         MessageFile {

@@ -18,7 +18,7 @@ use models::{
 };
 use statix::{
     callables::{IndexedCallables, LayeredCallables},
-    symbolic::has_effect,
+    symbolic::{has_effect, has_text},
     symbolic_evaluation_with_env,
 };
 
@@ -380,7 +380,7 @@ fn literal_delta(
     let mut delta = ModuleConstsDelta::default();
     for (name, (_, expr)) in final_env {
         let value = match expr {
-            Expr::Literal(value) if !value.is_empty() => Some(value.as_str()),
+            Expr::Literal(value) if has_text(expr) => Some(value.as_str()),
             _ => None,
         };
         if value == seed_literal(base_env, file_attrs, name) {

@@ -7,6 +7,12 @@ use tree_sitter::Node;
 /// Stands for every attribute of the object.
 pub const ALL_ATTRIBUTES: &str = "__dict__";
 
+/// Stands in `assigned` for the variable `name` that code binds or changes in a way that the
+/// statements of its function do not show; no attribute name.
+pub fn rebound(name: &str) -> String {
+    format!("global {name}")
+}
+
 /// Adds those of the own object to `unread` of its class, those of other objects to `assigned`.
 pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
     let text = |node: Node| code[node.byte_range()].to_string();
@@ -17,6 +23,7 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
                 node.child_by_field_name("left")
             }
             "as_pattern" => node.child_by_field_name("alias"),
+            "named_expression" => node.child_by_field_name("name"),
             _ => None,
         };
         // `a.b.c = 1` and `a.b[0] = 1` do not set `b`.
@@ -25,12 +32,21 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
             let is_part = is_target && !is_inner;
             (child, is_part || Some(child) == target)
         }));
+        if matches!(node.kind(), "global_statement" | "nonlocal_statement") {
+            let names = named_operands(node).into_iter().map(text);
+            types.assigned.extend(names.map(|name| rebound(&name)));
+        }
+        if is_target && node.kind() == "identifier" && is_unread(node) {
+            types.assigned.insert(rebound(&text(node)));
+        }
         if let Some((object, name)) = set_by_call(node, code) {
             mark(types, node, object, name, code);
         }
         let field = |name| node.child_by_field_name(name).map(text);
-        if is_target && field("value").is_some_and(|v| v == "self.__dict__") {
-            mark(types, node, "self", ALL_ATTRIBUTES.to_string(), code);
+        // `x.__dict__ = ..` and `x.__dict__[key] = ..`
+        let set = field("value").unwrap_or_else(|| text(node));
+        if let Some(object) = object_of_dict(&set).filter(|_| is_target) {
+            mark(types, node, object, ALL_ATTRIBUTES.to_string(), code);
         }
         let (true, Some(object), Some(name)) = (is_target, field("object"), field("attribute"))
         else {
@@ -38,7 +54,7 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
         };
         match own_class(node, code).and_then(|class| types.classes.get_mut(class)) {
             Some(class) if object == "self" || object == "cls" => {
-                mark_own(class, node, name, object == "self");
+                mark_own(class, node, name, code);
             }
             _ => {
                 types.assigned.insert(name);
@@ -52,27 +68,70 @@ fn mark(types: &mut DeclaredTypes, node: Node, object: &str, name: String, code:
     let class = own_class(node, code).and_then(|class| types.classes.get_mut(class));
     match class {
         Some(class) if object == "self" || object == "cls" => class.unread.insert(name),
-        _ => name != ALL_ATTRIBUTES && types.assigned.insert(name),
+        _ if name == ALL_ATTRIBUTES => {
+            let last = object.rsplit('.').next().unwrap_or(object);
+            types.assigned.insert(rebound(object));
+            types.assigned.insert(last.to_string())
+        }
+        _ => types.assigned.insert(name),
     };
 }
 
-/// The object and the attribute that `setattr(object, "name", value)` or
-/// `object.__dict__.update(..)` sets.
+/// Is the variable `target` bound in an expression, or by the module in a statement that is not
+/// parsed?
+fn is_unread(target: Node) -> bool {
+    let parent = target.parent();
+    let is_walrus = parent.is_some_and(|p| p.kind() == "named_expression");
+    const AROUND: [&str; 5] = [
+        "function_definition",
+        "class_definition",
+        "for_statement",
+        "while_statement",
+        "match_statement",
+    ];
+    let around = above_any(target, &AROUND);
+    let is_in_loop = around.is_some_and(|n| !n.kind().ends_with("definition"));
+    is_walrus || is_in_loop && above(target, "function_definition").is_none()
+}
+
+/// The object and the attribute that `setattr(object, "name", value)`,
+/// `object.__dict__.update(..)` or `vars(object).update(..)` sets.
 fn set_by_call<'c>(node: Node, code: &'c str) -> Option<(&'c str, String)> {
     let text = |node: Node| &code[node.byte_range()];
     let function = text(node.child_by_field_name("function")?);
-    if let Some(object) = function.strip_suffix(".__dict__.update") {
+    if let Some(object) = function.strip_suffix(".update").and_then(object_of_dict) {
         return Some((object, ALL_ATTRIBUTES.to_string()));
     }
     let arguments = named_operands(node.child_by_field_name("arguments")?);
-    let (true, [object, name, _]) = (function == "setattr", &arguments[..]) else {
-        return None;
+    let (object, name) = match (function, &arguments[..]) {
+        ("setattr" | "object.__setattr__", [object, name, _]) => (text(*object), name),
+        ("super().__setattr__", [name, _]) => ("self", name),
+        _ => return None,
     };
     let name = unquote(text(*name));
-    Some((text(*object), name.unwrap_or(ALL_ATTRIBUTES).to_string()))
+    Some((object, name.unwrap_or(ALL_ATTRIBUTES).to_string()))
 }
 
-fn mark_own(class: &mut DeclaredClass, target: Node, name: String, is_self: bool) {
+/// `x` of `x.__dict__` and `vars(x)`.
+fn object_of_dict(written: &str) -> Option<&str> {
+    let vars = || written.strip_prefix("vars(")?.strip_suffix(')');
+    written.strip_suffix(".__dict__").or_else(vars)
+}
+
+fn mark_own(class: &mut DeclaredClass, target: Node, name: String, code: &str) {
+    let object = target.child_by_field_name("object");
+    let is_self = object.is_some_and(|object| &code[object.byte_range()] == "self");
+    // `self.x, y = ..` binds each target alone, if all are plain.
+    let is_target = |n: &Node| {
+        let object = n.child_by_field_name("object");
+        n.kind() == "identifier"
+            || n.kind() == "attribute" && object.is_some_and(|o| &code[o.byte_range()] == "self")
+    };
+    let pattern = target
+        .parent()
+        .filter(|p| matches!(p.kind(), "pattern_list" | "tuple_pattern"))
+        .filter(|pattern| named_operands(*pattern).iter().all(is_target));
+    let target = pattern.unwrap_or(target);
     let is_read = target.parent().is_some_and(|assignment| {
         assignment.kind() == "assignment"
             && assignment.child_by_field_name("left") == Some(target)

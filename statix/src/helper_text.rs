@@ -4,7 +4,7 @@ use models::ir::ast::Expr;
 
 use crate::{
     error::EvalError,
-    symbolic::{SymbolicEvaluator, each_concat, has_text, leaves},
+    symbolic::{SymbolicEvaluator, each_concat, has_text, is_none, leaves},
     visitor::Visitor,
 };
 
@@ -38,7 +38,7 @@ impl SymbolicEvaluator<'_> {
             return Ok(joined);
         }
         let values: Result<Vec<_>, _> = values.into_iter().collect();
-        let values = values?.into_iter().map(|(_, value)| value);
+        let values = values?.into_iter().map(|(_, value)| self.text_part(value));
         let whole = values.reduce(|left, right| match (left, right) {
             (Expr::Literal(l), Expr::Literal(r)) => Expr::Literal(l + &r),
             (left, right) => each_concat(&left, &right)
@@ -78,7 +78,7 @@ fn text_or(value: Option<&Expr>, hole: &Expr) -> Expr {
         Some(joined @ Expr::Joined { .. }) if has_text(joined) => {
             let vals = leaves(joined)
                 .into_iter()
-                .filter(|val| **val != Expr::Empty);
+                .filter(|val| **val != Expr::Empty && !is_none(val));
             let vals = vals.map(|val| text_or(Some(val), hole)).collect();
             Expr::Joined { vals }
         }
