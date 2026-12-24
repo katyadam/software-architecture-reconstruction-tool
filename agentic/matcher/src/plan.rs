@@ -15,6 +15,7 @@ use models::substitute::Substituter;
 use crate::http::{self, MatchTag};
 use crate::metrics::Metrics;
 use crate::services::Services;
+use crate::topology::Topology;
 use crate::{channel, group, points, routes, rpc};
 
 /// An HTTP initiator the static rules did not settle.
@@ -71,6 +72,7 @@ pub fn plan(
         let services = Services::new(config);
         let ctx = Ctx {
             by_protocol,
+            topology: &points.topology,
             services: &services,
             substituter: &substituter,
             jev,
@@ -134,6 +136,7 @@ impl Plan {
 /// What every initiator is matched against.
 struct Ctx<'a> {
     by_protocol: BTreeMap<Protocol, Vec<&'a ConnectionPoint>>,
+    topology: &'a Topology,
     services: &'a Services<'a>,
     substituter: &'a Substituter,
     jev: bool,
@@ -154,16 +157,12 @@ fn match_one(call: &ConnectionPoint, ctx: &Ctx, metrics: &mut Metrics, out: &mut
             let target = ctx.substituter.apply(&c.target_uri);
             http_one(call, target, ctx, metrics, out);
         }
-        (Address::Channel { .. }, CodeElement::Message(_)) => {
+        // A fanout exchange delivers a message whose routing key is unknown, too.
+        (Address::Channel { .. } | Address::Unresolved { .. }, CodeElement::Message(_)) => {
             channel_one(call, ctx, metrics, out);
         }
         (Address::Rpc { .. }, _) => rpc_one(call, ctx, metrics, out),
-        (Address::Unresolved { .. }, _) => {
-            metrics.unresolved(protocol);
-            let reason = UnmatchedReason::AddressUnresolved;
-            out.unmatched
-                .push(group::unmatched(call, reason, String::new()));
-        }
+        (Address::Unresolved { .. }, _) => unresolved_one(call, metrics, out),
         _ => {
             metrics.no_rules(protocol);
             let note = format!("no rules for {protocol:?}");
@@ -173,6 +172,13 @@ fn match_one(call: &ConnectionPoint, ctx: &Ctx, metrics: &mut Metrics, out: &mut
     }
 }
 
+fn unresolved_one(call: &ConnectionPoint, metrics: &mut Metrics, out: &mut Out) {
+    metrics.unresolved(call.protocol);
+    let reason = UnmatchedReason::AddressUnresolved;
+    out.unmatched
+        .push(group::unmatched(call, reason, String::new()));
+}
+
 /// Links every consumer the producer reaches; channel matches are exact, so
 /// they are links with or without `jev`.
 fn channel_one(call: &ConnectionPoint, ctx: &Ctx, metrics: &mut Metrics, out: &mut Out) {
@@ -180,7 +186,10 @@ fn channel_one(call: &ConnectionPoint, ctx: &Ctx, metrics: &mut Metrics, out: &m
         .by_protocol
         .get(&call.protocol)
         .map_or(&[][..], Vec::as_slice);
-    let found = channel::candidates(call, receivers, ctx.substituter);
+    let found = channel::candidates(call, receivers, ctx.topology, ctx.substituter);
+    if found.is_empty() && matches!(call.address, Address::Unresolved { .. }) {
+        return unresolved_one(call, metrics, out);
+    }
     metrics.record(call.protocol, &found);
     if found.is_empty() {
         let reason = UnmatchedReason::NoCandidate;

@@ -8,9 +8,12 @@ use models::{Assignment, AssignmentKey, CallStatement, ParsedCallStatement, Scop
 use statix::strings::{literal_source, unquote};
 use tree_sitter::Node;
 
-use super::shared::{
-    MAX_EXPANSION_DEPTH, evaluate_expression_text, is_addition, node_text, operands,
-    parse_index_expression, resolve_scope_value,
+use super::{
+    rabbitmq::{declared_queue, queue_declaration},
+    shared::{
+        MAX_EXPANSION_DEPTH, evaluate_expression_node, evaluate_expression_text, is_addition,
+        node_text, operands, parse_index_expression, resolve_scope_value,
+    },
 };
 
 /// Like `scope_bindings`, with values in source form: a string literal keeps
@@ -72,8 +75,12 @@ pub(super) fn is_literal_node(node: Node, code: &str, scope: &HashMap<String, St
     };
     match node.kind() {
         "interpreted_string_literal" | "raw_string_literal" => true,
-        "identifier" | "selector_expression" => resolve_scope_value(node_text(node, code), scope)
-            .is_some_and(|value| unquote(value.trim()).is_some()),
+        "identifier" | "selector_expression" => {
+            let text = node_text(node, code);
+            let value = || resolve_scope_value(text, scope);
+            let is_literal = || value().is_some_and(|value| unquote(value.trim()).is_some());
+            declared_queue(text, scope).map_or_else(is_literal, |(_, literal)| literal)
+        }
         "parenthesized_expression" => all_literal(node),
         "binary_expression" => is_addition(node, code) && all_literal(node),
         // Evaluated by `evaluate_expression_node`.
@@ -84,6 +91,50 @@ pub(super) fn is_literal_node(node: Node, code: &str, scope: &HashMap<String, St
         }
         _ => false,
     }
+}
+
+/// The value that an assignment gives its variable, in source form.
+pub(super) fn assigned_value(node: Node, code: &str, scope: &HashMap<String, String>) -> String {
+    let value = source_form(
+        &evaluate_expression_node(node, code, scope),
+        is_literal_node(node, code, scope),
+    );
+    queue_declaration(&value, scope).unwrap_or(value)
+}
+
+/// The arguments in the text of an argument list.
+pub(super) fn split_argument_text(input: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut quote = '\0';
+    let mut start = 0usize;
+
+    for (index, ch) in input.char_indices() {
+        match ch {
+            '"' | '`' => {
+                if !in_string {
+                    in_string = true;
+                    quote = ch;
+                } else if ch == quote {
+                    in_string = false;
+                }
+            }
+            '(' if !in_string => depth += 1,
+            ')' if !in_string => depth -= 1,
+            ',' if !in_string && depth == 0 => {
+                parts.push(input[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+
+    let tail = input[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
 }
 
 /// Evaluates like `evaluate_expression_text`, but keeps the quotes when the

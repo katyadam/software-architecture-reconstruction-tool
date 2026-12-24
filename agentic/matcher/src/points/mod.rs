@@ -11,6 +11,7 @@ use models::substitute::Substituter;
 use models::{Endpoint, MessageEdge, MessageRole, RestCall};
 
 use crate::metrics::Metrics;
+use crate::topology::Topology;
 
 fn point(
     side: Side,
@@ -83,6 +84,7 @@ pub fn message(
 pub struct Points {
     pub initiators: Vec<ConnectionPoint>,
     pub receivers: Vec<ConnectionPoint>,
+    pub topology: Topology,
 }
 
 /// Every element of `ir` as a point, one per owning service. Unassigned
@@ -142,6 +144,13 @@ fn add_message(
     let protocol = Protocol::from(&m.protocol);
     let Some(side) = side_of(&m.role) else {
         metrics.of(protocol).topology += 1;
+        let owners = owners
+            .attribution
+            .services_of(&m.file_path, owners.services);
+        let ids = owners.iter().map(|sd| ServiceId(sd.name.clone())).collect();
+        let mut ids = or_empty(ids);
+        ids.retain(|id| is_own(&id.0));
+        out.topology.add(message::substituted(m, substituter), ids);
         return;
     };
     let ids = assigned(&m.file_path, protocol, side, owners, metrics);

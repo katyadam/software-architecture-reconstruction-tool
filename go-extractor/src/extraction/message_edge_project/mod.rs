@@ -11,6 +11,7 @@ use models::{
 
 mod definitions;
 mod grpc_provenance;
+mod list_items;
 mod resolution;
 mod values;
 mod wrapped_literals;
@@ -246,5 +247,132 @@ func Publish(ch *amqp.Channel) {
                 [(Some("\"payment.exchange\""), Some("\"payment.processed\""))]
             );
         }
+    }
+
+    /// Role, exchange, routing key and queue of each edge of a function with `body`.
+    fn edges(imports: &str, body: &str) -> Vec<String> {
+        let code = format!("package main\n\n{imports}\n\nfunc run() {{\n{body}\n}}\n");
+        let record = extract_syntactic(&code, "main.go").expect("Go source parses");
+        let mut files = vec![models::ir::project::TypedFileRecord::from(record)];
+        identify(&mut files[0]);
+        resolve_message_edges(&mut files);
+        let edges = files[0].raw_message_edges.iter();
+        edges
+            .map(|e| {
+                let text = |field: &Option<String>| field.clone().unwrap_or("-".into());
+                let (exchange, key) = (text(&e.exchange), text(&e.routing_key));
+                format!("{:?} {exchange} {key} {}", e.role, text(&e.queue))
+            })
+            .collect()
+    }
+
+    const AMQP: &str = "import amqp \"github.com/streadway/amqp\"";
+
+    #[test]
+    fn queue_variable_is_the_declared_queue() {
+        let body = |name: &str| {
+            format!(
+                "conn, err := amqp.Dial(\"amqp://mq\")\nch, err := conn.Channel()\nname := \"q1\"\n\
+                 q, err := ch.QueueDeclare({name}, false, false, true, false, nil)\n\
+                 ch.QueueBind(q.Name, \"a\", \"shop\", false, nil)\n\
+                 ch.Consume(q.Name, \"\", true, false, false, false, nil)"
+            )
+        };
+        for name in ["\"q1\"", "name"] {
+            let want = [
+                "QueueDeclaration - - \"q1\"",
+                "Binding \"shop\" \"a\" \"q1\"",
+                "Consumer - - \"q1\"",
+            ];
+            assert_eq!(edges(AMQP, &body(name)), want);
+        }
+        // The server picks the name.
+        let want = ["Binding \"shop\" \"a\" \"\"", "Consumer - - \"\""];
+        assert_eq!(edges(AMQP, &body("\"\"")), want);
+    }
+
+    #[test]
+    fn queue_variable_passed_to_a_wrapper() {
+        let body = "q, err := ch.QueueDeclare(\"q1\", false, false, true, false, nil)\nread(ch, q.Name)\n}\n\n\
+                    func read(ch *amqp.Channel, name string) {\n\
+                    ch.Consume(name, \"\", true, false, false, false, nil)";
+        let want = ["QueueDeclaration - - \"q1\"", "Consumer - - \"q1\""];
+        assert_eq!(edges(AMQP, body), want);
+    }
+
+    #[test]
+    fn reused_queue_variable_is_the_queue_declared_before() {
+        let declare = |name| format!("ch.QueueDeclare({name}, true, false, false, false, nil)\n");
+        let consume = "ch.Consume(q.Name, \"\", true, false, false, false, nil)\n";
+        let (first, second) = (declare("\"q1\""), declare("\"q2\""));
+        let body = format!("q, err := {first}{consume}q, err = {second}{consume}");
+        let edges = edges(AMQP, &body);
+        assert_eq!(edges[1], "Consumer - - \"q1\"");
+        assert_eq!(edges[3], "Consumer - - \"q2\"");
+    }
+
+    #[test]
+    fn fields_of_one_list_item_stay_together() {
+        let body = "for _, b := range []Bind{{Queue: \"q1\", Key: \"a\"}, {Queue: \"q2\", Key: \"b\"}} {\n\
+                    ch.QueueBind(b.Queue, b.Key, \"shop\", false, nil)\n}";
+        let want = [
+            "Binding \"shop\" \"a\" \"q1\"",
+            "Binding \"shop\" \"b\" \"q2\"",
+        ];
+        assert_eq!(edges(AMQP, body), want);
+        // An unknown value stays with its item, and nested loops are independent.
+        let unknown = body.replace("Key: \"a\"", "Key: other()");
+        let got = edges(AMQP, &unknown);
+        assert_eq!(got.len(), 2);
+        assert!(
+            got[0].contains("other()") && got[0].ends_with("\"q1\""),
+            "{got:?}"
+        );
+        assert_eq!(got[1], want[1]);
+        let nested = "for _, q := range []string{\"o.q1\", \"o.q2\"} {\n\
+                      for _, k := range []string{\"o.a\", \"o.b\"} {\n\
+                      ch.QueueBind(q, k, \"shop\", false, nil)\n}\n}";
+        assert_eq!(edges(AMQP, nested).len(), 4);
+        // Without field names the right pair is one of several.
+        let positional = body.replace("Queue: ", "").replace("Key: ", "");
+        assert!(edges(AMQP, &positional).contains(&want[0].to_string()));
+    }
+
+    #[test]
+    fn queue_keeps_the_name_it_was_declared_with() {
+        let body = "name := \"q1\"\nq, err := ch.QueueDeclare(name, true, false, false, false, nil)\n\
+                    name = \"q2\"\nch.Consume(q.Name, \"\", true, false, false, false, nil)";
+        assert_eq!(edges(AMQP, body)[1], "Consumer - - \"q1\"");
+    }
+
+    #[test]
+    fn consumer_of_a_channel_from_another_package() {
+        let consume = "ch.Consume(\"q\", \"\", true, false, false, false, nil)";
+        let bound = format!("ch.QueueBind(\"q\", \"\", \"shop\", false, nil)\n{consume}");
+        let want = ["Binding \"shop\" - \"q\"", "Consumer - - \"q\""];
+        assert_eq!(edges("import \"svc/shared\"", &bound), want);
+        assert!(edges("import \"svc/shared\"", consume).is_empty());
+    }
+
+    #[test]
+    fn consume_with_context_has_the_queue_second() {
+        let body = "ch.ConsumeWithContext(ctx, \"q\", \"\", true, false, false, false, nil)";
+        assert_eq!(edges(AMQP, body), ["Consumer - - \"q\""]);
+    }
+
+    #[test]
+    fn exchange_declaration_needs_a_known_type() {
+        let declare = |kind: &str| {
+            let body = format!("ch.ExchangeDeclare(\"x\", {kind}, true, false, false, false, nil)");
+            edges(AMQP, &body)
+        };
+        let want = ["ExchangeDeclaration(Fanout) \"x\" - -"];
+        assert_eq!(declare("\"fanout\""), want);
+        assert_eq!(declare("amqp.ExchangeFanout"), want);
+        assert!(declare("kind").is_empty());
+        assert_eq!(declare("amqp.ExchangeHeaders").len(), 1);
+        assert!(declare("fanout").is_empty());
+        assert!(declare("cfg.fanout").is_empty());
+        assert!(declare("\"x-delayed\"").is_empty());
     }
 }

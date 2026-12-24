@@ -18,6 +18,17 @@ pub enum MessageRole {
     QueueDeclaration,
     TopicDeclaration,
     Binding,
+    ExchangeDeclaration(ExchangeType),
+}
+
+/// How a RabbitMQ exchange routes a message to its bindings.
+#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, Clone, Copy)]
+pub enum ExchangeType {
+    Direct,
+    Fanout,
+    Topic,
+    /// By the headers of the message, which no edge has.
+    Headers,
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, Clone)]
@@ -125,7 +136,8 @@ impl MessageEdge {
         self.agreement_on(other, self.destination_kind.fields())
     }
 
-    /// `agreement_on_destination` for the given `fields`.
+    /// `agreement_on_destination` for the given `fields`. Queues that the server names are
+    /// not proven to be the same.
     pub fn agreement_on(&self, other: &Self, fields: &[DestinationField]) -> Option<bool> {
         let mut proven = true;
         for field in fields {
@@ -140,7 +152,9 @@ impl MessageEdge {
                 return None;
             }
             let value = |mark: Option<&UnresolvedField>| mark.is_none_or(|mark| mark.guess);
-            proven &= value(marks.0) && value(marks.1);
+            // The server names a queue without a name: each is another one.
+            let named = *field != DestinationField::Queue || self.queue.as_deref() != Some("");
+            proven &= named && value(marks.0) && value(marks.1);
         }
         Some(proven)
     }
@@ -176,5 +190,9 @@ mod tests {
         let mut other = edge.clone();
         other.topic = Some("app.t".into());
         assert_eq!(edge.agreement_on_destination(&other), Some(true));
+        // The server names both queues.
+        edge.queue = Some(String::new());
+        let queue = &[DestinationField::Queue];
+        assert_eq!(edge.agreement_on(&edge, queue), Some(false));
     }
 }

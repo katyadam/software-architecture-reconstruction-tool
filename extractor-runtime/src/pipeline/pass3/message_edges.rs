@@ -21,12 +21,12 @@ use crate::pipeline::pass3::{
     env::{ConstantsEnv, Env, build_file_env},
     evaluations::Evaluations,
     language_backend::evaluation_for,
+    message_destination::final_destination,
     message_files::MessageFiles,
     pass_module::PerFileModuleConsts,
     path_values::PathValues,
 };
 
-const DESTINATION_SEPARATOR: &str = ":";
 const SELF_ATTRIBUTE_PREFIX: &str = "self.";
 pub(super) const INITIALIZER_FUNCTION_PREFIX: &str = "__init__(";
 const ATTRIBUTE_SEPARATOR: char = '.';
@@ -122,43 +122,7 @@ fn evaluate_single_edge(
     resolver: &Resolver<'_>,
 ) -> MessageEdge {
     let resolved = resolve_fields(edge, file, env, resolver);
-    let (topic, queue) = (&resolved.topic, &resolved.queue);
-    let (exchange, routing_key) = (&resolved.exchange, &resolved.routing_key);
-
-    // Without a resolved field the raw destination stays, minus a literal's quotes.
-    let raw_destination = unquote(&edge.destination).unwrap_or(&edge.destination);
-    let destination = match edge.role {
-        MessageRole::Producer => match (exchange, routing_key) {
-            _ if matches!(edge.destination_kind, MessageDestinationKind::Topic) => {
-                topic.clone().unwrap_or_else(|| raw_destination.to_string())
-            }
-            (Some(exchange), Some(routing_key)) if !exchange.is_empty() => {
-                format!("{exchange}{DESTINATION_SEPARATOR}{routing_key}")
-            }
-            (_, Some(routing_key)) => routing_key.clone(),
-            (Some(exchange), _) => exchange.clone(),
-            _ => queue
-                .clone()
-                .filter(|_| resolved.unresolved(DestinationField::Queue).is_none())
-                .unwrap_or_else(|| raw_destination.to_string()),
-        },
-        MessageRole::Binding => match (exchange, routing_key) {
-            (Some(exchange), Some(routing_key)) if !exchange.is_empty() => {
-                format!("{exchange}{DESTINATION_SEPARATOR}{routing_key}")
-            }
-            _ => topic
-                .clone()
-                .or_else(|| queue.clone())
-                .unwrap_or_else(|| raw_destination.to_string()),
-        },
-        MessageRole::Consumer | MessageRole::QueueDeclaration | MessageRole::TopicDeclaration => {
-            topic
-                .clone()
-                .or_else(|| queue.clone())
-                .unwrap_or_else(|| raw_destination.to_string())
-        }
-    };
-
+    let destination = final_destination(edge, &resolved);
     let destination_kind = match edge.role {
         MessageRole::Producer
             if !matches!(
@@ -166,7 +130,11 @@ fn evaluate_single_edge(
                 MessageDestinationKind::Topic | MessageDestinationKind::GrpcService
             ) =>
         {
-            if exchange.as_ref().is_some_and(|value| !value.is_empty()) {
+            if resolved
+                .exchange
+                .as_ref()
+                .is_some_and(|value| !value.is_empty())
+            {
                 MessageDestinationKind::ExchangeRoutingKey
             } else {
                 MessageDestinationKind::Queue
