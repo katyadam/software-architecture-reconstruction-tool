@@ -438,3 +438,51 @@ fn host_of_any_entry_with_the_name() {
     let c = call(HttpMethod::GET, "http://beta:8080/items");
     assert_eq!(run(&c, &eps), vec![("/items".into(), MatchTag::Exact)]);
 }
+
+/// True when a GET of `target` reaches `beta`, which serves `uri`.
+fn reached_by_path(target: &str, uri: &str) -> bool {
+    let eps = [ep(&svc("beta", 8080), HttpMethod::GET, uri)];
+    !run(&call(HttpMethod::GET, target), &eps).is_empty()
+}
+
+#[test]
+fn version_is_no_evidence_for_an_unknown_host() {
+    for (target, uri) in [
+        (
+            "http://vault:8200/v1/{e}/data/{a}/{b}",
+            "/v1/jobs/{i}/tree/items",
+        ),
+        ("{url}/v1/{a}", "/v1/{x}"),
+        ("/v1/{a}", "/v1/{x}"),
+        ("{url}/{a}/v2/{b}", "/jobs/v2/{x}"),
+        ("{url}/v1/v2/{a}", "/v1/v2/{x}"),
+        ("{url}/V1.0/{a}", "/V1.0/{x}"),
+        ("http://alias:8080/v1", "/v1"),
+        ("{url}/v1/{a}", "/v1/user-{x}"),
+        ("{url}/v1/user-{a}", "/v1/order-{x}"),
+        ("{url}/v1/user-{a}.json", "/v1/order-{x}.json"),
+        ("{url}/v1/{a}.json", "/v1/{x}.xml"),
+        ("{url}/v1/:id", "/v1/{x}"),
+        ("{url}/v1/{a}", "/v1/{x:[0-9]{3}}"),
+    ] {
+        assert!(!reached_by_path(target, uri), "{target} {uri}");
+    }
+}
+
+#[test]
+fn version_does_not_weaken_other_evidence() {
+    for (target, uri) in [
+        ("{url}/v1/items/{a}", "/v1/items/{x}"),
+        ("http://beta:8080/v1/{a}", "/v1/{x}"),
+        ("http://beta:8080/v1", "/v1"),
+        ("{url}/v/{a}", "/v/{x}"),
+        ("{url}/v1beta/{a}", "/v1beta/{x}"),
+        ("{url}/video/{a}", "/video/{x}"),
+        ("{url}/v1/users{query}", "/v1/users"),
+        ("http://alias:8080/v1/users-{a}", "/v1/users-{x}"),
+        ("{url}/v1/{a}.json", "/v1/{x}.json"),
+        ("{url}/v1/{a}-report-{b}", "/v1/{x}-report-{y}"),
+    ] {
+        assert!(reached_by_path(target, uri), "{target} {uri}");
+    }
+}

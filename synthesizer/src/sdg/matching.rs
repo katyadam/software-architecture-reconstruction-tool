@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use models::path_words::shares_word;
 use serde::{Deserialize, Serialize};
 use strsim::levenshtein;
 use utoipa::ToSchema;
@@ -39,18 +40,22 @@ pub fn candidates<'a>(
     let c = segments(target);
     let leading_hole = !target.contains("://") && c.first().is_some_and(|s| is_var(s));
 
-    let found = scope
+    let mut found: Vec<Found> = scope
         .iter()
         .filter_map(|e| {
             let s = segments(&e.data.uri);
-            match_tag(&c, &s, leading_hole, host_known)
-                .filter(|_| has_evidence(&c, &s))
-                .map(|t| (*e, t, s))
+            match_tag(&c, &s, leading_hole, host_known).map(|t| (*e, t, s))
         })
         .collect();
+    let shares_literal = found.iter().any(|(_, _, s)| !literals(&c, s).is_empty());
+    found.retain(|(_, _, s)| has_evidence(&c, s, host_known));
 
     let mut kept = drop_dominated(&c, drop_suffix_if_full(found));
     if kept.is_empty() {
+        // Only a version was equal: similar text is no better evidence.
+        if shares_literal {
+            return Vec::new();
+        }
         return fuzzy_fallback(target, &scope).into_iter().collect();
     }
     kept.sort_by(|(a, _), (b, _)| sort_key(a).cmp(&sort_key(b)));
@@ -126,8 +131,11 @@ fn match_tag(c: &[&str], s: &[&str], leading_hole: bool, host_known: bool) -> Op
 }
 
 /// True when some aligned position is literal on both sides; `{a}/{b}` unifies with anything.
-fn has_evidence(c: &[&str], s: &[&str]) -> bool {
-    !literals(c, s).is_empty()
+/// With an unknown host, a word must agree too: any API can have the same version.
+fn has_evidence(c: &[&str], s: &[&str], host_known: bool) -> bool {
+    let shared = literals(c, s);
+    let mut pairs = c.iter().rev().zip(s.iter().rev());
+    !shared.is_empty() && (host_known || pairs.any(|(x, y)| shares_word(x, y)))
 }
 
 /// Old Levenshtein argmin over `scope`, kept within `DISSIMILARITY_PERCENT`; ties -> smallest `sort_key`.
@@ -596,5 +604,78 @@ mod tests {
         ] {
             assert_eq!(reached(host), ["beta", "decoy"], "{host}");
         }
+    }
+
+    /// True when a GET of `target` reaches `beta`, which serves `uri`.
+    fn reached_by_path(target: &str, uri: &str) -> bool {
+        let eps = [ep(&svc("beta", 8080), HttpMethod::GET, uri)];
+        !run(&call(HttpMethod::GET, target), &eps).is_empty()
+    }
+
+    #[test]
+    fn version_is_no_evidence_for_an_unknown_host() {
+        for (target, uri) in [
+            (
+                "http://vault:8200/v1/{e}/data/{a}/{b}",
+                "/v1/jobs/{i}/tree/items",
+            ),
+            ("{url}/v1/{a}", "/v1/{x}"),
+            ("/v1/{a}", "/v1/{x}"),
+            ("{url}/{a}/v2/{b}", "/jobs/v2/{x}"),
+            ("{url}/v1/v2/{a}", "/v1/v2/{x}"),
+            ("{url}/V1.0/{a}", "/V1.0/{x}"),
+            ("http://alias:8080/v1", "/v1"),
+            ("{url}/v1/{a}", "/v1/user-{x}"),
+            ("{url}/v1/user-{a}", "/v1/order-{x}"),
+            ("{url}/v1/user-{a}.json", "/v1/order-{x}.json"),
+            ("{url}/v1/{a}.json", "/v1/{x}.xml"),
+            ("{url}/v1/:id", "/v1/{x}"),
+            ("{url}/v1/{a}", "/v1/{x:[0-9]{3}}"),
+        ] {
+            assert!(!reached_by_path(target, uri), "{target} {uri}");
+        }
+    }
+
+    #[test]
+    fn version_does_not_weaken_other_evidence() {
+        for (target, uri) in [
+            ("{url}/v1/items/{a}", "/v1/items/{x}"),
+            ("http://beta:8080/v1/{a}", "/v1/{x}"),
+            ("http://beta:8080/v1", "/v1"),
+            ("{url}/v/{a}", "/v/{x}"),
+            ("{url}/v1beta/{a}", "/v1beta/{x}"),
+            ("{url}/video/{a}", "/video/{x}"),
+            ("{url}/v1/users{query}", "/v1/users"),
+            ("http://alias:8080/v1/users-{a}", "/v1/users-{x}"),
+            ("{url}/v1/{a}.json", "/v1/{x}.json"),
+            ("{url}/v1/{a}-report-{b}", "/v1/{x}-report-{y}"),
+        ] {
+            assert!(reached_by_path(target, uri), "{target} {uri}");
+        }
+    }
+
+    /// A call that shares only a version with one endpoint is not linked to a similar one.
+    #[test]
+    fn version_only_match_does_not_fall_back_to_fuzzy() {
+        let b = svc("beta", 8080);
+        let eps = [
+            ep(&b, HttpMethod::GET, "/v1/{kind}/{id}"),
+            ep(&b, HttpMethod::GET, "/v1/jobs/{id}"),
+            ep(&b, HttpMethod::GET, "/v2/users/{id}/{k}"),
+        ];
+        for target in ["/v1/users/{id}", "http://beto:8080/v1/users/{id}"] {
+            let c = call(HttpMethod::GET, target);
+            assert!(run(&c, &eps).is_empty(), "{target}");
+            // Without that endpoint the fallback works as before.
+            assert_eq!(run(&c, &eps[1..])[0].1, MatchTag::Fuzzy, "{target}");
+        }
+    }
+
+    #[test]
+    fn glued_host_and_version_fall_back_to_fuzzy() {
+        assert!(reached_by_path(
+            "http://beta:8080users/v1/{a}",
+            "/users/v1/{x}"
+        ));
     }
 }

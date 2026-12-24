@@ -18,6 +18,7 @@ pub mod imports;
 pub mod interaction_kind;
 pub mod ir;
 pub mod java_analysis;
+pub mod path_words;
 pub mod placeholders;
 pub mod python_impact;
 pub mod restcalls;
