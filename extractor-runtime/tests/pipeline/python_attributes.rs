@@ -249,3 +249,61 @@ fn no_edge_with_half_of_its_values() {
     let found: Vec<_> = edges.iter().map(|e| e.destination.as_str()).collect();
     assert_eq!(found, ["orders"]);
 }
+
+/// Code that can change an attribute without a plain assignment in a method of its own.
+#[test]
+fn hidden_changes_leave_a_hole() {
+    let class = CLASS.replace("= base\n", "= 'a'\n");
+    let of_class = "class C:\n    base = 'b'\n\n<INIT>\n<USE>";
+    let moved = format!("{class}\n    def move(self, base):\n        self.base = base\n");
+    for code in [
+        // The override runs the method that it overrides.
+        format!("{moved}\nclass D(C):\n    def move(self, base):\n        super().move(base)\n\nD('x')\n"),
+        // Which `base` the property sets is not known.
+        format!("{class}\n    @property\n    def url(self):\n        return 1\n\n    @url.setter\n    def url(self, v):\n        self.base = v\n\nC('x')\n"),
+        of_class.replace("<INIT>", "    def __init__(self, **options):\n        for k, v in options.items():\n            setattr(self, k, v)\n") + "\nC(base='a')\n",
+        of_class.replace("<INIT>", "    def __init__(self, v):\n        setattr(self, 'base', v)\n") + "\nC('a')\n",
+        of_class.replace("<INIT>", "    def __init__(self, **options):\n        self.__dict__.update(options)\n") + "\nC(base='a')\n",
+        // A constructor that is not known.
+        of_class.replace("class C:", "class C(Library):").replace("<INIT>", "    def __init__(self):\n        super().__init__('a')\n"),
+        "class B:\n    base = 'b'\n\n    def __init__(self):\n        self.base = 'a'\n\n<USE>\nclass C(Library, B):\n    pass\n\nC()\n".to_string(),
+        // The default of the function around it.
+        format!("{CLASS}\ndef make(base='b'):\n    def build():\n        return C(base)\n    return build\n\nmake('a')\n"),
+    ] {
+        let [urls, _] = found(&code, &[]);
+        assert_eq!(urls, [UNKNOWN], "{code}");
+    }
+    // A thread does not change the topic.
+    let thread = "class C(Thread):\n    base = 'a'\n\n    def __init__(self):\n        super().__init__(daemon=True)\n\n<USE>";
+    check(thread, &[], &["a"]);
+}
+
+#[test]
+fn values_at_the_time_of_the_call() {
+    let code = "class X:\n    def __init__(self, base):\n        self.base = base\n";
+    let code = format!("{CLASS}\n{code}\nurl = 'a'\nc = C(url)\nurl = 'b'\nx = X(url)\n");
+    check(&code, &[], &["a"]);
+    // One method decides what another one does.
+    let code = "class C:\n    def __init__(self):\n        self.ready = False\n        self.base = 'a'\n\n    def start(self):\n        self.ready = True\n\n    def move(self):\n        if self.ready:\n            self.base = 'b'\n\n<USE>";
+    check(code, &[], &["a", "b"]);
+    // The subclass gets what the factory passes.
+    let class = CLASS.replace("base)", "base='b')");
+    let code = format!(
+        "{class}\n    @classmethod\n    def of(cls):\n        return cls('a')\n\nclass D(C):\n    pass\n\nD.of()\n"
+    );
+    check(&code, &[], &["a"]);
+}
+
+/// The helper means its own class, not that of the caller.
+#[test]
+fn a_class_of_the_same_name_in_the_file_of_a_helper() {
+    let urls =
+        "class Conf:\n    base = 'http://a'\n\ndef items():\n    return f'{Conf.base}/items'\n";
+    let code = "import requests\nfrom urls import items\n\nclass Conf:\n    base = 'http://b'\n\ndef load():\n    requests.get(items())\n";
+    let calls = evaluated(&[("svc/m.py", code), ("svc/urls.py", urls)]).restcalls;
+    assert!(
+        !calls[0].target_uri.contains("http://b"),
+        "{}",
+        calls[0].target_uri
+    );
+}

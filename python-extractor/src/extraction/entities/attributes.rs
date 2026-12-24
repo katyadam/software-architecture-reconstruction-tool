@@ -1,8 +1,11 @@
 //! Attributes that code sets other than by `self.x = value` in a method.
 
 use models::ir::syntax::{DeclaredClass, DeclaredTypes};
-use statix::util::named_operands;
+use statix::{strings::unquote, util::named_operands};
 use tree_sitter::Node;
+
+/// Stands for every attribute of the object.
+pub const ALL_ATTRIBUTES: &str = "__dict__";
 
 /// Adds those of the own object to `unread` of its class, those of other objects to `assigned`.
 pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
@@ -22,7 +25,13 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
             let is_part = is_target && !is_inner;
             (child, is_part || Some(child) == target)
         }));
+        if let Some((object, name)) = set_by_call(node, code) {
+            mark(types, node, object, name, code);
+        }
         let field = |name| node.child_by_field_name(name).map(text);
+        if is_target && field("value").is_some_and(|v| v == "self.__dict__") {
+            mark(types, node, "self", ALL_ATTRIBUTES.to_string(), code);
+        }
         let (true, Some(object), Some(name)) = (is_target, field("object"), field("attribute"))
         else {
             continue;
@@ -38,6 +47,31 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
     }
 }
 
+/// Marks the attribute `name` of `object` that `node` sets.
+fn mark(types: &mut DeclaredTypes, node: Node, object: &str, name: String, code: &str) {
+    let class = own_class(node, code).and_then(|class| types.classes.get_mut(class));
+    match class {
+        Some(class) if object == "self" || object == "cls" => class.unread.insert(name),
+        _ => name != ALL_ATTRIBUTES && types.assigned.insert(name),
+    };
+}
+
+/// The object and the attribute that `setattr(object, "name", value)` or
+/// `object.__dict__.update(..)` sets.
+fn set_by_call<'c>(node: Node, code: &'c str) -> Option<(&'c str, String)> {
+    let text = |node: Node| &code[node.byte_range()];
+    let function = text(node.child_by_field_name("function")?);
+    if let Some(object) = function.strip_suffix(".__dict__.update") {
+        return Some((object, ALL_ATTRIBUTES.to_string()));
+    }
+    let arguments = named_operands(node.child_by_field_name("arguments")?);
+    let (true, [object, name, _]) = (function == "setattr", &arguments[..]) else {
+        return None;
+    };
+    let name = unquote(text(*name));
+    Some((text(*object), name.unwrap_or(ALL_ATTRIBUTES).to_string()))
+}
+
 fn mark_own(class: &mut DeclaredClass, target: Node, name: String, is_self: bool) {
     let is_read = target.parent().is_some_and(|assignment| {
         assignment.kind() == "assignment"
@@ -47,7 +81,7 @@ fn mark_own(class: &mut DeclaredClass, target: Node, name: String, is_self: bool
                 .parent()
                 .is_some_and(|p| p.kind() == "expression_statement")
     });
-    if !(is_self && is_read && is_in_method(target)) {
+    if !(is_self && is_read && is_in_method(target)) || name == ALL_ATTRIBUTES {
         class.unread.insert(name);
     }
 }

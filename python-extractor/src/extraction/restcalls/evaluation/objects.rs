@@ -15,10 +15,10 @@ use statix::{
 
 use super::{
     helper_calls::Scope,
-    helpers::simple_name,
     names::{Class, Names, is_same},
     object_values::{Made, Values, field},
 };
+use crate::extraction::module::MODULE_CALLABLE_NAME;
 
 /// How many objects are followed that make each other.
 const MAX_MAKERS: usize = 3;
@@ -93,7 +93,9 @@ impl<'a> Finder<'a, '_> {
             return vec![Env::new()];
         };
         let subclasses = self.subclasses(class).into_iter();
-        let mut classes: Vec<_> = subclasses.filter(|c| self.runs(*c, method)).collect();
+        let mut classes: Vec<_> = subclasses
+            .filter(|c| self.values.runs(*c, method))
+            .collect();
         classes.push(class);
         // An abstract class: nobody makes it, but its subclasses.
         classes.retain(|c| !self.makers(*c).is_empty() || self.subclasses(*c).is_empty());
@@ -110,18 +112,6 @@ impl<'a> Finder<'a, '_> {
             names
         });
         made.collect()
-    }
-
-    /// Can `method`, which `class` inherits, run on an object of `class`?
-    fn runs(&self, class: Class<'a>, method: &ParsedCallable) -> bool {
-        let name = simple_name(&method.metadata);
-        let Some(((file, _), own)) = self.values.names.method_of(class, name) else {
-            return true;
-        };
-        let end = format!(".{name}");
-        own.metadata.hash == method.metadata.hash
-            || calls_in(file, &own.metadata.hash)
-                .any(|call| call.metadata.function_name.ends_with(&end))
     }
 
     fn subclasses(&self, class: Class<'a>) -> Vec<Class<'a>> {
@@ -173,7 +163,7 @@ impl<'a> Finder<'a, '_> {
 
     /// The calls that make an object of `class`.
     fn makers(&self, class: Class<'a>) -> Vec<Maker<'a>> {
-        let (declaring, name) = class;
+        let (_, name) = class;
         let calls = self.files_beside(class).flat_map(|file| {
             let is_alias = |called: &str| {
                 let mut imports = file.imports.iter();
@@ -183,8 +173,10 @@ impl<'a> Finder<'a, '_> {
                 let call = &call.metadata;
                 let called = call.function_name.as_str();
                 if called == "cls" {
-                    return std::ptr::eq(file, declaring)
-                        && call.enclosing_class_name.as_deref() == Some(name);
+                    let around = call.enclosing_class_name.as_deref();
+                    // Also a method that `class` inherits.
+                    let mut lineage = self.values.names.lineage(class).into_iter();
+                    return around.is_some_and(|c| lineage.any(|own| is_same(own, (file, c))));
                 }
                 let last = called.rsplit('.').next().unwrap_or(called);
                 (last == name || is_alias(called))
@@ -208,7 +200,10 @@ impl<'a> Finder<'a, '_> {
         depth: usize,
     ) -> Vec<Vec<Expr>> {
         let evaluate = self.values.evaluate;
+        let mut callables = file.callables.iter();
+        let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
         let hash = call.metadata.enclosing_function_hash.as_deref();
+        let hash = hash.or(module.map(|module| module.metadata.hash.as_str()));
         let function = hash.and_then(|hash| evaluate.function(file, hash));
         let Some(function) = function else {
             return vec![self.values.arguments(file, call, &evaluate.names_of(file))];
@@ -218,8 +213,9 @@ impl<'a> Finder<'a, '_> {
             .into_iter();
         let arguments = objects.map(|mut known| {
             // Its callers can pass anything, not only the defaults.
-            for parameter in &function.metadata.parameters {
-                known.entry(parameter.name.clone()).or_default();
+            let parameters = function.metadata.parameters.iter().map(|p| &p.name);
+            for name in parameters.chain(passed_from_outside(file, &function)) {
+                known.entry(name.clone()).or_default();
             }
             let names = evaluate.names_at(file, &function, Some(call.offset()), &known);
             self.values.arguments(file, call, &names)
@@ -277,15 +273,35 @@ impl<'a> Finder<'a, '_> {
 /// The function `hash`, or the outermost one around it.
 fn method_around<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<&'a ParsedCallable> {
     let mut callables = file.callables.iter();
-    let mut function = callables.find(|c| c.metadata.hash == hash)?;
+    let function = callables.find(|c| c.metadata.hash == hash)?;
     // Equal texts can contain each other's hash only by a longer text.
-    while let Some(outer) = file.callables.iter().find(|c| {
-        let mut nested = c.ast.nested.iter();
-        nested.any(|n| n.hash == function.metadata.hash)
-    }) {
-        function = outer;
-    }
-    Some(function)
+    std::iter::successors(Some(function), |inner| {
+        Some(function_around(file, inner)?.0)
+    })
+    .last()
+}
+
+/// The function around `inner`, and the variables that `inner` reads there.
+fn function_around<'a>(
+    file: &'a TypedFileRecord,
+    inner: &ParsedCallable,
+) -> Option<(&'a ParsedCallable, &'a [String])> {
+    file.callables.iter().find_map(|outer| {
+        let mut nested = outer.ast.nested.iter();
+        let nested = nested.find(|n| n.hash == inner.metadata.hash)?;
+        Some((outer, &nested.captured[..]))
+    })
+}
+
+/// The variables that `function` reads from the functions around it, if those have parameters.
+fn passed_from_outside<'a>(file: &'a TypedFileRecord, function: &ParsedCallable) -> &'a [String] {
+    let Some((outer, captured)) = function_around(file, function) else {
+        return &[];
+    };
+    let mut around =
+        std::iter::successors(Some(outer), |inner| Some(function_around(file, inner)?.0));
+    let has_parameters = around.any(|f| f.metadata.parameters.iter().any(|p| p.name != "self"));
+    if has_parameters { captured } else { &[] }
 }
 
 /// The calls in the function `hash` of `file`.

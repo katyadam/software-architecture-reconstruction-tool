@@ -21,10 +21,12 @@ use statix::{
 };
 
 use super::{
-    helpers::passed,
+    helpers::{passed, simple_name},
     names::{Class, Method, Names},
     objects::{arguments_of, calls_in},
 };
+
+use crate::extraction::entities::attributes::ALL_ATTRIBUTES;
 
 const INIT: &str = "__init__";
 
@@ -68,7 +70,7 @@ impl<'a> Values<'a, '_> {
             Some(init) => self.construct(init, args, &mut made, MAX_CHAIN),
             // Generated or in a library: it can set any attribute to them.
             None if args.is_some_and(|args| !args.is_empty()) => made.attributes.clear(),
-            None => {}
+            None => self.forget_constructed(&self.names.lineage(class), &[], &mut made.attributes),
         }
         self.set_by_methods(class, &mut made.attributes);
         self.forget_unsure(class, &mut made.attributes);
@@ -119,8 +121,12 @@ impl<'a> Values<'a, '_> {
             let args = self.arguments(file, call, &names);
             // `Base.__init__(self, x)` passes the object itself.
             let args = &args[usize::from(!is_bound).min(args.len())..];
-            if let Some(left) = left.checked_sub(1) {
-                self.construct(next, Some(args), made, left);
+            match (next, left.checked_sub(1)) {
+                (Some(next), Some(left)) => self.construct(next, Some(args), made, left),
+                _ => {
+                    let bases = &self.names.lineage((file, class))[1..];
+                    self.forget_constructed(bases, args, &mut made.attributes);
+                }
             }
             let at = function.ast.start + offset;
             insert_values(&mut function.ast.statements, at, &made.attributes);
@@ -128,20 +134,45 @@ impl<'a> Values<'a, '_> {
         made.attributes = own_fields(&self.evaluate.names_at(file, &function, None, &known));
     }
 
-    /// The constructor of a base class that `call` in a constructor of `class` runs, and whether
-    /// it is called on the object.
+    /// After a constructor with `args` that is not known, or not which one of `classes`.
+    fn forget_constructed(&self, classes: &[Class<'a>], args: &[Expr], attributes: &mut Env) {
+        let keyword = |arg: &Expr| match arg {
+            Expr::StructLiteral { type_name, fields } if type_name.as_deref() == Some(KEYWORD) => {
+                let name = fields.first().map(|(name, _)| field(name));
+                name.filter(|name| name != "self.")
+            }
+            _ => None,
+        };
+        let keywords: Option<BTreeSet<_>> = args.iter().map(keyword).collect();
+        let constructors = definitions(classes).filter(|(_, m)| simple_name(&m.metadata) == INIT);
+        let set: BTreeSet<_> = constructors
+            .flat_map(|(_, init)| fields_set(&init.ast.statements))
+            .collect();
+        for (name, value) in attributes {
+            // An argument without a name can be for any attribute.
+            if set.contains(name) || keywords.as_ref().is_none_or(|k| k.contains(name)) {
+                *value = typed(Expr::Empty);
+            }
+        }
+    }
+
+    /// The constructor of a base class that `call` in a constructor of `class` runs, if it is
+    /// known, and whether it is called on the object.
     fn base_constructor(
         &self,
         (file, class): Class<'a>,
         call: &ParsedCallStatement,
-    ) -> Option<(Method<'a>, bool)> {
+    ) -> Option<(Option<Method<'a>>, bool)> {
         let object = call.metadata.function_name.strip_suffix(INIT)?;
         let object = object.strip_suffix('.')?;
         if object.starts_with("super(") {
-            return Some((self.names.super_method_of((file, class), INIT)?, true));
+            return Some((self.names.super_method_of((file, class), INIT), true));
         }
-        let base = self.names.class(file, object)?;
-        Some((self.names.method_of(base, INIT)?, false))
+        let base = self.names.class(file, object);
+        Some((
+            base.and_then(|base| self.names.method_of(base, INIT)),
+            false,
+        ))
     }
 
     /// The value of each parameter of `callable`.
@@ -203,36 +234,47 @@ impl<'a> Values<'a, '_> {
         arguments.collect()
     }
 
+    /// Can `method`, which `class` inherits, run on an object of `class`?
+    pub fn runs(&self, class: Class<'a>, method: &ParsedCallable) -> bool {
+        let name = simple_name(&method.metadata);
+        let Some(((file, _), own)) = self.names.method_of(class, name) else {
+            return true;
+        };
+        let end = format!(".{name}");
+        own.metadata.hash == method.metadata.hash
+            || calls_in(file, &own.metadata.hash)
+                .any(|call| call.metadata.function_name.ends_with(&end))
+    }
+
     /// Adds the values that the other methods set: when they run is not known.
     fn set_by_methods(&self, class: Class<'a>, attributes: &mut Env) {
-        let lineage = self.names.lineage(class).into_iter();
-        let methods = lineage.flat_map(|(file, class)| {
-            let methods = file.declared_types.classes[class].methods.keys();
-            methods.map(String::as_str)
-        });
-        let methods: BTreeSet<&str> = methods.filter(|name| *name != INIT).collect();
-        let before = attributes.clone();
-        for method in methods {
-            let Some(((file, _), method)) = self.names.method_of(class, method) else {
-                continue;
-            };
-            let set = fields_set(&method.ast.statements);
-            if set.is_empty() {
-                continue;
-            }
+        let lineage = self.names.lineage(class);
+        let methods = definitions(&lineage)
+            .filter(|(_, m)| simple_name(&m.metadata) != INIT && self.runs(class, m));
+        let methods = methods.map(|(file, m)| (file, m, fields_set(&m.ast.statements)));
+        let methods: Vec<_> = methods.filter(|(_, _, set)| !set.is_empty()).collect();
+        let mut before = attributes.clone();
+        self.forget_unsure(class, &mut before);
+        for (index, (file, method, set)) in methods.iter().enumerate() {
             let Some(function) = self.evaluate.function(file, &method.metadata.hash) else {
                 continue;
             };
+            let others = methods.iter().enumerate().filter(|(i, _)| *i != index);
+            let set_by_others = others.flat_map(|(_, (_, _, set))| set);
+            let parameters = function.metadata.parameters.iter().map(|p| &p.name);
             let mut known = before.clone();
-            let parameters = function.metadata.parameters.iter();
-            known.extend(parameters.map(|p| (p.name.clone(), typed(Expr::Empty))));
+            known.extend(
+                set_by_others
+                    .chain(parameters)
+                    .map(|name| (name.clone(), typed(Expr::Empty))),
+            );
             let after = own_fields(&self.evaluate.names_at(file, &function, None, &known));
             for name in set {
-                let (_, mut value) = after.get(&name).cloned().unwrap_or_default();
-                if let Some((_, old)) = attributes.remove(&name) {
+                let (_, mut value) = after.get(name).cloned().unwrap_or_default();
+                if let Some((_, old)) = attributes.remove(name) {
                     value = either(old, value);
                 }
-                attributes.insert(name, typed(value));
+                attributes.insert(name.clone(), typed(value));
             }
         }
     }
@@ -241,6 +283,9 @@ impl<'a> Values<'a, '_> {
     pub fn forget_unsure(&self, class: Class<'a>, attributes: &mut Env) {
         for (file, class) in self.names.lineage(class) {
             let declared = &file.declared_types.classes[class];
+            if declared.unread.contains(ALL_ATTRIBUTES) {
+                attributes.clear();
+            }
             let methods = declared.methods.iter();
             // A variable has no hash.
             let methods = methods.filter(|(_, hashes)| hashes.iter().any(|h| !h.is_empty()));
@@ -249,6 +294,22 @@ impl<'a> Values<'a, '_> {
             }
         }
     }
+}
+
+/// Each method that `classes` declare, also those that others override.
+fn definitions<'a>(
+    classes: &[Class<'a>],
+) -> impl Iterator<Item = (&'a TypedFileRecord, &'a ParsedCallable)> {
+    classes.iter().flat_map(|(file, class)| {
+        let hashes = file.declared_types.classes[*class]
+            .methods
+            .values()
+            .flatten();
+        hashes.filter_map(|hash| {
+            let mut callables = file.callables.iter();
+            Some((*file, callables.find(|c| c.metadata.hash == *hash)?))
+        })
+    })
 }
 
 /// One of both values.
