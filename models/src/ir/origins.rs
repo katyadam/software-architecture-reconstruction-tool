@@ -14,6 +14,9 @@ pub struct Origin {
     pub is_known: bool,
 }
 
+/// The results for one element, each with its origins.
+pub type Found<T> = Vec<(T, Vec<Origin>)>;
+
 /// An element with a result for each combination of values that other code gives it.
 #[derive(Debug, Clone)]
 pub struct Site {
@@ -43,7 +46,7 @@ pub fn merge<O: PartialEq>(known: &mut Vec<O>, origins: Vec<O>) {
 
 /// The results of all elements in one list, and the sites among them where an origin matters.
 pub fn join_sites<T>(
-    elements: impl IntoIterator<Item = (String, Vec<(T, Vec<Origin>)>)>,
+    elements: impl IntoIterator<Item = (String, Found<T>)>,
 ) -> (Vec<T>, Vec<Site>) {
     let (mut joined, mut sites) = (Vec::new(), Vec::new());
     for (file, found) in elements {

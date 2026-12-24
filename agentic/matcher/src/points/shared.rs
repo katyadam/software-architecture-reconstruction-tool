@@ -38,7 +38,9 @@ fn has_own_value(site: &Site, service: &str, owners: &Owners) -> bool {
     let own = site.results.iter().flatten();
     let own = own.filter(|o| !o.files.is_empty() && is_own(o, service, owners));
     let (known, unknown): (Vec<_>, Vec<_>) = own.partition(|o| o.is_known);
-    let is_of_service = |file: &String| assign_service(file, owners.services).is_some();
+    let is_of_service = |file: &String| {
+        assign_service(file, owners.services).is_some_and(|owner| owner.name == service)
+    };
     !known.is_empty()
         && (unknown.is_empty() || known.iter().any(|o| o.files.iter().any(is_of_service)))
 }

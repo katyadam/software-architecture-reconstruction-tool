@@ -4,7 +4,7 @@ use models::{
     DestinationField, MessageEdge, ParsedCallStatement, ParsedCallable,
     ir::{
         ast::Expr,
-        origins::{Files, Origin, add},
+        origins::{Files, Found, Origin, add},
         project::{ProjectIR, Sited, TypedFileRecord},
     },
 };
@@ -99,7 +99,7 @@ impl<'a> MessageFiles<'a> {
 impl MessageFile<'_> {
     /// `edge` once for each combination of values that its names can have, for each object that its
     /// function can run on. With the files that make the object.
-    pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Vec<(MessageEdge, Vec<Origin>)> {
+    pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Found<MessageEdge> {
         let objects = self.objects.get(&edge.function_hash).cloned();
         let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
         let mut edges = Vec::new();

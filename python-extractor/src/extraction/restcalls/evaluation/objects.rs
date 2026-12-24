@@ -180,7 +180,13 @@ impl<'a> Finder<'a, '_> {
         let makers = self.makers(class);
         let mut made = Vec::new();
         for (file, call) in &makers {
-            for (args, origins) in self.arguments(file, call, depth - 1) {
+            for (args, mut origins) in self.arguments(file, call, depth - 1) {
+                // The class method can be one that `class` inherits.
+                if call.metadata.function_name == "cls" {
+                    for files in &mut origins {
+                        files.insert(class.0.file_path.clone());
+                    }
+                }
                 let object = self.values.object(class, Some(&args), MAX_CHAIN);
                 add(&mut made, object, origins);
             }
@@ -256,10 +262,19 @@ impl<'a> Finder<'a, '_> {
             let arguments = self.values.arguments(file, arguments_of(call), &names);
             return vec![(arguments, vec![[file.file_path.clone()].into()])];
         };
+        // Nobody has to make an object to run a static method or a class method.
+        let method = method_around(file, &function.metadata.hash);
+        let has_object = method.is_some_and(|method| {
+            let first = method.metadata.parameters.first();
+            first.is_some_and(|p| p.name == "self")
+        });
         let objects = self
             .seen_by(file, &function.metadata.hash, depth)
             .into_iter();
         let arguments = objects.map(|(mut known, mut origins)| {
+            if !has_object {
+                origins = vec![Files::new()];
+            }
             for files in &mut origins {
                 files.insert(file.file_path.clone());
             }

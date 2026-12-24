@@ -195,6 +195,64 @@ fn a_factory_of_another_service() {
         "omega d/items",
     ];
     assert_eq!(got, expected);
+    // It does not tell what omega does with an unknown address.
+    let (omega, theta) = (omega.replace("C('b')", "C(v.url)"), uses("C('b')"));
+    let files = [
+        files[0],
+        files[1],
+        ("omega/m.py", &omega),
+        ("theta/m.py", &theta),
+    ];
+    let got = points(&client(GET), &files);
+    assert!(got.contains(&"omega b/items".to_string()), "{got:?}");
+}
+
+/// Nobody has to make an object for a static method, but a class method can make one of a subclass.
+#[test]
+fn methods_that_run_without_an_object() {
+    let clients = "from common.client import C\n\n\nclass Clients:\n    @staticmethod\n    \
+                   def orders():\n        return C('d')\n";
+    let alpha = "from common.clients import Clients\n\n\nx = Clients()\n";
+    let omega =
+        uses("C('b')") + "\n\nfrom common.clients import Clients\n\nClients.orders().load()\n";
+    let files = [
+        ("common/clients.py", clients),
+        ("alpha/m.py", alpha),
+        ("omega/m.py", &omega),
+    ];
+    let got = points(&client(GET), &files);
+    assert_eq!(got, ["alpha d/items", "omega b/items", "omega d/items"]);
+
+    let shared = "import requests\n\n\nclass C:\n    base = 'd'\n\n    @classmethod\n    \
+                  def make(cls):\n        return cls()\n\n    \
+                  def load(self):\n        requests.get(self.base + '/items')\n";
+    let own = |base: &str| {
+        let class = format!("class Own(C):\n    base = '{base}'\n");
+        format!("from common.client import C\n\n\n{class}\n\nOwn.make().load()\n")
+    };
+    let (alpha, omega) = (own("a"), own("b"));
+    let files = [("alpha/m.py", alpha.as_str()), ("omega/m.py", &omega)];
+    let got = points(shared, &files);
+    assert!(got.contains(&"alpha a/items".to_string()), "{got:?}");
+    assert!(!got.contains(&"alpha b/items".to_string()), "{got:?}");
+}
+
+#[test]
+fn partly_known_addresses() {
+    let theta = "C(v.url)";
+    let got = points_of(
+        GET,
+        ["C(f'http://a-{v.env}')", "C(f'http://b:{v.port}')", theta],
+    );
+    let of = |service: &str| got.iter().filter(|p| p.starts_with(service)).count();
+    assert_eq!(
+        [of("alpha"), of("omega"), of("theta")],
+        [3, 1, 3],
+        "{got:?}"
+    );
+    let got = points_of(GET, ["C(f'http://a-{v.env}')", "print(C)", theta]);
+    let of = |service: &str| got.iter().filter(|p| p.starts_with(service)).count();
+    assert_eq!(of("theta"), 2, "{got:?}");
 }
 
 /// The edge belongs to the caller of the method, its exchange to the maker of the object.

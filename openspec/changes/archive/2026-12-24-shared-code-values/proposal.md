@@ -30,5 +30,6 @@
 |---|---|
 | Origins, variants and sites | `models/src/ir/origins.rs` |
 | Files that make a Python object | `python-extractor/.../restcalls/evaluation/objects.rs` |
-| Origins of each result, language-neutral | `extractor-runtime/src/pipeline/pass3/{restcalls,message_files,message_edges}.rs` |
+| Origins of each result and whether its values are known, language-neutral | `extractor-runtime/src/pipeline/pass3/{object_origins,restcalls,message_files,message_edges}.rs` |
+| Files that a service reaches through other services | `extractor-runtime/src/attribution.rs`, `models/src/configuration.rs` |
 | Which results count for a service | `agentic/matcher/src/points/shared.rs` |

@@ -5,7 +5,7 @@ use models::{
     RestCall,
     ir::{
         ast::Expr,
-        origins::{Files, Origin, Site, join_sites, merge},
+        origins::{Files, Found, Site, join_sites, merge},
         project::{ProjectIR, TypedFileRecord},
     },
 };
@@ -59,7 +59,7 @@ fn evaluate_file_restcalls<'a>(
     values: &PathValues<'a>,
     evaluations: &Evaluations<'a>,
     merged_enums: &HashMap<String, Vec<String>>,
-) -> Vec<(String, Vec<(Evaluated, Vec<Origin>)>)> {
+) -> Vec<(String, Found<Evaluated>)> {
     let files = &values.project_ir.files;
     let Some(evaluation) = evaluations.open(file) else {
         return vec![];
@@ -80,7 +80,7 @@ fn evaluate_file_restcalls<'a>(
                 let at = (call.offset, object);
                 evaluate_single_restcall(&restcall, at, &operands, &evaluation, merged_enums)
             };
-            let mut found: Vec<(Evaluated, Vec<Origin>)> = Vec::new();
+            let mut found: Found<Evaluated> = Vec::new();
             for made in objects {
                 let calls = evaluate(&made.0);
                 let origins = origins_of(&calls, made, objects, evaluate);

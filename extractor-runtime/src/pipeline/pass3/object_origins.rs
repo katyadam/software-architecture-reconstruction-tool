@@ -1,6 +1,9 @@
 //! Whether an object gives all values that a result needs.
 
-use models::ir::origins::{Files, Origin};
+use models::{
+    interaction_kind::host_of,
+    ir::origins::{Files, Origin},
+};
 use statix::objects::{MadeObject, Object};
 
 /// The origins of `found`, what `evaluate` gives for `object`, one of `objects`. They are not known
@@ -34,13 +37,18 @@ fn with_values_of(object: &Object, others: &[MadeObject]) -> Object {
             }
         }
     }
+    // Without a known one, any value shows whether the name matters.
+    for (name, values) in others.iter().flat_map(|(other, _)| other) {
+        let value = filled.entry(name.clone());
+        value.or_insert_with(|| values.clone());
+    }
     filled
 }
 
-/// Has `text` a hole that can decide where a request goes? Not in the path of a known host.
+/// Has `text` a hole that can decide where a request goes? Not after a known host.
 fn is_open(text: &str) -> bool {
-    let host = text
-        .split_once("://")
-        .map(|(_, rest)| rest.split('/').next());
-    host.flatten().unwrap_or(text).contains('{')
+    match text.contains("://") {
+        true => host_of(text).contains('{'),
+        false => text.contains('{'),
+    }
 }
