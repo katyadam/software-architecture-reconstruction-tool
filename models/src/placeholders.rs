@@ -48,9 +48,9 @@ impl PropertyScopes {
 
     /// Whether every placeholder in `raw` has a value or a default in the scope of `file`.
     pub fn resolves(&self, file: &str, raw: &str) -> bool {
-        let mut missing = false;
+        let mut missing = Missing::default();
         expand_at(raw, self.scope(file), 0, &mut missing);
-        !missing
+        !missing.any
     }
 }
 
@@ -60,18 +60,35 @@ fn normalize(path: &str) -> String {
 
 /// Replaces each placeholder by its value, else its default, else its bare key.
 pub fn expand(raw: &str, properties: Option<&Properties>) -> String {
-    expand_at(raw, properties, 0, &mut false)
+    expand_at(raw, properties, 0, &mut Missing::default())
 }
 
-/// Sets `missing` when a placeholder has neither value nor default.
+/// Like `expand`, but a placeholder with neither value nor default stays: `${key}`.
+pub fn expand_known(raw: &str, properties: Option<&Properties>) -> String {
+    let mut missing = Missing {
+        keep: true,
+        ..Missing::default()
+    };
+    expand_at(raw, properties, 0, &mut missing)
+}
+
+/// Placeholders with neither value nor default.
+#[derive(Default)]
+struct Missing {
+    any: bool,
+    /// Leave them as `${key}` instead of the bare key.
+    keep: bool,
+}
+
+/// Sets `missing.any` when a placeholder has neither value nor default.
 fn expand_at(
     raw: &str,
     properties: Option<&Properties>,
     depth: usize,
-    missing: &mut bool,
+    missing: &mut Missing,
 ) -> String {
     if depth > MAX_DEPTH || !raw.contains(OPEN) {
-        *missing |= raw.contains(OPEN);
+        missing.any |= raw.contains(OPEN);
         return raw.to_string();
     }
     let mut out = String::new();
@@ -81,7 +98,7 @@ fn expand_at(
         let body = &rest[start + OPEN.len()..];
         let Some(end) = closing(body) else {
             out.push_str(&rest[start..]);
-            *missing = true;
+            missing.any = true;
             return out;
         };
         out.push_str(&lookup(&body[..end], properties, depth, missing));
@@ -105,20 +122,31 @@ fn closing(body: &str) -> Option<usize> {
     None
 }
 
-fn lookup(body: &str, properties: Option<&Properties>, depth: usize, missing: &mut bool) -> String {
+fn lookup(
+    body: &str,
+    properties: Option<&Properties>,
+    depth: usize,
+    missing: &mut Missing,
+) -> String {
     let (key, default) = split_default(body);
-    let mut unknown_key = false;
+    let mut unknown_key = Missing {
+        any: false,
+        keep: missing.keep,
+    };
     let key = expand_at(key, properties, depth + 1, &mut unknown_key);
     match properties.and_then(|p| p.get(key.trim())) {
         Some(value) => {
-            *missing |= unknown_key;
+            missing.any |= unknown_key.any;
             expand_at(value, properties, depth + 1, missing)
         }
         None => match default {
             Some(d) => expand_at(d, properties, depth + 1, missing),
             None => {
-                *missing = true;
-                key.trim().to_string()
+                missing.any = true;
+                match missing.keep {
+                    true => format!("{OPEN}{}}}", key.trim()),
+                    false => key.trim().to_string(),
+                }
             }
         },
     }
@@ -177,6 +205,14 @@ mod tests {
         assert!(resolves("orders") && resolves("${t}") && resolves("${missing:x}"));
         assert!(resolves("${t.${missing}:orders}") && !resolves("${t.${missing}}"));
         assert!(!resolves("${missing}") && !resolves("a.${u}") && !resolves("${t"));
+    }
+
+    #[test]
+    fn expand_known_keeps_only_placeholders_without_value() {
+        let p = props(&[("url", "http://${HOST}:${PORT:80}")]);
+        let got = |raw: &str| expand_known(raw, Some(&p));
+        assert_eq!(got("${url}/x"), "http://${HOST}:80/x");
+        assert_eq!(got("${a.${b}}"), "${a.${b}}");
     }
 
     #[test]

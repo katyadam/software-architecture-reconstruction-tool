@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use models::{ConfigRoute, RouteTarget};
+use models::{ConfigRoute, RouteTarget, TargetHint};
 
 const FRAMEWORK: &str = "nginx";
 
@@ -22,6 +22,7 @@ pub fn routes(path: &str, text: &str) -> Vec<ConfigRoute> {
                 file_path: path.to_string(),
                 owner_root: None,
                 path: d.location.clone(),
+                hint: TargetHint::None,
                 framework: FRAMEWORK.to_string(),
                 target: RouteTarget::Url(with_upstream(d.words.get(1)?, &upstreams)),
             })

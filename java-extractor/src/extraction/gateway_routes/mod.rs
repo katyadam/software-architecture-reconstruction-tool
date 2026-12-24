@@ -8,12 +8,17 @@ mod zuul;
 
 use std::path::PathBuf;
 
-use models::{ConfigRoute, RouteTarget};
+use models::{ConfigRoute, RouteTarget, TargetHint};
 
 use super::properties::{ModuleProperties, module_properties, normalized, read_file};
 
-/// A route as one framework rule found it: path pattern and target.
-type Found = (Option<String>, RouteTarget);
+/// A route as one framework rule found it.
+#[derive(Debug, PartialEq)]
+struct Found {
+    path: Option<String>,
+    hint: TargetHint,
+    target: RouteTarget,
+}
 
 const ZUUL: &str = "zuul";
 const SCG: &str = "spring-cloud-gateway";
@@ -38,19 +43,24 @@ pub fn routes_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> V
 fn explicit(m: &ModuleProperties, read: &impl Fn(&str) -> Option<String>) -> Vec<ConfigRoute> {
     let own = m.files.iter().map(|f| (f, None));
     let shared = m.shared.iter().map(|f| (f, Some(m.root.clone())));
+    let files: Vec<_> = own
+        .chain(shared)
+        .filter_map(|(file, owner_root)| Some((file, owner_root, read_file(file, read)?)))
+        .collect();
+    // Each file on its own: in the merged properties one profile hides the filters of another.
+    let default = files.iter().map(|(.., p)| scg::default_hint(p)).min();
+    let default = default.unwrap_or_default();
     let mut out = Vec::new();
-    for (file, owner_root) in own.chain(shared) {
-        let Some(props) = read_file(file, read) else {
-            continue;
-        };
+    for (file, owner_root, props) in files {
         let found = [(ZUUL, zuul::routes(&props)), (SCG, scg::routes(&props))];
         for (framework, routes) in found {
-            out.extend(routes.into_iter().map(|(path, target)| ConfigRoute {
+            out.extend(routes.into_iter().map(|r| ConfigRoute {
                 file_path: file.clone(),
                 owner_root: owner_root.clone(),
-                path,
+                path: r.path,
+                hint: r.hint.min(default),
                 framework: framework.to_string(),
-                target,
+                target: r.target,
             }));
         }
     }
@@ -75,6 +85,7 @@ fn discovered(
             file_path: p.clone(),
             owner_root: None,
             path: None,
+            hint: TargetHint::None,
             framework: ZUUL.to_string(),
             target: RouteTarget::Discovered,
         })
@@ -156,5 +167,27 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].framework, SCG);
         assert_eq!(got[0].path.as_deref(), Some("/api/flight/**"));
+        assert_eq!(got[0].hint, TargetHint::PortAndPath);
+    }
+
+    #[test]
+    fn default_filter_of_another_file_rewrites_every_path() {
+        let f = files(&[
+            (
+                "p/gateway/src/main/resources/application-dev.yml",
+                "spring.cloud.gateway.routes[0]:\n  uri: http://localhost:81\n  predicates[0]: Path=/a/**",
+            ),
+            (
+                "p/gateway/src/main/resources/application.yml",
+                "spring.cloud.gateway.default-filters[0]: TokenRelay",
+            ),
+            (
+                "p/gateway/src/main/resources/application-docker.yml",
+                "spring.cloud.gateway.default-filters[0]: StripPrefix=1",
+            ),
+        ]);
+        let got = run(&f);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].hint, TargetHint::Port);
     }
 }

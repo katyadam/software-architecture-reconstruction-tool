@@ -4,13 +4,19 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use models::RouteTarget;
 use models::placeholders::Properties;
+use models::{RouteTarget, TargetHint};
 use regex::Regex;
 
 use super::Found;
 
 const LOAD_BALANCED: &str = "lb://";
+const GATEWAY: &str = "spring.cloud.gateway";
+const DEFAULT_FILTERS: &[&str] = &[".default-filters", ".defaultFilters"];
+/// Filters that change the path of the request.
+const REWRITES: &[&str] = &["StripPrefix", "PrefixPath", "SetPath", "RewritePath"];
+/// Filters that make the `uri` meaningless: `SetRequestUri`, `RequestHeaderToRequestUri`.
+const REDIRECTS: &[&str] = &["RequestUri", "RedirectTo"];
 
 fn route_key() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
@@ -47,7 +53,37 @@ fn route(fields: &[(&str, &str)]) -> Option<Found> {
         Some(name) => RouteTarget::ServiceId(name.trim_end_matches('/').to_string()),
         None => RouteTarget::Url(uri.to_string()),
     };
-    Some((path(fields), target))
+    let filters = fields.iter().filter(|(f, _)| f.starts_with("filters"));
+    Some(Found {
+        path: path(fields),
+        hint: hint(filters.map(|(_, value)| *value)),
+        target,
+    })
+}
+
+/// The most that the default filters leave to every route.
+pub fn default_hint(props: &Properties) -> TargetHint {
+    let filters = props
+        .iter()
+        .filter(|(key, _)| key.starts_with(GATEWAY))
+        .filter(|(key, _)| DEFAULT_FILTERS.iter().any(|f| key.contains(f)))
+        .map(|(_, value)| value.as_str());
+    hint(filters)
+}
+
+/// By the filter names, as in `StripPrefix=1`, or alone in the long form.
+fn hint<'a>(filters: impl Iterator<Item = &'a str>) -> TargetHint {
+    let of_one = |filter: &str| {
+        let is_any = |names: &[&str]| names.iter().any(|name| filter.contains(name));
+        if is_any(REDIRECTS) {
+            TargetHint::None
+        } else if is_any(REWRITES) {
+            TargetHint::Port
+        } else {
+            TargetHint::PortAndPath
+        }
+    };
+    filters.map(of_one).min().unwrap_or(TargetHint::PortAndPath)
 }
 
 /// `predicates[n]: Path=/a/**,/b/**` or `predicates[n].args.pattern(s)`.
@@ -91,6 +127,44 @@ mod tests {
             .collect()
     }
 
+    fn found(path: Option<&str>, target: RouteTarget) -> Found {
+        Found {
+            path: path.map(str::to_string),
+            hint: TargetHint::PortAndPath,
+            target,
+        }
+    }
+
+    #[test]
+    fn filters_that_change_the_path() {
+        for (key, value, want) in [
+            ("filters[0]", "TokenRelay", TargetHint::PortAndPath),
+            ("filters[1]", "StripPrefix=1", TargetHint::Port),
+            (
+                "filters[0]",
+                "RewritePath=/a/(?<x>.*), /$\\{x}",
+                TargetHint::Port,
+            ),
+            (
+                "filters[0]",
+                "RedirectTo=302, https://a.com",
+                TargetHint::None,
+            ),
+            ("filters[0].name", "SetPath", TargetHint::Port),
+            (
+                "filters[0]",
+                "RequestHeaderToRequestUri=X-To",
+                TargetHint::None,
+            ),
+        ] {
+            let p = props(&[
+                ("spring.cloud.gateway.routes[0].uri", "lb://a"),
+                (&format!("spring.cloud.gateway.routes[0].{key}"), value),
+            ]);
+            assert_eq!(routes(&p)[0].hint, want, "{value}");
+        }
+    }
+
     #[test]
     fn load_balanced_and_url() {
         let p = props(&[
@@ -113,12 +187,12 @@ mod tests {
         assert_eq!(
             routes(&p),
             vec![
-                (
-                    Some("/api/customer/**".into()),
+                found(
+                    Some("/api/customer/**"),
                     RouteTarget::ServiceId("customers-service".into())
                 ),
-                (
-                    Some("/customers/**".into()),
+                found(
+                    Some("/customers/**"),
                     RouteTarget::Url("${customer.url}".into())
                 ),
             ]
@@ -133,7 +207,7 @@ mod tests {
         )]);
         assert_eq!(
             routes(&p),
-            vec![(None, RouteTarget::ServiceId("flight".into()))]
+            vec![found(None, RouteTarget::ServiceId("flight".into()))]
         );
     }
 
@@ -150,6 +224,6 @@ mod tests {
                 "Path=/first/**",
             ),
         ]);
-        assert_eq!(routes(&p)[0].0.as_deref(), Some("/first/**"));
+        assert_eq!(routes(&p)[0].path.as_deref(), Some("/first/**"));
     }
 }

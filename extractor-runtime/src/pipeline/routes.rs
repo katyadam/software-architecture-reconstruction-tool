@@ -1,15 +1,15 @@
 //! Gateway and proxy routes from configuration. Language-neutral: each format's
-//! adapter finds them; here only `${...}` in targets is resolved, through the
+//! adapter finds them; here only `${...}` in targets and paths is resolved, through the
 //! route's property scope with scraped env values underneath.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use env_scraper::ScopedEnv;
-use models::placeholders::{Properties, PropertyScopes, expand};
+use models::placeholders::{Properties, PropertyScopes, expand_known};
 use models::{ConfigRoute, RouteTarget};
 
-/// Every route of the project files `paths`, targets resolved.
+/// Every route of the project files `paths`, targets and paths resolved.
 pub fn collect(paths: &[PathBuf], scopes: &PropertyScopes, env: &ScopedEnv) -> Vec<ConfigRoute> {
     let mut routes = java_extractor::extraction::gateway_routes::routes(paths);
     routes.extend(deployment_routes(paths));
@@ -48,9 +48,12 @@ fn resolve(route: &mut ConfigRoute, scopes: &PropertyScopes, env: &HashMap<Strin
     let file = scope_file(route);
     let mut props: Properties = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     props.extend(scopes.scope(&file).cloned().unwrap_or_default());
+    if let Some(path) = &mut route.path {
+        *path = expand_known(path, Some(&props));
+    }
     match &mut route.target {
         RouteTarget::ServiceId(v) | RouteTarget::Url(v) => {
-            *v = expand_bare(&expand(v, Some(&props)), env)
+            *v = expand_bare(&expand_known(v, Some(&props)), env)
         }
         RouteTarget::Discovered => {}
     }
@@ -86,6 +89,7 @@ mod tests {
             file_path: file.into(),
             owner_root: None,
             path: None,
+            hint: Default::default(),
             framework: "envoy".into(),
             target: RouteTarget::Url(target.into()),
         }
@@ -101,10 +105,16 @@ mod tests {
         let env = HashMap::from([("HOST".to_string(), "frontend".to_string())]);
         let mut a = route("p/gw/src/main/resources/application.yml", "${c.url}");
         let mut b = route("p/proxy/envoy.yaml", "http://${HOST}:80");
+        a.path = Some("${c.url}/${none}".into());
         resolve(&mut a, &scopes, &env);
+        assert_eq!(a.path.as_deref(), Some("http://customer:8080/${none}"));
         resolve(&mut b, &scopes, &env);
         assert_eq!(a.target, RouteTarget::Url("http://customer:8080".into()));
         assert_eq!(b.target, RouteTarget::Url("http://frontend:80".into()));
+        // The matcher must see that the host is not known.
+        let mut c = route("p/proxy/envoy.yaml", "http://${NONE}:80");
+        resolve(&mut c, &scopes, &env);
+        assert_eq!(c.target, RouteTarget::Url("http://${NONE}:80".into()));
     }
 
     #[test]

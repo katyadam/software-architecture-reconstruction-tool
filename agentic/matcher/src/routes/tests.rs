@@ -1,6 +1,6 @@
 use agentic_models::{Dependency, InteractionKind, Protocol};
 use models::configuration::{Attribution, ServiceDescription};
-use models::{ConfigRoute, ConfigurationData, Endpoint, RestCall, RouteTarget};
+use models::{ConfigRoute, ConfigurationData, Endpoint, RestCall, RouteTarget, TargetHint};
 
 use crate::match_static;
 use crate::points::tests::ir;
@@ -19,6 +19,7 @@ fn route(service: &str, target: RouteTarget) -> ConfigRoute {
         file_path: format!("p/{service}/src/main/resources/application.yml"),
         owner_root: None,
         path: Some("/x/**".into()),
+        hint: Default::default(),
         framework: "zuul".into(),
         target,
     }
@@ -149,4 +150,51 @@ fn route_outside_services_gives_no_link() {
     let (m, metrics) = match_static(&ir, &config, &Attribution::default(), &[]).expect("matches");
     assert!(m.sdg.dependencies.is_empty(), "{:?}", m.sdg.dependencies);
     assert_eq!((metrics.routes.found, metrics.routes.unassigned), (2, 2));
+}
+
+#[test]
+fn routes_to_one_loopback_address_share_their_paths() {
+    let routes = ["/a/x", "/b/x"].map(|path| ConfigRoute {
+        path: Some(path.into()),
+        hint: TargetHint::PortAndPath,
+        ..route("edge", RouteTarget::Url("http://localhost:9000".into()))
+    });
+    let at = |service: &str, uri: &str| Endpoint {
+        uri: uri.into(),
+        ..ep(service)
+    };
+    let endpoints = vec![
+        at("both", "/a/x"),
+        at("both", "/b/x"),
+        at("one", "/a/x"),
+        at("other", "/b/x"),
+    ];
+    let config = ConfigurationData {
+        service_descriptions: ["edge", "both", "one", "other"].map(svc).into(),
+    };
+    let run = |routes: &[ConfigRoute]| {
+        let mut ir = ir(endpoints.clone(), vec![], vec![]);
+        ir.config_routes = routes.to_vec();
+        let (m, _) = match_static(&ir, &config, &Attribution::default(), &[]).expect("matches");
+        let targets = m.sdg.dependencies.iter().map(|d| d.target.0.clone());
+        targets.collect::<Vec<_>>()
+    };
+    assert_eq!(run(&routes), ["both"]);
+    assert!(run(&routes[..1]).is_empty());
+    let [a, b] = &routes;
+    let respelled = ConfigRoute {
+        target: RouteTarget::Url("http://127.0.0.1:9000/".into()),
+        ..b.clone()
+    };
+    assert_eq!(run(&[a.clone(), respelled]), ["both"]);
+    let of_other_file = ConfigRoute {
+        file_path: "p/edge/src/main/resources/application-dev.yml".into(),
+        ..b.clone()
+    };
+    assert!(run(&[a.clone(), of_other_file]).is_empty());
+    let hintless = routes.map(|r| ConfigRoute {
+        hint: TargetHint::None,
+        ..r
+    });
+    assert!(run(&hintless).is_empty());
 }

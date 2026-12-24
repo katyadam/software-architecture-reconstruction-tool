@@ -161,6 +161,7 @@ mod tests {
                 file_path: "gw/application.yml".into(),
                 owner_root: None,
                 path: Some("/orders/**".into()),
+                hint: Default::default(),
                 framework: "zuul".into(),
                 target: models::RouteTarget::ServiceId("order".into()),
             }],
