@@ -1,7 +1,9 @@
 //! What the call of a helper runs in Python, and with which values.
 
+use std::path::Path;
+
 use models::{
-    Callable, Namespace, Parameter, ParsedCallable,
+    Callable, Import, Namespace, Parameter, ParsedCallable,
     ir::{ast::Expr, project::TypedFileRecord},
 };
 use statix::{
@@ -79,13 +81,14 @@ impl<'a> Names<'a> {
         if let Some((class, _)) = own {
             return of_class((scope.file, class));
         }
-        let (file, imported) = self.imported(&written, scope.file)?;
-        if let Some((class, _)) = file.declared_types.classes.get_key_value(imported) {
+        let (file, import) = self.imported(&written, scope.file)?;
+        if let Some((class, _)) = file.declared_types.classes.get_key_value(&import.orig_name) {
             return of_class((file, class));
         }
         // Any other name is an object of that module.
-        let is_module = imported.is_empty() || is_module(file, imported);
-        is_module.then(|| own_function(file, name)).flatten()
+        is_module(file, import)
+            .then(|| own_function(file, name))
+            .flatten()
     }
 
     fn method(&self, class: Class<'a>, name: &str) -> Option<Helper<'a>> {
@@ -102,8 +105,8 @@ impl<'a> Names<'a> {
         if file.callables.iter().any(|c| is_function(c, name)) {
             return own_function(file, name);
         }
-        let (file, name) = self.imported(name, file)?;
-        own_function(file, name)
+        let (file, import) = self.imported(name, file)?;
+        own_function(file, &import.orig_name)
     }
 }
 
@@ -123,10 +126,13 @@ fn is_function(callable: &ParsedCallable, name: &str) -> bool {
         && simple_name(&callable.metadata) == name
 }
 
-/// Is `file` the module or package `name`?
-fn is_module(file: &TypedFileRecord, name: &str) -> bool {
-    let path = file.file_path.trim_end_matches("/__init__.py");
-    path.trim_end_matches(".py").rsplit('/').next() == Some(name)
+/// Does `import` name the module or package `file`, not something in it?
+fn is_module(file: &TypedFileRecord, import: &Import) -> bool {
+    let module = import.orig_module.trim_start_matches('.').replace('.', "/");
+    let path = format!("/{}", file.file_path.trim_end_matches(".py"));
+    let path = path.trim_end_matches("/__init__");
+    import.orig_name.is_empty()
+        || Path::new(path).ends_with(Path::new(&module).join(&import.orig_name))
 }
 
 pub(super) fn is_self(object: Option<&Expr>) -> bool {

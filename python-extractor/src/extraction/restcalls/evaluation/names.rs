@@ -1,7 +1,7 @@
 //! What a name stands for in a file, and which method an object of a class has.
 
 use models::{
-    ParsedCallable,
+    Import, ParsedCallable,
     ir::{project::TypedFileRecord, syntax::DeclaredClass},
 };
 
@@ -98,18 +98,18 @@ impl<'a> Names<'a> {
             Some((module, name)) => (module, Some(name)),
             None => (written, None),
         };
-        let (declaring, imported) = self.imported(module, file)?;
-        Some((declaring, name.unwrap_or(imported).to_string()))
+        let (declaring, import) = self.imported(module, file)?;
+        Some((declaring, name.unwrap_or(&import.orig_name).to_string()))
     }
 
-    /// The file that `importer` gets `codeword` from, and its name there, empty for a module.
+    /// The file that `importer` gets `codeword` from, and the import.
     pub fn imported<'i>(
         &self,
         codeword: &str,
         importer: &'i TypedFileRecord,
-    ) -> Option<(&'a TypedFileRecord, &'i str)> {
+    ) -> Option<(&'a TypedFileRecord, &'i Import)> {
         let mut imports = importer.imports.iter();
         let import = imports.find(|import| import.codeword == codeword)?;
-        Some((self.0.target_of(import, importer)?, &import.orig_name))
+        Some((self.0.target_of(import, importer)?, import))
     }
 }

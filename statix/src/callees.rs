@@ -9,7 +9,7 @@ use crate::matcher::parse_callable_header_manual;
 
 /// Library methods whose result is their object, as far as a URL goes: the evaluator takes it
 /// for every unknown method.
-const KEEPS_TEXT: &[&str] = &["strip", "rstrip", "lstrip", "trim", "toString"];
+pub const KEEPS_TEXT: &[&str] = &["strip", "rstrip", "lstrip", "trim", "toString"];
 
 /// What the code around a call sees.
 pub struct Callees<'a> {

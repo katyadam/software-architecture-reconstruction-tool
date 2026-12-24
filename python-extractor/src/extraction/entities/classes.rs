@@ -48,8 +48,12 @@ fn names_in(statement: Node, code: &str) -> Vec<String> {
         match node.kind() {
             "function_definition" => names.extend(node.child_by_field_name("name")),
             "assignment" if node.child_by_field_name("right").is_some() => {
-                names.extend(node.child_by_field_name("left"));
+                // Also of `a = find = x` and `find, a = x`.
+                let left = node.child_by_field_name("left");
+                pending.extend(node.child_by_field_name("right"));
+                pending.extend(left);
             }
+            "identifier" => names.push(node),
             "class_definition" | "lambda" => {}
             _ => pending.extend(named_operands(node)),
         }

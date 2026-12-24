@@ -12,16 +12,20 @@ use models::{
 };
 use statix::{
     call_site::count_bindings,
+    callees::KEEPS_TEXT,
     expr::flatten_attr_to_dot_key,
     helper_text::{FILL_CALL, JOIN_CALL},
     python::parser::{AWAIT_CALL, parse_expression},
+    strings::unquote,
 };
 
 use super::{
     helpers::{Class, Helper, KEY, is_self, passed, simple_name},
     names::Names,
 };
-use crate::extraction::restcalls::identification::method_call::url_argument;
+use crate::extraction::{
+    module::MODULE_CALLABLE_NAME, restcalls::identification::method_call::url_argument,
+};
 
 /// Name for a call on `self` that no method is known for.
 const UNSURE_CALL: &str = "$unsure";
@@ -110,26 +114,55 @@ impl<'a> Scope<'a> {
     /// The helper, if the caller can have another `name`: a variable of the helper, or a constant
     /// that both files declare.
     fn owner_of(&self, name: &str) -> Option<&str> {
-        let ParsedCallable { metadata, ast } = self.helper?;
-        let is_own = metadata.parameters.iter().any(|p| p.name == name)
-            || count_bindings(&ast.statements, name) > 0
+        let ParsedCallable { metadata, .. } = self.helper?;
+        let is_own = self.is_variable(name)
             || constant(self.caller, name).is_some_and(|c| constant(self.file, name) != Some(c));
         is_own.then(|| simple_name(metadata))
+    }
+
+    /// Does the helper bind `name`? Its object is that of the caller.
+    fn is_variable(&self, name: &str) -> bool {
+        !matches!(name, "self" | "cls")
+            && self.helper.is_some_and(|helper| {
+                helper.metadata.parameters.iter().any(|p| p.name == name)
+                    || count_bindings(&helper.ast.statements, name) > 0
+            })
+    }
+
+    /// The text of the constant `name` in the file of the helper.
+    fn constant_text(&self, name: &str) -> Option<&str> {
+        if self.helper.is_none() || self.is_variable(name) {
+            return None;
+        }
+        let mut callables = self.file.callables.iter();
+        let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)?;
+        let text = unquote(constant(self.file, name)?)?;
+        let is_sure = count_bindings(&module.ast.statements, name) == 1 && !text.contains('{');
+        is_sure.then_some(text)
     }
 
     /// The text for `expr` where it has no value.
     fn hole(&self, expr: &Expr) -> String {
         match expr {
             Expr::Literal(text) => text.clone(),
-            Expr::Var(name) => match self.owner_of(name) {
-                Some(helper) => format!("{{{helper}.{name}}}"),
-                None => format!("{{{name}}}"),
+            Expr::Var(name) => match self.constant_text(name) {
+                Some(text) => text.to_string(),
+                None => self.named_hole(name),
             },
             Expr::Attr { object, field } => {
-                format!("{{{}}}", flatten_attr_to_dot_key(object, field))
+                self.named_hole(&flatten_attr_to_dot_key(object, field))
             }
             Expr::Call { name, .. } => format!("{{{name}()}}"),
-            _ => "{?}".to_string(),
+            _ => "{unknown()}".to_string(),
+        }
+    }
+
+    /// `()`: the URL generator reads `{url.value}` as the variable `url`.
+    fn named_hole(&self, name: &str) -> String {
+        let variable = name.split('.').next().unwrap_or(name);
+        match self.owner_of(variable) {
+            Some(helper) => format!("{{{helper}().{name}}}"),
+            None => format!("{{{name}}}"),
         }
     }
 }
@@ -304,15 +337,31 @@ impl<'a> Binder<'a> {
     }
 
     fn hole_value(&mut self, hole: &str, scope: &Scope<'a>) -> Option<(Expr, String)> {
-        if scope.owner_of(hole).is_some() {
-            let name = Expr::Var(hole.to_string());
-            let unknown = scope.hole(&name);
-            return Some((name, unknown));
+        // Of an enum the generator knows the variable.
+        let variable = hole.trim_end_matches(".value");
+        let first = variable.split('.').next().unwrap_or(variable);
+        let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+        if !variable.chars().all(is_name) {
+            let value = self.expr(&parse_expression(hole)?, scope);
+            return gives_text(&value).then(|| (value, format!("{{{hole}}}")));
         }
-        let parsed = hole.contains('(').then(|| parse_expression(hole))??;
-        let before = self.found.len();
-        let value = self.expr(&parsed, scope);
-        (self.found.len() > before).then(|| (value, format!("{{{hole}}}")))
+        if scope.owner_of(first).is_some() || scope.constant_text(variable).is_some() {
+            let value = parse_expression(variable)?;
+            let unknown = scope.hole(&value);
+            return Some((value, unknown));
+        }
+        None
+    }
+}
+
+/// Is `expr` the result of a helper? The evaluator takes the object for that of other methods.
+fn gives_text(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { name, receiver, .. } => {
+            let is_kept = KEEPS_TEXT.contains(&name.as_str());
+            name.starts_with(KEY) || is_kept && receiver.as_deref().is_some_and(gives_text)
+        }
+        _ => false,
     }
 }
 

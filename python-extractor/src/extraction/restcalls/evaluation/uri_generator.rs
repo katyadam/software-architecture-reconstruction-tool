@@ -127,7 +127,10 @@ fn has_path(bound: Option<&(Option<String>, Expr)>) -> bool {
     bound.is_some_and(|(_, value)| {
         let texts = literals(std::slice::from_ref(value));
         let mut texts = texts.iter();
-        texts.any(|text| text.contains("://") || text.starts_with(['/', '{']))
+        texts.any(|text| {
+            let is_open = text.starts_with('{') && text.contains('/');
+            text.contains("://") || text.starts_with('/') || is_open
+        })
     })
 }
 

@@ -107,6 +107,8 @@ fn unsure_methods_give_no_url() {
         ("self.find(other=n)", "", FIND),
         ("self.join(*n)", "", JOIN),
         ("C.join(self)", "", JOIN),
+        ("self.find(n)", "(E)", "    find, other = make()\n"),
+        ("self.find(n)", "(E)", "    other = find = make()\n"),
         ("self.find(n)", "(E)", "    find = lambda self, n: n\n"),
         (
             "self.find(n)",
@@ -136,7 +138,10 @@ fn unknown_parts_need_a_known_base() {
     let got = in_class("self.host()", "", methods, "host = 'decoy'", &[]);
     assert_eq!(
         got,
-        [["http://{host.host}/items"], ["http://{host.host}/items"]]
+        [
+            ["http://{host().host}/items"],
+            ["http://{host().host}/items"]
+        ]
     );
 }
 
@@ -168,7 +173,7 @@ fn equal_names_keep_their_values() {
     };
     for (v, expected) in [
         ("v2", "http://beta/v2/items"),
-        ("v1", "http://beta/{url.V}/items"),
+        ("v1", "http://beta/v1/items"),
     ] {
         let base = base(v);
         let files = [("svc/base.py", base.as_str())];
@@ -181,4 +186,43 @@ fn equal_names_keep_their_values() {
         );
         assert_eq!(got, [[expected], [expected]]);
     }
+}
+
+#[test]
+fn names_of_the_module_of_the_helper() {
+    let constants = "V = 'v2'\nHOST = 'http://beta'\n";
+    let methods = "    def url(self):\n        return f'{HOST}/{V}'\n\n    def sum(self, path):\n        return HOST + path\n
+    def of(self, service):\n        return f'http://beta/{service.value}/x'\n\n    def named(self):\n        value = self.n\n        return f'http://beta/{value}/x'\n
+    def key(self, name):\n        return f'{self.prefix}:{name}'\n\n    def parts(self):\n        return 'a'\n";
+    for (url, expected) in [
+        ("self.url()", "http://beta/v2"),
+        ("self.sum('/items')", URL),
+        ("self.of(n)", "http://beta/{n}/x"),
+        ("self.named()", "http://beta/{named()}/x"),
+        (
+            "self.base() + '/items/' + n['id'] + '/x'",
+            "http://beta/items/{unknown()}/x",
+        ),
+        (
+            "f\"http://beta/{'-'.join(self.parts())}\"",
+            "http://beta/{'-'.join(self.parts())}",
+        ),
+    ] {
+        let methods = [methods, BASE].concat();
+        let got = in_class(url, "", &methods, constants, &[]);
+        assert_eq!(got, [[expected], [expected]], "{url}");
+    }
+    let [inline, _] = in_class("self.key(\"user\")", "", methods, "", &[]);
+    assert!(inline.is_empty(), "{inline:?}");
+    // An object in the module, not the module.
+    let urls = [(
+        "svc/urls.py",
+        "def find(n):\n    return 'http://decoy/items'\n",
+    )];
+    let [inline, _] = in_class("urls.find(n)", "", "", "from urls import urls", &urls);
+    assert_eq!(inline, ["urls.find(n)"]);
+    // The object of the helper is that of the caller.
+    let url = "    def __init__(self):\n        self.host = 'http://beta'\n\n    def url(self):\n        return f'{self.host}/items'\n";
+    let got = in_class("self.url()", "", url, "", &[]);
+    assert_eq!(got, [["{self.host}/items"], ["{self.host}/items"]]);
 }

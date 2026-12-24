@@ -66,6 +66,7 @@
 - Java, Python: a helper called inside the URL argument (`getForObject(find(n), ..)`, `requests.get(find(n) + "/items")`) gives the same URLs as through a local variable, if it is clear which function is called (#273)
 - Python: URLs from methods called on `self`, `cls` and `super()`, also inherited and `async` ones, and from helpers with keyword or default arguments (#283, #284)
 - Python: a helper with a known host keeps it in an f-string and before an unknown part: `find(n) + "/items/" + item` no longer links every service (#284)
+- Python: a helper reads the text constants of its own module, also in `HOST + path` and in another file (#283)
 - Python: the holes of an f-string that a helper returns get the values of the helper's own names (#273)
 
 # 0.6.0
