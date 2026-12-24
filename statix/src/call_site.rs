@@ -242,7 +242,7 @@ pub(crate) fn declared(stmt: &Stmt) -> Option<&String> {
 
 /// The statements that end a path.
 #[derive(Clone, Copy)]
-struct Ends {
+pub(crate) struct Ends {
     /// `break` and `continue`: the path ends the run of the loop.
     leave: bool,
     /// `throw` and `raise`: no handler around them goes on.
@@ -257,16 +257,52 @@ impl Ends {
         raise: true,
         any_return: true,
     };
-    const BEFORE_NEXT_RUN: Self = Self {
+    pub(crate) const BEFORE_NEXT_RUN: Self = Self {
         leave: false,
         raise: true,
         any_return: false,
     };
+
+    /// In a `try`, whose handler ends the path or goes on.
+    pub(crate) fn inside_try(self, handler_ends: bool) -> Self {
+        Self {
+            raise: self.raise && handler_ends,
+            ..self
+        }
+    }
 }
 
 /// Does no way through `stmts` lead behind them?
 pub(crate) fn never_passed(stmts: &[Stmt]) -> bool {
     end(stmts, Ends::BEFORE_NEXT_RUN)
+}
+
+/// Is there a `finally` in `stmts` that can return?
+pub(crate) fn finally_returns(stmts: &[Stmt]) -> bool {
+    let is_finally =
+        |stmt: &Stmt| matches!(stmt, Stmt::Site { kind, .. } if *kind == SiteKind::Finally);
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::If { then_branch, .. } => {
+            then_branch.first().is_some_and(is_finally) && has_return(then_branch)
+        }
+        _ => false,
+    })
+}
+
+fn has_return(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Return(_) => true,
+        Stmt::If {
+            then_branch: a,
+            else_branch,
+            ..
+        } => has_return(a) || has_return(else_branch.as_deref().unwrap_or_default()),
+        Stmt::TryCatch {
+            try_branch,
+            catch_branch,
+        } => has_return(try_branch) || has_return(catch_branch),
+        _ => false,
+    })
 }
 
 /// The statements of a loop `body` that can have run before its next run.
@@ -310,13 +346,10 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
                 catch_branch,
             } => match end(catch_branch, ends) {
                 true if !end(try_branch, ends) => only(try_branch),
-                handlers_end => {
-                    let raise = ends.raise && handlers_end;
-                    Stmt::TryCatch {
-                        try_branch: passed(try_branch, Ends { raise, ..ends }),
-                        catch_branch: passed(catch_branch, ends),
-                    }
-                }
+                handlers_end => Stmt::TryCatch {
+                    try_branch: passed(try_branch, ends.inside_try(handlers_end)),
+                    catch_branch: passed(catch_branch, ends),
+                },
             },
             other => other.clone(),
         })
@@ -330,7 +363,7 @@ fn is_loop(stmts: &[Stmt]) -> bool {
 }
 
 /// Do all ways through `stmts` end the path?
-fn end(stmts: &[Stmt], ends: Ends) -> bool {
+pub(crate) fn end(stmts: &[Stmt], ends: Ends) -> bool {
     stmts.iter().any(|stmt| match stmt {
         Stmt::Return(_) => ends.any_return || ends.raise,
         Stmt::Raise => ends.raise,

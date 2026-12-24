@@ -1135,3 +1135,113 @@ b/x"
     );
     assert_eq!(result.final_env["literal"].1, literal("http://b/x"));
 }
+
+// ── Evaluator: values after branches and of helpers (#265, #268, #269) ────────
+
+/// The values that `caller` returns.
+fn returned(code: &str) -> Vec<String> {
+    let map = parse_python(&get_python_tree(code), code);
+    let matcher = Box::new(PythonCallableMatcher::new());
+    let result = symbolic_evaluation(&map, "Any caller(Any)", matcher).expect("should succeed");
+    statix::expr::literals(&[result.return_value])
+}
+
+#[test]
+fn python_equal_values_of_all_branches_replace_the_old_one() {
+    for branches in [
+        "if n:\n        u = 'new'\n    else:\n        u = 'new'",
+        "if n:\n        u = 'new'\n    elif n > 1:\n        u = 'new'\n    else:\n        u = 'new'",
+        "try:\n        u = 'new'\n    except ValueError:\n        u = 'new'",
+        "match n:\n        case 1:\n            u = 'new'\n        case _:\n            u = 'new'",
+    ] {
+        let code = format!("def caller(n):\n    u = 'old'\n    {branches}\n    return u\n");
+        assert_eq!(returned(&code), ["new"], "{code}");
+    }
+}
+
+#[test]
+fn python_helper_gives_the_values_of_all_its_returns() {
+    for (body, expected) in [
+        ("if n:\n        return 'a'\n    return None", vec!["a"]),
+        (
+            "if n:\n        return 'a'\n    else:\n        return None",
+            vec!["a"],
+        ),
+        ("if n:\n        return 'a'\n    return 'b'", vec!["a", "b"]),
+        ("if n:\n        return helper(n)\n    return 'a'", vec!["a"]),
+        ("if n:\n        return '/a'\n    return ''", vec!["/a", ""]),
+        (
+            "if n:\n        return 'http://a'\n    return ''",
+            vec!["http://a", ""],
+        ),
+        (
+            "if n:\n        return 'v1/'\n    return ''",
+            vec!["v1/", ""],
+        ),
+        (
+            "if n > 2:\n        return 'http://a'\n    elif n:\n        return ''\n    return 'http://b'",
+            vec!["http://a", "http://b"],
+        ),
+        (
+            "u = 'a'\n    try:\n        u = 'b'\n        return n(u)\n    except E:\n        pass\n    return u",
+            vec!["b", "a"],
+        ),
+        (
+            "u = 'a'\n    try:\n        n()\n    except E:\n        u = 'b'\n        raise\n    finally:\n        return u",
+            vec!["a", "b"],
+        ),
+    ] {
+        let code = format!("def helper(n):\n    {body}\n\ndef caller(n):\n    return helper(n)\n");
+        assert_eq!(returned(&code), expected, "{code}");
+    }
+}
+
+#[test]
+fn python_helper_drops_the_values_of_paths_that_ended() {
+    for (body, expected) in [
+        (
+            "if n:\n        if n > 1:\n            u = 'x'\n            raise ValueError(u)\n        n = 2",
+            vec!["a"],
+        ),
+        ("if n:\n        u = 'x'\n        return None", vec!["a"]),
+        (
+            "for i in n:\n        if i:\n            u = 'x'\n            return None",
+            vec!["a"],
+        ),
+        (
+            "try:\n        u = 'b'\n    except ValueError:\n        return None",
+            vec!["b"],
+        ),
+        (
+            "try:\n        if n:\n            u = 'b'\n            raise ValueError()\n    except ValueError:\n        n = 1",
+            vec!["b", "a"],
+        ),
+        (
+            "for i in n:\n        if i:\n            u = 'b'\n            break",
+            vec!["b", "a"],
+        ),
+    ] {
+        let code = format!(
+            "def helper(n):\n    u = 'a'\n    {body}\n    return u\n\ndef caller(n):\n    return helper(n)\n"
+        );
+        assert_eq!(returned(&code), expected, "{code}");
+    }
+}
+
+#[test]
+fn python_tuples_of_all_returns_are_unpacked() {
+    let code = "def helper(n):\n    if n:\n        return None, None\n    return 'a', '/x'\n\ndef caller(n):\n    host, path = helper(n)\n    return path\n";
+    assert_eq!(returned(code), ["/x"]);
+}
+
+#[test]
+fn python_helper_with_an_unknown_last_return_stays_unknown() {
+    let code = "def helper(n):\n    if n:\n        return 'http://localhost'\n    return n.url\n\ndef caller(n):\n    return helper(n)\n";
+    assert!(returned(code).is_empty());
+}
+
+#[test]
+fn python_helper_that_may_return_true_decides_nothing() {
+    let code = "def helper(n):\n    if n:\n        return True\n    return None\n\ndef caller(n):\n    if helper(n):\n        u = 'a'\n    else:\n        u = 'b'\n    return u\n";
+    assert_eq!(returned(code), ["a", "b"]);
+}

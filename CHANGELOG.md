@@ -59,6 +59,9 @@
 - Python: URL and topic variables bound inside `for`, `while`, `match`, `finally` or the `else` of a loop or `try` have a value; loop targets and `match` captures hide outer names; a URL with several possible values keeps the constants in the f-strings and `+` it was made from (#249)
 - Java, Python: a value assigned on a path that ends in `throw`, `raise` or a `return` in a loop does not count after it, unless a handler catches the error (#252)
 - Python: a value from before a `try` stays possible if its handler goes on (#254)
+- Java, Python: a value that all branches of an `if`, `switch`, `match` or `try` assign replaces the one from before (#268)
+- Java, Python: what a helper method assigns on a path that throws or returns does not count for its other returns (#269)
+- Python: a helper gives the values of all its returns, not only of the last one; `return None` is no value (#265)
 
 # 0.6.0
 

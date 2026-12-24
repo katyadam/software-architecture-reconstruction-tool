@@ -751,3 +751,51 @@ class Svc {
         Expr::Literal("http://svc/items".into())
     );
 }
+
+// ── Evaluator: values after branches and of helpers (#265, #268, #269) ────────
+
+/// The values that `caller` returns.
+fn returned(methods: &str) -> Vec<String> {
+    let code = format!("class Svc {{ {methods} }}");
+    let map = parse_java(&get_java_tree(&code), &code);
+    let matcher = Box::new(JavaCallableMatcher::new());
+    let result = symbolic_evaluation(&map, "String caller(int)", matcher).expect("should succeed");
+    statix::expr::literals(&[result.return_value])
+}
+
+#[test]
+fn java_equal_values_of_all_branches_replace_the_old_one() {
+    for branches in [
+        r#"if (n > 0) { u = "new"; } else { u = "new"; }"#,
+        r#"try { u = "new"; } catch (Exception e) { u = "new"; }"#,
+        r#"switch (n) { case 1: u = "new"; break; default: u = "new"; }"#,
+    ] {
+        let code = format!(r#"String caller(int n) {{ String u = "old"; {branches} return u; }}"#);
+        assert_eq!(returned(&code), ["new"], "{code}");
+    }
+}
+
+#[test]
+fn java_helper_drops_the_values_of_paths_that_ended() {
+    for (body, expected) in [
+        (
+            r#"if (n > 0) { if (n > 1) { u = "x"; throw new E(u); } log(u); } return u;"#,
+            vec!["a"],
+        ),
+        (
+            r#"if (n > 0) { u = "x"; return null; } return u;"#,
+            vec!["a"],
+        ),
+        (
+            r#"try { u = "b"; } catch (E e) { return null; } return u;"#,
+            vec!["b"],
+        ),
+        (r#"if (n > 0) { return u; } return null;"#, vec!["a"]),
+        (r#"if (n > 0) { return u; } return "b";"#, vec!["a", "b"]),
+    ] {
+        let code = format!(
+            r#"String helper(int n) {{ String u = "a"; {body} }} String caller(int n) {{ return helper(n); }}"#
+        );
+        assert_eq!(returned(&code), expected, "{code}");
+    }
+}

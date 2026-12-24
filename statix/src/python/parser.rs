@@ -168,9 +168,12 @@ pub(super) fn parse_block(
             }
             "with_statement" => stmts.extend(parse_with(child, source, scope_vars)?),
             "return_statement" => {
+                // Unlike an unknown value, `None` is never a URL.
+                let none = || Ok(Expr::Literal("None".to_string()));
                 let expr = named_operands(child)
                     .first()
-                    .map_or(Ok(Expr::Empty), |n| parse_expr(*n, source))?;
+                    .filter(|n| n.kind() != "none")
+                    .map_or_else(none, |n| parse_expr(*n, source))?;
                 stmts.push(Stmt::Return(expr));
             }
             "raise_statement" => stmts.push(Stmt::Raise),

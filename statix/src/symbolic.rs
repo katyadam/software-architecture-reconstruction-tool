@@ -9,12 +9,13 @@ use models::{
 };
 
 use crate::{
-    call_site::{CallSite, declared, never_passed, path_to},
+    call_site::{CallSite, Ends, declared, end, finally_returns, never_passed, path_to},
     callables::CallableLookup,
     env_lookup::{ENV_LOOKUP, EnvLookup},
     error::EvalError,
     expr::{
-        CONCAT_CALL, concat_datatype, flatten_attr_to_dot_key, param_default_expr, text_default,
+        CONCAT_CALL, concat_datatype, flatten_attr_to_dot_key, literals, param_default_expr,
+        text_default,
     },
     matcher::CallableMatcher,
     visitor::Visitor,
@@ -38,6 +39,9 @@ pub struct AnalysisContext<'a> {
     /// Only values that are known: none for calls and for names that unread code binds, and for
     /// a parameter only its text default.
     pub exact: bool,
+    /// Of a method without partial values only the last `return` counts: for names that can hold
+    /// one value.
+    pub last_return: bool,
 }
 
 impl<'a> AnalysisContext<'a> {
@@ -47,6 +51,7 @@ impl<'a> AnalysisContext<'a> {
             matcher,
             deployed: None,
             exact: false,
+            last_return: false,
         }
     }
 }
@@ -61,6 +66,9 @@ pub struct SymbolicEvaluator<'a> {
     /// Variables end with their block. Not at the end of a method: a call without a known
     /// position reads them there.
     block_scope: bool,
+    /// Of a called method only the return value counts: what a path assigns before it ends there
+    /// is dropped. `None` for the method of the call, its variables are read at the end.
+    ends: Option<Ends>,
 }
 
 // TODO: Should also take class fields to environment!
@@ -75,6 +83,7 @@ impl<'a> SymbolicEvaluator<'a> {
             visited: HashSet::new(),
             own: None,
             block_scope: false,
+            ends: None,
         }
     }
 
@@ -85,6 +94,7 @@ impl<'a> SymbolicEvaluator<'a> {
             visited: self.visited.clone(),
             own: self.own,
             block_scope: self.block_scope,
+            ends: self.ends,
         }
     }
 
@@ -124,6 +134,25 @@ impl<'a> SymbolicEvaluator<'a> {
         }
     }
 
+    /// Goes on behind two branches with the values of those that lead there.
+    fn leave_branches(
+        &mut self,
+        (branch_a, a_ends): (Self, bool),
+        (branch_b, b_ends): (Self, bool),
+        sym_cond: Option<&Expr>,
+    ) -> Result<(), EvalError> {
+        match (a_ends, b_ends) {
+            (true, false) => self.env = branch_b.env,
+            (false, true) => self.env = branch_a.env,
+            _ => self.merge_branches(&branch_a, &branch_b, sym_cond)?,
+        }
+        Ok(())
+    }
+
+    fn ends(&self, stmts: &[Stmt]) -> bool {
+        self.ends.is_some_and(|ends| end(stmts, ends))
+    }
+
     /// Merge variable changes from two branch evaluators back into `self`.
     ///
     /// When `sym_cond` is `Some`, joining is condition-aware (`join` is called, so
@@ -131,7 +160,8 @@ impl<'a> SymbolicEvaluator<'a> {
     /// produce `Expr::Joined`). When `None` (try/catch), values always join.
     ///
     /// Three phases:
-    /// 1. Update already declared variables that changed in either branch to joined variables in parent env.
+    /// 1. Update already declared variables that changed in either branch: to the value of both branches, or
+    ///    to a joined one if they differ.
     /// 2. Bring variables first declared inside a branch into the parent env.
     /// 3. For variables declared in BOTH branches that did not exist in the parent env,
     ///    join differing values (phase 2 lets the first-branch value win otherwise).
@@ -169,6 +199,12 @@ impl<'a> SymbolicEvaluator<'a> {
                         ))
                     })?
                     .1 = joined;
+            // Two unknown values need not be equal.
+            } else if let Some((_, old)) = self.env.get_mut(key)
+                && old != a_val
+                && (self.ctx.exact || *a_val != Expr::Empty)
+            {
+                *old = a_val.clone();
             }
         }
 
@@ -227,6 +263,7 @@ impl<'a> SymbolicEvaluator<'a> {
             visited,
             own: Some(&callable.metadata),
             block_scope: false,
+            ends: None,
         };
         let result = evaluator.visit_statements(&callable.ast.statements)?;
 
@@ -276,6 +313,7 @@ impl<'a> SymbolicEvaluator<'a> {
             visited,
             own: Some(&callable.metadata),
             block_scope: block_scope && path.is_some(),
+            ends: None,
         };
         let statements = path.as_ref().unwrap_or(&callable.ast.statements);
         let result = evaluator.visit_statements(statements)?;
@@ -345,6 +383,29 @@ impl SymbolicEvaluator<'_> {
             }
             _ => Expr::Empty,
         }
+    }
+
+    /// The value of a block that returned one of `before`, or else `last`.
+    fn returned(&self, mut before: Vec<Expr>, last: Expr) -> Option<Expr> {
+        let is_partial = self.ctx.matcher.keeps_partial_values();
+        // `None` is no text, also not as one of several values.
+        let is_none = matches!(&last, Expr::Literal(text) if text == "None");
+        let last = if is_none { Expr::Empty } else { last };
+        // An unknown value would be lost beside a known one.
+        let is_unknown = !is_none && literals(std::slice::from_ref(&last)).is_empty();
+        if !is_partial && (self.ctx.last_return || is_unknown) {
+            return Some(last);
+        }
+        before.retain(has_text);
+        if before.is_empty() {
+            return Some(last);
+        }
+        if !is_partial {
+            before = distinct(before);
+            before.retain(|value| has_text(value) || *value == Expr::Empty);
+        }
+        before.extend(Some(last).filter(|last| !is_partial || has_text(last)));
+        one_of(before)
     }
 }
 
@@ -489,6 +550,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                     .filter(|caller| on_this && is_same_class(caller, &parsed_callable.metadata))
                     .map(|_| &parsed_callable.metadata),
                 block_scope: false,
+                ends: Some(Ends::BEFORE_NEXT_RUN),
             };
 
             for (param, val) in parsed_callable
@@ -516,45 +578,35 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
 
     fn visit_statements(&mut self, stmts: &[Stmt]) -> Result<Option<Expr>, EvalError> {
         let mut collected_returns = Vec::new();
+        // A `finally` that returns reads what every path assigned, also one that ended.
+        if finally_returns(stmts) {
+            self.ends = None;
+        }
         for stmt in stmts {
             match stmt {
                 Stmt::Return(e) => {
-                    let value = self.value_of(e)?;
-                    collected_returns.retain(has_text);
-                    if collected_returns.is_empty() || !self.ctx.matcher.keeps_partial_values() {
-                        return Ok(Some(value));
-                    }
-                    collected_returns.extend(Some(value).filter(has_text));
-                    break;
+                    let last = self.value_of(e)?;
+                    return Ok(self.returned(collected_returns, last));
                 }
                 Stmt::If {
                     condition,
                     then_branch,
                     else_branch,
                 } => {
-                    if let Some(ret) = self.visit_if(condition, then_branch, else_branch)? {
-                        collected_returns.push(ret);
-                    }
+                    let returned = self.visit_if(condition, then_branch, else_branch)?;
+                    collected_returns.extend(returned);
                 }
                 Stmt::TryCatch {
                     try_branch,
                     catch_branch,
                 } => {
-                    if let Some(ret) = self.visit_try_catch(try_branch, catch_branch)? {
-                        collected_returns.push(ret);
-                    }
+                    collected_returns.extend(self.visit_try_catch(try_branch, catch_branch)?);
                 }
                 _ => self.visit_stmt(stmt)?,
             }
         }
 
-        match collected_returns.len() {
-            0 => Ok(None),
-            1 => Ok(collected_returns.into_iter().next()),
-            _ => Ok(Some(Expr::Joined {
-                vals: collected_returns,
-            })),
-        }
+        Ok(one_of(collected_returns))
     }
 
     fn visit_stmt(&mut self, stmt: &Stmt) -> Result<(), EvalError> {
@@ -615,7 +667,13 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         let (then_evaluator, then_ret) = self.run_block(then_b)?;
         let (else_evaluator, else_ret) = self.run_block(else_b)?;
 
-        self.merge_branches(&then_evaluator, &else_evaluator, Some(&sym_cond))?;
+        let then_ends = self.ends(then_b);
+        let else_ends = self.ends(else_b);
+        self.leave_branches(
+            (then_evaluator, then_ends),
+            (else_evaluator, else_ends),
+            Some(&sym_cond),
+        )?;
 
         if then_ret.is_some() || else_ret.is_some() {
             let (_, evaluated_ite) = self.join(
@@ -644,11 +702,21 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             return self.visit_statements(try_branch);
         }
 
+        let catch_ends = self.ends(catch_branch);
+        let ends = self.ends;
+        // A handler that goes on takes the values of an error with it.
+        self.ends = ends.map(|ends| ends.inside_try(catch_ends));
+        let try_ends = self.ends(try_branch);
         let (try_evaluator, try_ret) = self.run_block(try_branch)?;
+        self.ends = ends;
         let (catch_evaluator, catch_ret) = self.run_block(catch_branch)?;
 
         // None = no condition, so merge_branches always produces Expr::Joined
-        self.merge_branches(&try_evaluator, &catch_evaluator, None)?;
+        self.leave_branches(
+            (try_evaluator, try_ends),
+            (catch_evaluator, catch_ends),
+            None,
+        )?;
 
         match (try_ret, catch_ret) {
             (None, None) => Ok(None),
@@ -784,6 +852,23 @@ fn fits(expr: &Expr, left: &mut usize) -> bool {
         Expr::Joined { vals } => vals.iter().all(|value| fits(value, left)),
         _ => true,
     }
+}
+
+/// One of `vals`, each once: helpers that call helpers would multiply them.
+fn one_of(vals: Vec<Expr>) -> Option<Expr> {
+    let mut vals = distinct(vals);
+    match vals.len() {
+        0 | 1 => vals.pop(),
+        _ => Some(Expr::Joined { vals }),
+    }
+}
+
+/// `vals` and the values in them, each once.
+fn distinct(vals: Vec<Expr>) -> Vec<Expr> {
+    leaves(&Expr::Joined { vals })
+        .into_iter()
+        .cloned()
+        .collect()
 }
 
 /// Can `value` be part of a text? An early `return ""` or `return null` can't.

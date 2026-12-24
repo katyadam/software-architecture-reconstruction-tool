@@ -193,21 +193,17 @@ pub fn symbolic_evaluation(
 
 /// Like [`symbolic_evaluation`] but seeds the evaluation environment with `initial_env`
 /// before processing the callable's parameters. Use to define cross-file constants in the
-/// symbolic evaluation environment.
+/// symbolic evaluation environment. See [`AnalysisContext::last_return`].
 pub fn symbolic_evaluation_with_env(
     callables_map: &dyn CallableLookup,
     callable_signature: &str,
     matcher: Box<dyn CallableMatcher>,
     initial_env: &HashMap<String, (Option<String>, Expr)>,
 ) -> Result<symbolic::AnalysisResult, error::EvalError> {
-    symbolic_evaluation_at(
-        callables_map,
-        callable_signature,
-        matcher,
-        initial_env,
-        None,
-        false,
-    )
+    let mut ctx = AnalysisContext::new(callables_map, matcher.into());
+    ctx.deployed = Some(initial_env);
+    ctx.last_return = true;
+    SymbolicEvaluator::eval_callable_with_env(callable_signature, &ctx, initial_env, None)
 }
 
 /// Like [`symbolic_evaluation_with_env`], but `final_env` holds the values at `site`. Without
