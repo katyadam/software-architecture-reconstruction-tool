@@ -71,6 +71,7 @@
 - Python: a helper with a known host keeps it in an f-string and before an unknown part: `find(n) + "/items/" + item` no longer links every service (#284)
 - Python: a helper reads the text constants of its own module, also in `HOST + path` and in another file (#283)
 - Python: the holes of an f-string that a helper returns get the values of the helper's own names (#273)
+- Python, `agentic`: an object that one service makes of a class in shared code gives its address or topic to that service only; a service without a known value of its own keeps all (#293)
 
 # 0.6.0
 

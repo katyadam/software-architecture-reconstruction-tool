@@ -1,6 +1,7 @@
 //! Connection points from every extracted element, with their service ids.
 
 pub(crate) mod message;
+mod shared;
 
 use agentic_models::{Address, CodeElement, ConnectionPoint, PointId, Protocol, ServiceId, Side};
 use models::configuration::{Attribution, ServiceDescription};
@@ -94,7 +95,8 @@ pub fn build(
     metrics: &mut Metrics,
 ) -> Points {
     let mut out = Points::default();
-    for c in &ir.restcalls {
+    let foreign = shared::foreign(&ir.restcall_sites, owners);
+    for (at, c) in ir.restcalls.iter().enumerate() {
         let ids = assigned(
             &c.file_path,
             Protocol::Http,
@@ -103,8 +105,12 @@ pub fn build(
             metrics,
         );
         let target = substituter.apply(&c.target_uri);
-        out.initiators
-            .extend(per_owner(ids, |id| rest_call(c.clone(), id, &target)));
+        let calls = per_owner(ids, |id| rest_call(c.clone(), id, &target));
+        out.initiators.extend(
+            calls
+                .into_iter()
+                .filter(|p| !foreign.contains(&(at, p.service.0.as_str()))),
+        );
     }
     for e in &ir.endpoints {
         let ids = assigned(
@@ -117,14 +123,17 @@ pub fn build(
         out.receivers
             .extend(per_owner(or_empty(ids), |id| endpoint(e.clone(), id)));
     }
-    for m in &ir.message_edges {
-        add_message(m, owners, substituter, metrics, &mut out);
+    let foreign = shared::foreign(&ir.message_sites, owners);
+    for (at, m) in ir.message_edges.iter().enumerate() {
+        let is_own = |service: &str| !foreign.contains(&(at, service));
+        add_message((m, &is_own), owners, substituter, metrics, &mut out);
     }
     out
 }
 
+/// `is_own`: does the edge count for the service with this name?
 fn add_message(
-    m: &MessageEdge,
+    (m, is_own): (&MessageEdge, &dyn Fn(&str) -> bool),
     owners: &Owners,
     substituter: &Substituter,
     metrics: &mut Metrics,
@@ -137,10 +146,12 @@ fn add_message(
     };
     let ids = assigned(&m.file_path, protocol, side, owners, metrics);
     let make = |id| message(m.clone(), side, id, substituter);
-    match side {
-        Side::Initiator => out.initiators.extend(per_owner(ids, make)),
-        Side::Receiver => out.receivers.extend(per_owner(or_empty(ids), make)),
-    }
+    let (ids, points) = match side {
+        Side::Initiator => (ids, &mut out.initiators),
+        Side::Receiver => (or_empty(ids), &mut out.receivers),
+    };
+    let own = per_owner(ids, make).into_iter();
+    points.extend(own.filter(|p| is_own(&p.service.0)));
 }
 
 /// The configured services and who owns which file.

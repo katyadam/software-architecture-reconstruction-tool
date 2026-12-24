@@ -9,7 +9,11 @@ use models::{
         project::{Sited, TypedFileRecord},
     },
 };
-use statix::{expr::literals, objects::Object, symbolic::has_text};
+use statix::{
+    expr::literals,
+    objects::{MadeObject, Object},
+    symbolic::has_text,
+};
 
 use crate::pipeline::pass3::{callables::FileEvaluation, definitions::is_local, env::Env};
 
@@ -42,11 +46,15 @@ fn local_fields<'e>(
 }
 
 /// Whether a field of `edge` holds a name in one of `objects`.
-pub(super) fn reads_objects(edge: &MessageEdge, objects: &[Object]) -> bool {
+pub(super) fn reads_objects(edge: &MessageEdge, objects: &[MadeObject]) -> bool {
     let mut fields = DestinationField::ALL
         .into_iter()
         .filter_map(|f| edge.field(f));
-    fields.any(|raw| objects.iter().any(|object| object.contains_key(raw.trim())))
+    fields.any(|raw| {
+        objects
+            .iter()
+            .any(|(object, _)| object.contains_key(raw.trim()))
+    })
 }
 
 pub(super) fn reads_locals(file: &TypedFileRecord) -> bool {

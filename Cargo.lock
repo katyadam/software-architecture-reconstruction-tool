@@ -293,6 +293,7 @@ dependencies = [
  "models",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

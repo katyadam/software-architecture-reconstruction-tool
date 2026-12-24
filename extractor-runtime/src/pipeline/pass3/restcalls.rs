@@ -5,6 +5,7 @@ use models::{
     RestCall,
     ir::{
         ast::Expr,
+        origins::{Files, Found, Site, join_sites, merge},
         project::{ProjectIR, TypedFileRecord},
     },
 };
@@ -14,6 +15,7 @@ use crate::pipeline::pass3::{
     callables::{FileEvaluation, build_merged_enums},
     env::{ConstantsEnv, Env, build_file_env},
     evaluations::Evaluations,
+    object_origins::origins_of,
     pass_module::PerFileModuleConsts,
     path_values::PathValues,
 };
@@ -21,13 +23,16 @@ use crate::pipeline::pass3::{
 /// Residual operand -> rendered binding at the call, e.g. `self._mds_url` -> `settings.mds_url`.
 pub type OperandBindings = BTreeMap<String, String>;
 
+/// A result for a call in the source.
+type Evaluated = (RestCall, OperandBindings);
+
 /// Bindings are empty unless the output is a residual.
 pub(super) fn evaluate_restcalls(
     project_ir: &ProjectIR,
     external_constants: &HashMap<String, String>,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
-) -> Vec<(RestCall, OperandBindings)> {
+) -> (Vec<Evaluated>, Vec<Site>) {
     let merged_enums = build_merged_enums(&project_ir.files);
     let constants_env = ConstantsEnv::new(&project_ir.constants, external_constants);
     let global_callables = IndexedCallables::new(&project_ir.callable_map);
@@ -40,49 +45,55 @@ pub(super) fn evaluate_restcalls(
     let evaluations =
         Evaluations::new(files, &global_callables, &env_of, external_constants, false);
 
-    project_ir
-        .files
-        .iter()
-        .filter(|f| !f.raw_restcalls.is_empty())
-        .flat_map(|file| evaluate_file_restcalls(file, &values, &evaluations, &merged_enums))
-        .collect()
+    join_sites(
+        files
+            .iter()
+            .filter(|f| !f.raw_restcalls.is_empty())
+            .flat_map(|file| evaluate_file_restcalls(file, &values, &evaluations, &merged_enums)),
+    )
 }
 
+/// The results for each call of `file`.
 fn evaluate_file_restcalls<'a>(
     file: &'a TypedFileRecord,
     values: &PathValues<'a>,
     evaluations: &Evaluations<'a>,
     merged_enums: &HashMap<String, Vec<String>>,
-) -> Vec<(RestCall, OperandBindings)> {
+) -> Vec<(String, Found<Evaluated>)> {
     let files = &values.project_ir.files;
     let Some(evaluation) = evaluations.open(file) else {
         return vec![];
     };
     let functions = file.raw_restcalls.iter().map(|c| c.function_hash.as_str());
     let objects = evaluations.objects_of(file, &functions.collect::<Vec<_>>());
-    let no_object = [Object::new()];
+    let no_object = [(Object::new(), vec![Files::new()])];
 
     file.raw_restcalls
         .iter()
-        .flat_map(|call| {
+        .map(|call| {
             let restcall = values.with_target(call);
             let evaluator = evaluation.evaluator;
             let operands = evaluator.call_operands(&restcall, file, files);
             let objects = objects.get(&call.function_hash);
-            let mut found = Vec::new();
-            for object in objects.map_or(&no_object[..], |objects| objects) {
-                let calls = evaluate_single_restcall(
-                    &restcall,
-                    (call.offset, object),
-                    &operands,
-                    &evaluation,
-                    merged_enums,
-                );
-                let is_new = |call: &_| object.is_empty() || !found.contains(call);
-                let calls: Vec<_> = calls.into_iter().filter(is_new).collect();
-                found.extend(calls);
+            let objects = objects.map_or(&no_object[..], |objects| objects);
+            let evaluate = |object: &Object| {
+                let at = (call.offset, object);
+                evaluate_single_restcall(&restcall, at, &operands, &evaluation, merged_enums)
+            };
+            let mut found: Found<Evaluated> = Vec::new();
+            for made in objects {
+                let calls = evaluate(&made.0);
+                let origins = origins_of(&calls, made, objects, evaluate);
+                let before = found.len();
+                for result in calls {
+                    let mut others = found[..before].iter_mut();
+                    match others.find(|(other, _)| !made.0.is_empty() && *other == result) {
+                        Some((_, known)) => merge(known, origins.clone()),
+                        None => found.push((result, origins.clone())),
+                    }
+                }
             }
-            found
+            (file.file_path.clone(), found)
         })
         .collect()
 }
@@ -93,7 +104,7 @@ fn evaluate_single_restcall(
     operands: &[(String, Expr)],
     evaluation: &FileEvaluation<'_>,
     merged_enums: &HashMap<String, Vec<String>>,
-) -> Vec<(RestCall, OperandBindings)> {
+) -> Vec<Evaluated> {
     if restcall.function_name.is_empty() {
         return vec![(restcall.clone(), OperandBindings::new())];
     }
@@ -130,11 +141,7 @@ fn evaluate_single_restcall(
     with_bindings(restcall, uris, &analysis.final_env)
 }
 
-fn with_bindings(
-    restcall: &RestCall,
-    uris: Vec<String>,
-    env: &Env,
-) -> Vec<(RestCall, OperandBindings)> {
+fn with_bindings(restcall: &RestCall, uris: Vec<String>, env: &Env) -> Vec<Evaluated> {
     uris.into_iter()
         .map(|uri| {
             let rc = restcall.clone_from_target_uri(&uri);

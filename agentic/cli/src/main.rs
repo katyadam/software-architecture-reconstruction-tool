@@ -4,6 +4,8 @@ mod extract;
 mod jev;
 mod legacy;
 mod output;
+#[cfg(test)]
+mod shared_code_tests;
 
 use std::collections::HashMap;
 use std::fs;

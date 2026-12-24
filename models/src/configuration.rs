@@ -104,11 +104,28 @@ pub fn assign_service<'s>(
 pub struct Attribution {
     /// File -> names of the services whose base-directory files import it.
     imported_by: HashMap<String, Vec<String>>,
+    /// The same where imports lead through the files of other services too.
+    reached_by: HashMap<String, Vec<String>>,
 }
 
 impl Attribution {
     pub fn new(imported_by: HashMap<String, Vec<String>>) -> Self {
-        Self { imported_by }
+        Self {
+            imported_by,
+            reached_by: HashMap::new(),
+        }
+    }
+
+    pub fn with_reached(self, reached_by: HashMap<String, Vec<String>>) -> Self {
+        Self { reached_by, ..self }
+    }
+
+    /// Whether the service with this name owns or imports `file`.
+    pub fn reaches(&self, service: &str, file: &str, services: &[ServiceDescription]) -> bool {
+        let mut owners = self.services_of(file, services).into_iter();
+        let users = self.reached_by.get(file);
+        owners.any(|sd| sd.name == service)
+            || users.is_some_and(|names| names.iter().any(|name| name == service))
     }
 
     /// The base-directory service of `file`; else each service importing it,

@@ -4,10 +4,16 @@ use models::{
     DestinationField, MessageEdge, ParsedCallStatement, ParsedCallable,
     ir::{
         ast::Expr,
+        origins::{Files, Found, Origin, add},
         project::{ProjectIR, Sited, TypedFileRecord},
     },
 };
-use statix::{callables::IndexedCallables, expr::text_default, objects::Object, strings::unquote};
+use statix::{
+    callables::IndexedCallables,
+    expr::text_default,
+    objects::{MadeObject, Object},
+    strings::unquote,
+};
 use std::collections::HashMap;
 
 use crate::{
@@ -21,6 +27,7 @@ use crate::{
         evaluations::Evaluations,
         local_values::{has_locals, is_call, reads_locals, reads_objects, with_local_values},
         message_edges::{Resolver, env_lookup_in, resolve_fields},
+        object_origins::origins_of,
     },
 };
 
@@ -46,7 +53,7 @@ pub(super) struct MessageFile<'a> {
     pub env: Env,
     evaluation: Option<FileEvaluation<'a>>,
     /// What each function of an edge sees of the objects that it can run on.
-    objects: HashMap<String, Vec<Object>>,
+    objects: HashMap<String, Vec<MadeObject>>,
 }
 
 impl<'a> MessageFiles<'a> {
@@ -91,25 +98,32 @@ impl<'a> MessageFiles<'a> {
 
 impl MessageFile<'_> {
     /// `edge` once for each combination of values that its names can have, for each object that its
-    /// function can run on.
-    pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Vec<MessageEdge> {
+    /// function can run on. With the files that make the object.
+    pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Found<MessageEdge> {
         let objects = self.objects.get(&edge.function_hash).cloned();
-        let objects = objects.unwrap_or_else(|| vec![Object::new()]);
-        let mut found: Vec<_> = objects
-            .iter()
-            .flat_map(|object| self.with_object(edge, object, &[]))
-            .collect();
+        let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
+        let mut edges = Vec::new();
+        for made in &objects {
+            let found = self.with_object(edge, &made.0, &[]);
+            let evaluate = |object: &Object| self.with_object(edge, object, &[]);
+            let origins = origins_of(&found, made, &objects, evaluate);
+            for edge in found {
+                add(&mut edges, edge, origins.clone());
+            }
+        }
         // The default of a parameter is a possible value, also if each object got another one.
         if reads_objects(edge, &objects) {
             let defaults = self.with_object(edge, &Object::new(), &[]).into_iter();
             let is_open = |e: &_| has_locals(e, self.file) || reads_objects(e, &objects);
-            found.extend(defaults.filter(|e| !is_open(e)));
-            found.extend(self.setting_like(edge));
-        }
-        let mut edges = Vec::new();
-        for edge in found {
-            if !edges.contains(&edge) {
-                edges.push(edge);
+            for edge in defaults
+                .filter(|e| !is_open(e))
+                .chain(self.setting_like(edge))
+            {
+                let origin = Origin {
+                    files: Files::new(),
+                    is_known: true,
+                };
+                add(&mut edges, edge, vec![origin]);
             }
         }
         edges
