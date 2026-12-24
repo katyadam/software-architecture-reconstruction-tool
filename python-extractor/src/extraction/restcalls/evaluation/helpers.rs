@@ -1,6 +1,6 @@
 //! What the call of a helper runs in Python, and with which values.
 
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use models::{
     Callable, Import, Namespace, Parameter, ParsedCallable,
@@ -96,27 +96,45 @@ impl<'a> Names<'a> {
     pub(super) fn is_replaced(
         &self,
         name: &str,
-        scope: &Scope<'a>,
+        class: Class<'a>,
         files: &'a [TypedFileRecord],
     ) -> bool {
-        let Some(class) = scope.class else {
-            return false;
-        };
         let of = |class| {
             self.method_of(class, name)
                 .map(|(_, m)| std::ptr::from_ref(m))
         };
+        self.subclasses(class, files)
+            .iter()
+            .any(|other| of(*other) != of(class))
+    }
+
+    /// The classes outside of tests with `class` as a base, also of a base. `files`: those of the
+    /// names.
+    pub(super) fn subclasses(
+        &self,
+        class: Class<'a>,
+        files: &'a [TypedFileRecord],
+    ) -> Rc<Vec<Class<'a>>> {
+        let mut known = self.subclasses.borrow_mut();
+        let found = known.entry((std::ptr::from_ref(class.0), class.1));
+        found
+            .or_insert_with(|| Rc::new(self.find_subclasses(class, files)))
+            .clone()
+    }
+
+    fn find_subclasses(&self, class: Class<'a>, files: &'a [TypedFileRecord]) -> Vec<Class<'a>> {
         let running = files
             .iter()
             .filter(|f| !f.language.is_test_path(&f.file_path));
-        let mut classes = running.flat_map(|file| {
+        let classes = running.flat_map(|file| {
             let declared = file.declared_types.classes.iter();
             let derived = declared.filter(|(_, declared)| !declared.bases.is_empty());
             derived.map(move |(name, _)| (file, name.as_str()))
         });
-        classes.any(|other| {
-            of(other) != of(class) && self.lineage(other).iter().any(|c| is_same(*c, class))
-        })
+        let is_derived = |other: &Class<'a>| {
+            !is_same(*other, class) && self.lineage(*other).iter().any(|c| is_same(*c, class))
+        };
+        classes.filter(is_derived).collect()
     }
 
     fn method(&self, class: Class<'a>, name: &str) -> Option<Helper<'a>> {

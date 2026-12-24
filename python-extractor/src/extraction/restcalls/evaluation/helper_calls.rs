@@ -189,8 +189,8 @@ impl<'a> Binder<'a> {
         args: &[Expr],
         scope: &Scope<'a>,
     ) -> Expr {
-        let is_sure =
-            !self.exact || !is_self(receiver) || !self.names.is_replaced(name, scope, self.files);
+        let is_replaced = |class| self.names.is_replaced(name, class, self.files);
+        let is_sure = !self.exact || !is_self(receiver) || !scope.class.is_some_and(is_replaced);
         if is_sure
             && let Some(helper) = self.names.helper(name, receiver, scope)
             && let Some(passed) = passed(&helper.callable.metadata.parameters, args)

@@ -18,7 +18,7 @@ use statix::{
 
 use super::{
     helpers::is_module,
-    names::Class,
+    names::{Class, Names},
     object_values::{MAX_CHAIN, Values, definitions, field},
 };
 use crate::extraction::{entities::attributes::rebound, module::MODULE_CALLABLE_NAME};
@@ -32,7 +32,7 @@ pub(super) struct Making<'a> {
     pub at: u32,
 }
 
-impl<'a> Values<'a, '_> {
+impl<'a> Names<'a> {
     /// The objects that `function` of `file` gives a name that has no other value there but
     /// `None`.
     pub fn makings(&self, file: &'a TypedFileRecord, function: &ParsedCallable) -> Vec<Making<'a>> {
@@ -59,7 +59,7 @@ impl<'a> Values<'a, '_> {
                 Some(module) if is_dotted(module) => flatten_attr_to_dot_key(module, called),
                 Some(_) => return None,
             };
-            let class = self.names.class(file, &written)?;
+            let class = self.class(file, &written)?;
             is_only(name).then(|| Making {
                 name: name.to_string(),
                 class,
@@ -70,6 +70,29 @@ impl<'a> Values<'a, '_> {
         makings.collect()
     }
 
+    /// The class of the object in `attribute`, `self.x`, of an object of `class`, if no method
+    /// gives it another value, also none of a subclass.
+    pub fn class_in(
+        &self,
+        class: Class<'a>,
+        attribute: &str,
+        files: &'a [TypedFileRecord],
+    ) -> Option<Class<'a>> {
+        let lineage = [&self.lineage(class)[..], &self.subclasses(class, files)].concat();
+        let mut bound = Vec::new();
+        for (_, method) in definitions(&lineage) {
+            collect_bindings(&method.ast.statements, 0, &mut bound);
+        }
+        if bound.iter().filter(|(name, ..)| *name == attribute).count() != 1 {
+            return None;
+        }
+        let makings = definitions(&lineage).flat_map(|(file, m)| self.makings(file, m));
+        let mut made = makings.filter(|making| making.name == attribute);
+        made.next().map(|making| making.class)
+    }
+}
+
+impl<'a> Values<'a, '_> {
     /// Gives `function` of `file` the attributes of the object of `making`, where it makes it.
     /// Returns them by `name.x`. `known`: what the function sees from before.
     pub fn make(
@@ -106,7 +129,7 @@ impl<'a> Values<'a, '_> {
         known: &Env,
     ) -> Env {
         let mut objects = Env::new();
-        for making in self.makings(file, &function) {
+        for making in self.names.makings(file, &function) {
             if !is_own_field(&making.name) {
                 objects.extend(self.make(file, &mut function, &making, known, MAX_CHAIN));
             }
@@ -129,7 +152,7 @@ impl<'a> Values<'a, '_> {
     /// Those that the module `file` makes itself.
     fn own_objects(&self, file: &'a TypedFileRecord) -> Env {
         self.evaluate.once((&file.file_path, "own"), &|| {
-            let module = module_of(file).filter(|m| !self.makings(file, m).is_empty());
+            let module = module_of(file).filter(|m| !self.names.makings(file, m).is_empty());
             let module = module.and_then(|m| self.evaluate.function(file, &m.metadata.hash));
             let Some(module) = module else {
                 return Env::new();

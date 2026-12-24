@@ -4,7 +4,7 @@ use models::{
     DestinationField, MessageDestinationKind, MessageEdge, MessageRole, Scope, UnresolvedField,
     ir::{
         ast::Expr,
-        origins::{Site, join_sites},
+        origins::{Element, Site, join_sites},
         project::{ProjectIR, TypedFileRecord},
     },
     placeholders::OPEN,
@@ -16,6 +16,7 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
+    callers::Callers,
     definitions::{SourceTexts, definition, initializer_default, is_local},
     env::{ConstantsEnv, Env, build_file_env},
     evaluations::Evaluations,
@@ -45,6 +46,7 @@ pub(super) fn evaluate_message_edges(
     let (attrs, consts) = (per_file_attrs, per_file_module_consts);
     let env_of =
         |file: &TypedFileRecord| build_file_env(file, project_ir, &constants_env, attrs, consts);
+    let callers = Callers::new(project_ir);
     let files = &project_ir.files;
     let evaluations = Evaluations::new(files, &global_callables, &env_of, external_constants, true);
     let files = MessageFiles {
@@ -53,6 +55,7 @@ pub(super) fn evaluate_message_edges(
         callables: &global_callables,
         env_of: &env_of,
         evaluations: &evaluations,
+        calls_of: &|callee, language| callers.calls_of(callee, language),
     };
 
     let with_edges = project_ir.files.iter();
@@ -65,7 +68,7 @@ pub(super) fn evaluate_message_edges(
                 let edge = evaluate_single_edge(&edge, file, &opened.env, &resolver);
                 (edge, origins)
             });
-            (file.file_path.clone(), found.collect())
+            Element::alone(&file.file_path, found.collect())
         });
         edges.collect::<Vec<_>>()
     }))
@@ -386,11 +389,7 @@ fn expr_to_string(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Literal(value) => Some(value.clone()),
         Expr::Var(value) => Some(value.clone()),
-        Expr::Concat(left, right) => {
-            let left = expr_to_string(left)?;
-            let right = expr_to_string(right)?;
-            Some(format!("{left}{right}"))
-        }
+        Expr::Concat(left, right) => Some(expr_to_string(left)? + &expr_to_string(right)?),
         Expr::Joined { vals } => vals.iter().map(expr_to_string).collect::<Option<String>>(),
         _ => None,
     }

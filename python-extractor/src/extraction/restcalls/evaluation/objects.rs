@@ -12,7 +12,7 @@ use models::{
     },
 };
 use statix::{
-    objects::{Env, Evaluate, MadeObject, Object},
+    objects::{Env, Evaluate, FindObjects, MadeObject, Object},
     or_value::PASSED,
     python::parser::{KEYWORD, parse_expression},
     symbolic::{has_text, is_none, leaves},
@@ -20,7 +20,8 @@ use statix::{
 
 use super::{
     made_objects::is_bound_in,
-    names::{Class, Names, is_same},
+    names::Class,
+    object_index::Objects,
     object_values::{MAX_CHAIN, Made, Values, typed},
     scope::Scope,
 };
@@ -29,37 +30,39 @@ use crate::extraction::module::MODULE_CALLABLE_NAME;
 /// How many objects are followed that make each other.
 const MAX_MAKERS: usize = 3;
 
-/// A call that makes an object, and the file it is in.
-type Maker<'a> = (&'a TypedFileRecord, &'a ParsedCallStatement);
-
-/// The names that each of `functions`, hashes in `file`, sees: once per kind of object that it
-/// can run on, as the values of two objects do not belong together.
-pub fn objects_of<'a>(
-    file: &'a TypedFileRecord,
-    functions: &[&str],
-    files: &'a [TypedFileRecord],
-    evaluate: &dyn Evaluate,
-) -> HashMap<String, Vec<MadeObject>> {
-    let values = Values {
-        names: Names::new(files),
-        files,
-        evaluate,
-    };
-    let finder = Finder { values };
-    let of_classes = finder.class_variables(file);
-    let mut objects = HashMap::new();
-    for hash in functions {
-        objects.entry(hash.to_string()).or_insert_with(|| {
-            let mut found = Vec::new();
-            for (names, origins) in finder.seen_by(file, hash, MAX_MAKERS) {
-                let mut object = known(names);
-                object.extend(of_classes.clone());
-                add(&mut found, object, origins);
-            }
-            found
-        });
+impl<'a> FindObjects<'a> for Objects<'a> {
+    /// The names that each of `functions`, hashes in `file`, sees: once per kind of object that it
+    /// can run on, as the values of two objects do not belong together.
+    fn objects_of(
+        &self,
+        file: &'a TypedFileRecord,
+        functions: &[&str],
+        evaluate: &dyn Evaluate,
+    ) -> HashMap<String, Vec<MadeObject>> {
+        let values = Values {
+            names: &self.names,
+            files: self.files,
+            evaluate,
+        };
+        let finder = Finder {
+            values,
+            objects: self,
+        };
+        let of_classes = finder.class_variables(file);
+        let mut objects = HashMap::new();
+        for hash in functions {
+            objects.entry(hash.to_string()).or_insert_with(|| {
+                let mut found = Vec::new();
+                for (names, origins) in finder.seen_by(file, hash, MAX_MAKERS) {
+                    let mut object = known(names);
+                    object.extend(of_classes.clone());
+                    add(&mut found, object, origins);
+                }
+                found
+            });
+        }
+        objects
     }
-    objects
 }
 
 /// Those of `names` whose values are all known. `None` is no text, so it hides no other value.
@@ -81,6 +84,7 @@ fn known(names: Env) -> Object {
 
 struct Finder<'a, 'e> {
     values: Values<'a, 'e>,
+    objects: &'e Objects<'a>,
 }
 
 impl<'a> Finder<'a, '_> {
@@ -139,13 +143,16 @@ impl<'a> Finder<'a, '_> {
         let (Some((method, class)), true) = (class, depth > 0) else {
             return vec![(Env::new(), vec![Files::new()])];
         };
-        let subclasses = self.subclasses(class).into_iter();
+        let subclasses = self.objects.subclasses(class);
+        let subclasses = subclasses.iter().copied();
         let mut classes: Vec<_> = subclasses
             .filter(|c| self.values.runs(*c, method))
             .collect();
         classes.push(class);
         // An abstract class: nobody makes it, but its subclasses.
-        classes.retain(|c| !self.makers(*c).is_empty() || self.subclasses(*c).is_empty());
+        classes.retain(|c| {
+            !self.objects.makers(*c).is_empty() || self.objects.subclasses(*c).is_empty()
+        });
         if classes.is_empty() {
             classes.push(class);
         }
@@ -161,25 +168,11 @@ impl<'a> Finder<'a, '_> {
         made.collect()
     }
 
-    fn subclasses(&self, class: Class<'a>) -> Vec<Class<'a>> {
-        let all = self.files_beside(class).flat_map(|file| {
-            let classes = file.declared_types.classes.iter();
-            let derived = classes.filter(|(_, declared)| !declared.bases.is_empty());
-            derived.map(move |(name, _)| (file, name.as_str()))
-        });
-        all.filter(|other| !is_same(*other, class))
-            .filter(|other| {
-                let mut lineage = self.values.names.lineage(*other).into_iter();
-                lineage.any(|base| is_same(base, class))
-            })
-            .collect()
-    }
-
     /// The objects of exactly `class`. If no call is known to make one, it has the defaults.
     fn made(&self, class: Class<'a>, depth: usize) -> Vec<(Made, Vec<Files>)> {
-        let makers = self.makers(class);
+        let makers = self.objects.makers(class);
         let mut made = Vec::new();
-        for (file, call) in &makers {
+        for (file, call) in makers.iter() {
             for (args, mut origins) in self.arguments(file, call, depth - 1) {
                 // The class method can be one that `class` inherits.
                 if call.metadata.function_name == "cls" {
@@ -202,45 +195,6 @@ impl<'a> Finder<'a, '_> {
                 .forget_assigned(&mut object.attributes, &related);
         }
         made
-    }
-
-    /// All files, but tests only for a class of a test: they say nothing about the running system.
-    fn files_beside(&self, (declaring, _): Class<'a>) -> impl Iterator<Item = &'a TypedFileRecord> {
-        let is_test = |file: &TypedFileRecord| file.language.is_test_path(&file.file_path);
-        let with_tests = is_test(declaring);
-        let files = self.values.files.iter();
-        files.filter(move |file| with_tests || !is_test(file))
-    }
-
-    /// The calls that make an object of `class`.
-    fn makers(&self, class: Class<'a>) -> Vec<Maker<'a>> {
-        let (_, name) = class;
-        let calls = self.files_beside(class).flat_map(|file| {
-            let is_alias = |called: &str| {
-                let mut imports = file.imports.iter();
-                imports.any(|i| i.codeword == called && i.orig_name == name)
-            };
-            let makes = move |call: &&ParsedCallStatement| {
-                let call = &call.metadata;
-                let called = call.function_name.as_str();
-                if called == "cls" {
-                    let around = call.enclosing_class_name.as_deref();
-                    // Also a method that `class` inherits.
-                    let mut lineage = self.values.names.lineage(class).into_iter();
-                    return around.is_some_and(|c| lineage.any(|own| is_same(own, (file, c))));
-                }
-                let last = called.rsplit('.').next().unwrap_or(called);
-                (last == name || is_alias(called))
-                    && self
-                        .values
-                        .names
-                        .class(file, called)
-                        .is_some_and(|c| is_same(c, class))
-            };
-            let calls = file.call_statements.iter().filter(makes);
-            calls.map(move |call| (file, call))
-        });
-        calls.collect()
     }
 
     /// The arguments of `call`, once per object that its function can run on. With the files that

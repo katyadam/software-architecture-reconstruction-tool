@@ -5,6 +5,8 @@ use uuid::Uuid;
 
 use crate::{
     CallStatement, Callable, Endpoint, Entity, Import, MessageEdge, ResolvedCallEdge, RestCall,
+    configuration::ServiceDescription,
+    ir::origins::{Site, done_elsewhere},
 };
 
 #[derive(Debug, Default)]
@@ -18,6 +20,8 @@ pub struct CodeElementsAggregate {
     pub call_statements: Vec<CallStatement>,
     /// Provider-derived call edges whose endpoints are known source callables.
     pub resolved_call_edges: Vec<ResolvedCallEdge>,
+    /// The sites in `restcalls` whose values come from other code.
+    pub restcall_sites: Vec<Site>,
 }
 
 impl CodeElementsAggregate {
@@ -40,7 +44,19 @@ impl CodeElementsAggregate {
             callables,
             call_statements,
             resolved_call_edges,
+            restcall_sites: vec![],
         }
+    }
+
+    /// Without the calls that run a request of the same service, which is there itself.
+    pub fn without_done_elsewhere(mut self, services: &[ServiceDescription]) -> Self {
+        let done = done_elsewhere(&self.restcall_sites, services);
+        let restcalls = std::mem::take(&mut self.restcalls).into_iter().enumerate();
+        let kept = restcalls.filter(|(at, _)| !done.contains(at));
+        self.restcalls = kept.map(|(_, call)| call).collect();
+        // Their indices are those of before.
+        self.restcall_sites.clear();
+        self
     }
 }
 

@@ -8,21 +8,24 @@ use std::{
 
 use models::{
     ParsedCallable,
-    ir::{ast::Expr, project::TypedFileRecord},
+    ir::{ast::Expr, language::Language, project::TypedFileRecord},
 };
 use statix::{
     callables::IndexedCallables,
     objects::{Env, Evaluate, MadeObject},
 };
 
-use crate::pipeline::pass3::callables::FileEvaluation;
+use crate::pipeline::pass3::{
+    callables::FileEvaluation,
+    language_backend::{ObjectFinder, evaluation_for},
+};
 
 /// How often `once` looks for something while it looks for one key: in a cycle of imports little
 /// is kept on the way.
 const MAX_FOUND: usize = 64;
 
 pub(super) struct Evaluations<'a> {
-    files: &'a [TypedFileRecord],
+    pub files: &'a [TypedFileRecord],
     callables: &'a IndexedCallables<'a>,
     env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
     pub given: &'a HashMap<String, String>,
@@ -30,6 +33,8 @@ pub(super) struct Evaluations<'a> {
     exact: bool,
     opened: RefCell<HashMap<String, Option<Rc<FileEvaluation<'a>>>>>,
     found: RefCell<HashMap<(String, &'static str), Env>>,
+    /// Each looks up the classes and calls of all files once.
+    finders: RefCell<HashMap<Language, Option<ObjectFinder<'a>>>>,
     /// The keys that are being found, the outermost first.
     pending: RefCell<Vec<(String, &'static str)>>,
     /// The outermost of them that something was missing from.
@@ -54,6 +59,7 @@ impl<'a> Evaluations<'a> {
             exact,
             opened: RefCell::default(),
             found: RefCell::default(),
+            finders: RefCell::default(),
             pending: RefCell::default(),
             missing: Cell::new(usize::MAX),
             left: Cell::default(),
@@ -79,10 +85,14 @@ impl<'a> Evaluations<'a> {
         file: &'a TypedFileRecord,
         functions: &[&str],
     ) -> HashMap<String, Vec<MadeObject>> {
-        self.open(file).map_or_else(HashMap::new, |evaluation| {
-            let evaluator = evaluation.evaluator;
-            evaluator.objects_of(file, functions, self.files, self)
-        })
+        let mut finders = self.finders.borrow_mut();
+        let finder = finders.entry(file.language).or_insert_with(|| {
+            let evaluator = evaluation_for(file.language)?;
+            evaluator.objects(self.files)
+        });
+        let finder = finder.clone();
+        drop(finders);
+        finder.map_or_else(HashMap::new, |f| f.objects_of(file, functions, self))
     }
 }
 

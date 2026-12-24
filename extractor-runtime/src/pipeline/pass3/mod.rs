@@ -1,3 +1,4 @@
+mod argument_texts;
 pub(crate) mod callables;
 mod callers;
 mod constants;
@@ -14,9 +15,11 @@ mod message_files;
 mod object_origins;
 pub mod pass_attr;
 pub mod pass_module;
+mod passed_values;
 mod path_values;
 mod restcalls;
 mod route_prefixes;
+mod wrappers;
 
 use std::collections::{HashMap, HashSet};
 
@@ -55,28 +58,48 @@ pub fn evaluate(
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> EvaluatedIR {
-    evaluate_with_bindings(
+    evaluate_calls(
         project_ir,
         external_constants,
         per_file_attrs,
         per_file_module_consts,
+        false,
     )
     .0
 }
 
 /// `evaluate`, plus each REST call's operand bindings: `bindings[i]` belongs
-/// to `restcalls[i]`, and is empty unless that call stayed a residual.
+/// to `restcalls[i]`, and is empty unless that call stayed a residual. The sites tell which calls
+/// count for which service.
 pub fn evaluate_with_bindings(
     project_ir: &ProjectIR,
     external_constants: &HashMap<String, String>,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> (EvaluatedIR, Vec<OperandBindings>) {
+    evaluate_calls(
+        project_ir,
+        external_constants,
+        per_file_attrs,
+        per_file_module_consts,
+        true,
+    )
+}
+
+/// `by_service`: see `evaluate_restcalls`.
+fn evaluate_calls(
+    project_ir: &ProjectIR,
+    external_constants: &HashMap<String, String>,
+    per_file_attrs: &HashMap<String, HashMap<String, String>>,
+    per_file_module_consts: &PerFileModuleConsts,
+    by_service: bool,
+) -> (EvaluatedIR, Vec<OperandBindings>) {
     let (restcalls, restcall_sites) = restcalls::evaluate_restcalls(
         project_ir,
         external_constants,
         per_file_attrs,
         per_file_module_consts,
+        by_service,
     );
     let (restcalls, bindings): (Vec<_>, Vec<_>) = restcalls.into_iter().unzip();
     let ir = assemble(
@@ -108,6 +131,7 @@ pub async fn evaluate_with_llm(
         external_constants,
         per_file_attrs,
         per_file_module_consts,
+        false,
     )
     .0
     .into_iter()

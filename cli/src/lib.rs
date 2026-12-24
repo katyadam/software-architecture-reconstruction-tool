@@ -36,7 +36,8 @@ pub async fn get_all_code_elements(
             external_constants,
             scraped,
             true,
-        );
+        )
+        .map(|elements| elements.without_done_elsewhere(&config.service_descriptions));
     };
     let scopes = placeholders::scopes(&paths);
     let file_records = collect_syntactic_records(paths, true)?;

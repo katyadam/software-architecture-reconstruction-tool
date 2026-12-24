@@ -1,10 +1,12 @@
 //! Java rules for shared extractor-runtime code.
 
-use models::ir::language_rules::{ConstantName, ImportEdge, LanguageRules, ProjectFiles, same_dir};
+use models::ir::language_rules::{
+    ConstantName, FindCalls, ImportEdge, LanguageRules, ProjectFiles, same_dir,
+};
 use models::ir::project::TypedFileRecord;
-use models::{CallStatement, Callable, ParsedCallStatement};
+use models::{CallStatement, Callable};
 
-use crate::extraction::calls::targets::{Targets, passed_arguments};
+use crate::extraction::calls::targets::{Callers, passed_arguments};
 use crate::extraction::constants::declaration;
 use crate::extraction::type_imports;
 
@@ -47,12 +49,8 @@ impl LanguageRules for JavaRules {
     }
 
     /// Any object can have a method of that name, so the types decide.
-    fn calls_of<'a>(
-        &self,
-        callee: &Callable,
-        files: &'a [TypedFileRecord],
-    ) -> Option<Vec<(&'a TypedFileRecord, &'a ParsedCallStatement)>> {
-        Some(Targets::new(files, &callee.file_path).calls_of(callee))
+    fn callers<'a>(&self, files: &'a [TypedFileRecord]) -> Option<Box<dyn FindCalls<'a> + 'a>> {
+        Some(Box::new(Callers::new(files)))
     }
 
     /// A class sees its own package, the subject's directory, without imports,

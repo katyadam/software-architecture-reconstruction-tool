@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::project::TypedFileRecord;
-use crate::{CallStatement, Callable, ParsedCallStatement};
+use crate::{CallStatement, Callable, ParsedCallStatement, ParsedCallable};
 
 /// An import edge between project files: `(importer, imported)`.
 pub type ImportEdge = (String, String);
@@ -27,6 +27,32 @@ pub enum ConstantName<'a> {
     },
     /// The language's scoping finds no such constant in the project.
     Undeclared,
+}
+
+/// A call and its file.
+pub type CallIn<'a> = (&'a TypedFileRecord, &'a ParsedCallStatement);
+
+pub trait FindCalls<'a> {
+    /// The calls that run `callee`.
+    fn calls_of(&self, callee: &Callable) -> Vec<CallIn<'a>>;
+}
+
+pub trait FindMethods<'a> {
+    /// The method `name` of the objects of a class, as the file writes it, also an inherited one.
+    fn method_of(
+        &self,
+        class: (&str, &'a TypedFileRecord),
+        name: &str,
+    ) -> Option<&'a ParsedCallable>;
+
+    /// The method `name` that the call runs on `object`, if that is the object of the method
+    /// around it or one in its attributes.
+    fn method_on_self(
+        &self,
+        object: &str,
+        name: &str,
+        call: (&'a TypedFileRecord, &CallStatement),
+    ) -> Option<&'a ParsedCallable>;
 }
 
 pub trait LanguageRules: Sync {
@@ -76,13 +102,13 @@ pub trait LanguageRules: Sync {
         None
     }
 
-    /// The calls in `files` that run `callee`, each with its file. Default: no rule, names and
-    /// imports decide.
-    fn calls_of<'a>(
-        &self,
-        _callee: &Callable,
-        _files: &'a [TypedFileRecord],
-    ) -> Option<Vec<(&'a TypedFileRecord, &'a ParsedCallStatement)>> {
+    /// Finds the calls in `files` that run a function. Default: no rule, names and imports decide.
+    fn callers<'a>(&self, _files: &'a [TypedFileRecord]) -> Option<Box<dyn FindCalls<'a> + 'a>> {
+        None
+    }
+
+    /// Finds the methods that objects have. Default: no rule, only classes that a name stands for.
+    fn methods<'a>(&self, _files: &'a [TypedFileRecord]) -> Option<Box<dyn FindMethods<'a> + 'a>> {
         None
     }
 

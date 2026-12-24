@@ -288,3 +288,41 @@ fn code_of_a_service_and_copies_stay() {
     ];
     assert_eq!(points("", &files), ["alpha a/items", "omega b/items"]);
 }
+
+/// Each service calls what its own callers pass, one without a known caller what the code says.
+#[test]
+fn urls_passed_to_shared_code() {
+    let fetch = "import requests\n\n\ndef load(base):\n    requests.get(base + '/items')\n";
+    let calls = |argument: &str| {
+        format!("from common.client import load\n\n\ndef go(v):\n    load({argument})\n")
+    };
+    let (alpha, omega, theta) = (calls("'http://a'"), calls("'http://b'"), calls("v.url"));
+    let files = [
+        ("alpha/m.py", alpha.as_str()),
+        ("omega/m.py", &omega),
+        ("theta/m.py", &theta),
+    ];
+    let expected = [
+        "alpha http://a/items",
+        "omega http://b/items",
+        "theta {base}/items",
+    ];
+    assert_eq!(points(fetch, &files), expected);
+}
+
+/// `c.get('/x')` runs the request in shared code and is none itself.
+#[test]
+fn paths_passed_to_objects_of_shared_code() {
+    let shared = "import requests\n\n\nclass C:\n    def __init__(self, base):\n        self.base = base\n\n    \
+                  def get(self, path):\n        requests.get(self.base + path)\n";
+    let calls = |base: &str, path: &str| {
+        let import = "from common.client import C\n\n\ndef go(v):\n";
+        format!("{import}    c = C('{base}')\n    c.get('{path}')\n")
+    };
+    let (alpha, omega) = (calls("http://a", "/x"), calls("http://b", "/y"));
+    let files = [("alpha/m.py", alpha.as_str()), ("omega/m.py", &omega)];
+    assert_eq!(
+        points(shared, &files),
+        ["alpha http://a/x", "omega http://b/y"]
+    );
+}

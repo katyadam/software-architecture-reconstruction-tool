@@ -1,10 +1,14 @@
 //! Which method of the project a Java call runs, if that is sure.
 
-use std::collections::HashMap;
+use std::{cell::OnceCell, collections::HashMap};
 
 use models::{
-    CallStatement, Callable, Namespace, Parameter, ParsedCallStatement, ParsedCallable,
-    ir::{language::Language, project::TypedFileRecord},
+    CallStatement, Callable, Namespace, Parameter, ParsedCallable,
+    ir::{
+        language::Language,
+        language_rules::{CallIn, FindCalls},
+        project::TypedFileRecord,
+    },
 };
 
 use crate::{
@@ -62,38 +66,6 @@ impl<'a> Targets<'a> {
             index: by_type(&java),
             by_name,
         }
-    }
-
-    /// The calls that run `callee`, each with its file.
-    pub fn calls_of(
-        &self,
-        callee: &Callable,
-    ) -> Vec<(&'a TypedFileRecord, &'a ParsedCallStatement)> {
-        let name = simple_name(&callee.name);
-        let runs = |file: &TypedFileRecord, call: &CallStatement| {
-            let Some((object, called)) = split_receiver_and_name(&call.function_name) else {
-                return false;
-            };
-            if called != name || call.arguments.len() != callee.parameters.len() {
-                return false;
-            }
-            let written = Call {
-                object: Some(object).filter(|object| !object.is_empty()),
-                name,
-                arguments: (call.arguments.iter())
-                    .map(|a| a.datatype.as_deref())
-                    .collect(),
-            };
-            let target = caller_of(call, file).and_then(|caller| self.target(&written, &caller));
-            target.is_some_and(|(_, method)| method.metadata == *callee)
-        };
-        let calls = self.files.iter().flat_map(|file| {
-            let calls = file.call_statements.iter();
-            calls
-                .filter(move |call| runs(file, &call.metadata))
-                .map(move |call| (file, call))
-        });
-        calls.collect()
     }
 
     /// The method that `call`, written in `caller`, runs.
@@ -221,6 +193,69 @@ impl<'a> Targets<'a> {
             }
         }
         false
+    }
+}
+
+/// The calls of the project by name, to find those that run a method.
+pub(crate) struct Callers<'a> {
+    files: &'a [TypedFileRecord],
+    /// With the object as written.
+    by_name: HashMap<&'a str, Vec<(&'a str, CallIn<'a>)>>,
+    /// The methods that a call can run, and those that one in a test can run.
+    running: OnceCell<Targets<'a>>,
+    tested: OnceCell<Targets<'a>>,
+}
+
+impl<'a> Callers<'a> {
+    pub fn new(files: &'a [TypedFileRecord]) -> Self {
+        let mut by_name: HashMap<&str, Vec<(&str, CallIn)>> = HashMap::new();
+        for file in files.iter().filter(|f| f.language == Language::Java) {
+            for call in &file.call_statements {
+                if let Some((object, name)) = split_receiver_and_name(&call.metadata.function_name)
+                {
+                    by_name
+                        .entry(name)
+                        .or_default()
+                        .push((object, (file, call)));
+                }
+            }
+        }
+        Self {
+            files,
+            by_name,
+            running: OnceCell::new(),
+            tested: OnceCell::new(),
+        }
+    }
+}
+
+impl<'a> FindCalls<'a> for Callers<'a> {
+    fn calls_of(&self, callee: &Callable) -> Vec<CallIn<'a>> {
+        let name = simple_name(&callee.name);
+        let targets = match Language::Java.is_test_path(&callee.file_path) {
+            true => &self.tested,
+            false => &self.running,
+        };
+        let runs = |object: &str, file: &TypedFileRecord, call: &CallStatement| {
+            if call.arguments.len() != callee.parameters.len() {
+                return false;
+            }
+            let written = Call {
+                object: Some(object).filter(|object| !object.is_empty()),
+                name,
+                arguments: (call.arguments.iter())
+                    .map(|a| a.datatype.as_deref())
+                    .collect(),
+            };
+            let targets = targets.get_or_init(|| Targets::new(self.files, &callee.file_path));
+            let target = caller_of(call, file).and_then(|c| targets.target(&written, &c));
+            target.is_some_and(|(_, method)| method.metadata == *callee)
+        };
+        let named = self.by_name.get(name).into_iter().flatten();
+        named
+            .filter(|(object, (file, call))| runs(object, file, &call.metadata))
+            .map(|(_, call)| *call)
+            .collect()
     }
 }
 
