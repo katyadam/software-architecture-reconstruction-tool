@@ -29,6 +29,10 @@ const CLASS: &str = ".class";
 const ANY_SUBTYPE: &str = "? extends ";
 const DOMAIN_EVENT: &str = "io.eventuate.tram.events.common.DomainEvent";
 const COMMAND: &str = "io.eventuate.tram.commands.common.Command";
+const SAGAS: &[&str] = &[
+    "io.eventuate.tram.sagas.simpledsl.SimpleSaga",
+    "io.eventuate.tram.sagas.orchestration.Saga",
+];
 
 /// The edges that `file_path` declares, before `resolve`.
 pub(super) fn identify(tree: &Tree, code: &str, file_path: &str) -> Vec<Sited<MessageEdge>> {
@@ -115,7 +119,8 @@ impl<'a> SourceFile<'a> {
             return class.to_string();
         }
         let source = clean_java_value(text);
-        self.placeholders.get(&source).cloned().unwrap_or(source)
+        let name = source.strip_prefix("this.").unwrap_or(&source);
+        self.placeholders.get(name).cloned().unwrap_or(source)
     }
 
     /// An edge at `node` for messages of the class `message`, see the module.

@@ -74,15 +74,22 @@ fn created(node: Node, file: &SourceFile) -> Option<Vec<String>> {
             {
                 return None;
             }
-            let class = file.text(node.child_by_field_name("type")?);
-            let class = class.split('<').next().unwrap_or(class);
             // `new ArrayList<>(events)`
-            let is_list = named_children(node.child_by_field_name("type")?).len() > 1;
-            (!is_list).then(|| vec![format!("{class}{CLASS}")])
+            let class = node.child_by_field_name("type")?;
+            let is_list = class.kind() == "generic_type";
+            (!is_list).then(|| vec![format!("{}{CLASS}", file.text(class))])
         }
         "method_invocation" => {
             let method = file.text(node.child_by_field_name("name")?);
-            if !matches!(method, "of" | "asList" | "singletonList") {
+            let class = node.child_by_field_name("object").map(|n| file.text(n));
+            let class = class.map(|c| c.rsplit('.').next().unwrap_or(c));
+            let is_list = match method {
+                "of" => matches!(class, Some("List" | "Set")),
+                "asList" => matches!(class, Some("Arrays") | None),
+                "singletonList" => matches!(class, Some("Collections") | None),
+                _ => false,
+            };
+            if !is_list {
                 return None;
             }
             let items = named_children(node.child_by_field_name("arguments")?);

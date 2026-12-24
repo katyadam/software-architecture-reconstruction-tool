@@ -14,7 +14,7 @@ use models::{
     },
 };
 
-use super::{ANY_SUBTYPE, CLASS, is_unresolved};
+use super::{ANY_SUBTYPE, CLASS, COMMAND, DOMAIN_EVENT, PACKAGE, SAGAS, is_unresolved};
 use crate::{
     extraction::{
         type_imports::{TypeIndex, resolve as declaration},
@@ -46,8 +46,12 @@ pub(super) fn qualified(name: &str, file: &TypedFileRecord, index: &TypeIndex) -
         return name.to_string();
     }
     // The project declares every class of its own packages, so a wildcard import comes first.
+    let is_framework =
+        |c: &&String| [DOMAIN_EVENT, COMMAND].contains(&c.as_str()) || SAGAS.contains(&c.as_str());
+    let candidates = wildcard_candidates(name, &file.imports);
+    let candidate = candidates.iter().find(is_framework).or(candidates.first());
     explicit_import(name, &file.imports)
-        .or_else(|| wildcard_candidates(name, &file.imports).into_iter().next())
+        .or(candidate.cloned())
         .unwrap_or_else(|| in_package(&file.declared_types.package, name))
 }
 
@@ -137,30 +141,41 @@ impl<'e, 'a> Messages<'e, 'a> {
         }
     }
 
-    /// Whether `class` can be a `base`. A class from outside the project has unknown supertypes.
+    /// Whether `class` can be a `base`. A class from outside the project has unknown supertypes,
+    /// but none that the project declares.
     fn is_a(&self, class: &str, base: &str) -> bool {
-        let mut pending = vec![class.to_string()];
-        let mut seen = BTreeSet::new();
-        while let Some(class) = pending.pop() {
-            if class == base {
-                return true;
-            }
-            if !seen.insert(class.clone()) {
-                continue;
-            }
-            for file in self.index.get(&class).into_iter().flatten() {
-                let types = &file.declared_types;
-                let path = types.path_of(&class);
-                let supertypes = path.and_then(|p| types.supertypes.get(p));
-                let supertypes = supertypes.into_iter().flatten();
-                pending.extend(supertypes.map(|s| qualified(s, file, self.index)));
-            }
-        }
-        !self.index.contains_key(class)
+        let is_unknown = |class: &String| {
+            !self.index.contains_key(class)
+                && !["java.", PACKAGE]
+                    .iter()
+                    .any(|known| class.starts_with(known))
+        };
+        let classes = with_supertypes(class, self.index);
+        classes.contains(base) || !self.index.contains_key(base) && classes.iter().any(is_unknown)
     }
 }
 
-/// Which classes of `handled` does `file` create: `new X(..)`, or a call like `X.of(..)`?
+/// `class` and all its supertypes, by qualified name.
+pub(super) fn with_supertypes(class: &str, index: &TypeIndex) -> BTreeSet<String> {
+    let mut pending = vec![class.to_string()];
+    let mut seen = BTreeSet::new();
+    while let Some(class) = pending.pop() {
+        if !seen.insert(class.clone()) {
+            continue;
+        }
+        for file in index.get(&class).into_iter().flatten() {
+            let types = &file.declared_types;
+            let path = types.path_of(&class);
+            let supertypes = path.and_then(|p| types.supertypes.get(p));
+            let supertypes = supertypes.into_iter().flatten();
+            pending.extend(supertypes.map(|s| qualified(s, file, index)));
+        }
+    }
+    seen
+}
+
+/// Which classes of `handled` does `file` create: `new X(..)`, `X::new` as an argument, or a call
+/// like `X.of(..)`?
 fn created_in(
     file: &TypedFileRecord,
     handled: &BTreeSet<String>,
@@ -177,7 +192,9 @@ fn created_in(
             "" => name.to_string(),
             _ => format!("{receiver}.{name}"),
         };
-        [created, receiver.to_string()]
+        let references = call.raw_arguments.iter();
+        let references = references.filter_map(|a| Some(a.strip_suffix("::new")?.to_string()));
+        references.chain([created, receiver.to_string()])
     });
     let known = classes.filter(|class| names.contains(&simple(class)));
     let known = known.map(|class| qualified(&class, file, index));

@@ -18,7 +18,7 @@ The dispatcher of the framework compares the class name in the message header wi
 
 - A publisher that creates the event in the call (`new X(..)`) sends exactly `X`.
 - Otherwise only a base type is known: the type argument of the publisher class, or `DomainEvent`. It sends the subtypes of the base that production code of the project creates. An event has to be created before it can be sent, so a class that nothing creates is not sent. This is what an unknown type means: no proof, no edge.
-- A handled class that the project does not declare has no known supertypes. It counts as a possible subtype, but it must still be created somewhere.
+- A handled class that the project does not declare has no known supertypes. It counts as a possible subtype of a base that the project does not declare either, but it must still be created somewhere.
 
 ## Reply rule
 
@@ -39,7 +39,7 @@ Kafka. It is the default broker of the framework, where the topic is the name of
 
 - Both tools gain Kafka edges, in Java projects with Eventuate Tram only.
 - Test source sets: calls from `src/contractTest` and the like become `TestOrigin` in all Java projects.
-- Not covered: the reactive API, builders kept in a variable, `new CommandWithDestination(..)`, an own `DomainEventNameMapping`, an explicit `replyTo` channel.
+- Not covered: the reactive API, builders kept in a variable, `new CommandWithDestination(..)`, an own `DomainEventNameMapping`, an explicit `replyTo` channel. No reply is reported for a handler given as a lambda or as a method of another object, and for a channel from the configuration.
 
 ## Placement
 

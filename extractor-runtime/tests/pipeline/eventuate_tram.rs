@@ -93,6 +93,10 @@ fn a_direct_call_names_the_channel() {
     assert_eq!(count(tram, created, "shop.d.Customer"), 1);
     let other = "Customer.class, 1, List.of(new Snapshot(1L))";
     assert_eq!(count(tram, other, "shop.d.Customer"), 0);
+    let factory = "Customer.class, 1, List.of(Reserved.of(new Snapshot(1L)))";
+    assert_eq!(count(tram, factory, "shop.d.Customer"), 1);
+    let qualified = "Customer.class, 1, List.of(new shop.d.Reserved(1L))";
+    assert_eq!(count(tram, qualified, "shop.d.Customer"), 1);
     assert_eq!(count("my", "Customer.class, 1, es", "shop.d.Customer"), 0);
 }
 
@@ -123,4 +127,31 @@ fn a_handler_replies_to_the_saga() {
     assert_eq!(links, [command, reply]);
     assert_eq!(command_links("void", "invokeParticipant"), [command]);
     assert_eq!(command_links("Message", "notifyParticipant"), [command]);
+}
+
+/// The number of links from a publisher of any event to a handler of `ext.Moved`.
+fn moved_links(event: &str, creates: &str) -> usize {
+    let publisher = format!(
+        "package p;\nimport shop.d.*;\nimport io.eventuate.tram.events.publisher.DomainEventPublisher;\nclass A {{\n  DomainEventPublisher events;\n  void go(java.util.List<Object> es) {{ {creates} events.publish(\"c\", 1, es); }}\n}}"
+    );
+    let handler = handler("Moved", "c");
+    links(&[
+        ("a/Moved.java", event),
+        ("a/A.java", &publisher),
+        ("b/H.java", &handler),
+    ])
+    .len()
+}
+
+#[test]
+fn unknown_supertypes_can_be_events() {
+    let create = "new Moved();";
+    let external =
+        "package shop.d;\nimport lib.BaseEvent;\npublic class Moved extends BaseEvent {}";
+    assert_eq!(moved_links(external, create), 1);
+    let wildcards = "package shop.d;\nimport java.util.*;\nimport io.eventuate.tram.events.common.*;\npublic class Moved implements DomainEvent {}";
+    assert_eq!(moved_links(wildcards, "es.stream().map(Moved::new);"), 1);
+    assert_eq!(moved_links(wildcards, ""), 0);
+    let no_event = "package shop.d;\npublic class Moved implements java.io.Serializable {}";
+    assert_eq!(moved_links(no_event, create), 0);
 }

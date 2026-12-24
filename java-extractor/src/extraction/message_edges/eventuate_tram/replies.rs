@@ -4,14 +4,14 @@
 //! channel along with each command of the saga. A handler answers there.
 
 use models::{
-    MessageEdge, MessageRole,
+    Callable, MessageEdge, MessageRole,
     ir::{language::Language, project::Sited, project::TypedFileRecord},
 };
 use statix::strings::unquote;
 
 use super::{
-    PACKAGE,
-    delivery::{binary_name, qualified},
+    SAGAS,
+    delivery::{binary_name, with_supertypes},
     kafka_edge,
 };
 use crate::{
@@ -19,11 +19,10 @@ use crate::{
         calls::targets::simple_name,
         constants::text,
         type_imports::{TypeIndex, resolve as declaration},
+        type_names::in_package,
     },
     parsing::calls::split_receiver_and_name,
 };
-
-const SAGA_TYPES: &[&str] = &["SimpleSaga", "Saga"];
 
 /// A command on a channel, both known.
 type Command = (String, String);
@@ -82,13 +81,6 @@ fn saga_of(file: &TypedFileRecord, index: &TypeIndex) -> Option<String> {
     if file.language != Language::Java {
         return None;
     }
-    let types = &file.declared_types;
-    let is_saga = |written: &String| {
-        let name = qualified(written, file, index);
-        name.starts_with(PACKAGE) && SAGA_TYPES.contains(&name.rsplit('.').next().unwrap_or(""))
-    };
-    let mut declared = types.supertypes.iter();
-    let (path, _) = declared.find(|(_, supertypes)| supertypes.iter().any(is_saga))?;
     let calls = |method: &str| {
         file.call_statements.iter().any(|c| {
             split_receiver_and_name(&c.metadata.function_name).is_some_and(|(_, n)| n == method)
@@ -99,7 +91,16 @@ fn saga_of(file: &TypedFileRecord, index: &TypeIndex) -> Option<String> {
         .iter()
         .any(|c| simple_name(&c.metadata.name) == "getSagaType");
     let asks = calls("invokeParticipant") && !calls("notifyParticipant") && !has_own_type;
-    asks.then(|| binary_name(&qualified(path, file, index)))
+    if !asks {
+        return None;
+    }
+    let types = file.declared_types.supertypes.keys();
+    let mut types = types.map(|path| in_package(&file.declared_types.package, path));
+    let saga = types.find(|class| {
+        let all = with_supertypes(class, index);
+        SAGAS.iter().any(|saga| all.contains(*saga))
+    })?;
+    Some(binary_name(&saga))
 }
 
 /// Is `other` the file of the saga, or one with a class that the saga names?
@@ -126,13 +127,15 @@ fn command(
     Some((channel, class))
 }
 
-/// Does the handler method of `edge` return a reply?
+/// Does the handler method of `edge` return a reply? `false` if it is not known.
 fn answers(edge: &MessageEdge, file: &TypedFileRecord) -> bool {
-    let mut methods = file
-        .callables
-        .iter()
-        .map(|c| &c.metadata)
-        .filter(|c| edge.handler.as_deref() == Some(simple_name(&c.name)))
-        .peekable();
-    methods.peek().is_some() && methods.all(|c| c.return_type.as_deref() != Some("void"))
+    let methods = file.callables.iter().map(|c| &c.metadata);
+    let named = methods.filter(|c| edge.handler.as_deref() == Some(simple_name(&c.name)));
+    let named: Vec<_> = named.collect();
+    let returns = |c: &&Callable| c.return_type.as_deref() != Some("void");
+    // An annotated method is the function of its edge; a builder only names one.
+    match named.iter().find(|c| c.hash == edge.function_hash) {
+        Some(method) => returns(method),
+        None => !named.is_empty() && named.iter().all(returns),
+    }
 }
