@@ -422,6 +422,20 @@ fn parse_tuple(node: Node, source: &str) -> Result<Expr, ParseError> {
     })
 }
 
+/// Parses the text of a single Python expression.
+pub fn parse_expression(text: &str) -> Option<Expr> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&super::ts_language()).ok()?;
+    // In parentheses it can have several lines.
+    let code = format!("({text}\n)");
+    let tree = parser.parse(&code, None)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    parse_expr(root.named_child(0)?.named_child(0)?, &code).ok()
+}
+
 pub(super) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
     // Boxed: this function recurses per nesting level, so its frame must stay small.
     if let Some(lookup) = parse_env_lookup(node, source) {

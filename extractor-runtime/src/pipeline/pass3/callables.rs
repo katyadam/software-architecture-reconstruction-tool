@@ -101,12 +101,13 @@ impl<'a> FileEvaluation<'a> {
     }
 
     /// The function with the values its variables have `offset` bytes after its start; at its
-    /// end if that is not known.
+    /// end if that is not known. `operands`: see [`symbolic_evaluation_at`].
     pub fn at_call(
         &self,
         function_name: &str,
         function_hash: &str,
         offset: Option<u32>,
+        operands: &[(String, Expr)],
     ) -> Result<AnalysisResult, EvalError> {
         let mut env = self.env.clone();
         for (name, value) in self.captured.get(function_hash).into_iter().flatten() {
@@ -116,7 +117,7 @@ impl<'a> FileEvaluation<'a> {
             offset,
             runs_later: false,
         });
-        self.evaluate(function_name, function_hash, &env, site)
+        self.evaluate(function_name, function_hash, &env, site, operands)
     }
 
     /// The hash names exactly one function text; functions with equal headers share the name,
@@ -127,6 +128,7 @@ impl<'a> FileEvaluation<'a> {
         function_hash: &str,
         env: &Env,
         site: Option<CallSite>,
+        operands: &[(String, Expr)],
     ) -> Result<AnalysisResult, EvalError> {
         let by_hash = !function_hash.is_empty() && self.callables.contains_key(function_hash);
         let key = match by_hash {
@@ -140,6 +142,7 @@ impl<'a> FileEvaluation<'a> {
             self.evaluator.matcher(),
             env,
             site,
+            operands,
             self.exact,
         )
     }
@@ -155,7 +158,7 @@ impl<'a> FileEvaluation<'a> {
                     runs_later: true,
                 };
                 let Ok(result) =
-                    self.evaluate(&metadata.name, &metadata.hash, &self.env, Some(site))
+                    self.evaluate(&metadata.name, &metadata.hash, &self.env, Some(site), &[])
                 else {
                     continue;
                 };

@@ -25,6 +25,7 @@ use crate::{
 mod blocks;
 pub mod call_site;
 pub mod callables;
+pub mod callees;
 pub mod class_hierarchy;
 pub mod env_lookup;
 pub mod error;
@@ -203,11 +204,12 @@ pub fn symbolic_evaluation_with_env(
     let mut ctx = AnalysisContext::new(callables_map, matcher.into());
     ctx.deployed = Some(initial_env);
     ctx.last_return = true;
-    SymbolicEvaluator::eval_callable_with_env(callable_signature, &ctx, initial_env, None)
+    SymbolicEvaluator::eval_callable_with_env(callable_signature, &ctx, initial_env, None, &[])
 }
 
 /// Like [`symbolic_evaluation_with_env`], but `final_env` holds the values at `site`. Without
-/// a site, or if no statement is there, those at the end.
+/// a site, or if no statement is there, those at the end. `operands`: expressions at the site
+/// with their source, which is the name of their value if a method they call gives a text.
 /// `exact`: see [`AnalysisContext::exact`].
 pub fn symbolic_evaluation_at(
     callables_map: &dyn CallableLookup,
@@ -215,10 +217,11 @@ pub fn symbolic_evaluation_at(
     matcher: Box<dyn CallableMatcher>,
     initial_env: &HashMap<String, (Option<String>, Expr)>,
     site: Option<CallSite>,
+    operands: &[(String, Expr)],
     exact: bool,
 ) -> Result<symbolic::AnalysisResult, error::EvalError> {
     let mut ctx = AnalysisContext::new(callables_map, matcher.into());
     ctx.deployed = Some(initial_env);
     ctx.exact = exact;
-    SymbolicEvaluator::eval_callable_with_env(callable_signature, &ctx, initial_env, site)
+    SymbolicEvaluator::eval_callable_with_env(callable_signature, &ctx, initial_env, site, operands)
 }

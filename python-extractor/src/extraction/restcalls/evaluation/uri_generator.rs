@@ -1,7 +1,19 @@
 use std::collections::HashMap;
 
-use models::ir::ast::Expr;
-use statix::{expr::literals, python::env_lookup::env_lookup_in, symbolic::AnalysisResult};
+use models::{
+    Callable, Import, Namespace, ParsedCallable, RestCall,
+    ir::{ast::Expr, project::TypedFileRecord},
+};
+use statix::{
+    callees::Callees,
+    expr::{flatten_attr_to_dot_key, literals},
+    python::{env_lookup::env_lookup_in, parser::parse_expression},
+    symbolic::AnalysisResult,
+};
+
+use crate::extraction::restcalls::identification::method_call::{
+    is_call_without_path, url_argument,
+};
 
 type ResolvedPart = Vec<String>;
 
@@ -20,15 +32,108 @@ const MAX_TARGET_URIS: usize = 256;
 /// The resolved parts are combined via Cartesian product, so two parts with 2 and
 /// 3 possible values respectively produce 6 URIs. At most `MAX_TARGET_URIS` (256) are
 /// returned: the first ones in that combination order.
+///
+/// The value of [`URL`], if it is a path, counts instead of the template.
 pub fn generate_target_uris(
     template: &str,
     analysis_result: &AnalysisResult,
     enums_map: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
+    // Like `d.get("key")`, unless a helper gives a path.
+    let template = match has_path(analysis_result.final_env.get(URL)) {
+        true => URL,
+        false if is_call_without_path(template) => return vec![],
+        false => template,
+    };
     let resolved_parts: Vec<ResolvedPart> =
         get_resolved_parts(template, analysis_result, enums_map);
 
     combine(resolved_parts)
+}
+
+/// Name for the value of the URL argument; no Python name starts like this.
+const URL: &str = "$url";
+
+/// The URL of `call` if it has a call in it. From the argument itself: the template has lost
+/// quotes.
+pub fn call_operands(
+    call: &RestCall,
+    file: &TypedFileRecord,
+    files: &[TypedFileRecord],
+) -> Vec<(String, Expr)> {
+    let is_function = |c: &&ParsedCallable| matches!(c.metadata.namespace, Namespace::Module(_));
+    // Classes with textually equal methods share the hash: the call can be in either.
+    let is_caller = |c: &&ParsedCallable| c.metadata.hash == call.function_hash;
+    let mut callers = file.callables.iter().filter(is_caller);
+    let class = callers.next().map(|c| &c.metadata.namespace);
+    let class = class.filter(|class| callers.all(|c| c.metadata.namespace == **class));
+    let callees = Callees {
+        own: file.callables.iter().filter(is_function).collect(),
+        files,
+        reaches: &|object, callee| is_visible(object, &callee.metadata, class, file, files),
+    };
+    url_argument(&call.call_arguments)
+        .filter(|raw| raw.contains('('))
+        .and_then(parse_expression)
+        .map(|url| (URL.to_string(), callees.resolve(&url)))
+        .into_iter()
+        .collect()
+}
+
+/// Is `callee` a method of the class `object`, or imported here, itself or with its module
+/// `object`? `class`: that of the caller.
+fn is_visible(
+    object: Option<&Expr>,
+    callee: &Callable,
+    class: Option<&Namespace>,
+    file: &TypedFileRecord,
+    files: &[TypedFileRecord],
+) -> bool {
+    let name = match object {
+        None => callee
+            .name
+            .split('(')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+        Some(Expr::Var(name)) if name == "self" || name == "cls" => {
+            return class == Some(&callee.namespace) && callee.file_path == file.file_path;
+        }
+        Some(Expr::Var(name)) => name.clone(),
+        Some(Expr::Attr { object, field }) => flatten_attr_to_dot_key(object, field),
+        Some(_) => return false,
+    };
+    if callee.file_path == file.file_path {
+        return matches!(&callee.namespace, Namespace::Class(class) if *class == name);
+    }
+    // Services can have modules of the same name: the nearest one counts.
+    let nearness = |path: &str| {
+        let pairs = path.split('/').zip(file.file_path.split('/'));
+        pairs.take_while(|(a, b)| a == b).count()
+    };
+    let is_from = |import: &Import| {
+        let module = import.orig_module.trim_matches('.').replace('.', "/");
+        let module = match object.is_some() && !import.orig_name.is_empty() {
+            true => format!("{module}/{}", import.orig_name),
+            false => module,
+        };
+        let end = format!("/{}.py", module.trim_matches('/'));
+        let paths = files.iter().map(|f| f.file_path.as_str());
+        let named = paths.filter(|path| format!("/{path}").ends_with(&end));
+        named.max_by_key(|path| nearness(path)) == Some(callee.file_path.as_str())
+    };
+    let mut imports = file.imports.iter();
+    imports.any(|import| import.codeword == name && is_from(import))
+}
+
+/// `cache.get(key(n))` is no HTTP call.
+fn has_path(bound: Option<&(Option<String>, Expr)>) -> bool {
+    bound.is_some_and(|(_, value)| {
+        let texts = literals(std::slice::from_ref(value));
+        let mut texts = texts.iter();
+        texts.any(|text| text.contains("://") || text.starts_with(['/', '{']))
+    })
 }
 
 /// Each text that has one value of every part.

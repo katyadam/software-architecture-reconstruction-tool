@@ -113,11 +113,16 @@ impl<'a> SymbolicEvaluator<'a> {
         Ok((block, returned))
     }
 
-    /// A text that is joined with others gets the values that its holes have now: later, its
-    /// branch is not known.
+    /// A text that is joined with others or returned gets the values that its holes have now:
+    /// later, its branch or method is not known.
     fn filled(&self, value: &Expr) -> Expr {
-        let Expr::Literal(text) = value else {
-            return value.clone();
+        let text = match value {
+            Expr::Literal(text) => text,
+            Expr::Joined { vals } => {
+                let vals = vals.iter().map(|value| self.filled(value)).collect();
+                return Expr::Joined { vals };
+            }
+            _ => return value.clone(),
         };
         let value_of = |name: &str| match self.env.get(name)? {
             (_, Expr::Literal(value)) if !value.contains('{') => Some(value.clone()),
@@ -280,12 +285,13 @@ impl<'a> SymbolicEvaluator<'a> {
     /// the same constants map across multiple invocations without per-call ownership transfer.
     ///
     /// With `site`, `final_env` is the state there instead of the one at the end, if the
-    /// position is known.
+    /// position is known. It also holds the values of `operands`, see [`Self::bind_operand`].
     pub fn eval_callable_with_env(
         callable_name: &str,
         ctx: &'a AnalysisContext<'a>,
         initial_env: &Env,
         site: Option<CallSite>,
+        operands: &[(String, Expr)],
     ) -> Result<AnalysisResult, EvalError> {
         let callable = ctx.callables_map.get(callable_name).ok_or_else(|| {
             EvalError::NonSenseEvaluation(format!("Method {} not found", callable_name))
@@ -317,6 +323,9 @@ impl<'a> SymbolicEvaluator<'a> {
         };
         let statements = path.as_ref().unwrap_or(&callable.ast.statements);
         let result = evaluator.visit_statements(statements)?;
+        for (text, operand) in operands {
+            evaluator.bind_operand(text, operand);
+        }
 
         Ok(AnalysisResult {
             return_value: result.unwrap_or(Expr::Empty),
@@ -332,6 +341,62 @@ impl SymbolicEvaluator<'_> {
         match self.visit_expr(expr) {
             Err(_) if self.ctx.matcher.keeps_partial_values() => Ok(Expr::Empty),
             value => value.map(|(_, value)| value),
+        }
+    }
+
+    /// Binds `text`, the source of an operand, to the value a variable would get from it here.
+    /// Only if a method it calls gives a text: the URL generators read all else themselves.
+    fn bind_operand(&mut self, text: &str, operand: &Expr) {
+        let is_bound = self.env.get(text).is_some_and(|(_, old)| has_text(old));
+        if is_bound || !self.calls_for_text(operand) {
+            return;
+        }
+        let Ok((dtype, value)) = self.visit_expr(operand) else {
+            return;
+        };
+        // The generators drop an unknown value beside a known one; the operand alone keeps it.
+        // Empty is no such value: also a branch without a `return` gives it.
+        let is_partial = self.ctx.matcher.keeps_partial_values();
+        let is_unknown = |value: &&Expr| match value {
+            Expr::Var(_) => true,
+            Expr::Concat(l, r) if !is_partial => [l, r]
+                .iter()
+                .any(|side| matches!(***side, Expr::Var(_) | Expr::Concat(..))),
+            _ => false,
+        };
+        if has_text(&value) && !leaves(&value).iter().any(is_unknown) {
+            self.env.insert(text.to_string(), (dtype, value));
+        }
+    }
+
+    /// Does `expr` call a known method that gives a text?
+    fn calls_for_text(&mut self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Call {
+                name,
+                receiver,
+                args,
+            } => {
+                self.callee(name, &vec![None; args.len()]).is_some()
+                    && self.visit_expr(expr).is_ok_and(|(_, v)| has_text(&v))
+                    || receiver.as_deref().is_some_and(|r| self.calls_for_text(r))
+                    || args.iter().any(|arg| self.calls_for_text(arg))
+            }
+            Expr::Concat(left, right) => self.calls_for_text(left) || self.calls_for_text(right),
+            _ => false,
+        }
+    }
+
+    /// Key of the method that a call of `name` reaches.
+    fn callee(&self, name: &str, arg_types: &[VarType]) -> Option<String> {
+        let callables = self.ctx.callables_map;
+        // The key of a callable names exactly that one.
+        match callables.contains_key(name) {
+            true => Some(name.to_string()),
+            false => self
+                .ctx
+                .matcher
+                .find_closest_callable(callables, name, arg_types),
         }
     }
 
@@ -524,15 +589,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             evaluated_args.push(v);
         }
 
-        // The key of a callable names exactly that one.
-        let closest = if self.ctx.callables_map.contains_key(name) {
-            Some(name.to_string())
-        } else {
-            self.ctx
-                .matcher
-                .find_closest_callable(self.ctx.callables_map, name, &arg_types)
-        };
-        if let Some(m_name) = closest
+        if let Some(m_name) = self.callee(name, &arg_types)
             && let Some(parsed_callable) = self.ctx.callables_map.get(m_name.as_str())
         {
             if self.visited.contains(&m_name) {
@@ -565,7 +622,8 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             }
             let result = local_evaluator
                 .visit_statements(&parsed_callable.ast.statements)
-                .unwrap_or(None);
+                .unwrap_or(None)
+                .map(|value| local_evaluator.filled(&value));
 
             Ok((
                 parsed_callable.metadata.return_type.clone(),

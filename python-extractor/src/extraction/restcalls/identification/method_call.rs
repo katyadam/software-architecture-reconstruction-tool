@@ -29,18 +29,32 @@ impl MethodCallIdentificationStrategy {
     }
 }
 
+/// The argument of an HTTP call that has the URL.
+pub(crate) fn url_argument(call_args: &[Argument]) -> Option<&str> {
+    let named = call_args.iter().find(|arg| arg.assigned_variable == "url");
+    Some(&named.or_else(|| call_args.first())?.value)
+}
+
+/// `url("items")`: only a helper can make a URI of it.
+pub(crate) fn is_call_without_path(raw: &str) -> bool {
+    let callee = raw.split_once('(').map(|(callee, _)| callee);
+    callee.is_some_and(is_dotted_name)
+        && raw.ends_with(')')
+        && raw.contains(QUOTES)
+        && !raw.contains('/')
+}
+
 /// Target argument of an HTTP call. `None` for text that cannot be a URI.
 pub(super) fn target_uri(call_args: &[Argument]) -> Option<String> {
-    let raw = &call_args
-        .iter()
-        .find(|arg| arg.assigned_variable == "url")
-        .or_else(|| call_args.first())?
-        .value;
+    let raw = url_argument(call_args)?;
     if env_lookup_in(raw).is_some() {
         return Some(format!("{{{raw}}}"));
     }
     if let Some(target) = concat_target(raw) {
         return Some(target);
+    }
+    if is_call_without_path(raw) {
+        return Some(raw.to_string());
     }
     let uri = statix::strings::clean_python_string(raw);
     let is_string_literal = raw.contains('"') || raw.contains('\'');
@@ -138,6 +152,10 @@ impl IdentificationStrategy for MethodCallIdentificationStrategy {
             return None;
         }
         if call.enclosing_function_name.is_none() && call.enclosing_class_name.is_none() {
+            return None;
+        }
+        // Calls in a class body are not evaluated.
+        if call.enclosing_function_name.is_none() && is_call_without_path(&target_uri) {
             return None;
         }
         Some(RestCall {

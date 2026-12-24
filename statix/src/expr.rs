@@ -65,7 +65,7 @@ pub(crate) fn concat_datatype(left: &Option<String>, right: &Option<String>) -> 
 
 /// Flatten a nested `Expr::Attr` chain to a dot-separated key string.
 /// `Attr(Attr(Var("a"), "b"), "c")` -> `"a.b.c"`.
-pub(crate) fn flatten_attr_to_dot_key(object: &Expr, field: &str) -> String {
+pub fn flatten_attr_to_dot_key(object: &Expr, field: &str) -> String {
     match object {
         Expr::Var(name) => format!("{}.{}", name, field),
         Expr::Attr {

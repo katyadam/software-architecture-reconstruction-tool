@@ -79,7 +79,7 @@ pub(super) fn with_local_values(
         return unchanged;
     }
     let name = &edge.function_name;
-    let Ok(analysis) = evaluation.at_call(name, function_hash, edge.offset) else {
+    let Ok(analysis) = evaluation.at_call(name, function_hash, edge.offset, &[]) else {
         return unchanged;
     };
     let values_of = |name: &str, fields: &[DestinationField]| {

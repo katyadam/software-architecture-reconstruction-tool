@@ -967,7 +967,8 @@ fn other_target_forms_unchanged_by_inline_concat() {
         ("requests.get(url)", Some("url")),
         ("requests.get(BASE + path)", Some("BASE + path")),
         ("requests.get(BASE+path)", Some("BASE+path")),
-        (r#"requests.get(build("a" + b))"#, None),
+        // Pass 3 drops it unless `build` gives a path.
+        (r#"requests.get(build("a" + b))"#, Some(r#"build("a" + b)"#)),
         (r#"requests.get(build("/a" + b))"#, Some(r#""/a" + b)"#)),
     ] {
         let expected: Vec<&str> = expected.into_iter().collect();

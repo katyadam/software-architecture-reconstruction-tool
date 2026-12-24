@@ -1,9 +1,15 @@
 use std::collections::HashMap;
 
 use go_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as go_generate_target_uris;
-use java_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as java_generate_target_uris;
-use models::ir::language::Language;
-use python_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as python_generate_target_uris;
+use java_extractor::extraction::restcalls::evaluation::{
+    uri_generator::generate_target_uris as java_generate_target_uris,
+    url_sources::call_operands as java_call_operands,
+};
+use models::{
+    RestCall,
+    ir::{ast::Expr, language::Language, project::TypedFileRecord},
+};
+use python_extractor::extraction::restcalls::evaluation::uri_generator as python_uris;
 use statix::{
     env_lookup::{EnvLookup, EnvUse},
     go::matcher::GoCallableMatcher,
@@ -27,6 +33,14 @@ pub(crate) trait LanguageSpecificEvaluator {
         analysis: &AnalysisResult,
         enums: &HashMap<String, Vec<String>>,
     ) -> Vec<String>;
+    /// The parts of the target of `call` that only the evaluator can read, by the text that
+    /// `generate_uris` looks up. `file`: that of the call, one of `files`.
+    fn call_operands(
+        &self,
+        call: &RestCall,
+        file: &TypedFileRecord,
+        files: &[TypedFileRecord],
+    ) -> Vec<(String, Expr)>;
     /// The environment lookup an expression text stands for.
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup>;
     /// The part of an expression text that gives its value, if not the whole.
@@ -36,11 +50,13 @@ pub(crate) trait LanguageSpecificEvaluator {
 }
 
 type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
+type CallOperands = fn(&RestCall, &TypedFileRecord, &[TypedFileRecord]) -> Vec<(String, Expr)>;
 type UriGenerator = fn(&str, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 
 struct EvaluatorStrategy {
     matcher_factory: MatcherFactory,
     uri_generator: UriGenerator,
+    call_operands: CallOperands,
     env_lookup: fn(&str) -> Option<EnvLookup>,
     value_source: fn(&str) -> Option<String>,
     env_use: fn(&str) -> EnvUse,
@@ -60,6 +76,15 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.uri_generator)(template, analysis, enums)
     }
 
+    fn call_operands(
+        &self,
+        call: &RestCall,
+        file: &TypedFileRecord,
+        files: &[TypedFileRecord],
+    ) -> Vec<(String, Expr)> {
+        (self.call_operands)(call, file, files)
+    }
+
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup> {
         (self.env_lookup)(expression)
     }
@@ -76,6 +101,7 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
 static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(JavaCallableMatcher::new()),
     uri_generator: |template, analysis, _enums| java_generate_target_uris(template, analysis),
+    call_operands: java_call_operands,
     env_lookup: |_| None,
     value_source: |_| None,
     env_use: |_| EnvUse::default(),
@@ -83,7 +109,8 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
 
 static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(PythonCallableMatcher::new()),
-    uri_generator: python_generate_target_uris,
+    uri_generator: python_uris::generate_target_uris,
+    call_operands: python_uris::call_operands,
     env_lookup: env_lookup_in,
     value_source: python_extractor::extraction::message_edges::value_source,
     env_use: python_extractor::extraction::container_env::env_use,
@@ -92,6 +119,8 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
 static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(GoCallableMatcher::new()),
     uri_generator: go_generate_target_uris,
+    // The extractor already puts the text of helpers in the target.
+    call_operands: |_, _, _| vec![],
     // The extractor already reduces lookups to the bare name.
     env_lookup: |_| None,
     value_source: |_| None,
