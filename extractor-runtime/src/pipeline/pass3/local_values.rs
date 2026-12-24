@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use models::{
-    DestinationField, MessageEdge,
+    DestinationField, MessageEdge, ParsedCallable,
     ir::{
         ast::Expr,
         project::{Sited, TypedFileRecord},
@@ -86,13 +86,13 @@ fn known_values(bound: &Expr, fields: &[DestinationField]) -> Vec<String> {
 }
 
 /// `edge` once for each value that its local variables have at the call, as literals. A field
-/// stays unless all its values are known. `function`: the name of its function, or of a variant
-/// of it, and what that sees of the object that it runs on. `calls`: the fields that are bound
-/// calls, by their text.
+/// stays unless all its values are known. `variant`: its function with other defaults. `object`:
+/// what that sees of the object that it runs on. `calls`: the fields that are bound calls, by
+/// their text.
 /// `is_value(name, text)`: is it no source text?
 pub(super) fn with_local_values(
     edge: &Sited<MessageEdge>,
-    (function_hash, object): (&str, &Object),
+    (variant, object): (Option<&ParsedCallable>, &Object),
     file: &TypedFileRecord,
     evaluation: &FileEvaluation<'_>,
     calls: &[(String, Expr)],
@@ -107,12 +107,12 @@ pub(super) fn with_local_values(
     if variables.is_empty() || edge.offset.is_none() {
         return unchanged;
     }
-    let names = names_at(edge, (function_hash, object), evaluation, calls);
+    let names = names_at(edge, (variant, object), evaluation, calls);
     if names.is_none() {
         // Of an object, the values from before the function are known.
         variables.retain(|name, _| object.contains_key(*name));
     }
-    let names = names.unwrap_or_else(|| evaluation.names_in(function_hash, object));
+    let names = names.unwrap_or_else(|| evaluation.names_in(&edge.function_hash, object));
     let values_of = |name: &str, fields: &[DestinationField]| {
         let bound = names.get(name);
         let mut values = bound.map_or(vec![], |(_, value)| known_values(value, fields));
@@ -143,17 +143,18 @@ pub(super) fn with_local_values(
 /// `None` if it can't be evaluated.
 fn names_at(
     edge: &Sited<MessageEdge>,
-    (function_hash, object): (&str, &Object),
+    (variant, object): (Option<&ParsedCallable>, &Object),
     evaluation: &FileEvaluation<'_>,
     calls: &[(String, Expr)],
 ) -> Option<Env> {
     let name = &edge.function_name;
     if !name.is_empty() {
-        let at_call = evaluation.at_call(name, function_hash, edge.offset, calls, object);
+        let function = (name.as_str(), edge.function_hash.as_str());
+        let at_call = evaluation.at_call(function, variant, edge.offset, calls, object);
         return at_call.ok().map(|analysis| analysis.final_env);
     }
     // The module itself.
-    let mut names = evaluation.names_in(function_hash, object);
+    let mut names = evaluation.names_in(&edge.function_hash, object);
     for (text, call) in calls {
         let value = evaluation.value(call, &names);
         names.insert(text.clone(), (None, value));

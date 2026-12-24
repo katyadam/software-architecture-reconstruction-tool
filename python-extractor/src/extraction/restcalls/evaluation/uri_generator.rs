@@ -8,6 +8,7 @@ use statix::{
     callees::Callees,
     expr::{flatten_attr_to_dot_key, literals},
     python::{env_lookup::env_lookup_in, parser::parse_expression},
+    strings::split_concat,
     symbolic::{AnalysisResult, is_none},
 };
 
@@ -50,6 +51,22 @@ pub fn generate_target_uris(
         get_resolved_parts(template, analysis_result, enums_map);
 
     combine(resolved_parts)
+}
+
+/// `template` with the names of a concatenation as holes: `self.base + path` ->
+/// `{self.base} + {path}`. They get the same values, but one without a value stays a hole.
+pub fn with_holes(template: &str) -> String {
+    let is_name = |part: &str| {
+        let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+        part.chars().all(is_part) && part.starts_with(|c: char| c.is_alphabetic() || c == '_')
+    };
+    let parts = split_concat(template)
+        .into_iter()
+        .map(|part| match is_name(part) {
+            true => format!("{{{part}}}"),
+            false => part.to_string(),
+        });
+    parts.collect::<Vec<_>>().join(" + ")
 }
 
 /// Name for the value of the URL argument; no Python name starts like this.

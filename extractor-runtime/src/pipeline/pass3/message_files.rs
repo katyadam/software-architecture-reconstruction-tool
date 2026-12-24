@@ -20,7 +20,7 @@ use crate::{
     language_rules::rules,
     pipeline::pass3::{
         callables::FileEvaluation,
-        callers::{bindings_at, calls_of},
+        callers::{CallsOf, bindings_at},
         definitions::declares,
         destination_fields::{fields_of, is_read, is_source, sent_from, with_fields},
         env::Env,
@@ -28,14 +28,9 @@ use crate::{
         local_values::{has_locals, is_call, reads_locals, reads_objects, with_local_values},
         message_edges::{Resolver, env_lookup_in, resolve_fields},
         object_origins::origins_of,
+        wrappers::{FunctionId, inside, with_argument},
     },
 };
-
-/// Most functions that pass a destination on to each other.
-const MAX_WRAPPERS: usize = 4;
-
-/// File and hash.
-type FunctionId = (String, String);
 
 /// What the evaluation of the edges of any file needs.
 pub(super) struct MessageFiles<'a> {
@@ -44,6 +39,7 @@ pub(super) struct MessageFiles<'a> {
     pub callables: &'a IndexedCallables<'a>,
     pub env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
     pub evaluations: &'a Evaluations<'a>,
+    pub calls_of: &'a CallsOf<'a>,
 }
 
 /// One file with the values of its names.
@@ -148,7 +144,7 @@ impl MessageFile<'_> {
         object: &Object,
         around: &[FunctionId],
     ) -> Vec<MessageEdge> {
-        let mut edges = self.with_values_in(edge, &edge.function_hash, object);
+        let mut edges = self.with_values_in(edge, None, object);
         // With its helper calls bound.
         let evaluation = self.evaluation.as_ref();
         let Some(function) = evaluation.and_then(|e| e.function(&edge.function_hash)) else {
@@ -159,21 +155,18 @@ impl MessageFile<'_> {
         let is_wrapper = parameters
             .iter()
             .any(|p| self.is_origin(&p.name, edge) || is_changed && text_default(p).is_some());
-        let id = (self.file.file_path.clone(), edge.function_hash.clone());
-        if !is_wrapper || around.len() == MAX_WRAPPERS || around.contains(&id) {
+        let around = inside(around, self.file, &edge.function_hash);
+        let Some(around) = around.filter(|_| is_wrapper) else {
             return edges;
-        }
+        };
         let is_open = |edge: &MessageEdge, file| {
             has_locals(edge, file) || parameters.iter().any(|p| is_read(&p.name, edge))
         };
-        let around = [around, &[id]].concat();
         let mut called = Vec::new();
         for (variant, origin) in self.called_variants(&function, edge, &around) {
-            let Some(evaluation) = &mut self.evaluation else {
-                break;
-            };
-            let key = evaluation.add_variant(&edge.function_hash, variant);
-            let known = self.with_values_in(edge, &key, object).into_iter();
+            let known = self
+                .with_values_in(edge, Some(&variant), object)
+                .into_iter();
             for edge in known.filter(|edge| !is_open(edge, self.file)) {
                 let edge = sent_from(edge, &origin);
                 if !called.contains(&edge) {
@@ -189,11 +182,11 @@ impl MessageFile<'_> {
         edges
     }
 
-    /// `function_hash`: names the function, or a variant of it.
+    /// `variant`: the function with other defaults.
     fn with_values_in(
         &mut self,
         edge: &Sited<MessageEdge>,
-        function_hash: &str,
+        variant: Option<&ParsedCallable>,
         object: &Object,
     ) -> Vec<MessageEdge> {
         let calls = self.bound_calls(edge);
@@ -208,7 +201,7 @@ impl MessageFile<'_> {
         };
         match &self.evaluation {
             Some(evaluation) => {
-                let function = (function_hash, object);
+                let function = (variant, object);
                 with_local_values(edge, function, self.file, evaluation, &calls, is_value)
             }
             None => vec![edge.item.clone()],
@@ -248,7 +241,7 @@ impl MessageFile<'_> {
         edge: &MessageEdge,
         around: &[FunctionId],
     ) -> Vec<(ParsedCallable, MessageEdge)> {
-        let (language, project_ir) = (self.file.language, self.files.project_ir);
+        let language = self.file.language;
         let rules = rules(language);
         let mut callers: HashMap<&str, MessageFile> = HashMap::new();
         let mut variants = Vec::new();
@@ -258,7 +251,7 @@ impl MessageFile<'_> {
             parameters.any(|p| p.name == name && text_default(p).is_some())
                 || self.is_origin(name, edge)
         };
-        for (file, call) in calls_of(&function.metadata, language, project_ir) {
+        for (file, call) in (self.files.calls_of)(&function.metadata, language) {
             let Some(mut passed) = rules.passed_arguments(&function.metadata, &call.metadata)
             else {
                 continue;
@@ -353,17 +346,4 @@ impl MessageFile<'_> {
             .filter(|edge| edge.unresolved.is_empty())
             .collect()
     }
-}
-
-/// `function` with `value` as the default of `parameter`, `None` if it is not known.
-fn with_argument(
-    mut function: ParsedCallable,
-    parameter: &str,
-    value: Option<&str>,
-) -> ParsedCallable {
-    let mut parameters = function.metadata.parameters.iter_mut();
-    if let Some(parameter) = parameters.find(|p| p.name == parameter) {
-        parameter.initial_value = value.map(|value| format!("\"{value}\""));
-    }
-    function
 }

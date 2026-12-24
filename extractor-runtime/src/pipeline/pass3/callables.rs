@@ -59,6 +59,7 @@ pub(crate) fn build_merged_enums(files: &[TypedFileRecord]) -> HashMap<String, V
 }
 
 /// Evaluates the functions of one file.
+#[derive(Clone)]
 pub(super) struct FileEvaluation<'a> {
     callables: LayeredCallables<'a>,
     pub evaluator: &'static dyn LanguageSpecificEvaluator,
@@ -104,25 +105,14 @@ impl<'a> FileEvaluation<'a> {
         }
     }
 
-    /// Adds `variant`, the function with this hash but other defaults. Returns its key, which
-    /// `at_call` takes as a hash.
-    pub fn add_variant(&mut self, function_hash: &str, variant: ParsedCallable) -> String {
-        let key = format!("{function_hash}#called");
-        if let Some(captured) = self.captured.get(function_hash).cloned() {
-            self.captured.insert(key.clone(), captured);
-        }
-        self.callables.insert(key.clone(), variant);
-        key
-    }
-
     /// The function with the values its variables have `offset` bytes after its start; at its
     /// end if that is not known. `operands`: expressions there with their source, which is the
     /// name of their value if a method they call gives a text. `object`: what the function sees
-    /// of the object that it runs on.
+    /// of the object that it runs on. `variant`: the function with other defaults.
     pub fn at_call(
         &self,
-        function_name: &str,
-        function_hash: &str,
+        (function_name, function_hash): (&str, &str),
+        variant: Option<&ParsedCallable>,
         offset: Option<u32>,
         operands: &[(String, Expr)],
         object: &Object,
@@ -131,12 +121,10 @@ impl<'a> FileEvaluation<'a> {
         let site = offset.map(at);
         // An argument of the constructor counts instead of the parameter.
         let key = self.key(function_name, function_hash);
-        let own = self.callables.get(&key);
+        let own = variant.or_else(|| self.callables.get(&key));
         let own = own.filter(|f| {
-            f.metadata
-                .parameters
-                .iter()
-                .any(|p| object.contains_key(&p.name))
+            let mut parameters = f.metadata.parameters.iter();
+            variant.is_some() || parameters.any(|p| object.contains_key(&p.name))
         });
         if let Some(mut function) = own.cloned() {
             let parameters = &mut function.metadata.parameters;

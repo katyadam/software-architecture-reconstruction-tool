@@ -4,6 +4,7 @@ pub mod helper_calls;
 mod helpers;
 mod made_objects;
 pub mod method_call;
+pub(crate) mod methods;
 mod names;
 mod object_values;
 pub mod objects;

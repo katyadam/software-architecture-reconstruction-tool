@@ -26,7 +26,8 @@ pub struct EvaluatedIR {
 impl From<EvaluatedIR> for CodeElementsAggregate {
     fn from(ir: EvaluatedIR) -> Self {
         // TODO: remove imports, they are not tracked in EvaluatedIR — synthesizer does not use them
-        CodeElementsAggregate::new(
+        let sites = ir.restcall_sites;
+        let elements = CodeElementsAggregate::new(
             vec![],
             ir.entities,
             ir.endpoints,
@@ -35,6 +36,10 @@ impl From<EvaluatedIR> for CodeElementsAggregate {
             ir.callables,
             ir.call_statements,
             ir.resolved_call_edges,
-        )
+        );
+        CodeElementsAggregate {
+            restcall_sites: sites,
+            ..elements
+        }
     }
 }

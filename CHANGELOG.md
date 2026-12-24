@@ -24,6 +24,7 @@
 - Python: `urllib.request` calls, unpacked tuples, HTTP methods of class-based Django views (#140)
 - Python: string defaults of topic, queue, exchange and routing key parameters, and the known arguments of their callers (#251)
 - Java, Python: topics, queues, exchanges and routing keys passed to wrappers, also through several functions, and returned by helpers (#257, #276)
+- Java, Python: URLs, addresses and paths of HTTP requests passed to wrappers, also through several functions and with the object of the call (#307)
 - Python: attributes (`self.x`, `Class.x`) in URLs and topics get their values from constructor calls, defaults, `super().__init__` and the class body, once per object (#200, #223)
 - Python: attributes of objects in variables, modules and attributes (`conf.x`, `self.conf.x`), of dataclasses and models; `x or default`, tuples and `None` (#294, #295)
 - Java: REST calls on `RestOperations`, its variants and project types that extend a REST client; URLs built with `String.format` or in local variables (#169)

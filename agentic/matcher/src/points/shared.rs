@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use models::configuration::assign_service;
-use models::ir::origins::{Origin, Site};
+use models::ir::origins::{Files, Origin, Site};
 
 use super::Owners;
 
@@ -12,21 +12,36 @@ use super::Owners;
 pub(super) fn foreign<'o>(sites: &[Site], owners: &Owners<'o>) -> HashSet<(usize, &'o str)> {
     let mut foreign = HashSet::new();
     for site in sites {
-        // The code of one service runs there, whoever gives the value.
-        if assign_service(&site.file, owners.services).is_some() {
-            continue;
-        }
+        let is_shared = assign_service(&site.file, owners.services).is_none();
         for service in owners.attribution.services_of(&site.file, owners.services) {
             let name = service.name.as_str();
-            if !has_own_value(site, name, owners) {
-                continue;
-            }
-            for (at, origins) in site.results.iter().enumerate() {
-                let counts = |o: &Origin| o.files.is_empty() || is_own(o, name, owners);
-                if !origins.iter().any(counts) {
-                    foreign.insert((site.first + at, name));
-                }
-            }
+            let counts = |origins: &Vec<Origin>| {
+                let mut origins = origins.iter();
+                origins.any(|o| o.files.is_empty() || is_own(o, name, owners))
+            };
+            let (passed, found) = site.results.split_at(site.passed);
+            // Of callers, only the own ones run the code for the service. If none is known, the
+            // code gives what it does without them.
+            let is_called = passed.iter().any(counts);
+            // It is the function that the call runs that sends the request for the service.
+            let is_done = site.done_in.iter().any(|(file, files)| {
+                let mut running = owners
+                    .attribution
+                    .services_of(file, owners.services)
+                    .into_iter();
+                running.any(|owner| owner.name == service.name) && reaches(files, name, owners)
+            });
+            // The code of one service runs there, whoever makes the object.
+            let is_known = is_shared && has_own_value(found, name, owners);
+            let is_foreign = |(at, origins): &(usize, &Vec<Origin>)| {
+                is_done
+                    || match *at < site.passed {
+                        true => !is_called || !counts(origins),
+                        false => is_called || is_known && !counts(origins),
+                    }
+            };
+            let results = site.results.iter().enumerate().filter(is_foreign);
+            foreign.extend(results.map(|(at, _)| (site.first + at, name)));
         }
     }
     foreign
@@ -34,8 +49,8 @@ pub(super) fn foreign<'o>(sites: &[Site], owners: &Owners<'o>) -> HashSet<(usize
 
 /// Is it known what `service` gives the code? Otherwise any value can be the one it uses. A known
 /// object in shared code says nothing if the service also makes one that is not known.
-fn has_own_value(site: &Site, service: &str, owners: &Owners) -> bool {
-    let own = site.results.iter().flatten();
+fn has_own_value(results: &[Vec<Origin>], service: &str, owners: &Owners) -> bool {
+    let own = results.iter().flatten();
     let own = own.filter(|o| !o.files.is_empty() && is_own(o, service, owners));
     let (known, unknown): (Vec<_>, Vec<_>) = own.partition(|o| o.is_known);
     let is_of_service = |file: &String| {
@@ -46,9 +61,13 @@ fn has_own_value(site: &Site, service: &str, owners: &Owners) -> bool {
 }
 
 fn is_own(origin: &Origin, service: &str, owners: &Owners) -> bool {
+    reaches(&origin.files, service, owners)
+}
+
+fn reaches(files: &Files, service: &str, owners: &Owners) -> bool {
     let reaches = |file: &String| {
         let services = owners.services;
         owners.attribution.reaches(service, file, services)
     };
-    origin.files.iter().all(reaches)
+    files.iter().all(reaches)
 }

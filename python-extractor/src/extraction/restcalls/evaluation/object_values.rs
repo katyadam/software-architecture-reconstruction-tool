@@ -159,7 +159,7 @@ impl<'a> Values<'a, '_> {
 
     /// The steps of the constructor `function` of `class`, with a byte of their statement.
     fn steps(&self, (file, class): Class<'a>, function: &ParsedCallable) -> Vec<(u32, Step<'a>)> {
-        let made = self.makings(file, function).into_iter();
+        let made = self.names.makings(file, function).into_iter();
         let mut steps: Vec<_> = made.map(|m| (m.at, Step::Make(m))).collect();
         steps.extend(calls_in(file, &function.metadata.hash).filter_map(|call| {
             let (next, is_bound) = self.base_constructor((file, class), call)?;
@@ -297,7 +297,7 @@ impl<'a> Values<'a, '_> {
             known.extend(before.clone());
             let unknown = |name: &String| (name.clone(), typed(Expr::Var(PASSED.to_string())));
             known.extend(set_by_others.chain(parameters).map(unknown));
-            for making in self.makings(file, &function) {
+            for making in self.names.makings(file, &function) {
                 self.make(file, &mut function, &making, &known, left);
             }
             let after = own_fields(&self.evaluate.names_at(file, &function, None, &known));

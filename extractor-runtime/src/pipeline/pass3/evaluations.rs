@@ -22,7 +22,7 @@ use crate::pipeline::pass3::callables::FileEvaluation;
 const MAX_FOUND: usize = 64;
 
 pub(super) struct Evaluations<'a> {
-    files: &'a [TypedFileRecord],
+    pub files: &'a [TypedFileRecord],
     callables: &'a IndexedCallables<'a>,
     env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
     pub given: &'a HashMap<String, String>,

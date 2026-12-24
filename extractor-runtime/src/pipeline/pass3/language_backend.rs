@@ -67,6 +67,10 @@ pub(crate) trait LanguageSpecificEvaluator {
         file: &TypedFileRecord,
         files: &[TypedFileRecord],
     ) -> Option<BoundCall>;
+    /// `template` so that a name in it without a value stays a hole.
+    fn with_holes(&self, template: &str) -> String;
+    /// An expression of the source.
+    fn parsed(&self, source: &str) -> Option<Expr>;
     /// The names that each of `functions`, hashes in `file`, sees of the object that it runs on:
     /// once per kind of object.
     fn objects_of<'a>(
@@ -104,6 +108,8 @@ struct EvaluatorStrategy {
     call_operands: CallOperands,
     bound_helpers: BoundHelpers,
     bound_call: BindCall,
+    with_holes: fn(&str) -> String,
+    parsed: fn(&str) -> Option<Expr>,
     objects_of: ObjectsOf,
     env_lookup: fn(&str) -> Option<EnvLookup>,
     value_source: fn(&str) -> Option<String>,
@@ -152,6 +158,14 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.bound_call)(source, function, file, files)
     }
 
+    fn with_holes(&self, template: &str) -> String {
+        (self.with_holes)(template)
+    }
+
+    fn parsed(&self, source: &str) -> Option<Expr> {
+        (self.parsed)(source)
+    }
+
     fn objects_of<'a>(
         &self,
         file: &'a TypedFileRecord,
@@ -185,6 +199,9 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
         false => vec![],
     },
     bound_call: java_bind_call,
+    // The generator writes them itself.
+    with_holes: str::to_string,
+    parsed: statix::java::parser::parse_expression,
     objects_of: |_, _, _, _| HashMap::new(),
     env_lookup: |_| None,
     value_source: |_| None,
@@ -197,6 +214,8 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     call_operands: python_uris::call_operands,
     bound_helpers: python_bind_helpers,
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
+    with_holes: python_uris::with_holes,
+    parsed: statix::python::parser::parse_expression,
     objects_of: python_objects_of,
     env_lookup: env_lookup_in,
     value_source: python_extractor::extraction::message_edges::value_source,
@@ -210,6 +229,8 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     call_operands: |_, _, _| vec![],
     bound_helpers: |_, _, _| vec![],
     bound_call: |_, _, _, _| None,
+    with_holes: str::to_string,
+    parsed: |_| None,
     objects_of: |_, _, _, _| HashMap::new(),
     // The extractor already reduces lookups to the bare name.
     env_lookup: |_| None,

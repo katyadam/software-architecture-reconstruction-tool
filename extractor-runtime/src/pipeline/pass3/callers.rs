@@ -1,9 +1,12 @@
 //! Which calls run a function of the project.
 
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
 use models::{
-    AssignmentKey, CallStatement, Callable, Namespace, ParsedCallStatement, ParsedCallable, Scope,
+    AssignmentKey, CallStatement, Callable, Namespace, ParsedCallable, Scope,
     ir::{
         language::Language,
+        language_rules::{CallIn, FindCalls, FindMethods},
         project::{ImportKind, ProjectIR, TypedFileRecord},
     },
 };
@@ -15,28 +18,117 @@ use crate::{
     pipeline::pass3::definitions::{MAX_STEPS, declaration, declares},
 };
 
-/// The calls that run `callee`, each with its file. Those of tests say nothing about the
-/// running system.
-pub(super) fn calls_of<'p>(
-    callee: &Callable,
+/// See [`Callers::calls_of`].
+pub(super) type CallsOf<'a> = dyn Fn(&Callable, Language) -> Vec<CallIn<'a>> + 'a;
+
+/// The calls of the project, looked up by what they run.
+pub(super) struct Callers<'p> {
+    project_ir: &'p ProjectIR,
+    by_language: RefCell<HashMap<Language, Rc<dyn FindCalls<'p> + 'p>>>,
+}
+
+impl<'p> Callers<'p> {
+    pub fn new(project_ir: &'p ProjectIR) -> Self {
+        Self {
+            project_ir,
+            by_language: RefCell::default(),
+        }
+    }
+
+    /// The calls that run `callee`, each with its file. Those of tests say nothing about the
+    /// running system.
+    pub fn calls_of(&self, callee: &Callable, language: Language) -> Vec<CallIn<'p>> {
+        let mut by_language = self.by_language.borrow_mut();
+        let finder = by_language.entry(language).or_insert_with(|| {
+            let own = rules(language).callers(&self.project_ir.files);
+            own.map_or_else(
+                || Rc::new(ByName::new(language, self.project_ir)) as _,
+                Rc::from,
+            )
+        });
+        let is_test = |path: &str| language.is_test_path(path);
+        let mut calls = finder.calls_of(callee);
+        calls.retain(|(file, _)| is_test(&callee.file_path) || !is_test(&file.file_path));
+        calls
+    }
+}
+
+/// Names and imports tell what a call runs.
+struct ByName<'p> {
     language: Language,
     project_ir: &'p ProjectIR,
-) -> Vec<(&'p TypedFileRecord, &'p ParsedCallStatement)> {
-    let is_test = |path: &str| language.is_test_path(path);
-    let counts = |file: &TypedFileRecord| is_test(&callee.file_path) || !is_test(&file.file_path);
-    if let Some(mut calls) = rules(language).calls_of(callee, &project_ir.files) {
-        calls.retain(|(file, _)| counts(file));
-        return calls;
+    methods: Option<Box<dyn FindMethods<'p> + 'p>>,
+    /// By the name that the function or class has where it is declared.
+    calls: HashMap<&'p str, Vec<CallIn<'p>>>,
+}
+
+impl<'p> ByName<'p> {
+    fn new(language: Language, project_ir: &'p ProjectIR) -> Self {
+        let mut calls: HashMap<&str, Vec<CallIn>> = HashMap::new();
+        for file in project_ir.files.iter().filter(|f| f.language == language) {
+            for call in &file.call_statements {
+                let written = call.metadata.function_name.as_str();
+                let name = match written.rsplit_once('.') {
+                    Some((_, name)) => name,
+                    None => {
+                        let mut imports = file.imports.iter();
+                        let import = imports.find(|i| i.codeword == written);
+                        import.map_or(written, |i| &i.orig_name)
+                    }
+                };
+                calls.entry(name).or_default().push((file, call));
+            }
+        }
+        Self {
+            language,
+            project_ir,
+            methods: rules(language).methods(&project_ir.files),
+            calls,
+        }
     }
-    let files = project_ir.files.iter();
-    let files = files.filter(|file| file.language == language && counts(file));
-    let calls = files.flat_map(|file| {
-        let calls = file.call_statements.iter();
+}
+
+impl<'p> FindCalls<'p> for ByName<'p> {
+    fn calls_of(&self, callee: &Callable) -> Vec<CallIn<'p>> {
+        let mut names = vec![rules(self.language).simple_name(&callee.name)];
+        if let (Namespace::Class(class), true) = (&callee.namespace, callee.is_constructor) {
+            names.push(class);
+        }
+        let calls = names.iter().filter_map(|name| self.calls.get(name));
         calls
-            .filter(|call| runs(&call.metadata, callee, file, project_ir))
-            .map(move |call| (file, call))
-    });
-    calls.collect()
+            .flatten()
+            .copied()
+            .filter(|(file, call)| {
+                let call = &call.metadata;
+                runs(call, callee, file, self.project_ir) || self.runs_method(call, callee, file)
+            })
+            .collect()
+    }
+}
+
+impl<'p> ByName<'p> {
+    /// Does `call` run `callee` as a method that its object inherits, or on an object in an
+    /// attribute?
+    fn runs_method(
+        &self,
+        call: &'p CallStatement,
+        callee: &Callable,
+        file: &'p TypedFileRecord,
+    ) -> bool {
+        let object = call.function_name.rsplit_once('.');
+        let (Some(methods), Some((object, name))) = (&self.methods, object) else {
+            return false;
+        };
+        if !matches!(callee.namespace, Namespace::Class(_)) {
+            return false;
+        }
+        let method = methods.method_on_self(object, name, (file, call));
+        let method = method.or_else(|| {
+            let class = class_of(object, call, file, self.project_ir)?;
+            methods.method_of(class, name)
+        });
+        method.is_some_and(|method| method.metadata == *callee)
+    }
 }
 
 fn runs(

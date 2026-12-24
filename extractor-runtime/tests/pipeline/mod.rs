@@ -8,6 +8,7 @@ mod default_destinations;
 mod entity_field_resolution;
 mod framework_endpoints;
 mod go_package_constants;
+mod http_wrappers;
 mod identification;
 mod inline_url_helpers;
 mod java_class_constants;
