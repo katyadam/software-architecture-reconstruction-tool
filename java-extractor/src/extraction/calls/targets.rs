@@ -22,9 +22,6 @@ type Type<'a> = (&'a TypedFileRecord, &'a str);
 
 pub(crate) type Method<'a> = (&'a TypedFileRecord, &'a ParsedCallable);
 
-/// Longest chain of supertypes that is followed.
-const MAX_SUPERTYPES: usize = 16;
-
 /// A call as written, with the type of each argument if it is known.
 pub(crate) struct Call<'c> {
     pub object: Option<&'c str>,
@@ -38,16 +35,19 @@ struct Unsure;
 pub(crate) struct Targets<'a> {
     files: &'a [TypedFileRecord],
     index: TypeIndex<'a>,
-    /// The methods with a body.
+    /// The methods with a body, those of tests only for a test.
     by_name: HashMap<&'a str, Vec<Method<'a>>>,
 }
 
 impl<'a> Targets<'a> {
-    pub fn new(files: &'a [TypedFileRecord]) -> Self {
+    /// `asking`: the path of the file whose method or calls are of interest.
+    pub fn new(files: &'a [TypedFileRecord], asking: &str) -> Self {
+        let is_test = |path: &str| Language::Java.is_test_path(path);
         let mut by_name: HashMap<&str, Vec<Method>> = HashMap::new();
         let java = files.iter().filter(|f| f.language == Language::Java);
         let java: Vec<_> = java.collect();
-        for file in &java {
+        let running = |file: &&&TypedFileRecord| is_test(asking) || !is_test(&file.file_path);
+        for file in java.iter().filter(running) {
             let anonymous = &file.declared_types.anonymous;
             for method in &file.callables {
                 let Callable { name, hash, .. } = &method.metadata;
@@ -147,10 +147,10 @@ impl<'a> Targets<'a> {
 
     /// The method that `call` runs on an object of `class` or of one of its subtypes.
     fn method_of(&self, class: Type<'a>, call: &Call) -> Result<Option<Method<'a>>, Unsure> {
-        let mut found = self.inherited(class, call, MAX_SUPERTYPES)?;
+        let mut found = self.inherited(class, call, &mut Vec::new())?;
         for (file, method) in &self.by_name[call.name] {
             for path in paths_of(&method.metadata, file) {
-                if !self.is_subtype((file, path), class, MAX_SUPERTYPES) {
+                if !self.is_subtype((file, path), class) {
                     continue;
                 }
                 let own = self.declared_by((file, path), call)?;
@@ -168,15 +168,19 @@ impl<'a> Targets<'a> {
         &self,
         class: Type<'a>,
         call: &Call,
-        depth: usize,
+        seen: &mut Vec<Type<'a>>,
     ) -> Result<Option<Method<'a>>, Unsure> {
+        // Copies of a class that extend one of the same name lead back to each other.
+        if seen.iter().any(|known| is_same_type(*known, class)) {
+            return Ok(None);
+        }
+        seen.push(class);
         if let Some(own) = self.declared_by(class, call)? {
             return Ok(Some(own));
         }
-        let depth = depth.checked_sub(1).ok_or(Unsure)?;
         let mut found: Option<Method> = None;
         for parent in supertypes(class.1, class.0, &self.index) {
-            let method = self.inherited(parent, call, depth)?;
+            let method = self.inherited(parent, call, seen)?;
             if method.is_some_and(|m| found.is_some_and(|found| !is_same(m, found))) {
                 return Err(Unsure);
             }
@@ -204,14 +208,19 @@ impl<'a> Targets<'a> {
         }
     }
 
-    fn is_subtype(&self, class: Type<'a>, parent: Type<'a>, depth: usize) -> bool {
-        depth > 0
-            && supertypes(class.1, class.0, &self.index)
-                .into_iter()
-                .any(|above| {
-                    std::ptr::eq(above.0, parent.0) && above.1 == parent.1
-                        || self.is_subtype(above, parent, depth - 1)
-                })
+    fn is_subtype(&self, class: Type<'a>, parent: Type<'a>) -> bool {
+        let mut seen: Vec<Type> = Vec::new();
+        let mut pending = supertypes(class.1, class.0, &self.index);
+        while let Some(above) = pending.pop() {
+            if is_same_type(above, parent) {
+                return true;
+            }
+            if !seen.iter().any(|known| is_same_type(*known, above)) {
+                seen.push(above);
+                pending.extend(supertypes(above.1, above.0, &self.index));
+            }
+        }
+        false
     }
 }
 
@@ -293,6 +302,10 @@ fn is_variadic(parameter: &Parameter) -> bool {
 
 fn is_same(a: Method, b: Method) -> bool {
     std::ptr::eq(a.1, b.1)
+}
+
+fn is_same_type(a: Type, b: Type) -> bool {
+    std::ptr::eq(a.0, b.0) && a.1 == b.1
 }
 
 fn class_of(method: &Callable) -> &str {

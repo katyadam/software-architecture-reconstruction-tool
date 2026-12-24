@@ -225,6 +225,86 @@ fn wrappers_that_call_helpers() {
 }
 
 #[test]
+fn wrappers_in_a_library_that_call_helpers() {
+    for wrapper in [
+        "def emit(topic):\n    producer.send(pre(topic), 1)\n",
+        "def emit(topic):\n    t = pre(topic)\n    producer.send(t, 1)\n",
+    ] {
+        let bus = format!(
+            "producer = KafkaProducer()\n\ndef pre(x):\n    return \"pre.\" + x\n\n{wrapper}\ndef wrap(name):\n    emit(name)\n"
+        );
+        let caller =
+            |topic: &str| format!("from lib.bus import wrap\n\ndef go():\n    wrap(\"{topic}\")\n");
+        let files = [
+            ("lib/bus.py", &*bus),
+            ("one/m.py", &caller("a")),
+            ("two/m.py", &caller("b")),
+        ];
+        assert_eq!(
+            known(&files),
+            ["one/m.py: pre.a", "two/m.py: pre.b"],
+            "{wrapper}"
+        );
+        let edges = edges(&files);
+        let arguments = edges.iter().map(|e| e.call_arguments.len());
+        assert_eq!(arguments.collect::<Vec<_>>(), [1, 1]);
+    }
+}
+
+#[test]
+fn values_of_two_calls_do_not_mix() {
+    let code = "producer = KafkaProducer()\n\ndef emit(env, name):\n    t = env + \".\" + name\n    producer.send(t, 1)\n\ndef go():\n    emit(\"a\", \"x\")\n    emit(\"b\", \"y\")\n";
+    assert_eq!(known(&[("s.py", code)]), ["s.py: a.x", "s.py: b.y"]);
+    let outer = "producer = KafkaProducer()\n\ndef emit(env, name):\n    t = env + \".\" + name\n    producer.send(t, 1)\n\ndef wrap(env, name):\n    emit(env, name)\n\ndef go():\n    wrap(\"a\", \"x\")\n    wrap(\"b\", \"y\")\n";
+    assert_eq!(known(&[("s.py", outer)]), ["s.py: a.x", "s.py: b.y"]);
+}
+
+#[test]
+fn helpers_that_a_subclass_replaces() {
+    let base = "producer = KafkaProducer()\n\nclass Base:\n    def topic(self):\n        return \"base\"\n\n    def run(self):\n        producer.send(self.topic(), 1)\n\n";
+    let same = "class Orders(Base):\n    pass\n";
+    let other = "class Orders(Base):\n    def topic(self):\n        return \"orders\"\n";
+    assert_eq!(known(&[("s.py", &format!("{base}{same}"))]), ["s.py: base"]);
+    assert!(known(&[("s.py", &format!("{base}{other}"))]).is_empty());
+}
+
+#[test]
+fn java_implementations_that_count() {
+    let calls = "package a;\npublic class C {\n  private Bus bus;\n  private Quiet quiet;\n  void go() { bus.emit(\"a\", \"x\"); quiet.emit(\"b\", \"x\"); }\n}\n";
+    let interface = "package a;\npublic interface Bus { void emit(String t, String m); }\n";
+    let kafka = java_file("KafkaBus implements Bus", EMIT);
+    let fake = "package a;\npublic class FakeBus implements Bus { public void emit(String t, String m) { list.add(t); } }\n";
+    let with = |path, code| {
+        known(&[
+            ("p/src/main/java/a/Bus.java", interface),
+            ("p/src/main/java/a/C.java", calls),
+            ("p/src/main/java/a/KafkaBus.java", &kafka),
+            (path, code),
+        ])
+    };
+    let a = ["p/src/main/java/a/C.java: a"];
+    assert_eq!(with("p/src/test/java/a/FakeBus.java", fake), a);
+    assert!(with("p/src/main/java/a/FakeBus.java", fake).is_empty());
+    let empty = "package a;\npublic class Quiet extends KafkaBus { public void emit(String t, String m) { } }\n";
+    assert!(with("p/src/main/java/a/Quiet.java", empty).is_empty());
+}
+
+#[test]
+fn copies_of_a_class_that_extends_its_namesake() {
+    let user =
+        "package a;\npublic class User extends User { String topicOf() { return \"a\"; } }\n";
+    let bus = java_file(
+        "S",
+        "  private Other other;\n  void go() { kafkaTemplate.send(other.topicOf(), \"x\"); }",
+    );
+    let other = "package a;\npublic class Other { String topicOf() { return \"o\"; } }\n";
+    let paths: Vec<_> = (0..6).map(|n| format!("s{n}/a/User.java")).collect();
+    let mut files = vec![("s0/a/S.java", &*bus), ("s0/a/Other.java", other)];
+    files.extend(paths.iter().map(|path| (path.as_str(), user)));
+    assert_eq!(known(&files), ["s0/a/S.java: o"]);
+}
+
+#[test]
 fn java_helpers_that_return_constants() {
     for value in ["T", "Topics.ORDERS", "T + \".b\""] {
         let code = java_file(

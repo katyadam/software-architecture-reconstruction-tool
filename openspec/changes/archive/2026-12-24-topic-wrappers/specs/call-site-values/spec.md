@@ -49,7 +49,7 @@ For a function of Java or Python that sends to or reads from one of its paramete
 ## ADDED Requirements
 
 ### Requirement: Destinations from helpers
-A destination that is the call of a project function, or a local variable or argument with such a value, SHALL take the values that the function returns, one message edge for each, if the call identifies the function and every `return` gives a known text. In Python `None` SHALL be no destination and no unknown value. Otherwise the field SHALL stay unresolved.
+A destination that is the call of a project function, or a local variable or argument with such a value, SHALL take the values that the function returns, one message edge for each, if the call identifies the function and every `return` gives a known text. A method that a subclass or another implementation outside of tests replaces SHALL NOT count. In Python `None` SHALL be no destination and no unknown value. Otherwise the field SHALL stay unresolved.
 
 #### Scenario: Two returns
 - **WHEN** a method sends to `topicName(n)`, which returns `"orders"` or `"payments"`
@@ -57,4 +57,8 @@ A destination that is the call of a project function, or a local variable or arg
 
 #### Scenario: Unknown return
 - **WHEN** one `return` of the helper is `read(n)`
+- **THEN** the topic stays unresolved
+
+#### Scenario: Replaced helper
+- **WHEN** a Python class sends to `self.topic()` and a subclass has its own `topic`
 - **THEN** the topic stays unresolved

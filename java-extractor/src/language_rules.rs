@@ -52,7 +52,7 @@ impl LanguageRules for JavaRules {
         callee: &Callable,
         files: &'a [TypedFileRecord],
     ) -> Option<Vec<(&'a TypedFileRecord, &'a ParsedCallStatement)>> {
-        Some(Targets::new(files).calls_of(callee))
+        Some(Targets::new(files, &callee.file_path).calls_of(callee))
     }
 
     /// A class sees its own package, the subject's directory, without imports,

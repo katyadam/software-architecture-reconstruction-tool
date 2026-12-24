@@ -20,7 +20,7 @@ type Bound = Vec<(String, ParsedCallable)>;
 
 /// The methods of `file` with their helper calls bound, by hash, and the helpers, by key.
 pub fn bind_helpers(file: &TypedFileRecord, files: &[TypedFileRecord]) -> Bound {
-    let mut binder = Binder::new(files);
+    let mut binder = Binder::new(files, &file.file_path);
     let mut bound = Vec::new();
     let mut methods = file.callables.iter();
     while let Some(method) = methods.find(|m| is_in_one_class(&m.metadata.hash, file)) {
@@ -49,7 +49,7 @@ pub fn bind_call(
         ..caller.metadata.clone()
     };
     let call = parse_expression(source)?;
-    let mut binder = Binder::new(files);
+    let mut binder = Binder::new(files, &file.file_path);
     let call = binder.expr(&call, &caller);
     let is_bound = !binder.found.is_empty();
     is_bound.then(|| (call, binder.helpers()))
@@ -62,9 +62,9 @@ struct Binder<'a> {
 }
 
 impl<'a> Binder<'a> {
-    fn new(files: &'a [TypedFileRecord]) -> Self {
+    fn new(files: &'a [TypedFileRecord], asking: &str) -> Self {
         Self {
-            targets: Targets::new(files),
+            targets: Targets::new(files, asking),
             found: Vec::new(),
         }
     }

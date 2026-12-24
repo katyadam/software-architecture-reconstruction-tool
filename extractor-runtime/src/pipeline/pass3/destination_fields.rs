@@ -16,6 +16,7 @@ pub(super) fn sent_from(edge: MessageEdge, origin: &MessageEdge) -> MessageEdge 
             file_path: origin.file_path.clone(),
             function_name: origin.function_name.clone(),
             function_hash: origin.function_hash.clone(),
+            call_arguments: origin.call_arguments.clone(),
             ..edge
         },
     }
@@ -35,6 +36,7 @@ pub(super) fn with_fields(
         routing_key: None,
         function_name: call.enclosing_function_name.clone().unwrap_or_default(),
         function_hash: call.enclosing_function_hash.clone().unwrap_or_default(),
+        call_arguments: call.arguments.clone(),
         ..edge
     };
     for (field, source) in fields {

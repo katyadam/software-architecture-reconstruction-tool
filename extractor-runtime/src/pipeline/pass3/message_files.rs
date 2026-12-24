@@ -237,10 +237,18 @@ impl MessageFile<'_> {
         let rules = rules(language);
         let mut callers: HashMap<&str, MessageFile> = HashMap::new();
         let mut variants = Vec::new();
+        // Not the payload.
+        let matters = |name: &str| {
+            let mut parameters = function.metadata.parameters.iter();
+            parameters.any(|p| p.name == name && text_default(p).is_some())
+                || self.is_origin(name, edge)
+        };
         for (file, call) in calls_of(&function.metadata, language, project_ir) {
-            let Some(passed) = rules.passed_arguments(&function.metadata, &call.metadata) else {
+            let Some(mut passed) = rules.passed_arguments(&function.metadata, &call.metadata)
+            else {
                 continue;
             };
+            passed.retain(|(parameter, _)| matters(parameter));
             let caller = callers.entry(file.file_path.as_str());
             let caller = caller.or_insert_with(|| self.files.open_with(file, true));
             variants.extend(caller.variants_of(function, edge, (call, &passed), around));
@@ -249,6 +257,7 @@ impl MessageFile<'_> {
     }
 
     /// `function` with the values that `passed`, the arguments of a call in this file, can have.
+    /// Those of one call belong together, like exchange and routing key.
     fn variants_of(
         &mut self,
         function: &ParsedCallable,
@@ -256,45 +265,29 @@ impl MessageFile<'_> {
         (call, passed): (&ParsedCallStatement, &[(String, String)]),
         around: &[FunctionId],
     ) -> Vec<(ParsedCallable, MessageEdge)> {
-        // Exchange and routing key belong together. Not the payload.
         let is_field = |name: &str| fields_of(edge).any(|field| field == name);
-        let fields: Vec<_> = DestinationField::ALL
+        // Without the value of a field there is no edge; another one can be left out.
+        let (fields, others): (Vec<_>, Vec<_>) = passed.iter().partition(|(p, _)| is_field(p));
+        let known = others.into_iter().filter(|(_, source)| {
+            let alone = [(DestinationField::Topic, source.clone())];
+            !self.argument_values(&alone, call, edge, around).is_empty()
+        });
+        // One edge can carry as many values as it has fields.
+        let slots: Vec<_> = DestinationField::ALL
             .into_iter()
-            .filter_map(|field| {
-                let (_, source) = passed.iter().find(|(p, _)| edge.field(field) == Some(p))?;
-                Some((field, source.clone()))
-            })
+            .zip(fields.into_iter().chain(known))
             .collect();
-        let matters = |name: &str| {
-            let mut parameters = function.metadata.parameters.iter();
-            parameters.any(|p| p.name == name && text_default(p).is_some())
-                || self.is_origin(name, edge)
-        };
-        let others: Vec<_> = passed
-            .iter()
-            .filter(|(p, _)| !is_field(p) && matters(p))
-            .collect();
-        let others: Vec<_> = others
-            .into_iter()
-            .map(|(parameter, source)| {
-                let fields = [(DestinationField::Topic, source.clone())];
-                let found = self.argument_values(&fields, call, edge, around);
-                let values: Vec<_> = found.into_iter().filter_map(|edge| edge.topic).collect();
-                (parameter, values)
-            })
-            .collect();
+        let sources: Vec<_> = slots.iter().map(|(at, (_, s))| (*at, s.clone())).collect();
         let mut variants = Vec::new();
-        for values in self.argument_values(&fields, call, edge, around) {
-            let mut called = vec![function.clone()];
-            for (field, _) in &fields {
-                let parameter = edge.field(*field).unwrap_or_default();
-                let value = values.field(*field).map(str::to_string);
-                called = with_argument(called, parameter, value.as_slice());
+        for values in self.argument_values(&sources, call, edge, around) {
+            let mut called = function.clone();
+            for (parameter, _) in passed {
+                called = with_argument(called, parameter, None);
             }
-            for (parameter, values) in &others {
-                called = with_argument(called, parameter, values);
+            for (slot, (parameter, _)) in &slots {
+                called = with_argument(called, parameter, values.field(*slot));
             }
-            variants.extend(called.into_iter().map(|variant| (variant, values.clone())));
+            variants.push((called, values));
         }
         variants
     }
@@ -347,29 +340,15 @@ impl MessageFile<'_> {
     }
 }
 
-/// `variants` with each of `values` as the default of `parameter`, with none if it has no known
-/// value. Which values of two arguments belong together is not known.
+/// `function` with `value` as the default of `parameter`, `None` if it is not known.
 fn with_argument(
-    variants: Vec<ParsedCallable>,
+    mut function: ParsedCallable,
     parameter: &str,
-    values: &[String],
-) -> Vec<ParsedCallable> {
-    let values: Vec<Option<String>> = match values {
-        [_, _, ..] if variants.len() > 1 => vec![None],
-        [] => vec![None],
-        known => known.iter().map(|v| Some(format!("\"{v}\""))).collect(),
-    };
-    let with = |variant: &ParsedCallable, value: &Option<String>| {
-        let mut variant = variant.clone();
-        for p in &mut variant.metadata.parameters {
-            if p.name == parameter {
-                p.initial_value = value.clone();
-            }
-        }
-        variant
-    };
-    let pairs = variants
-        .iter()
-        .flat_map(|v| values.iter().map(|value| with(v, value)));
-    pairs.collect()
+    value: Option<&str>,
+) -> ParsedCallable {
+    let mut parameters = function.metadata.parameters.iter_mut();
+    if let Some(parameter) = parameters.find(|p| p.name == parameter) {
+        parameter.initial_value = value.map(|value| format!("\"{value}\""));
+    }
+    function
 }

@@ -33,7 +33,12 @@ pub fn find_method_nodes(root: Node) -> Vec<Node> {
 
 pub fn parse_method(node: Node, code: &str) -> Result<CallableAst, ParseError> {
     let body = if let Some(body_node) = node.child_by_field_name("body") {
-        parse_block(body_node, code)?
+        let statements = parse_block(body_node, code)?;
+        match statements.is_empty() {
+            // Not abstract.
+            true => vec![Stmt::Empty],
+            false => statements,
+        }
     } else {
         Vec::new()
     };

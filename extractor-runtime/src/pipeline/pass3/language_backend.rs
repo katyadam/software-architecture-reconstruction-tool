@@ -195,7 +195,7 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(PythonCallableMatcher::new()),
     uri_generator: python_uris::generate_target_uris,
     call_operands: python_uris::call_operands,
-    bound_helpers: |file, files, _| python_bind_helpers(file, files),
+    bound_helpers: python_bind_helpers,
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
     objects_of: python_objects_of,
     env_lookup: env_lookup_in,

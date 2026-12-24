@@ -27,11 +27,13 @@ use crate::extraction::restcalls::identification::method_call::url_argument;
 const UNSURE_CALL: &str = "$unsure";
 
 /// The functions of `file` with their helper calls bound, by hash, and the helpers, by key.
+/// `exact`: not a helper that a subclass replaces.
 pub fn bind_helpers<'a>(
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
+    exact: bool,
 ) -> Vec<(String, ParsedCallable)> {
-    let mut binder = Binder::new(files);
+    let mut binder = Binder::new(files, exact);
     let mut bound = Vec::new();
     for callable in &file.callables {
         let hash = &callable.metadata.hash;
@@ -59,7 +61,7 @@ pub fn bind_call<'a>(
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
 ) -> Option<(Expr, Vec<(String, ParsedCallable)>)> {
-    let mut binder = Binder::new(files);
+    let mut binder = Binder::new(files, true);
     let call = binder.expr(&parse_expression(source)?, &Scope::of_caller(file, hash));
     gives_text(&call).then(|| (call, binder.helpers(file)))
 }
@@ -71,7 +73,7 @@ pub(super) fn bind_url(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> Expr {
-    Binder::new(files).expr(expr, &Scope::of_caller(file, hash))
+    Binder::new(files, false).expr(expr, &Scope::of_caller(file, hash))
 }
 
 fn with_statements(callable: &ParsedCallable, statements: Vec<Stmt>) -> ParsedCallable {
@@ -81,6 +83,8 @@ fn with_statements(callable: &ParsedCallable, statements: Vec<Stmt>) -> ParsedCa
 }
 
 struct Binder<'a> {
+    files: &'a [TypedFileRecord],
+    exact: bool,
     names: Names<'a>,
     /// The helpers of all calls that are bound so far.
     found: Vec<Helper<'a>>,
@@ -88,8 +92,10 @@ struct Binder<'a> {
 }
 
 impl<'a> Binder<'a> {
-    fn new(files: &'a [TypedFileRecord]) -> Self {
+    fn new(files: &'a [TypedFileRecord], exact: bool) -> Self {
         Self {
+            files,
+            exact,
             names: Names::new(files),
             found: Vec::new(),
             is_changed: false,
@@ -183,7 +189,10 @@ impl<'a> Binder<'a> {
         args: &[Expr],
         scope: &Scope<'a>,
     ) -> Expr {
-        if let Some(helper) = self.names.helper(name, receiver, scope)
+        let is_sure =
+            !self.exact || !is_self(receiver) || !self.names.is_replaced(name, scope, self.files);
+        if is_sure
+            && let Some(helper) = self.names.helper(name, receiver, scope)
             && let Some(passed) = passed(&helper.callable.metadata.parameters, args)
         {
             let key = helper.key();
