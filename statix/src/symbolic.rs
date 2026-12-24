@@ -13,7 +13,7 @@ use crate::{
     call_site::{CallSite, Ends, declared, end, finally_returns, never_passed, path_to},
     callables::CallableLookup,
     callees::KEEPS_TEXT,
-    env_lookup::{ENV_LOOKUP, EnvLookup},
+    env_lookup::{ENV_LOOKUP, EnvLookup, has_name_hole},
     error::EvalError,
     expr::{
         CONCAT_CALL, concat_datatype, flatten_attr_to_dot_key, literals, param_default_expr,
@@ -147,7 +147,7 @@ impl<'a> SymbolicEvaluator<'a> {
         };
         let value_of = |name: &str| match self.env.get(name)? {
             (_, value) if is_none(value) => None,
-            (_, Expr::Literal(value)) if self.ctx.tolerant || !value.contains('{') => {
+            (_, Expr::Literal(value)) if self.ctx.tolerant || !has_name_hole(value) => {
                 Some(value.clone())
             }
             _ => None,

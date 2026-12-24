@@ -21,6 +21,8 @@ const UNKNOWN_PREFIX: &str = "$env?";
 pub struct EnvLookup {
     pub name: String,
     pub default: Option<String>,
+    /// The code has a default that is no literal, as in `os.getenv("X", DEFAULT)`.
+    pub has_open_default: bool,
 }
 
 /// Environment facts of one source file.
@@ -37,6 +39,7 @@ impl EnvLookup {
         Self {
             name: name.to_string(),
             default: None,
+            has_open_default: false,
         }
     }
 
@@ -59,7 +62,13 @@ impl EnvLookup {
         Some(Self {
             name: literal(0)?,
             default: literal(1),
+            has_open_default: false,
         })
+    }
+
+    /// Whether the code names something to use instead of an unset variable.
+    pub fn has_default(&self) -> bool {
+        self.has_open_default || self.default.as_ref().is_some_and(|text| !text.is_empty())
     }
 
     /// The deployed value, else the default in the code. A variable that is set to an
@@ -83,6 +92,29 @@ pub fn key(name: &str) -> String {
 /// Environment key that marks a variable set to an unknown value.
 pub fn unknown_key(name: &str) -> String {
     format!("{UNKNOWN_PREFIX}{name}")
+}
+
+/// The text of a constant whose lookup `source` has no known value.
+pub fn hole(source: &str) -> String {
+    format!("{{{source}}}")
+}
+
+/// Is `text` the `hole` of a lookup and nothing else?
+pub fn is_hole(text: &str) -> bool {
+    text.starts_with('{') && text.find('}') == Some(text.len() - 1) && !has_name_hole(text)
+}
+
+/// Is there a hole that names something of the code, as in `{base}/x`? That of a lookup has the
+/// variable in quotes.
+pub(crate) fn has_name_hole(text: &str) -> bool {
+    let mut holes = text.split('{').skip(1);
+    holes.any(|hole| {
+        !hole
+            .split('}')
+            .next()
+            .unwrap_or_default()
+            .contains(['"', '\''])
+    })
 }
 
 /// Whether an environment key belongs to this module, not to a source name.

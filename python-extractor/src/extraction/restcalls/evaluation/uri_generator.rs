@@ -56,7 +56,24 @@ pub fn generate_target_uris(
     if needs_path {
         uris.retain(|uri| is_target(uri));
     }
+    let all = uris.clone();
+    uris.retain(|uri| {
+        // A known alternative counts alone, like the default of a lookup.
+        let is_known = |other: &String| after_unknown_base(other).is_none();
+        after_unknown_base(uri).is_none_or(|path| {
+            let mut others = all.iter().filter(|other| is_known(other));
+            !others.any(|other| other.ends_with(path))
+        })
+    });
     uris
+}
+
+/// What follows a base that is an environment variable without a known value:
+/// `{os.environ["BASE"]}/x`.
+fn after_unknown_base(uri: &str) -> Option<&str> {
+    let address = uri.split_once("://").map_or(uri, |(_, address)| address);
+    let (source, path) = address.strip_prefix('{')?.split_once('}')?;
+    env_lookup_in(source).map(|_| path)
 }
 
 /// `template` with the names of a concatenation as holes: `self.base + path` ->

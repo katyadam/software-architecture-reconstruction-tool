@@ -249,12 +249,16 @@ fn parts_glued_without_a_slash() {
     ] {
         assert_eq!(glued(&format!("requests.get({url})")), [expected], "{url}");
     }
-    for base in ["os.environ['BASE']", "os.getenv('BASE', 'http://beta')"] {
+    let default = "os.getenv('BASE', 'http://beta')";
+    for (base, expected) in [
+        ("os.environ['BASE']", "{os.environ['BASE']}"),
+        (default, default),
+    ] {
         let code = format!(
             "BASE = {base}\n\ndef go(v):\n    requests.get(f'{{BASE}}{{v.path}}')\n    requests.get(f'{{BASE}}{{PATH}}')\n\nPATH = '/items'\n"
         );
         let found = targets(&[("svc/client.py", &code)]);
-        assert_eq!(found, [format!("{base}/items")]);
+        assert_eq!(found, [format!("{expected}/items")]);
     }
     let wrapper = "BASE = 'http://beta'\n\ndef fetch(path):\n    requests.get(f'{BASE}{path}')\n\nfetch('/items')\n";
     assert_eq!(targets(&[("svc/client.py", wrapper)]), [URL]);
