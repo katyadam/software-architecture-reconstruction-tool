@@ -29,10 +29,33 @@ pub fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClas
             if let Some(name) = name_of(method, "function_definition", code) {
                 let hashes = class.methods.entry(name.to_string()).or_default();
                 hashes.push(hash_text(&code[method.byte_range()]));
+            } else {
+                // `find = other` and methods in an `if`: no definition that is known to count.
+                for name in names_in(member, code) {
+                    class.methods.entry(name).or_default().push(String::new());
+                }
             }
         }
     }
     classes
+}
+
+/// The methods and variables that a statement in the body of a class binds.
+fn names_in(statement: Node, code: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut pending = vec![statement];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "function_definition" => names.extend(node.child_by_field_name("name")),
+            "assignment" if node.child_by_field_name("right").is_some() => {
+                names.extend(node.child_by_field_name("left"));
+            }
+            "class_definition" | "lambda" => {}
+            _ => pending.extend(named_operands(node)),
+        }
+    }
+    let text = |name: Node| code[name.byte_range()].to_string();
+    names.into_iter().map(text).collect()
 }
 
 fn name_of<'c>(node: Node, kind: &str, code: &'c str) -> Option<&'c str> {

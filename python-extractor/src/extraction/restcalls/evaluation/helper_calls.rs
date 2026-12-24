@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use models::{
-    ParsedCallable,
+    AssignmentKey, ParsedCallable, Scope as ModuleScope,
     ir::{
         ast::{Expr, Stmt},
         project::TypedFileRecord,
@@ -27,9 +27,9 @@ use crate::extraction::restcalls::identification::method_call::url_argument;
 const UNSURE_CALL: &str = "$unsure";
 
 /// The functions of `file` with their helper calls bound, by hash, and the helpers, by key.
-pub fn bind_helpers(
-    file: &TypedFileRecord,
-    files: &[TypedFileRecord],
+pub fn bind_helpers<'a>(
+    file: &'a TypedFileRecord,
+    files: &'a [TypedFileRecord],
 ) -> Vec<(String, ParsedCallable)> {
     let mut binder = Binder::new(files);
     let mut bound = Vec::new();
@@ -58,6 +58,7 @@ pub fn bind_helpers(
             file: helper.file,
             class: helper.class,
             helper: Some(helper.callable),
+            caller: file,
         };
         let statements = binder.statements(&helper.callable.ast.statements, &scope);
         bound.push((key, with_statements(helper.callable, statements)));
@@ -88,6 +89,8 @@ pub(super) struct Scope<'a> {
     pub class: Option<Class<'a>>,
     /// `None` in the function of the HTTP call.
     pub helper: Option<&'a ParsedCallable>,
+    /// The file of the HTTP call: the URL generator reads the names there.
+    pub caller: &'a TypedFileRecord,
 }
 
 impl<'a> Scope<'a> {
@@ -100,14 +103,17 @@ impl<'a> Scope<'a> {
             file,
             class: owner.map(|(name, _)| (file, name.as_str())),
             helper: None,
+            caller: file,
         }
     }
 
-    /// The helper, if `name` is one of its variables: the caller can have another of that name.
+    /// The helper, if the caller can have another `name`: a variable of the helper, or a constant
+    /// that both files declare.
     fn owner_of(&self, name: &str) -> Option<&str> {
         let ParsedCallable { metadata, ast } = self.helper?;
         let is_own = metadata.parameters.iter().any(|p| p.name == name)
-            || count_bindings(&ast.statements, name) > 0;
+            || count_bindings(&ast.statements, name) > 0
+            || constant(self.caller, name).is_some_and(|c| constant(self.file, name) != Some(c));
         is_own.then(|| simple_name(metadata))
     }
 
@@ -308,6 +314,15 @@ impl<'a> Binder<'a> {
         let value = self.expr(&parsed, scope);
         (self.found.len() > before).then(|| (value, format!("{{{hole}}}")))
     }
+}
+
+/// Source of the value that the module `file` gives `name`.
+fn constant<'f>(file: &'f TypedFileRecord, name: &str) -> Option<&'f str> {
+    let key = AssignmentKey {
+        scope: ModuleScope::Global,
+        variable_name: name.to_string(),
+    };
+    file.assignments.get(&key).map(|a| a.value.as_str())
 }
 
 fn literal(text: &str) -> Expr {

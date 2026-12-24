@@ -69,13 +69,19 @@ impl<'a> Names<'a> {
             Some(Expr::Attr { object, field }) => flatten_attr_to_dot_key(object, field),
             Some(_) => return None,
         };
+        // `C.find(c)` passes the object itself.
+        let of_class = |class| {
+            let helper = self.method(class, name)?;
+            let first = helper.callable.metadata.parameters.first();
+            first.is_none_or(|p| p.name != "self").then_some(helper)
+        };
         let own = scope.file.declared_types.classes.get_key_value(&written);
         if let Some((class, _)) = own {
-            return self.method((scope.file, class), name);
+            return of_class((scope.file, class));
         }
         let (file, imported) = self.imported(&written, scope.file)?;
         if let Some((class, _)) = file.declared_types.classes.get_key_value(imported) {
-            return self.method((file, class), name);
+            return of_class((file, class));
         }
         // Any other name is an object of that module.
         let is_module = imported.is_empty() || is_module(file, imported);
@@ -159,8 +165,10 @@ pub(super) fn passed(parameters: &[Parameter], args: &[Expr]) -> Option<Vec<Expr
                 Some(Expr::Empty)
             }
             None => {
-                parameter.initial_value.as_ref()?;
-                Some(text_default(parameter).map_or(Expr::Empty, Expr::Literal))
+                let default = parameter.initial_value.as_ref()?;
+                let number = default.parse::<u64>().ok().map(|n| n.to_string());
+                let known = text_default(parameter).or(number);
+                Some(known.map_or(Expr::Empty, Expr::Literal))
             }
             value => value,
         })

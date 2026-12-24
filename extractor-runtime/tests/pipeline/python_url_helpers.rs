@@ -96,6 +96,7 @@ fn the_class_of_the_object_counts() {
 fn unsure_methods_give_no_url() {
     let decoy =
         "class D:\n    @staticmethod\n    def find(n):\n        return 'http://decoy/items'\n";
+    let decoy = &format!("{decoy}\nclass E:\n{FIND}");
     let twice = [FIND, FIND.replace("beta", "decoy").as_str()].concat();
     for (url, bases, methods) in [
         ("self.find(n)", "(library.B)", ""),
@@ -105,6 +106,13 @@ fn unsure_methods_give_no_url() {
         ("self.find(n, 1)", "", FIND),
         ("self.find(other=n)", "", FIND),
         ("self.join(*n)", "", JOIN),
+        ("C.join(self)", "", JOIN),
+        ("self.find(n)", "(E)", "    find = lambda self, n: n\n"),
+        (
+            "self.find(n)",
+            "(E)",
+            "    if DEV:\n        def find(self, n):\n            return n\n",
+        ),
         ("self.find(n) + '/x'", "(library.B)", ""),
     ] {
         for uris in in_class(url, bases, methods, decoy, &[]) {
@@ -144,4 +152,33 @@ fn many_paths_end() {
     let methods: String = (0..40).map(next).collect();
     let got = in_class("self.m0()", "", &(methods + FIND), "", &[]);
     assert_eq!(got, [["self.m0()"], ["url"]]);
+}
+
+/// Names of the caller and of the helper, or of their files, can be equal.
+#[test]
+fn equal_names_keep_their_values() {
+    let methods = "    def url(self, path, item='eu', v=1):\n        if self.x:\n            item = item\n        return f'http://beta/v{v}/{item}' + path\n";
+    let got = in_class("self.url('/r/' + item)", "", methods, "", &[]);
+    let expected = "http://beta/v1/eu/r/{item}";
+    assert_eq!(got, [[expected], [expected]]);
+    let base = |v| {
+        format!(
+            "V = '{v}'\n\nclass A:\n    def url(self):\n        return 'http://beta/' + V + '/items'\n"
+        )
+    };
+    for (v, expected) in [
+        ("v2", "http://beta/v2/items"),
+        ("v1", "http://beta/{url.V}/items"),
+    ] {
+        let base = base(v);
+        let files = [("svc/base.py", base.as_str())];
+        let got = in_class(
+            "self.url()",
+            "(A)",
+            "",
+            "from base import A\nV = 'v2'\n",
+            &files,
+        );
+        assert_eq!(got, [[expected], [expected]]);
+    }
 }

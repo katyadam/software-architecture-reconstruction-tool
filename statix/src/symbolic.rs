@@ -77,6 +77,8 @@ pub struct SymbolicEvaluator<'a> {
     /// Of a called method only the return value counts: what a path assigns before it ends there
     /// is dropped. `None` for the method of the call, its variables are read at the end.
     ends: Option<Ends>,
+    /// The extractor gave the holes of this method their values; those left are of the caller.
+    has_foreign_holes: bool,
 }
 
 // TODO: Should also take class fields to environment!
@@ -92,6 +94,7 @@ impl<'a> SymbolicEvaluator<'a> {
             own: None,
             block_scope: false,
             ends: None,
+            has_foreign_holes: false,
         }
     }
 
@@ -103,6 +106,7 @@ impl<'a> SymbolicEvaluator<'a> {
             own: self.own,
             block_scope: self.block_scope,
             ends: self.ends,
+            has_foreign_holes: self.has_foreign_holes,
         }
     }
 
@@ -124,6 +128,9 @@ impl<'a> SymbolicEvaluator<'a> {
     /// A text that is joined with others or returned gets the values that its holes have now:
     /// later, its branch or method is not known.
     fn filled(&self, value: &Expr) -> Expr {
+        if self.has_foreign_holes {
+            return value.clone();
+        }
         let text = match value {
             Expr::Literal(text) => text,
             Expr::Joined { vals } => {
@@ -277,6 +284,7 @@ impl<'a> SymbolicEvaluator<'a> {
             own: Some(&callable.metadata),
             block_scope: false,
             ends: None,
+            has_foreign_holes: false,
         };
         let result = evaluator.visit_statements(&callable.ast.statements)?;
 
@@ -328,6 +336,7 @@ impl<'a> SymbolicEvaluator<'a> {
             own: Some(&callable.metadata),
             block_scope: block_scope && path.is_some(),
             ends: None,
+            has_foreign_holes: false,
         };
         let statements = path.as_ref().unwrap_or(&callable.ast.statements);
         let result = evaluator.visit_statements(statements)?;
@@ -623,6 +632,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                     .map(|_| &parsed_callable.metadata),
                 block_scope: false,
                 ends: Some(Ends::BEFORE_NEXT_RUN),
+                has_foreign_holes: is_bound(name),
             };
 
             for (param, val) in parsed_callable

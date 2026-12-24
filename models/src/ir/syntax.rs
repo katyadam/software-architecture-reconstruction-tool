@@ -75,7 +75,8 @@ pub struct DeclaredTypes {
 pub struct DeclaredClass {
     /// As written.
     pub bases: Vec<String>,
-    /// Name -> hash of each definition in the body of the class.
+    /// Name -> hash of each definition in the body of the class, empty for one that is no plain
+    /// method.
     pub methods: BTreeMap<String, Vec<String>>,
 }
 
