@@ -65,8 +65,24 @@ pub struct DeclaredTypes {
     pub anonymous: BTreeMap<String, Vec<String>>,
     /// Method hash -> names in the method that are no fields of its class. Java only.
     pub bound: BTreeMap<String, BTreeSet<String>>,
+    /// Python only.
+    pub classes: BTreeMap<String, DeclaredClass>,
     /// Text of the file, until it is extracted again with the constants of its package. Go only.
     pub source: String,
+}
+
+#[derive(Debug, Default)]
+pub struct DeclaredClass {
+    /// As written.
+    pub bases: Vec<String>,
+    /// Name -> hash of each definition in the body of the class.
+    pub methods: BTreeMap<String, Vec<String>>,
+}
+
+impl DeclaredClass {
+    pub fn has_method(&self, hash: &str) -> bool {
+        self.methods.values().flatten().any(|h| h == hash)
+    }
 }
 
 impl DeclaredTypes {

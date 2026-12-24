@@ -76,6 +76,7 @@ impl<'a> FileEvaluation<'a> {
         global_callables: &'a IndexedCallables<'a>,
         env: Env,
         exact: bool,
+        files: &[TypedFileRecord],
     ) -> Option<Self> {
         let mut evaluation = Self {
             callables: build_file_local_callables(file, global_callables),
@@ -85,6 +86,12 @@ impl<'a> FileEvaluation<'a> {
             captured: HashMap::new(),
             exact,
         };
+        // Exact values come from no call.
+        if !exact {
+            for (key, method) in evaluation.evaluator.bound_helpers(file, files) {
+                evaluation.callables.insert(key, method);
+            }
+        }
         evaluation.captured = evaluation.captured_scopes(&file.callables);
         Some(evaluation)
     }

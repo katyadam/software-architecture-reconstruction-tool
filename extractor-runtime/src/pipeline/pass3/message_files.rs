@@ -42,7 +42,10 @@ impl<'a> MessageFiles<'a> {
     fn open_with(&'a self, file: &'a TypedFileRecord, evaluates: bool) -> MessageFile<'a> {
         let env = (self.env_of)(file);
         let evaluation = evaluates
-            .then(|| FileEvaluation::new(file, self.callables, env.clone(), true))
+            .then(|| {
+                let files = &self.project_ir.files;
+                FileEvaluation::new(file, self.callables, env.clone(), true, files)
+            })
             .flatten();
         MessageFile {
             files: self,

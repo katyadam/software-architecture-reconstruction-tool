@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     sync::Arc,
 };
@@ -17,6 +18,7 @@ use crate::{
         CONCAT_CALL, concat_datatype, flatten_attr_to_dot_key, literals, param_default_expr,
         text_default,
     },
+    helper_text::{FILL_CALL, JOIN_CALL},
     matcher::CallableMatcher,
     visitor::Visitor,
 };
@@ -42,7 +44,12 @@ pub struct AnalysisContext<'a> {
     /// Of a method without partial values only the last `return` counts: for names that can hold
     /// one value.
     pub last_return: bool,
+    /// Bound helpers that can still be evaluated: methods that call each other can have very many paths.
+    helpers_left: Cell<usize>,
 }
+
+/// Most evaluations of bound helpers for one method.
+const MAX_HELPERS: usize = 1000;
 
 impl<'a> AnalysisContext<'a> {
     pub fn new(callables: &'a dyn CallableLookup, matcher: Arc<dyn CallableMatcher>) -> Self {
@@ -52,6 +59,7 @@ impl<'a> AnalysisContext<'a> {
             deployed: None,
             exact: false,
             last_return: false,
+            helpers_left: Cell::new(MAX_HELPERS),
         }
     }
 }
@@ -576,6 +584,9 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if self.ctx.exact {
             return Ok((None, Expr::Empty));
         }
+        if matches!(name, JOIN_CALL | FILL_CALL) {
+            return Ok((Some("String".to_string()), self.visit_join(name, args)?));
+        }
         let on_this = receiver.is_none_or(|r| matches!(r, Expr::Var(name) if name == "this"));
         let (recv_type, recv_val) = receiver
             .map(|r| self.visit_expr(r).unwrap_or((None, Expr::Empty)))
@@ -592,7 +603,11 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if let Some(m_name) = self.callee(name, &arg_types)
             && let Some(parsed_callable) = self.ctx.callables_map.get(m_name.as_str())
         {
-            if self.visited.contains(&m_name) {
+            let left = self.ctx.helpers_left.get();
+            self.ctx
+                .helpers_left
+                .set(left.saturating_sub(is_bound(name).into()));
+            if self.visited.contains(&m_name) || (left == 0 && is_bound(name)) {
                 return Ok((parsed_callable.metadata.return_type.clone(), Expr::Empty));
             }
 
@@ -791,6 +806,11 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
     }
 }
 
+/// Did the extractor bind this call to its method?
+fn is_bound(name: &str) -> bool {
+    name.starts_with('$')
+}
+
 fn is_same_class(a: &Callable, b: &Callable) -> bool {
     a.namespace == b.namespace && a.file_path == b.file_path
 }
@@ -848,7 +868,7 @@ pub fn has_effect(stmts: &[Stmt]) -> bool {
 const MAX_JOINED_NODES: usize = 10_000;
 
 /// `left + right` for each value of a joined side; `None` if none is or they are too many.
-fn each_concat(left: &Expr, right: &Expr) -> Option<Expr> {
+pub(crate) fn each_concat(left: &Expr, right: &Expr) -> Option<Expr> {
     if !matches!(
         (left, right),
         (Expr::Joined { .. }, _) | (_, Expr::Joined { .. })
@@ -871,7 +891,7 @@ fn each_concat(left: &Expr, right: &Expr) -> Option<Expr> {
 }
 
 /// The values in `value`, each once.
-fn leaves(value: &Expr) -> Vec<&Expr> {
+pub(crate) fn leaves(value: &Expr) -> Vec<&Expr> {
     let Expr::Joined { vals } = value else {
         return vec![value];
     };

@@ -1,0 +1,147 @@
+//! Python helpers called on `self`, and helpers as a part of a URL (#283, #284).
+
+use std::collections::HashMap;
+
+use extractor_runtime::pipeline::{
+    build_project_ir, evaluate, pass3::pass_module::PerFileModuleConsts,
+};
+use python_extractor::extraction::parse::extract_syntactic;
+
+const URL: &str = "http://beta/items";
+const ID: &str = "http://beta/items/{item}";
+
+fn targets(files: &[(&str, &str)]) -> Vec<String> {
+    let records = files
+        .iter()
+        .map(|(path, code)| extract_syntactic(code, path).expect("extraction should succeed"));
+    let ir = build_project_ir(records.collect());
+    let consts = PerFileModuleConsts::default();
+    let calls = evaluate(&ir, &HashMap::new(), &HashMap::new(), &consts).restcalls;
+    calls.into_iter().map(|call| call.target_uri).collect()
+}
+
+/// Targets of a call of `url` in a method of a class with `methods`, inline and by a variable.
+fn in_class(
+    url: &str,
+    bases: &str,
+    methods: &str,
+    before: &str,
+    others: &[(&str, &str)],
+) -> [Vec<String>; 2] {
+    let load = |body: &str| {
+        let code = format!(
+            "import requests\n{before}\n\nclass C{bases}:\n{methods}\n    async def load(self, n, item):\n        {body}\n"
+        );
+        let mut files = vec![("svc/client.py", code.as_str())];
+        files.extend(others);
+        targets(&files)
+    };
+    [
+        load(&format!("requests.get({url})")),
+        load(&format!("url = {url}\n        requests.get(url)")),
+    ]
+}
+
+const BASE: &str = "    def base(self):\n        return 'http://beta'\n";
+const FIND: &str = "    def find(self, n):\n        return 'http://beta/items'\n";
+const JOIN: &str =
+    "    def join(self, path='/items', *, v=1):\n        return 'http://beta' + path\n";
+const FILL: &str = "    async def fill(self, path):\n        return f'{self.base()}{path}'\n";
+
+#[test]
+fn methods_of_the_own_object() {
+    let methods = [BASE, FIND, JOIN, FILL].concat();
+    for (url, expected) in [
+        ("self.find(n)", URL),
+        ("self.base() + '/items'", URL),
+        ("f'{self.base()}/items'", URL),
+        ("self.base() + '/items/' + item", ID),
+        ("f'{self.base()}/items/{item}'", ID),
+        ("self.join()", URL),
+        ("self.join('/items', v=2)", URL),
+        ("self.join(path='/items')", URL),
+        ("self.join('/items/' + item)", ID),
+        ("await self.fill('/items/' + item)", ID),
+        ("f\"{await self.fill('/items')}\"", URL),
+    ] {
+        let got = in_class(url, "", &methods, "", &[]);
+        assert_eq!(got, [[expected], [expected]], "{url}");
+    }
+}
+
+#[test]
+fn the_class_of_the_object_counts() {
+    let other = "class B:\n    def find(self, n):\n        return 'http://decoy/items'\n";
+    let base = "class A:\n    def find(self, n):\n        return 'http://beta/items'\n";
+    let inherited = format!("{base}\nclass B(A):\n    pass\n");
+    let files = [("svc/base.py", base)];
+    let imported = "from base import A as B";
+    for (bases, methods, before, others) in [
+        ("", FIND, other, &[] as &[_]),
+        ("(B)", FIND, other, &[]),
+        ("(B)", "", inherited.as_str(), &[]),
+        ("(B)", "", imported, &files),
+    ] {
+        let got = in_class("self.find(n)", bases, methods, before, others);
+        assert_eq!(got, [[URL], [URL]], "{bases} {before}");
+        if !bases.is_empty() && methods.is_empty() {
+            let got = in_class("super().find(n)", bases, methods, before, others);
+            assert_eq!(got, [[URL], [URL]], "super {before}");
+        }
+    }
+}
+
+/// A wrong URL is worse than none.
+#[test]
+fn unsure_methods_give_no_url() {
+    let decoy =
+        "class D:\n    @staticmethod\n    def find(n):\n        return 'http://decoy/items'\n";
+    let twice = [FIND, FIND.replace("beta", "decoy").as_str()].concat();
+    for (url, bases, methods) in [
+        ("self.find(n)", "(library.B)", ""),
+        ("self.find(n)", "", ""),
+        ("self.find(n)", "", twice.as_str()),
+        ("self.find(*n)", "", FIND),
+        ("self.find(n, 1)", "", FIND),
+        ("self.find(other=n)", "", FIND),
+        ("self.join(*n)", "", JOIN),
+        ("self.find(n) + '/x'", "(library.B)", ""),
+    ] {
+        for uris in in_class(url, bases, methods, decoy, &[]) {
+            assert!(
+                uris.iter().all(|uri| !uri.contains("http")),
+                "{url} {uris:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unknown_parts_need_a_known_base() {
+    let methods = "    def attribute(self):\n        return self.url + '/items'\n
+    def host(self):\n        host = self.lookup()\n        return f'http://{host}/items'\n";
+    let got = in_class("self.attribute()", "", methods, "", &[]);
+    assert_eq!(got, [["self.attribute()"], ["url"]]);
+    let got = in_class("f'{self.attribute()}/x'", "", methods, "", &[]);
+    assert_eq!(got, [["{self.attribute()}/x"], ["{self.attribute()}/x"]]);
+    // Not the variable `host` of the caller.
+    let got = in_class("self.host()", "", methods, "host = 'decoy'", &[]);
+    assert_eq!(
+        got,
+        [["http://{host.host}/items"], ["http://{host.host}/items"]]
+    );
+}
+
+/// Each method has two calls of the next one: 2^40 paths.
+#[test]
+fn many_paths_end() {
+    let next = |i| {
+        format!(
+            "    def m{i}(self):\n        a = self.m{0}()\n        return a + self.m{0}()\n",
+            i + 1
+        )
+    };
+    let methods: String = (0..40).map(next).collect();
+    let got = in_class("self.m0()", "", &(methods + FIND), "", &[]);
+    assert_eq!(got, [["self.m0()"], ["url"]]);
+}

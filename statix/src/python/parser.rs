@@ -455,6 +455,16 @@ pub(super) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         "false" => Ok(Expr::Literal("False".to_string())),
         "identifier" => Ok(Expr::Var(node_text(node, source)?)),
 
+        "await" => {
+            let awaited = named_operands(node);
+            let args = awaited.first().map(|inner| parse_expr(*inner, source));
+            Ok(Expr::Call {
+                name: AWAIT_CALL.to_string(),
+                receiver: None,
+                args: args.into_iter().collect::<Result<_, _>>()?,
+            })
+        }
+
         "attribute" => {
             let object_node = node
                 .child_by_field_name("object")
@@ -486,7 +496,7 @@ pub(super) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
                 let receiver = parse_expr(receiver_node, source)?;
                 let mut args = Vec::new();
                 for arg in named_operands(args_node) {
-                    args.push(parse_expr(arg, source)?);
+                    args.push(parse_argument(arg, source)?);
                 }
                 return Ok(Expr::Call {
                     name: method_name,
@@ -498,7 +508,7 @@ pub(super) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
             let name = node_text(function_node, source)?;
             let mut args = Vec::new();
             for arg in named_operands(args_node) {
-                args.push(parse_expr(arg, source)?);
+                args.push(parse_argument(arg, source)?);
             }
             Ok(Expr::Call {
                 name,
@@ -526,6 +536,31 @@ pub(super) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         }
         _ => Ok(Expr::Empty),
     }
+}
+
+/// Type name of `name=value` in the arguments of a call, a struct literal with that one field.
+/// `*args` and `**options` have no name.
+pub const KEYWORD: &str = "$keyword";
+
+/// Callee name of `await x`: unknown, unless the reader of the call knows what `x` runs.
+pub const AWAIT_CALL: &str = "$await";
+
+fn parse_argument(node: Node, source: &str) -> Result<Expr, ParseError> {
+    let (name, value) = match node.kind() {
+        "keyword_argument" => {
+            let value = node
+                .child_by_field_name("value")
+                .ok_or(ParseError::FieldNotFound("argument value".to_string()))?;
+            let value = parse_expr(value, source)?;
+            (node_field_text(node, "name", source)?, value)
+        }
+        "list_splat" | "dictionary_splat" => (String::new(), Expr::Empty),
+        _ => return parse_expr(node, source),
+    };
+    Ok(Expr::StructLiteral {
+        type_name: Some(KEYWORD.to_string()),
+        fields: vec![(name, value)],
+    })
 }
 
 fn parse_if(
