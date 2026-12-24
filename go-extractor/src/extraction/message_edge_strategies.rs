@@ -7,6 +7,14 @@ use super::{
     source_form::{merged_source_bindings, source_call},
 };
 
+const TOPOLOGY_METHODS: &[&str] = &[
+    "QueueBind",
+    "QueueDeclare",
+    "QueueDeclarePassive",
+    "ExchangeDeclare",
+    "ExchangeDeclarePassive",
+];
+
 pub(super) struct MessageEdgeContext<'a> {
     pub call: &'a CallStatement,
     /// `call` with arguments in source form.
@@ -15,6 +23,9 @@ pub(super) struct MessageEdgeContext<'a> {
     pub scope: HashMap<String, String>,
     pub is_kafka_file: bool,
     pub is_rabbitmq_file: bool,
+    /// The file declares or binds queues or exchanges, also without an AMQP import: the
+    /// channel may come from another package.
+    pub has_rabbitmq_topology: bool,
     pub is_grpc_file: bool,
 }
 
@@ -61,6 +72,7 @@ pub(super) fn identify_message_edges(
             let module = import.orig_module.to_ascii_lowercase();
             module.contains("rabbitmq") || module.contains("amqp")
         }),
+        has_rabbitmq_topology: has_rabbitmq_topology(file),
         is_grpc_file: file.imports.iter().any(|import| {
             import
                 .orig_module
@@ -78,14 +90,26 @@ pub(super) fn identify_message_edges(
         .collect()
 }
 
+fn has_rabbitmq_topology(file: &TypedFileRecord) -> bool {
+    let mut calls = file.call_statements.iter();
+    calls.any(|call| {
+        let method = call.metadata.function_name.rsplit('.').next();
+        method.is_some_and(|method| TOPOLOGY_METHODS.contains(&method))
+    })
+}
+
 impl MessageEdgeIdentificationStrategy for RabbitMqStrategy {
     /// Delegates a call to the RabbitMQ edge recognizer.
     fn identify(&self, ctx: &MessageEdgeContext<'_>) -> Vec<MessageEdge> {
         let method = ctx.call.function_name.rsplit('.').next();
         // Queue declarations and bindings are specific to AMQP. Publish and
-        // Consume overlap with other transports, so require an AMQP import.
+        // Consume overlap with other transports, so require one of them or an AMQP import.
         if !ctx.is_rabbitmq_file
-            && matches!(method, Some("Publish" | "PublishWithContext" | "Consume"))
+            && !ctx.has_rabbitmq_topology
+            && matches!(
+                method,
+                Some("Publish" | "PublishWithContext" | "Consume" | "ConsumeWithContext")
+            )
         {
             return Vec::new();
         }

@@ -9,7 +9,7 @@ use super::FileSnapshot;
 use crate::extraction::source_form::{source_form, string_literals};
 use statix::strings::unquote;
 
-const MAX_RESOLUTION_DEPTH: usize = 4;
+pub(super) const MAX_RESOLUTION_DEPTH: usize = 4;
 
 /// Collects statically known configuration values by selector suffix.
 fn known_values(files: &[FileSnapshot]) -> HashMap<String, Vec<String>> {
@@ -289,7 +289,10 @@ fn binding_values(
     } else {
         items
             .into_iter()
-            .map(|item| format!("{item}.{suffix}"))
+            .flat_map(|item| {
+                composite_selector_values(&item, suffix)
+                    .unwrap_or_else(|| vec![format!("{item}.{suffix}")])
+            })
             .collect()
     }
 }
@@ -355,7 +358,7 @@ fn concrete_values(value: &str, known_values: &HashMap<String, Vec<String>>) -> 
 }
 
 /// Extracts top-level items from a Go composite literal such as `[]QueueConfig{a, b}`.
-fn composite_items(value: &str) -> Vec<String> {
+pub(super) fn composite_items(value: &str) -> Vec<String> {
     let Some(start) = value.find('{') else {
         return vec![];
     };

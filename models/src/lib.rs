@@ -33,8 +33,8 @@ pub use callables::{Callable, Namespace, Parameter, ParsedCallable};
 pub use calls::{Argument, CallStatement, ParsedCallStatement};
 pub use common::HttpMethod;
 pub use communication::{
-    CommunicationProtocol, DestinationField, MessageDestinationKind, MessageEdge, MessageRole,
-    UnresolvedField,
+    CommunicationProtocol, DestinationField, ExchangeType, MessageDestinationKind, MessageEdge,
+    MessageRole, UnresolvedField,
 };
 pub use config_route::{ConfigRoute, RouteTarget};
 pub use configuration::ConfigurationData;

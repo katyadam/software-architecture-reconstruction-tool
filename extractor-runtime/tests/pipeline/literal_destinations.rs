@@ -6,7 +6,7 @@ use extractor_runtime::pipeline::{
     build_project_ir, dispatch_syntactic, evaluate,
     pass3::{pass_attr, pass_module},
 };
-use models::{MessageEdge, MessageRole};
+use models::{ExchangeType, MessageEdge, MessageRole};
 
 fn edges(files: &[(&str, &str)]) -> Vec<MessageEdge> {
     edges_with(files, &[])
@@ -525,4 +525,27 @@ fn go_topic_list_keeps_names_without_a_literal() {
         ["orders.v1"]
     );
     assert_eq!(subscribe("topic := name", "topic"), ["orders.v1"]);
+}
+
+/// The server names a queue that is declared without a name (#127).
+#[test]
+fn go_queue_without_a_name_stays_known_and_empty() {
+    let code = r#"package main
+
+import amqp "github.com/rabbitmq/amqp091-go"
+
+func run(ch *amqp.Channel) {
+    ch.ExchangeDeclare("shop", "topic", true, false, false, false, nil)
+    q, err := ch.QueueDeclare("", false, false, true, false, nil)
+    ch.QueueBind(q.Name, "order.*", "shop", false, nil)
+    ch.Consume(q.Name, "", true, false, false, false, nil)
+}"#;
+    let edges = edges(&[("svc/main.go", code)]);
+    let of = |role| edges.iter().find(|edge| edge.role == role).unwrap();
+    for role in [MessageRole::Binding, MessageRole::Consumer] {
+        assert_eq!(of(role.clone()).queue.as_deref(), Some(""));
+        assert!(of(role).unresolved.is_empty());
+    }
+    let declared = of(MessageRole::ExchangeDeclaration(ExchangeType::Topic));
+    assert_eq!(declared.destination, "shop");
 }

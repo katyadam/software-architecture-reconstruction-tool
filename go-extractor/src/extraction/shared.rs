@@ -11,6 +11,8 @@ use statix::{
 };
 use tree_sitter::Node;
 
+use super::{rabbitmq::selector_value, source_form::split_argument_text};
+
 const ROUTE_METHOD_PREFIXES: &[(&str, HttpMethod)] = &[
     ("Get", HttpMethod::GET),
     ("Post", HttpMethod::POST),
@@ -85,9 +87,9 @@ pub(super) fn evaluate_expression_node(
             source_text()
         }
         "call_expression" => evaluate_special_call(node, code, scope).unwrap_or_else(source_text),
-        "selector_expression" => resolve_scope_value(node_text(node, code), scope)
-            .map(|value| resolve_bound_value(node_text(node, code), value, scope))
-            .unwrap_or_else(source_text),
+        "selector_expression" => {
+            selector_value(node_text(node, code), scope).unwrap_or_else(source_text)
+        }
         "unary_expression" => first_operand(node)
             .map(|child| evaluate_expression_node(child, code, scope))
             .unwrap_or_else(source_text),
@@ -253,7 +255,11 @@ pub(super) fn resolve_scope_value<'a>(
     Some(value)
 }
 
-fn resolve_bound_value(expr: &str, value: &str, scope: &HashMap<String, String>) -> String {
+pub(super) fn resolve_bound_value(
+    expr: &str,
+    value: &str,
+    scope: &HashMap<String, String>,
+) -> String {
     if value.trim() == expr.trim() {
         return value.to_string();
     }
@@ -452,40 +458,6 @@ fn evaluate_special_call(
         }
         _ => None,
     }
-}
-
-fn split_argument_text(input: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut depth = 0i32;
-    let mut in_string = false;
-    let mut quote = '\0';
-    let mut start = 0usize;
-
-    for (index, ch) in input.char_indices() {
-        match ch {
-            '"' | '`' => {
-                if !in_string {
-                    in_string = true;
-                    quote = ch;
-                } else if ch == quote {
-                    in_string = false;
-                }
-            }
-            '(' if !in_string => depth += 1,
-            ')' if !in_string => depth -= 1,
-            ',' if !in_string && depth == 0 => {
-                parts.push(input[start..index].trim());
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-
-    let tail = input[start..].trim();
-    if !tail.is_empty() {
-        parts.push(tail);
-    }
-    parts
 }
 
 pub(super) fn apply_sprintf(format: &str, args: &[String]) -> String {

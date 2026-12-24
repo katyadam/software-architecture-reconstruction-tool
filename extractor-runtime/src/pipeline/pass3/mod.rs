@@ -10,6 +10,7 @@ mod evaluations;
 pub(crate) mod language_backend;
 mod llm_enhance;
 mod local_values;
+mod message_destination;
 mod message_edges;
 mod message_files;
 mod object_origins;

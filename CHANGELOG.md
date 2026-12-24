@@ -20,6 +20,7 @@
   - Go: native call graph based selection (#46)
   - Python: test discovery and pyan3 call graph, with call-graph-precise selection (#76)
   - More precise change mapping (Java overloads and constructors, deleted methods, Python decorators and class-level lines), and docs/CI/IDE files no longer trigger a fallback (#76)
+- `agentic`: RabbitMQ messages reach the consumers of queues bound to the exchange, by the routing rules of direct, fanout and topic exchanges; Go: exchange types, queue variables (`q.Name`), `ConsumeWithContext` (#127, #310)
 - Env lookups in code read the service's own deployment: Kubernetes `env`, `configMapKeyRef` and `envFrom`, kustomize overlays, and containers launched by code (`agentic` always, `cli` with `--scrape`) (#140)
 - Python: `urllib.request` calls, unpacked tuples, HTTP methods of class-based Django views (#140)
 - Python: string defaults of topic, queue, exchange and routing key parameters, and the known arguments of their callers (#251)

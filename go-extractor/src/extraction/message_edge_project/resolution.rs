@@ -5,13 +5,16 @@ use models::{
     ParsedCallable, Scope,
 };
 
-use super::{FileSnapshot, Invocation, matching_calls, snapshot_for, values::values_for};
+use super::{
+    FileSnapshot, Invocation, list_items::resolve_by_item, matching_calls, snapshot_for,
+    values::values_for,
+};
 use crate::extraction::{
     grpc_message_edges::client_service_name,
     source_form::{literal_content, merged_source_bindings},
 };
 
-const MAX_RESOLUTION_DEPTH: usize = 4;
+pub(super) const MAX_RESOLUTION_DEPTH: usize = 4;
 
 /// Resolves one invocation and follows its enclosing wrapper when it has callers.
 pub(super) fn resolve_invocation(
@@ -86,7 +89,7 @@ fn resolve_edge(
         .zip(&invocation.call.arguments)
         .map(|(parameter, argument)| (parameter.name.as_str(), argument.value.as_str()))
         .collect::<HashMap<_, _>>();
-    resolve_edge_fields(
+    resolve_by_item(
         edge,
         callable,
         &bindings,
@@ -104,7 +107,7 @@ pub(super) fn resolve_declared_edge(
     files: &[FileSnapshot],
     known_values: &HashMap<String, Vec<String>>,
 ) -> Vec<MessageEdge> {
-    resolve_edge_fields(
+    resolve_by_item(
         edge,
         callable,
         &HashMap::new(),
@@ -116,7 +119,10 @@ pub(super) fn resolve_declared_edge(
 
 /// Returns the bindings visible in the callable: file globals and its own locals.
 /// Sibling functions reuse names, and mixing their scopes let map order pick the value (#157).
-fn visible_aliases(callable: &ParsedCallable, files: &[FileSnapshot]) -> HashMap<String, String> {
+pub(super) fn visible_aliases(
+    callable: &ParsedCallable,
+    files: &[FileSnapshot],
+) -> HashMap<String, String> {
     let scope = Scope::Function(callable.metadata.signature.clone());
     snapshot_for(files, &callable.metadata.file_path)
         .map(|file| merged_source_bindings(&file.assignments, &scope))
@@ -124,7 +130,7 @@ fn visible_aliases(callable: &ParsedCallable, files: &[FileSnapshot]) -> HashMap
 }
 
 /// Resolves transport fields using the supplied parameter bindings and source file path.
-fn resolve_edge_fields(
+pub(super) fn resolve_edge_fields(
     edge: &MessageEdge,
     callable: &ParsedCallable,
     bindings: &HashMap<&str, &str>,
@@ -305,6 +311,9 @@ fn destination(
             (Some(exchange), _) => exchange.clone(),
             _ => queue.clone().unwrap_or_else(|| edge.destination.clone()),
         },
+        MessageRole::ExchangeDeclaration(_) => {
+            exchange.clone().unwrap_or_else(|| edge.destination.clone())
+        }
         MessageRole::Consumer | MessageRole::QueueDeclaration | MessageRole::TopicDeclaration => {
             queue.clone().unwrap_or_else(|| edge.destination.clone())
         }

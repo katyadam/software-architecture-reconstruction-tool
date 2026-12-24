@@ -18,7 +18,9 @@ use super::{
         evaluate_expression_node, first_operand, is_addition, node_text, operands,
         simple_callable_name, walk_named,
     },
-    source_form::{is_literal_node, merged_source_bindings, source_bindings, source_form},
+    source_form::{
+        assigned_value, is_literal_node, merged_source_bindings, source_bindings, source_form,
+    },
     struct_types::all_assigned_names,
 };
 
@@ -784,10 +786,7 @@ fn collect_calls_in_source_order(
         match item {
             TraversalItem::ApplyAssignments(pairs) => {
                 for (name, value) in pairs {
-                    let resolved = source_form(
-                        &evaluate_expression_node(value, code, scope),
-                        is_literal_node(value, code, scope),
-                    );
+                    let resolved = assigned_value(value, code, scope);
                     // Do not turn assignments such as `r.Body = wrap(r.Body)` into
                     // recursive scope bindings.
                     if !references_binding(value, code, &name) {

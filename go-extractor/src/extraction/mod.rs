@@ -14,6 +14,7 @@ pub(crate) mod module_imports;
 mod package_constants;
 mod package_resolution;
 mod project;
+mod rabbitmq;
 pub mod restcalls;
 pub mod route_facts;
 mod shared;

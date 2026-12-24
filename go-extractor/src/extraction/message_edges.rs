@@ -4,7 +4,10 @@ use models::{
     CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
 };
 
-use super::source_form::{evaluate_to_source, literal_content};
+use super::{
+    rabbitmq::{identify_exchange_declaration, queue_source},
+    source_form::{evaluate_to_source, literal_content},
+};
 
 const DESTINATION_SEPARATOR: &str = ":";
 
@@ -19,8 +22,12 @@ pub(super) fn identify_message_edge(
         "PublishWithContext" => identify_publish(call, file_path, scope),
         "Publish" => identify_publish_without_context(call, file_path, scope),
         "QueueBind" => identify_binding(call, file_path, scope),
-        "Consume" | "ConsumeWithContext" => identify_consume(call, file_path, scope),
+        "Consume" => identify_consume(call, 0, file_path, scope),
+        "ConsumeWithContext" => identify_consume(call, 1, file_path, scope),
         "QueueDeclare" => identify_queue_declaration(call, file_path, scope),
+        "ExchangeDeclare" | "ExchangeDeclarePassive" => {
+            identify_exchange_declaration(call, file_path, scope)
+        }
         _ => None,
     }
 }
@@ -213,7 +220,7 @@ fn identify_binding(
     file_path: &str,
     scope: &HashMap<String, String>,
 ) -> Option<MessageEdge> {
-    let queue = evaluate_to_source(&call.arguments.first()?.value, scope);
+    let queue = queue_source(&call.arguments.first()?.value, scope);
     let routing_key = evaluate_to_source(&call.arguments.get(1)?.value, scope);
     let exchange = evaluate_to_source(&call.arguments.get(2)?.value, scope);
     if exchange.is_empty() && routing_key.is_empty() && queue.is_empty() {
@@ -249,13 +256,14 @@ fn identify_binding(
     ))
 }
 
-/// Identifies `Channel.Consume` calls as queue consumers.
+/// Identifies `Channel.Consume` calls as queue consumers, with the queue at `queue_index`.
 fn identify_consume(
     call: &CallStatement,
+    queue_index: usize,
     file_path: &str,
     scope: &HashMap<String, String>,
 ) -> Option<MessageEdge> {
-    let queue = evaluate_to_source(&call.arguments.first()?.value, scope);
+    let queue = queue_source(&call.arguments.get(queue_index)?.value, scope);
     if queue.is_empty() {
         return None;
     }
@@ -295,7 +303,7 @@ fn identify_queue_declaration(
 }
 
 /// Builds a RabbitMQ message edge with the originating call metadata.
-fn edge(
+pub(super) fn edge(
     call: &CallStatement,
     file_path: &str,
     role: MessageRole,
@@ -324,6 +332,6 @@ fn edge(
 }
 
 /// Converts an empty transport field into `None`.
-fn non_empty(value: String) -> Option<String> {
+pub(super) fn non_empty(value: String) -> Option<String> {
     if value.is_empty() { None } else { Some(value) }
 }

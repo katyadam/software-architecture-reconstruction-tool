@@ -13,6 +13,7 @@ mod points;
 mod routes;
 mod rpc;
 mod services;
+mod topology;
 
 use agentic_models::Matches;
 use models::ConfigurationData;
