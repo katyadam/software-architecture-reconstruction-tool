@@ -143,7 +143,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 }
 
 /// Pass 2: identify Spring REST calls from type-resolved call statements,
-/// after the Pass 1 (Feign) ones.
+/// after the Pass 1 (Feign) ones, and resolve the classes of Eventuate Tram messages.
 ///
 /// `SpringIdentificationStrategy` requires `CallStatement::invoked_on`, which is
 /// populated by `calls::evaluator::evaluate_invocations` during Pass 2. Running
@@ -166,7 +166,11 @@ pub fn identify(files: &mut [TypedFileRecord]) {
             })
         })
         .collect();
-    for (file, identified) in files.iter_mut().zip(identified) {
+    let messages = message_edges::eventuate_tram::resolve(files, &index);
+    for ((file, identified), messages) in files.iter_mut().zip(identified).zip(messages) {
+        if let Some(edges) = messages {
+            file.raw_message_edges = edges;
+        }
         if let Some((calls, callables)) = identified {
             file.raw_restcalls.extend(calls);
             file.callables = callables;

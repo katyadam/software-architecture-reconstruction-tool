@@ -6,6 +6,7 @@ mod class_hierarchy;
 mod cross_file_resolution;
 mod default_destinations;
 mod entity_field_resolution;
+mod eventuate_tram;
 mod framework_endpoints;
 mod go_package_constants;
 mod http_wrappers;

@@ -353,7 +353,7 @@ fn last_part(path: &str) -> &str {
 }
 
 /// `void emit(String topic)` -> `emit`
-fn simple_name(header: &str) -> &str {
+pub(crate) fn simple_name(header: &str) -> &str {
     let before = header.split('(').next().unwrap_or(header);
     before.split_whitespace().next_back().unwrap_or(before)
 }

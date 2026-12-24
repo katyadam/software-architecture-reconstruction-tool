@@ -1,0 +1,184 @@
+//! Calls of the publisher, the command producer and the builders, and publisher classes.
+
+use models::{MessageEdge, MessageRole, ir::project::Sited};
+use tree_sitter::Node;
+
+use super::{ANY_SUBTYPE, CLASS, COMMAND, DOMAIN_EVENT, SourceFile, named_children};
+use crate::extraction::message_edges::variable_types::function_scope_hash;
+
+/// Base classes whose first type argument is the aggregate and whose last one is the event.
+const PUBLISHER_CLASSES: &[&str] = &[
+    "AbstractDomainEventPublisherForAggregateImpl",
+    "AbstractAggregateDomainEventPublisher",
+];
+const BUILDERS: &[&str] = &[
+    "DomainEventHandlersBuilder",
+    "CommandHandlersBuilder",
+    "SagaCommandHandlersBuilder",
+    "CommandWithDestinationBuilder",
+    "CommandEndpointBuilder",
+];
+
+type Edges = Vec<Sited<MessageEdge>>;
+
+/// The edges of the call `node`, or of the builder chain that ends there.
+pub(super) fn edges(node: Node, file: &SourceFile) -> Edges {
+    match chain(node, file) {
+        Some(steps) => builder(&steps, node, file),
+        None => direct(node, file).unwrap_or_default(),
+    }
+}
+
+/// `publisher.publish(aggregate, id, [headers,] events)`,
+/// `producer.send(channel, [resource,] command, replyTo, headers)`.
+fn direct(node: Node, file: &SourceFile) -> Option<Edges> {
+    let method = file.text(node.child_by_field_name("name")?);
+    let receiver = file.text(node.child_by_field_name("object")?);
+    let arguments = named_children(node.child_by_field_name("arguments")?);
+    let (class, messages, base) = match (method, arguments.len()) {
+        ("publish", 3 | 4) => ("DomainEventPublisher", arguments.last()?, DOMAIN_EVENT),
+        ("send", 4) | ("sendNotification", 3) => ("CommandProducer", &arguments[1], COMMAND),
+        ("send", 5) => ("CommandProducer", &arguments[2], COMMAND),
+        _ => return None,
+    };
+    let scope = function_scope_hash(node, file.code);
+    let types = file.declared.variable_types(receiver, scope.as_deref());
+    if !types.iter().any(|t| file.is_tram_type(t, class)) {
+        return None;
+    }
+    let channel = file.channel(arguments[0]);
+    Some(producers(&channel, sent(*messages, base, file), node, file))
+}
+
+fn producers(channel: &str, messages: Vec<String>, node: Node, file: &SourceFile) -> Edges {
+    let messages = messages.into_iter();
+    messages
+        .map(|m| file.edge(MessageRole::Producer, (channel.to_string(), m), node))
+        .collect()
+}
+
+/// The classes that `node`, a message or a list of messages, creates; any subtype of `base` if
+/// something else can be in there.
+// ponytail: a variable counts as `base`; read its declared type if a channel has several senders.
+fn sent(node: Node, base: &str, file: &SourceFile) -> Vec<String> {
+    created(node, file).unwrap_or_else(|| vec![format!("{ANY_SUBTYPE}{base}{CLASS}")])
+}
+
+fn created(node: Node, file: &SourceFile) -> Option<Vec<String>> {
+    match node.kind() {
+        "object_creation_expression" => {
+            // An anonymous subclass has another name.
+            if named_children(node)
+                .iter()
+                .any(|c| c.kind() == "class_body")
+            {
+                return None;
+            }
+            let class = file.text(node.child_by_field_name("type")?);
+            let class = class.split('<').next().unwrap_or(class);
+            // `new ArrayList<>(events)`
+            let is_list = named_children(node.child_by_field_name("type")?).len() > 1;
+            (!is_list).then(|| vec![format!("{class}{CLASS}")])
+        }
+        "method_invocation" => {
+            let method = file.text(node.child_by_field_name("name")?);
+            if !matches!(method, "of" | "asList" | "singletonList") {
+                return None;
+            }
+            let items = named_children(node.child_by_field_name("arguments")?);
+            let items: Option<Vec<_>> = items.into_iter().map(|i| created(i, file)).collect();
+            items.map(|i| i.concat()).filter(|i| !i.is_empty())
+        }
+        _ => None,
+    }
+}
+
+/// A call of a builder chain with its arguments.
+type Step<'t> = (&'t str, Vec<Node<'t>>);
+
+/// The calls of the builder chain that ends at `node`, first one first.
+fn chain<'t>(node: Node<'t>, file: &SourceFile<'t>) -> Option<Vec<Step<'t>>> {
+    let is_object = |parent: Node| parent.child_by_field_name("object") == Some(node);
+    if node.parent().is_some_and(is_object) {
+        return None;
+    }
+    let mut steps = Vec::new();
+    let mut call = node;
+    let root = loop {
+        let name = file.text(call.child_by_field_name("name")?);
+        let arguments = named_children(call.child_by_field_name("arguments")?);
+        steps.push((name, arguments));
+        match call.child_by_field_name("object") {
+            Some(object) if object.kind() == "method_invocation" => call = object,
+            object => break object,
+        }
+    };
+    steps.reverse();
+    let is_builder = match root {
+        Some(root) => BUILDERS
+            .iter()
+            .any(|b| file.is_tram_type(file.text(root), b)),
+        None => file
+            .declared
+            .static_import(steps[0].0, BUILDERS, super::PACKAGE),
+    };
+    is_builder.then_some(steps)
+}
+
+fn builder(steps: &[Step], node: Node, file: &SourceFile) -> Edges {
+    let mut channel = None;
+    let mut messages = Vec::new();
+    let mut edges = Vec::new();
+    for (method, arguments) in steps {
+        let Some(first) = arguments.first() else {
+            continue;
+        };
+        match *method {
+            "forAggregateType" | "andForAggregateType" | "fromChannel" | "to" | "withChannel" => {
+                channel = Some(file.channel(*first));
+            }
+            "send" => messages = sent(*first, COMMAND, file),
+            "forCommand" => messages.push(file.text(*first).to_string()),
+            m if m == "onEvent" || m == "onComplexMessage" || m.starts_with("onMessage") => {
+                let class = file.text(*first).to_string();
+                let Some(channel) = channel.clone().filter(|_| class.ends_with(CLASS)) else {
+                    continue;
+                };
+                let mut edge = file.edge(MessageRole::Consumer, (channel, class), node);
+                edge.handler = arguments.get(1).and_then(|h| own_method(*h, file));
+                edges.push(edge);
+            }
+            _ => {}
+        }
+    }
+    if let Some(channel) = channel {
+        messages.retain(|m| m.ends_with(CLASS));
+        edges.extend(producers(&channel, messages, node, file));
+    }
+    edges
+}
+
+/// `this::handle` -> `handle`.
+fn own_method(handler: Node, file: &SourceFile) -> Option<String> {
+    let method = file.text(handler).strip_prefix("this::")?;
+    Some(method.trim().to_string())
+}
+
+/// `class P extends AbstractDomainEventPublisherForAggregateImpl<Customer, Long, CustomerEvent>`.
+pub(super) fn publisher_class(node: Node, file: &SourceFile) -> Option<Sited<MessageEdge>> {
+    let superclass = named_children(node.child_by_field_name("superclass")?);
+    let [name, arguments] = named_children(*superclass.first()?)[..] else {
+        return None;
+    };
+    let is_publisher = |class: &&str| file.is_tram_type(file.text(name), class);
+    if arguments.kind() != "type_arguments" || !PUBLISHER_CLASSES.iter().any(|c| is_publisher(&c)) {
+        return None;
+    }
+    let arguments = named_children(arguments);
+    let class = |node: &Node| format!("{}{CLASS}", file.text(*node));
+    let channel = class(arguments.first()?);
+    let event = format!("{ANY_SUBTYPE}{}", class(arguments.last()?));
+    let mut edge = file.edge(MessageRole::Producer, (channel, event), node);
+    edge.function_name = file.text(node.child_by_field_name("name")?).to_string();
+    Some(edge)
+}

@@ -132,7 +132,17 @@ impl MessageEdge {
 
     /// Whether both edges agree on every field that addresses `self`, by value or by the
     /// declaration they read. `Some(false)`: only the text of an unknown value is equal.
+    ///
+    /// On a topic, a routing key is the class of the message. A reader that names one gets
+    /// no other class.
     pub fn agreement_on_destination(&self, other: &Self) -> Option<bool> {
+        let classes = (&self.routing_key, &other.routing_key);
+        if self.destination_kind == MessageDestinationKind::Topic
+            && let (Some(sent), Some(read)) = classes
+            && sent != read
+        {
+            return None;
+        }
         self.agreement_on(other, self.destination_kind.fields())
     }
 

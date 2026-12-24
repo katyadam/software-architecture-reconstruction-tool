@@ -45,8 +45,12 @@ impl DeclaredTypes {
         let Some(tree) = parser.parse(code, None) else {
             return Self::default();
         };
+        Self::from_tree(tree.root_node(), code)
+    }
+
+    pub fn from_tree(root: Node, code: &str) -> Self {
         let mut declared = Self::default();
-        let mut stack = vec![tree.root_node()];
+        let mut stack = vec![root];
         while let Some(node) = stack.pop() {
             declared.collect(node, code);
             let mut cursor = node.walk();
@@ -70,37 +74,7 @@ impl DeclaredTypes {
                     .push(statix::strings::normalize_whitespace(import).replace(' ', ""));
             }
             JAVA_FIELD_DECLARATION_NODE | JAVA_LOCAL_VARIABLE_DECLARATION_NODE => {
-                let Some(type_node) = node.child_by_field_name("type") else {
-                    return;
-                };
-                let scope = (node.kind() == JAVA_LOCAL_VARIABLE_DECLARATION_NODE)
-                    .then(|| function_scope_hash(node, code))
-                    .flatten();
-                let mut cursor = node.walk();
-                for declarator in node
-                    .named_children(&mut cursor)
-                    .filter(|n| n.kind() == JAVA_VARIABLE_DECLARATOR_NODE)
-                {
-                    let Some(name) = declarator.child_by_field_name("name") else {
-                        continue;
-                    };
-                    let mut declared_type = text(type_node);
-                    if declared_type == JAVA_VAR_TYPE {
-                        // `var p = new KafkaProducer<>(props)`: take the constructed type.
-                        match declarator
-                            .child_by_field_name("value")
-                            .filter(|v| v.kind() == JAVA_OBJECT_CREATION_NODE)
-                            .and_then(|v| v.child_by_field_name("type"))
-                        {
-                            Some(created) => declared_type = text(created),
-                            None => continue,
-                        }
-                    }
-                    self.variables
-                        .entry(text(name))
-                        .or_default()
-                        .push((scope.clone(), declared_type));
-                }
+                self.collect_declared(node, code);
             }
             JAVA_FORMAL_PARAMETER_NODE => {
                 if let (Some(type_node), Some(name)) = (
@@ -117,15 +91,56 @@ impl DeclaredTypes {
         }
     }
 
-    /// Types the call's receiver is declared with. Parameters and locals of
-    /// the enclosing function shadow fields; a receiver that is not a plain
-    /// variable (`a.b`, `get()`) has no declared type here.
+    /// The variables of the field or local declaration `node`.
+    fn collect_declared(&mut self, node: Node, code: &str) {
+        let text = |n: Node| code[n.byte_range()].to_string();
+        let Some(type_node) = node.child_by_field_name("type") else {
+            return;
+        };
+        let scope = (node.kind() == JAVA_LOCAL_VARIABLE_DECLARATION_NODE)
+            .then(|| function_scope_hash(node, code))
+            .flatten();
+        let mut cursor = node.walk();
+        for declarator in node
+            .named_children(&mut cursor)
+            .filter(|n| n.kind() == JAVA_VARIABLE_DECLARATOR_NODE)
+        {
+            let Some(name) = declarator.child_by_field_name("name") else {
+                continue;
+            };
+            let mut declared_type = text(type_node);
+            if declared_type == JAVA_VAR_TYPE {
+                // `var p = new KafkaProducer<>(props)`: take the constructed type.
+                match declarator
+                    .child_by_field_name("value")
+                    .filter(|v| v.kind() == JAVA_OBJECT_CREATION_NODE)
+                    .and_then(|v| v.child_by_field_name("type"))
+                {
+                    Some(created) => declared_type = text(created),
+                    None => continue,
+                }
+            }
+            self.variables
+                .entry(text(name))
+                .or_default()
+                .push((scope.clone(), declared_type));
+        }
+    }
+
+    /// Types the call's receiver is declared with.
     pub fn receiver_types(&self, call: &CallStatement) -> Vec<&str> {
         let Some((receiver, _)) = split_receiver_and_name(&call.function_name) else {
             return Vec::new();
         };
-        let receiver = receiver.strip_prefix(JAVA_THIS_PREFIX).unwrap_or(receiver);
-        let Some(declarations) = self.variables.get(receiver) else {
+        self.variable_types(receiver, call.enclosing_function_hash.as_deref())
+    }
+
+    /// Types `variable` is declared with. Parameters and locals of the function with the hash
+    /// `scope` shadow fields; what is not a plain variable (`a.b`, `get()`) has no declared type
+    /// here.
+    pub fn variable_types(&self, variable: &str, scope: Option<&str>) -> Vec<&str> {
+        let variable = variable.strip_prefix(JAVA_THIS_PREFIX).unwrap_or(variable);
+        let Some(declarations) = self.variables.get(variable) else {
             return Vec::new();
         };
         let in_scope = |scope: Option<&str>| -> Vec<&str> {
@@ -135,7 +150,7 @@ impl DeclaredTypes {
                 .map(|(_, t)| t.as_str())
                 .collect()
         };
-        let local = match call.enclosing_function_hash.as_deref() {
+        let local = match scope {
             Some(hash) => in_scope(Some(hash)),
             None => Vec::new(),
         };
@@ -144,6 +159,17 @@ impl DeclaredTypes {
         } else {
             local
         }
+    }
+
+    /// Is `method` imported from one of `classes` under `package`, alone or with `*`?
+    pub fn static_import(&self, method: &str, classes: &[&str], package: &str) -> bool {
+        self.imports.iter().any(|import| {
+            import.rsplit_once('.').is_some_and(|(class, name)| {
+                (name == method || name == "*")
+                    && class.starts_with(package)
+                    && classes.iter().any(|c| class.rsplit('.').next() == Some(*c))
+            })
+        })
     }
 
     /// True when `type_name` (simple or qualified, generics allowed) names one
@@ -185,7 +211,7 @@ impl DeclaredTypes {
 
 /// Hash of the method (else constructor) enclosing `node`, matching how the
 /// call extractor computes `CallStatement::enclosing_function_hash`.
-fn function_scope_hash(node: Node, code: &str) -> Option<String> {
+pub(super) fn function_scope_hash(node: Node, code: &str) -> Option<String> {
     JAVA_FUNCTION_SCOPE_NODES
         .iter()
         .find_map(|kind| get_enclosing_node_by_kind(node, kind))

@@ -46,6 +46,7 @@ impl Language {
             Language::Java => {
                 has_test_segment(path)
                     || path.contains("/src/test/")
+                    || in_test_source_set(path)
                     || name.ends_with("Test.java")
                     || name.ends_with("Tests.java")
                     || name.ends_with("IT.java")
@@ -60,6 +61,12 @@ impl Language {
             Language::Unknown => has_test_segment(path),
         }
     }
+}
+
+/// Below a Gradle source set for tests by convention: `src/contractTest/`, `src/integrationTest/`.
+fn in_test_source_set(path: &str) -> bool {
+    let after_src = path.split('/').skip_while(|seg| *seg != "src").skip(1);
+    after_src.take(1).any(|seg| seg.ends_with("Test"))
 }
 
 /// A whole path segment equal to `test` or `tests` -- so `latest/` does not match.
@@ -104,6 +111,15 @@ mod tests {
         assert_eq!(Language::from_path("a/b/Foo.java"), Language::Java);
         assert_eq!(Language::from_path("a/b/foo.py"), Language::Python);
         assert_eq!(Language::from_path("a/b/main.go"), Language::Go);
+    }
+
+    #[test]
+    fn gradle_test_source_sets_are_tests() {
+        let is_test = |path| Language::Java.is_test_path(path);
+        assert!(is_test("a/src/contractTest/java/x/Base.java"));
+        assert!(is_test("src/integrationTest/java/x/Config.java"));
+        assert!(!is_test("a/src/main/java/x/loadTest/Base.java"));
+        assert!(!is_test("a/contractTest/Base.java"));
     }
 
     #[test]
