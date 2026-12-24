@@ -1,0 +1,74 @@
+//! The source texts that say where a message edge goes, and the function they stand in.
+
+use models::{
+    AssignmentKey, CallStatement, DestinationField, MessageDestinationKind, MessageEdge, Scope,
+    ir::project::TypedFileRecord,
+};
+
+use crate::pipeline::pass3::local_values::is_call;
+
+/// `edge` as one of the function that `origin` is in, if that is in another file: a service that
+/// only shares the file of `edge` does not send it.
+pub(super) fn sent_from(edge: MessageEdge, origin: &MessageEdge) -> MessageEdge {
+    match edge.file_path == origin.file_path {
+        true => edge,
+        false => MessageEdge {
+            file_path: origin.file_path.clone(),
+            function_name: origin.function_name.clone(),
+            function_hash: origin.function_hash.clone(),
+            call_arguments: origin.call_arguments.clone(),
+            ..edge
+        },
+    }
+}
+
+/// `edge` as one of the function around `call`, with only `fields`.
+pub(super) fn with_fields(
+    edge: MessageEdge,
+    fields: &[(DestinationField, String)],
+    call: &CallStatement,
+) -> MessageEdge {
+    let mut edge = MessageEdge {
+        destination_kind: MessageDestinationKind::Topic,
+        topic: None,
+        queue: None,
+        exchange: None,
+        routing_key: None,
+        function_name: call.enclosing_function_name.clone().unwrap_or_default(),
+        function_hash: call.enclosing_function_hash.clone().unwrap_or_default(),
+        call_arguments: call.arguments.clone(),
+        ..edge
+    };
+    for (field, source) in fields {
+        *edge.field_mut(*field) = Some(source.clone());
+    }
+    edge
+}
+
+/// The source text of each destination field.
+pub(super) fn fields_of(edge: &MessageEdge) -> impl Iterator<Item = &str> {
+    let fields = DestinationField::ALL.into_iter();
+    fields.filter_map(|field| edge.field(field)).map(str::trim)
+}
+
+/// Is `parameter` a destination of `edge`, or an argument of a call that gives one?
+pub(super) fn is_read(parameter: &str, edge: &MessageEdge) -> bool {
+    let is_field = |field| field == parameter || is_call(field) && mentions(field, parameter);
+    fields_of(edge).any(is_field)
+}
+
+/// Is a destination of `edge` a variable whose value is made of `parameter`?
+pub(super) fn is_source(parameter: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
+    fields_of(edge).any(|field| {
+        let assignment = file.assignments.get(&AssignmentKey {
+            scope: Scope::Function(edge.function_name.clone()),
+            variable_name: field.to_string(),
+        });
+        assignment.is_some_and(|a| mentions(&a.value, parameter))
+    })
+}
+
+fn mentions(source: &str, name: &str) -> bool {
+    let in_name = |c: char| c.is_alphanumeric() || c == '_';
+    source.split(|c| !in_name(c)).any(|word| word == name)
+}

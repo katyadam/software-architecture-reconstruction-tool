@@ -4,38 +4,36 @@
 use std::collections::HashSet;
 
 use models::{
-    AssignmentKey, ParsedCallable, Scope as ModuleScope,
+    ParsedCallable,
     ir::{
         ast::{Expr, Stmt},
         project::TypedFileRecord,
     },
 };
 use statix::{
-    call_site::count_bindings,
     callees::KEEPS_TEXT,
-    expr::flatten_attr_to_dot_key,
     helper_text::{FILL_CALL, JOIN_CALL},
     python::parser::{AWAIT_CALL, parse_expression},
-    strings::unquote,
 };
 
 use super::{
-    helpers::{Helper, KEY, is_self, passed, simple_name},
-    names::{Class, Names, is_same},
+    helpers::{Helper, KEY, is_self, passed},
+    names::Names,
+    scope::Scope,
 };
-use crate::extraction::{
-    module::MODULE_CALLABLE_NAME, restcalls::identification::method_call::url_argument,
-};
+use crate::extraction::restcalls::identification::method_call::url_argument;
 
 /// Name for a call on `self` that no method is known for.
 const UNSURE_CALL: &str = "$unsure";
 
 /// The functions of `file` with their helper calls bound, by hash, and the helpers, by key.
+/// `exact`: not a helper that a subclass replaces.
 pub fn bind_helpers<'a>(
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
+    exact: bool,
 ) -> Vec<(String, ParsedCallable)> {
-    let mut binder = Binder::new(files);
+    let mut binder = Binder::new(files, exact);
     let mut bound = Vec::new();
     for callable in &file.callables {
         let hash = &callable.metadata.hash;
@@ -51,23 +49,21 @@ pub fn bind_helpers<'a>(
             binder.expr(&url, &Scope::of_caller(file, &call.function_hash));
         }
     }
-    // The helpers that a helper calls are found on the way.
-    let mut keys = HashSet::new();
-    while let Some(helper) = binder.found.pop() {
-        let key = helper.key();
-        if !keys.insert(key.clone()) {
-            continue;
-        }
-        let scope = Scope {
-            file: helper.file,
-            class: helper.class,
-            helper: Some(helper.callable),
-            caller: file,
-        };
-        let statements = binder.statements(&helper.callable.ast.statements, &scope);
-        bound.push((key, with_statements(helper.callable, statements)));
-    }
+    bound.extend(binder.helpers(file));
     bound
+}
+
+/// The call `source`, written in the function `hash` of `file`, and the helpers it runs. `None`
+/// if it runs no known one.
+pub fn bind_call<'a>(
+    source: &str,
+    hash: &str,
+    file: &'a TypedFileRecord,
+    files: &'a [TypedFileRecord],
+) -> Option<(Expr, Vec<(String, ParsedCallable)>)> {
+    let mut binder = Binder::new(files, true);
+    let call = binder.expr(&parse_expression(source)?, &Scope::of_caller(file, hash));
+    gives_text(&call).then(|| (call, binder.helpers(file)))
 }
 
 /// `expr`, the URL of a call in the function `hash`, with its helper calls bound.
@@ -77,7 +73,7 @@ pub(super) fn bind_url(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> Expr {
-    Binder::new(files).expr(expr, &Scope::of_caller(file, hash))
+    Binder::new(files, false).expr(expr, &Scope::of_caller(file, hash))
 }
 
 fn with_statements(callable: &ParsedCallable, statements: Vec<Stmt>) -> ParsedCallable {
@@ -86,91 +82,9 @@ fn with_statements(callable: &ParsedCallable, statements: Vec<Stmt>) -> ParsedCa
     callable
 }
 
-/// Where an expression stands.
-pub(super) struct Scope<'a> {
-    pub file: &'a TypedFileRecord,
-    /// That of the object `self`, not the base class that a helper stands in.
-    pub class: Option<Class<'a>>,
-    /// `None` in the function of the HTTP call.
-    pub helper: Option<&'a ParsedCallable>,
-    /// The file of the HTTP call: the URL generator reads the names there.
-    pub caller: &'a TypedFileRecord,
-}
-
-impl<'a> Scope<'a> {
-    /// Classes with textually equal methods share the hash: the call can be in either.
-    pub(super) fn of_caller(file: &'a TypedFileRecord, hash: &str) -> Self {
-        let classes = file.declared_types.classes.iter();
-        let mut owners = classes.filter(|(_, class)| class.has_method(hash));
-        let owner = owners.next().filter(|_| owners.next().is_none());
-        Self {
-            file,
-            class: owner.map(|(name, _)| (file, name.as_str())),
-            helper: None,
-            caller: file,
-        }
-    }
-
-    /// The helper, if the caller can have another `name`: a variable of the helper, or a constant
-    /// or class that both files know.
-    fn owner_of(&self, name: &str, names: &Names<'a>) -> Option<&str> {
-        let ParsedCallable { metadata, .. } = self.helper?;
-        let class = |file| names.class(file, name);
-        let is_class = |c| class(self.file).is_some_and(|own| is_same(own, c));
-        let is_own = self.is_variable(name)
-            || class(self.caller).is_some_and(|c| !is_class(c))
-            || constant(self.caller, name).is_some_and(|c| constant(self.file, name) != Some(c));
-        is_own.then(|| simple_name(metadata))
-    }
-
-    /// Does the helper bind `name`? Its object is that of the caller.
-    fn is_variable(&self, name: &str) -> bool {
-        !matches!(name, "self" | "cls")
-            && self.helper.is_some_and(|helper| {
-                helper.metadata.parameters.iter().any(|p| p.name == name)
-                    || count_bindings(&helper.ast.statements, name) > 0
-            })
-    }
-
-    /// The text of the constant `name` in the file of the helper.
-    fn constant_text(&self, name: &str) -> Option<&str> {
-        if self.helper.is_none() || self.is_variable(name) {
-            return None;
-        }
-        let mut callables = self.file.callables.iter();
-        let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)?;
-        let text = unquote(constant(self.file, name)?)?;
-        let is_sure = count_bindings(&module.ast.statements, name) == 1 && !text.contains('{');
-        is_sure.then_some(text)
-    }
-
-    /// The text for `expr` where it has no value.
-    fn hole(&self, expr: &Expr, names: &Names<'a>) -> String {
-        match expr {
-            Expr::Literal(text) => text.clone(),
-            Expr::Var(name) => match self.constant_text(name) {
-                Some(text) => text.to_string(),
-                None => self.named_hole(name, names),
-            },
-            Expr::Attr { object, field } => {
-                self.named_hole(&flatten_attr_to_dot_key(object, field), names)
-            }
-            Expr::Call { name, .. } => format!("{{{name}()}}"),
-            _ => "{unknown()}".to_string(),
-        }
-    }
-
-    /// `()`: the URL generator reads `{url.value}` as the variable `url`.
-    fn named_hole(&self, name: &str, names: &Names<'a>) -> String {
-        let variable = name.split('.').next().unwrap_or(name);
-        match self.owner_of(variable, names) {
-            Some(helper) => format!("{{{helper}().{name}}}"),
-            None => format!("{{{name}}}"),
-        }
-    }
-}
-
 struct Binder<'a> {
+    files: &'a [TypedFileRecord],
+    exact: bool,
     names: Names<'a>,
     /// The helpers of all calls that are bound so far.
     found: Vec<Helper<'a>>,
@@ -178,12 +92,35 @@ struct Binder<'a> {
 }
 
 impl<'a> Binder<'a> {
-    fn new(files: &'a [TypedFileRecord]) -> Self {
+    fn new(files: &'a [TypedFileRecord], exact: bool) -> Self {
         Self {
+            files,
+            exact,
             names: Names::new(files),
             found: Vec::new(),
             is_changed: false,
         }
+    }
+
+    /// The found helpers and those that they call, by key, for the calls in `caller`.
+    fn helpers(mut self, caller: &'a TypedFileRecord) -> Vec<(String, ParsedCallable)> {
+        let mut keys = HashSet::new();
+        let mut bound = Vec::new();
+        while let Some(helper) = self.found.pop() {
+            let key = helper.key();
+            if !keys.insert(key.clone()) {
+                continue;
+            }
+            let scope = Scope {
+                file: helper.file,
+                class: helper.class,
+                helper: Some(helper.callable),
+                caller,
+            };
+            let statements = self.statements(&helper.callable.ast.statements, &scope);
+            bound.push((key, with_statements(helper.callable, statements)));
+        }
+        bound
     }
 
     fn statements(&mut self, stmts: &[Stmt], scope: &Scope<'a>) -> Vec<Stmt> {
@@ -223,6 +160,11 @@ impl<'a> Binder<'a> {
     fn expr(&mut self, expr: &Expr, scope: &Scope<'a>) -> Expr {
         match expr {
             Expr::Literal(text) => self.text(text, scope),
+            // The evaluator does not know the constants of the file of a helper.
+            Expr::Var(name) => match scope.constant_text(name) {
+                Some(text) => Expr::Literal(text.to_string()),
+                None => expr.clone(),
+            },
             Expr::Concat(..) => self.sum(expr, scope),
             Expr::Call {
                 name,
@@ -247,7 +189,10 @@ impl<'a> Binder<'a> {
         args: &[Expr],
         scope: &Scope<'a>,
     ) -> Expr {
-        if let Some(helper) = self.names.helper(name, receiver, scope)
+        let is_sure =
+            !self.exact || !is_self(receiver) || !self.names.is_replaced(name, scope, self.files);
+        if is_sure
+            && let Some(helper) = self.names.helper(name, receiver, scope)
             && let Some(passed) = passed(&helper.callable.metadata.parameters, args)
         {
             let key = helper.key();
@@ -366,15 +311,6 @@ fn gives_text(expr: &Expr) -> bool {
         }
         _ => false,
     }
-}
-
-/// Source of the value that the module `file` gives `name`.
-fn constant<'f>(file: &'f TypedFileRecord, name: &str) -> Option<&'f str> {
-    let key = AssignmentKey {
-        scope: ModuleScope::Global,
-        variable_name: name.to_string(),
-    };
-    file.assignments.get(&key).map(|a| a.value.as_str())
 }
 
 fn literal(text: &str) -> Expr {

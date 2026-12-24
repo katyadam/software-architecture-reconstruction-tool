@@ -12,8 +12,8 @@ use statix::{
 };
 
 use super::{
-    helper_calls::Scope,
-    names::{Class, Names},
+    names::{Class, Names, is_same},
+    scope::Scope,
 };
 
 /// Start of the keys of bound methods; no source name starts like this.
@@ -90,6 +90,33 @@ impl<'a> Names<'a> {
         is_module(file, import)
             .then(|| own_function(file, name))
             .flatten()
+    }
+
+    /// Can `self.name()` run another method, in an object of a subclass?
+    pub(super) fn is_replaced(
+        &self,
+        name: &str,
+        scope: &Scope<'a>,
+        files: &'a [TypedFileRecord],
+    ) -> bool {
+        let Some(class) = scope.class else {
+            return false;
+        };
+        let of = |class| {
+            self.method_of(class, name)
+                .map(|(_, m)| std::ptr::from_ref(m))
+        };
+        let running = files
+            .iter()
+            .filter(|f| !f.language.is_test_path(&f.file_path));
+        let mut classes = running.flat_map(|file| {
+            let declared = file.declared_types.classes.iter();
+            let derived = declared.filter(|(_, declared)| !declared.bases.is_empty());
+            derived.map(move |(name, _)| (file, name.as_str()))
+        });
+        classes.any(|other| {
+            of(other) != of(class) && self.lineage(other).iter().any(|c| is_same(*c, class))
+        })
     }
 
     fn method(&self, class: Class<'a>, name: &str) -> Option<Helper<'a>> {

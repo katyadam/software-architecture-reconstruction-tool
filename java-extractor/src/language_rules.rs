@@ -2,7 +2,9 @@
 
 use models::ir::language_rules::{ConstantName, ImportEdge, LanguageRules, ProjectFiles, same_dir};
 use models::ir::project::TypedFileRecord;
+use models::{CallStatement, Callable, ParsedCallStatement};
 
+use crate::extraction::calls::targets::{Targets, passed_arguments};
 use crate::extraction::constants::declaration;
 use crate::extraction::type_imports;
 
@@ -34,6 +36,23 @@ impl LanguageRules for JavaRules {
             }
             _ => None,
         }
+    }
+
+    fn passed_arguments(
+        &self,
+        callee: &Callable,
+        call: &CallStatement,
+    ) -> Option<Vec<(String, String)>> {
+        passed_arguments(callee, call)
+    }
+
+    /// Any object can have a method of that name, so the types decide.
+    fn calls_of<'a>(
+        &self,
+        callee: &Callable,
+        files: &'a [TypedFileRecord],
+    ) -> Option<Vec<(&'a TypedFileRecord, &'a ParsedCallStatement)>> {
+        Some(Targets::new(files, &callee.file_path).calls_of(callee))
     }
 
     /// A class sees its own package, the subject's directory, without imports,

@@ -2,7 +2,10 @@
 
 use models::{
     ParsedCallable,
-    ir::{ast::Expr, project::TypedFileRecord},
+    ir::{
+        ast::{Expr, Stmt},
+        project::TypedFileRecord,
+    },
 };
 
 use crate::matcher::parse_callable_header_manual;
@@ -49,9 +52,10 @@ impl Callees<'_> {
             None => self.own.iter().copied().filter(is_named).collect(),
             Some(_) => vec![],
         };
-        // An abstract method gives no value.
+        // An abstract or empty method gives no value.
         let all = self.files.iter().flat_map(|file| &file.callables);
-        let all = all.filter(|c| !c.ast.statements.is_empty() && is_named(c));
+        let all =
+            all.filter(|c| !matches!(c.ast.statements[..], [] | [Stmt::Empty]) && is_named(c));
         let all: Vec<_> = all.take(2).collect();
         let is_known = match (&own[..], &all[..]) {
             ([own], _) => {

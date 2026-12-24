@@ -1,0 +1,324 @@
+//! Which method of the project a Java call runs, if that is sure.
+
+use std::collections::HashMap;
+
+use models::{
+    CallStatement, Callable, Namespace, Parameter, ParsedCallStatement, ParsedCallable,
+    ir::{language::Language, project::TypedFileRecord},
+};
+
+use crate::{
+    extraction::{
+        calls::type_inference::find_invoked_type,
+        constants::supertypes,
+        type_imports::{TypeIndex, by_type, resolve},
+        type_names::enclosing,
+    },
+    parsing::calls::split_receiver_and_name,
+};
+
+/// Declaring file and path of a type there.
+type Type<'a> = (&'a TypedFileRecord, &'a str);
+
+pub(crate) type Method<'a> = (&'a TypedFileRecord, &'a ParsedCallable);
+
+/// A call as written, with the type of each argument if it is known.
+pub(crate) struct Call<'c> {
+    pub object: Option<&'c str>,
+    pub name: &'c str,
+    pub arguments: Vec<Option<&'c str>>,
+}
+
+/// More than one method is possible.
+struct Unsure;
+
+pub(crate) struct Targets<'a> {
+    files: &'a [TypedFileRecord],
+    index: TypeIndex<'a>,
+    /// The methods with a body, those of tests only for a test.
+    by_name: HashMap<&'a str, Vec<Method<'a>>>,
+}
+
+impl<'a> Targets<'a> {
+    /// `asking`: the path of the file whose method or calls are of interest.
+    pub fn new(files: &'a [TypedFileRecord], asking: &str) -> Self {
+        let is_test = |path: &str| Language::Java.is_test_path(path);
+        let mut by_name: HashMap<&str, Vec<Method>> = HashMap::new();
+        let java = files.iter().filter(|f| f.language == Language::Java);
+        let java: Vec<_> = java.collect();
+        let running = |file: &&&TypedFileRecord| is_test(asking) || !is_test(&file.file_path);
+        for file in java.iter().filter(running) {
+            let anonymous = &file.declared_types.anonymous;
+            for method in &file.callables {
+                let Callable { name, hash, .. } = &method.metadata;
+                if !method.ast.statements.is_empty() && !anonymous.contains_key(hash) {
+                    let methods = by_name.entry(simple_name(name)).or_default();
+                    methods.push((*file, method));
+                }
+            }
+        }
+        Self {
+            files,
+            index: by_type(&java),
+            by_name,
+        }
+    }
+
+    /// The calls that run `callee`, each with its file.
+    pub fn calls_of(
+        &self,
+        callee: &Callable,
+    ) -> Vec<(&'a TypedFileRecord, &'a ParsedCallStatement)> {
+        let name = simple_name(&callee.name);
+        let runs = |file: &TypedFileRecord, call: &CallStatement| {
+            let Some((object, called)) = split_receiver_and_name(&call.function_name) else {
+                return false;
+            };
+            if called != name || call.arguments.len() != callee.parameters.len() {
+                return false;
+            }
+            let written = Call {
+                object: Some(object).filter(|object| !object.is_empty()),
+                name,
+                arguments: (call.arguments.iter())
+                    .map(|a| a.datatype.as_deref())
+                    .collect(),
+            };
+            let target = caller_of(call, file).and_then(|caller| self.target(&written, &caller));
+            target.is_some_and(|(_, method)| method.metadata == *callee)
+        };
+        let calls = self.files.iter().flat_map(|file| {
+            let calls = file.call_statements.iter();
+            calls
+                .filter(move |call| runs(file, &call.metadata))
+                .map(move |call| (file, call))
+        });
+        calls.collect()
+    }
+
+    /// The method that `call`, written in `caller`, runs.
+    pub fn target(&self, call: &Call, caller: &Callable) -> Option<Method<'a>> {
+        if !self.by_name.contains_key(call.name) {
+            return None;
+        }
+        let file = self
+            .files
+            .iter()
+            .find(|f| f.file_path == caller.file_path)?;
+        let own = own_type(caller, file);
+        let types: Vec<Type> = match call.object {
+            // Also a method of a class around it.
+            None => enclosing(own?)
+                .filter_map(|path| Some((file, declared(file, path)?)))
+                .collect(),
+            Some("this") => vec![(file, own?)],
+            Some(object) => vec![self.type_of(object, caller, file)?],
+        };
+        let mut found = types.into_iter().map(|class| self.method_of(class, call));
+        found.find_map(Result::transpose)?.ok()
+    }
+
+    /// The type of the variable or field `object`, or the type of that name.
+    fn type_of(
+        &self,
+        object: &str,
+        caller: &Callable,
+        file: &'a TypedFileRecord,
+    ) -> Option<Type<'a>> {
+        let (Namespace::Class(class) | Namespace::Module(class)) = &caller.namespace;
+        let bound = file.declared_types.bound.get(&caller.hash);
+        let is_local = bound.is_some_and(|names| names.contains(object));
+        let name = object.strip_prefix("this.").unwrap_or(object);
+        let (function, class) = match is_local {
+            true => (Some(caller.name.clone()), None),
+            false => (None, Some(class.clone())),
+        };
+        let parameter = caller.parameters.iter().find(|p| p.name == object);
+        let written = match parameter {
+            Some(parameter) => parameter.datatype.clone(),
+            None => find_invoked_type(name, &function, &class, &file.assignments),
+        };
+        if written.is_none() && is_local {
+            return None;
+        }
+        let (file, path) = resolve(written.as_deref().unwrap_or(object), file, &self.index)?;
+        Some((file, declared(file, &path)?))
+    }
+
+    /// The method that `call` runs on an object of `class` or of one of its subtypes.
+    fn method_of(&self, class: Type<'a>, call: &Call) -> Result<Option<Method<'a>>, Unsure> {
+        let mut found = self.inherited(class, call, &mut Vec::new())?;
+        for (file, method) in &self.by_name[call.name] {
+            for path in paths_of(&method.metadata, file) {
+                if !self.is_subtype((file, path), class) {
+                    continue;
+                }
+                let own = self.declared_by((file, path), call)?;
+                if own.is_some_and(|own| found.is_some_and(|found| !is_same(own, found))) {
+                    return Err(Unsure);
+                }
+                found = found.or(own);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The method that `class` declares or inherits.
+    fn inherited(
+        &self,
+        class: Type<'a>,
+        call: &Call,
+        seen: &mut Vec<Type<'a>>,
+    ) -> Result<Option<Method<'a>>, Unsure> {
+        // Copies of a class that extend one of the same name lead back to each other.
+        if seen.iter().any(|known| is_same_type(*known, class)) {
+            return Ok(None);
+        }
+        seen.push(class);
+        if let Some(own) = self.declared_by(class, call)? {
+            return Ok(Some(own));
+        }
+        let mut found: Option<Method> = None;
+        for parent in supertypes(class.1, class.0, &self.index) {
+            let method = self.inherited(parent, call, seen)?;
+            if method.is_some_and(|m| found.is_some_and(|found| !is_same(m, found))) {
+                return Err(Unsure);
+            }
+            found = found.or(method);
+        }
+        Ok(found)
+    }
+
+    fn declared_by(
+        &self,
+        (file, path): Type<'a>,
+        call: &Call,
+    ) -> Result<Option<Method<'a>>, Unsure> {
+        let methods = self.by_name[call.name].iter().copied();
+        let methods: Vec<Method> = methods
+            .filter(|(declaring, _)| std::ptr::eq(*declaring, file))
+            .filter(|(_, m)| last_part(path) == class_of(&m.metadata))
+            .filter(|(_, m)| fits(&m.metadata.parameters, &call.arguments))
+            .collect();
+        match &methods[..] {
+            [] => Ok(None),
+            // A method does not tell which of two types of that name it is in.
+            [method] if paths_of(&method.1.metadata, file).count() == 1 => Ok(Some(*method)),
+            _ => Err(Unsure),
+        }
+    }
+
+    fn is_subtype(&self, class: Type<'a>, parent: Type<'a>) -> bool {
+        let mut seen: Vec<Type> = Vec::new();
+        let mut pending = supertypes(class.1, class.0, &self.index);
+        while let Some(above) = pending.pop() {
+            if is_same_type(above, parent) {
+                return true;
+            }
+            if !seen.iter().any(|known| is_same_type(*known, above)) {
+                seen.push(above);
+                pending.extend(supertypes(above.1, above.0, &self.index));
+            }
+        }
+        false
+    }
+}
+
+/// The parameters of `callee` that `call` passes, with the source text of each value. `None` if
+/// the numbers differ, or for `String... names`.
+pub(crate) fn passed_arguments(
+    callee: &Callable,
+    call: &CallStatement,
+) -> Option<Vec<(String, String)>> {
+    if callee.parameters.len() != call.arguments.len() || callee.parameters.iter().any(is_variadic)
+    {
+        return None;
+    }
+    let names = callee.parameters.iter().map(|p| p.name.clone());
+    let values = call.arguments.iter().map(|a| a.value.trim().to_string());
+    let without_quotes = |value: String| match value.as_str() {
+        "\"\"" => String::new(),
+        _ => value,
+    };
+    Some(names.zip(values.map(without_quotes)).collect())
+}
+
+/// The method around `call`, named as its assignments are.
+fn caller_of(call: &CallStatement, file: &TypedFileRecord) -> Option<Callable> {
+    let hash = call.enclosing_function_hash.as_ref()?;
+    let caller = file.callables.iter().find(|m| m.metadata.hash == *hash)?;
+    Some(Callable {
+        name: call.enclosing_function_name.clone()?,
+        // Classes with equal methods share the hash.
+        namespace: Namespace::Class(call.enclosing_class_name.clone()?),
+        ..caller.metadata.clone()
+    })
+}
+
+/// The type around `method`. `None` in an anonymous class, which can have the called method
+/// itself, and if two types have that name.
+fn own_type<'a>(method: &Callable, file: &'a TypedFileRecord) -> Option<&'a str> {
+    if (file.declared_types.anonymous).contains_key(&method.hash) {
+        return None;
+    }
+    let mut paths = paths_of(method, file);
+    paths.next().filter(|_| paths.next().is_none())
+}
+
+/// The types of `file` that `method` can stand in.
+fn paths_of<'a>(method: &Callable, file: &'a TypedFileRecord) -> impl Iterator<Item = &'a str> {
+    let class = class_of(method).to_string();
+    let paths = file.declared_types.constants.keys().map(String::as_str);
+    paths.filter(move |path| last_part(path) == class)
+}
+
+fn declared<'a>(file: &'a TypedFileRecord, path: &str) -> Option<&'a str> {
+    let (path, _) = file.declared_types.constants.get_key_value(path)?;
+    Some(path)
+}
+
+/// Can `arguments` be passed? One of an unknown type fits all, but a text is no number.
+fn fits(parameters: &[Parameter], arguments: &[Option<&str>]) -> bool {
+    let is_text = |datatype: &str| datatype == "String";
+    let is_number = |datatype: &str| {
+        matches!(
+            datatype,
+            "byte" | "short" | "int" | "long" | "float" | "double" | "boolean" | "char"
+        )
+    };
+    let differ = |a: &str, b: &str| is_text(a) && is_number(b) || is_number(a) && is_text(b);
+    parameters.len() == arguments.len()
+        && !parameters.iter().any(is_variadic)
+        && parameters.iter().zip(arguments).all(|(p, argument)| {
+            let types = p.datatype.as_deref().zip(*argument);
+            types.is_none_or(|(parameter, argument)| !differ(parameter, argument))
+        })
+}
+
+fn is_variadic(parameter: &Parameter) -> bool {
+    let datatype = parameter.datatype.as_deref().unwrap_or_default();
+    datatype.contains("...") || parameter.name.contains("...")
+}
+
+fn is_same(a: Method, b: Method) -> bool {
+    std::ptr::eq(a.1, b.1)
+}
+
+fn is_same_type(a: Type, b: Type) -> bool {
+    std::ptr::eq(a.0, b.0) && a.1 == b.1
+}
+
+fn class_of(method: &Callable) -> &str {
+    let (Namespace::Class(name) | Namespace::Module(name)) = &method.namespace;
+    name
+}
+
+fn last_part(path: &str) -> &str {
+    path.rsplit('.').next().unwrap_or(path)
+}
+
+/// `void emit(String topic)` -> `emit`
+fn simple_name(header: &str) -> &str {
+    let before = header.split('(').next().unwrap_or(header);
+    before.split_whitespace().next_back().unwrap_or(before)
+}

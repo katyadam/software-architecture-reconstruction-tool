@@ -210,7 +210,7 @@ impl Resolved {
 pub(super) struct Resolver<'a> {
     project_ir: &'a ProjectIR,
     /// Constants of languages with their own scoping.
-    values: PathValues<'a>,
+    pub values: PathValues<'a>,
     pub sources: SourceTexts,
 }
 

@@ -14,9 +14,9 @@ use statix::{
 };
 
 use super::{
-    helper_calls::Scope,
     names::{Class, Names, is_same},
     object_values::{Made, Values, field},
+    scope::Scope,
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
 

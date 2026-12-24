@@ -14,6 +14,9 @@ use crate::{
 pub const JOIN_CALL: &str = "$join";
 pub const FILL_CALL: &str = "$fill";
 
+/// Starts a hole in a text.
+const OPEN: &str = "{";
+
 impl SymbolicEvaluator<'_> {
     /// The value of a call of `name`, one of the two above.
     pub(crate) fn visit_join(&mut self, name: &str, args: &[Expr]) -> Result<Expr, EvalError> {
@@ -29,7 +32,9 @@ impl SymbolicEvaluator<'_> {
                 (value, part[part.len() - 1].clone())
             })
             .collect();
-        if let Some(joined) = join(name, &parts) {
+        if !self.ctx.exact
+            && let Some(joined) = join(name, &parts)
+        {
             return Ok(joined);
         }
         let values: Result<Vec<_>, _> = values.into_iter().collect();
@@ -56,6 +61,12 @@ fn join(name: &str, parts: &[(Option<Expr>, Expr)]) -> Option<Expr> {
         })?;
     let has_base = |text: &&Expr| matches!(text, Expr::Literal(text) if has_base(text));
     (name == FILL_CALL || leaves(&joined).iter().all(has_base)).then_some(joined)
+}
+
+/// Is a part of the text `value` unknown?
+pub(crate) fn has_hole(value: &Expr) -> bool {
+    let is_open = |value: &&Expr| matches!(value, Expr::Literal(text) if text.contains(OPEN));
+    leaves(value).iter().any(is_open)
 }
 
 /// `value` with `hole` for what is unknown in it. A name is one of the method of the call.
