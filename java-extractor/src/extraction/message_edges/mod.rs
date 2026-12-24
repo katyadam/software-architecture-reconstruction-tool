@@ -1,6 +1,7 @@
 pub mod grpc;
 pub mod kafka;
 pub mod rabbitmq;
+mod variable_types;
 
 use std::collections::HashMap;
 
