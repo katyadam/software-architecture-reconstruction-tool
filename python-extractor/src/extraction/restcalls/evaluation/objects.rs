@@ -125,7 +125,7 @@ impl<'a> Finder<'a, '_> {
     }
 
     fn subclasses(&self, class: Class<'a>) -> Vec<Class<'a>> {
-        let all = self.files.iter().flat_map(|file| {
+        let all = self.files_beside(class).flat_map(|file| {
             let classes = file.declared_types.classes.iter();
             let derived = classes.filter(|(_, declared)| !declared.bases.is_empty());
             derived.map(move |(name, _)| (file, name.as_str()))
@@ -163,14 +163,18 @@ impl<'a> Finder<'a, '_> {
         made
     }
 
-    /// The calls that make an object of `class`. Those of tests say nothing about the running
-    /// system.
+    /// All files, but tests only for a class of a test: they say nothing about the running system.
+    fn files_beside(&self, (declaring, _): Class<'a>) -> impl Iterator<Item = &'a TypedFileRecord> {
+        let is_test = |file: &TypedFileRecord| file.language.is_test_path(&file.file_path);
+        let with_tests = is_test(declaring);
+        let files = self.files.iter();
+        files.filter(move |file| with_tests || !is_test(file))
+    }
+
+    /// The calls that make an object of `class`.
     fn makers(&self, class: Class<'a>) -> Vec<Maker<'a>> {
         let (declaring, name) = class;
-        let is_test = |file: &TypedFileRecord| file.language.is_test_path(&file.file_path);
-        let files = self.files.iter();
-        let files = files.filter(|file| !is_test(file) || is_test(declaring));
-        let calls = files.flat_map(|file| {
+        let calls = self.files_beside(class).flat_map(|file| {
             let is_alias = |called: &str| {
                 let mut imports = file.imports.iter();
                 imports.any(|i| i.codeword == called && i.orig_name == name)
@@ -212,7 +216,11 @@ impl<'a> Finder<'a, '_> {
         let objects = self
             .seen_by(file, &function.metadata.hash, depth)
             .into_iter();
-        let arguments = objects.map(|known| {
+        let arguments = objects.map(|mut known| {
+            // Its callers can pass anything, not only the defaults.
+            for parameter in &function.metadata.parameters {
+                known.entry(parameter.name.clone()).or_default();
+            }
             let names = evaluate.names_at(file, &function, Some(call.offset()), &known);
             self.values.arguments(file, call, &names)
         });

@@ -145,7 +145,9 @@ impl<'a> SymbolicEvaluator<'a> {
             _ => return value.clone(),
         };
         let value_of = |name: &str| match self.env.get(name)? {
-            (_, Expr::Literal(value)) if !value.contains('{') => Some(value.clone()),
+            (_, Expr::Literal(value)) if self.ctx.tolerant || !value.contains('{') => {
+                Some(value.clone())
+            }
             _ => None,
         };
         Expr::Literal(self.ctx.matcher.fill_holes(text, &value_of))
@@ -380,6 +382,8 @@ impl SymbolicEvaluator<'_> {
     fn value_of(&mut self, expr: &Expr) -> Result<Expr, EvalError> {
         match self.visit_expr(expr) {
             Err(_) if self.ctx.matcher.keeps_partial_values() => Ok(Expr::Empty),
+            // The names in its holes can get other values later.
+            Ok((_, value)) if self.ctx.tolerant => Ok(self.filled(&value)),
             value => value.map(|(_, value)| value),
         }
     }

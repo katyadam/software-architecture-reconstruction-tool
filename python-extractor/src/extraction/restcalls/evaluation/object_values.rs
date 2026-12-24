@@ -271,30 +271,11 @@ fn fields_set(stmts: &[Stmt]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The attributes among `names`, with the values of the holes in their texts.
+/// The attributes among `names`.
 fn own_fields(names: &Env) -> Env {
-    let filled = |value: &Expr| match value {
-        Expr::Literal(text) => Expr::Literal(filled(text, names)),
-        value => value.clone(),
-    };
     let own = names.iter().filter(|(name, _)| is_own_field(name));
-    own.map(|(name, (_, value))| (name.clone(), typed(closed(filled(value)))))
+    own.map(|(name, (_, value))| (name.clone(), typed(closed(value.clone()))))
         .collect()
-}
-
-/// Holes in the values of holes are filled too.
-const MAX_FILLS: usize = 4;
-
-fn filled(text: &str, names: &Env) -> String {
-    let value_of = |name: &str| match names.get(name)? {
-        (_, Expr::Literal(value)) => Some(value.clone()),
-        _ => None,
-    };
-    let mut text = text.to_string();
-    for _ in 0..MAX_FILLS {
-        text = fill_holes(&text, &value_of);
-    }
-    text
 }
 
 /// `value` for another function: a name in a hole would be one of that function.
@@ -305,7 +286,9 @@ fn closed(value: Expr) -> Expr {
     };
     let rename = |hole: &str| is_name(hole).then(|| format!("{{{INIT}().{hole}}}"));
     match value {
-        Expr::Literal(text) => Expr::Literal(fill_holes(&text, &rename)),
+        Expr::Literal(text) => {
+            Expr::Literal(PythonCallableMatcher::new().fill_holes(&text, &rename))
+        }
         Expr::Joined { vals } => Expr::Joined {
             vals: vals.into_iter().map(closed).collect(),
         },
@@ -314,18 +297,29 @@ fn closed(value: Expr) -> Expr {
     }
 }
 
-fn fill_holes(text: &str, value_of: &dyn Fn(&str) -> Option<String>) -> String {
-    PythonCallableMatcher::new().fill_holes(text, value_of)
-}
-
-/// Sets the attributes right before the statement at byte `at`.
-fn insert_values(stmts: &mut Vec<Stmt>, at: u32, attributes: &Env) {
+/// Sets the attributes right before the innermost statement at byte `at`, if it is in `stmts`.
+fn insert_values(stmts: &mut Vec<Stmt>, at: u32, attributes: &Env) -> bool {
+    let is_inside = stmts.iter_mut().any(|stmt| match stmt {
+        Stmt::If {
+            then_branch: first,
+            else_branch: Some(second),
+            ..
+        }
+        | Stmt::TryCatch {
+            try_branch: first,
+            catch_branch: second,
+        } => insert_values(first, at, attributes) || insert_values(second, at, attributes),
+        Stmt::If { then_branch, .. } => insert_values(then_branch, at, attributes),
+        _ => false,
+    });
     let is_there = |stmt: &Stmt| match stmt {
         Stmt::Site { span, .. } => (span.start_byte..span.end_byte).contains(&at),
         _ => false,
     };
     // The marker of a statement comes before those inside it.
-    let place = stmts.iter().position(is_there).map_or(0, |i| i + 1);
+    let (false, Some(marker)) = (is_inside, stmts.iter().rposition(is_there)) else {
+        return is_inside;
+    };
     let values = attributes
         .iter()
         .map(|(name, (_, value))| Stmt::Declaration {
@@ -334,5 +328,6 @@ fn insert_values(stmts: &mut Vec<Stmt>, at: u32, attributes: &Env) {
             value: value.clone(),
         });
     let values: Vec<_> = values.collect();
-    stmts.splice(place..place, values);
+    stmts.splice(marker + 1..marker + 1, values);
+    true
 }

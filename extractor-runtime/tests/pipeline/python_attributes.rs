@@ -91,10 +91,20 @@ fn constructors_of_base_classes() {
         "class D(C):\n    def __init__(self, url='a'):\n        super().__init__(url)\n\nD()\n",
         "class D(C):\n    def __init__(self):\n        self.base = 'b'\n        super().__init__('a')\n",
         "class D(C):\n    def __init__(self):\n        super().__init__('b')\n        self.base = 'a'\n",
+        "class D(C):\n    def __init__(self, x):\n        with x:\n            self.base = 'b'\n            super().__init__('a')\n",
         "class X(C):\n    def __init__(self, base):\n        super().__init__(base)\n\nclass D(X):\n    def __init__(self):\n        super().__init__('a')\n",
     ] {
         check(&format!("{CLASS}\n{subclass}"), &[], &["a"]);
     }
+    let branches = "class D(C):\n    def __init__(self, x):\n        if x:\n            super().__init__('a')\n        else:\n            super().__init__('b')\n";
+    let [mut urls, topics] = found(&format!("{CLASS}\n{branches}"), &[]);
+    urls.sort();
+    assert_eq!(urls, ["a/items", "b/items"]);
+    assert_eq!(topics, ["a", "b"]);
+    // A subclass in a test is no object of the running system.
+    let class = CLASS.replace("base)", "base='a')");
+    let fake = "from client import C\n\nclass F(C):\n    def __init__(self):\n        super().__init__('b')\n";
+    check(&class, &[("svc/tests/test_c.py", fake)], &["a"]);
 }
 
 #[test]
@@ -146,6 +156,7 @@ fn unknown_values_stay_holes() {
         CLASS.to_string(),
         format!("{CLASS}\nC(*args)\n"),
         format!("{CLASS}\nC(read())\n"),
+        format!("{CLASS}\ndef make(base='b'):\n    return C(base)\n\nmake('a')\n"),
         format!("class A:\n    base = 'b'\n\n{CLASS}"),
         "class C(Library):\n    base = 'b'\n\n<USE>\nC('a')\n".to_string(),
         "class C:\n    @property\n    def base(self):\n        return 'a'\n\n<USE>".to_string(),
@@ -207,4 +218,34 @@ fn a_topic_in_the_constructor() {
         found.sort();
         assert_eq!(found, expected, "{topic}");
     }
+}
+
+#[test]
+fn a_text_has_the_values_of_its_time() {
+    let init = "class C:\n    def __init__(self, base):\n        path = '/a'\n        base = f'{base}{path}'\n        self.base = base\n        path = '/b'\n\n<USE>\nC('http://a')\n";
+    let [urls, _] = found(init, &[]);
+    assert_eq!(urls, ["http://a/a/items"]);
+}
+
+#[test]
+fn constants_of_the_user_count_more() {
+    let code = "import requests\n\nclass Conf:\n    base = 'http://b'\n\ndef load():\n    requests.get(Conf.base + '/items')\n";
+    let record = dispatch_syntactic(code, "svc/m.py").unwrap().unwrap();
+    let ir = build_project_ir(vec![record]);
+    let given = HashMap::from([("Conf.base".to_string(), "http://a".to_string())]);
+    let calls = evaluate(&ir, &given, &HashMap::new(), &Default::default()).restcalls;
+    assert_eq!(calls[0].target_uri, "http://a/items");
+}
+
+/// Exchange and key of an edge that also reads a local, and an edge that reads no attribute.
+#[test]
+fn no_edge_with_half_of_its_values() {
+    let code = "AUDIT_TOPIC = 'audit'\nchannel = pika.BlockingConnection().channel()\n\nclass C:\n    name = 'svc'\n\n    def __init__(self, exchange):\n        self.exchange = exchange\n\n    def send(self, m):\n        key = 'k'\n        channel.basic_publish(exchange=self.exchange, routing_key=key, body=m)\n\nC('ex')\n";
+    let edges = evaluated(&[("svc/m.py", code)]).message_edges;
+    let found: Vec<_> = edges.iter().map(|e| e.destination.as_str()).collect();
+    assert_eq!(found, ["ex:k"]);
+    let code = "AUDIT_TOPIC = 'audit'\nproducer = KafkaProducer()\n\nclass Conf:\n    name = 'svc'\n\ndef send(v, topic='orders'):\n    producer.send(topic, v)\n";
+    let edges = evaluated(&[("svc/m.py", code)]).message_edges;
+    let found: Vec<_> = edges.iter().map(|e| e.destination.as_str()).collect();
+    assert_eq!(found, ["orders"]);
 }

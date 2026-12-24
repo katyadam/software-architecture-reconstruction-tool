@@ -155,7 +155,11 @@ impl<'a> FileEvaluation<'a> {
                     vals: texts.iter().map(literal).collect(),
                 },
             };
-            env.insert(name.clone(), (Some("String".to_string()), value));
+            let value = (Some("String".to_string()), value);
+            // A constant that the user gives for an attribute counts more.
+            if !name.contains('.') || !env.contains_key(name) {
+                env.insert(name.clone(), value);
+            }
         }
         let of_object = match object.is_empty() {
             true => HashMap::new(),

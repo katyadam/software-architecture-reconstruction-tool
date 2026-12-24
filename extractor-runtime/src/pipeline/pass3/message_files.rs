@@ -48,7 +48,12 @@ impl<'a> MessageFiles<'a> {
         let objects = self
             .evaluations
             .objects_of(file, &functions.collect::<Vec<_>>());
-        let evaluates = reads_locals(file) || reads_objects(file, &objects);
+        let mut edges = file.raw_message_edges.iter();
+        let reads = |edge: &Sited<MessageEdge>| {
+            let objects = objects.get(&edge.function_hash);
+            objects.is_some_and(|objects| reads_objects(edge, objects))
+        };
+        let evaluates = reads_locals(file) || edges.any(reads);
         MessageFile {
             objects,
             ..self.open_with(file, evaluates)
@@ -84,9 +89,10 @@ impl MessageFile<'_> {
             .flat_map(|object| self.with_object(edge, object))
             .collect();
         // The default of a parameter is a possible value, also if each object got another one.
-        if objects.iter().any(|object| !object.is_empty()) {
+        if reads_objects(edge, &objects) {
             let defaults = self.with_object(edge, &Object::new()).into_iter();
-            found.extend(defaults.filter(|e| *e != edge.item && !has_locals(e, self.file)));
+            let is_open = |e: &_| has_locals(e, self.file) || reads_objects(e, &objects);
+            found.extend(defaults.filter(|e| !is_open(e)));
             found.extend(self.setting_like(edge));
         }
         let mut edges = Vec::new();

@@ -1,6 +1,6 @@
 //! Values of local variables in the fields of message edges.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use models::{
     DestinationField, MessageEdge,
@@ -32,22 +32,12 @@ fn local_fields<'e>(
         .collect()
 }
 
-/// Whether a field of an edge of `file` holds a name in one of `objects`.
-pub(super) fn reads_objects(
-    file: &TypedFileRecord,
-    objects: &HashMap<String, Vec<Object>>,
-) -> bool {
-    file.raw_message_edges.iter().any(|edge| {
-        let objects = objects.get(&edge.function_hash).into_iter().flatten();
-        let mut fields = DestinationField::ALL
-            .into_iter()
-            .filter_map(|f| edge.field(f));
-        fields.any(|raw| {
-            objects
-                .clone()
-                .any(|object| object.contains_key(raw.trim()))
-        })
-    })
+/// Whether a field of `edge` holds a name in one of `objects`.
+pub(super) fn reads_objects(edge: &MessageEdge, objects: &[Object]) -> bool {
+    let mut fields = DestinationField::ALL
+        .into_iter()
+        .filter_map(|f| edge.field(f));
+    fields.any(|raw| objects.iter().any(|object| object.contains_key(raw.trim())))
 }
 
 pub(super) fn reads_locals(file: &TypedFileRecord) -> bool {
