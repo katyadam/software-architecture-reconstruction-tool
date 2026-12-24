@@ -12,19 +12,13 @@ const MAX_REEXPORTS: usize = 8;
 
 /// `exists` tells whether a path is on disk; used for packaging files only.
 pub fn import_edges(files: &[&TypedFileRecord], exists: impl Fn(&Path) -> bool) -> Vec<ImportEdge> {
-    let modules = Modules {
-        by_path: files
-            .iter()
-            .map(|f| (Path::new(f.file_path.as_str()), *f))
-            .collect(),
-        installed: installed_roots(files, exists),
-    };
+    let modules = Modules::new(files.iter().copied(), installed_roots(files, exists));
     let mut edges = Vec::new();
     for file in files {
         edges.extend(
             file.imports
                 .iter()
-                .filter_map(|i| modules.target(i, Path::new(&file.file_path), MAX_REEXPORTS))
+                .filter_map(|i| modules.target_of(i, file))
                 .map(|to| (file.file_path.clone(), to.file_path.clone())),
         );
     }
@@ -43,12 +37,29 @@ fn installed_roots(files: &[&TypedFileRecord], exists: impl Fn(&Path) -> bool) -
         .collect()
 }
 
-struct Modules<'a> {
+pub(crate) struct Modules<'a> {
     by_path: HashMap<&'a Path, &'a TypedFileRecord>,
     installed: Vec<PathBuf>,
 }
 
 impl<'a> Modules<'a> {
+    pub fn new(files: impl Iterator<Item = &'a TypedFileRecord>, installed: Vec<PathBuf>) -> Self {
+        let by_path = files.map(|f| (Path::new(f.file_path.as_str()), f));
+        Self {
+            by_path: by_path.collect(),
+            installed,
+        }
+    }
+
+    /// The file that `import` of `importer` loads its name from.
+    pub fn target_of(
+        &self,
+        import: &Import,
+        importer: &TypedFileRecord,
+    ) -> Option<&'a TypedFileRecord> {
+        self.target(import, Path::new(&importer.file_path), MAX_REEXPORTS)
+    }
+
     /// The file `import`, written in `importer`, loads its name from. An absolute module is
     /// looked up in the directories above the importer's package, nearest first, then in the
     /// installable packages, where two matches are ambiguous.

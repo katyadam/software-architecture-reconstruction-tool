@@ -101,7 +101,13 @@ fn all_values_of_a_helper_count() {
     assert_eq!(both[0], ["http://a/i/j", "http://b/i/j"]);
     let find =
         "def find(n, id):\n    if n:\n        return 'http://a/' + id\n    return 'http://a/all'";
-    assert_eq!(python("find(n, item)", find)[0], ["find(n, item)"]);
+    assert_eq!(
+        python("find(n, item)", find),
+        [
+            ["http://a/{item}", "http://a/all"],
+            ["http://a/{item}", "http://a/all"]
+        ]
+    );
 }
 
 #[test]
@@ -180,12 +186,9 @@ fn python_function_of_another_module_stays_out() {
         let got = files(code(import, url), &["svc/urls.py"]);
         assert_eq!(got, [expected], "{import} {url}");
     }
-    // Which of two functions is meant, the evaluator does not know.
+    // The one that the import leads to, not one of the same name.
     let client = code("from svc.urls import find", "find(n)");
-    assert_eq!(
-        files(client, &["other/urls.py", "svc/urls.py"]),
-        ["find(n)"]
-    );
+    assert_eq!(files(client, &["other/urls.py", "svc/urls.py"]), [URL]);
 }
 
 fn python_targets(files: &[(String, String)]) -> Vec<String> {
@@ -285,7 +288,7 @@ fn python_module_of_the_own_service() {
     let file = |path: &str, code: &str| (path.to_string(), code.to_string());
     let find = "def find(n):\n    return 'http://beta/items'\n";
     let with_default = "def find(n, v=1):\n    return 'http://a/items'\n";
-    for (own, expected) in [(with_default, "find(n)"), (find, URL)] {
+    for (own, expected) in [(with_default, "http://a/items"), (find, URL)] {
         let other = if own == find { "X = 1\n" } else { find };
         let got = python_targets(&[
             file("a/client.py", client),

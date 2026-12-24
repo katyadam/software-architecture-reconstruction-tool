@@ -5,11 +5,11 @@ use models::{
     ir::{ast::Expr, project::TypedFileRecord},
 };
 
-use crate::{env_lookup::ENV_LOOKUP, expr::CONCAT_CALL, matcher::parse_callable_header_manual};
+use crate::matcher::parse_callable_header_manual;
 
 /// Library methods whose result is their object, as far as a URL goes: the evaluator takes it
 /// for every unknown method.
-const KEEPS_TEXT: &[&str] = &["strip", "rstrip", "lstrip", "trim", "toString"];
+pub const KEEPS_TEXT: &[&str] = &["strip", "rstrip", "lstrip", "trim", "toString"];
 
 /// What the code around a call sees.
 pub struct Callees<'a> {
@@ -57,7 +57,8 @@ impl Callees<'_> {
             ([own], _) => {
                 return self.call(own.metadata.hash.clone(), None, args);
             }
-            ([], []) => KEEPS_TEXT.contains(&name) || matches!(name, CONCAT_CALL | ENV_LOOKUP),
+            // No method of the source: the extractors make these calls.
+            ([], []) => KEEPS_TEXT.contains(&name) || name.starts_with('$'),
             ([], [callee]) => (self.reaches)(object, callee),
             _ => false,
         };

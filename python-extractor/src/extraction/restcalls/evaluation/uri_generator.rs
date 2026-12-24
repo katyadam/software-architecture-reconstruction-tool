@@ -11,6 +11,7 @@ use statix::{
     symbolic::AnalysisResult,
 };
 
+use super::helper_calls::bind_url;
 use crate::extraction::restcalls::identification::method_call::{
     is_call_without_path, url_argument,
 };
@@ -62,30 +63,25 @@ pub fn call_operands(
     files: &[TypedFileRecord],
 ) -> Vec<(String, Expr)> {
     let is_function = |c: &&ParsedCallable| matches!(c.metadata.namespace, Namespace::Module(_));
-    // Classes with textually equal methods share the hash: the call can be in either.
-    let is_caller = |c: &&ParsedCallable| c.metadata.hash == call.function_hash;
-    let mut callers = file.callables.iter().filter(is_caller);
-    let class = callers.next().map(|c| &c.metadata.namespace);
-    let class = class.filter(|class| callers.all(|c| c.metadata.namespace == **class));
     let callees = Callees {
         own: file.callables.iter().filter(is_function).collect(),
         files,
-        reaches: &|object, callee| is_visible(object, &callee.metadata, class, file, files),
+        reaches: &|object, callee| is_visible(object, &callee.metadata, file, files),
     };
     url_argument(&call.call_arguments)
         .filter(|raw| raw.contains('('))
         .and_then(parse_expression)
+        .map(|url| bind_url(&url, &call.function_hash, file, files))
         .map(|url| (URL.to_string(), callees.resolve(&url)))
         .into_iter()
         .collect()
 }
 
 /// Is `callee` a method of the class `object`, or imported here, itself or with its module
-/// `object`? `class`: that of the caller.
+/// `object`?
 fn is_visible(
     object: Option<&Expr>,
     callee: &Callable,
-    class: Option<&Namespace>,
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> bool {
@@ -97,9 +93,8 @@ fn is_visible(
             .unwrap_or_default()
             .trim()
             .to_string(),
-        Some(Expr::Var(name)) if name == "self" || name == "cls" => {
-            return class == Some(&callee.namespace) && callee.file_path == file.file_path;
-        }
+        // `bind_url` binds those that are sure.
+        Some(Expr::Var(name)) if name == "self" || name == "cls" => return false,
         Some(Expr::Var(name)) => name.clone(),
         Some(Expr::Attr { object, field }) => flatten_attr_to_dot_key(object, field),
         Some(_) => return false,
@@ -132,7 +127,10 @@ fn has_path(bound: Option<&(Option<String>, Expr)>) -> bool {
     bound.is_some_and(|(_, value)| {
         let texts = literals(std::slice::from_ref(value));
         let mut texts = texts.iter();
-        texts.any(|text| text.contains("://") || text.starts_with(['/', '{']))
+        texts.any(|text| {
+            let is_open = text.starts_with('{') && text.contains('/');
+            text.contains("://") || text.starts_with('/') || is_open
+        })
     })
 }
 

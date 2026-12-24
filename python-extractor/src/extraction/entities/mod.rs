@@ -1,3 +1,4 @@
+pub mod classes;
 pub mod evaluator;
 pub mod extractor;
 mod parser;

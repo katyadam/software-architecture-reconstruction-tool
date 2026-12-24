@@ -65,7 +65,9 @@ fn evaluate_file_restcalls(
         per_file_module_consts,
     );
 
-    let Some(evaluation) = FileEvaluation::new(file, global_callables, file_env, false) else {
+    let files = &values.project_ir.files;
+    let Some(evaluation) = FileEvaluation::new(file, global_callables, file_env, false, files)
+    else {
         return vec![];
     };
 
@@ -74,7 +76,7 @@ fn evaluate_file_restcalls(
         .flat_map(|call| {
             let restcall = values.with_target(call);
             let evaluator = evaluation.evaluator;
-            let operands = evaluator.call_operands(&restcall, file, &values.project_ir.files);
+            let operands = evaluator.call_operands(&restcall, file, files);
             evaluate_single_restcall(&restcall, call.offset, &operands, &evaluation, merged_enums)
         })
         .collect()
