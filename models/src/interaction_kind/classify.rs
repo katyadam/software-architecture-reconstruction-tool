@@ -151,6 +151,13 @@ pub fn host_of(uri: &str) -> &str {
     }
 }
 
+/// The port written in a URI; `None` for a missing or unknown one.
+pub fn port_of(uri: &str) -> Option<&str> {
+    extract_base_uri(uri)[host_of(uri).len()..]
+        .strip_prefix(':')
+        .filter(|port| port.parse::<u16>().is_ok())
+}
+
 /// Is this a liveness or health probe?
 ///
 /// Language-agnostic. Works on a bare path or a full URL, since it looks at the

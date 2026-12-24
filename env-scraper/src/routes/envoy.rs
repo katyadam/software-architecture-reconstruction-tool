@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use models::{ConfigRoute, RouteTarget};
+use models::{ConfigRoute, RouteTarget, TargetHint};
 use serde_yaml::Value;
 
 const FRAMEWORK: &str = "envoy";
@@ -22,6 +22,7 @@ pub fn routes(path: &str, text: &str) -> Vec<ConfigRoute> {
                 file_path: path.to_string(),
                 owner_root: None,
                 path: prefix,
+                hint: TargetHint::None,
                 framework: FRAMEWORK.to_string(),
                 target: RouteTarget::Url(addresses.get(&cluster)?.clone()),
             })

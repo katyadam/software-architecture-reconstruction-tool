@@ -1,6 +1,7 @@
 //! Config routes -> gateway links. Explicit targets link in the static pass;
 //! `Discovered` routes wait for `Plan::finish`, which knows the business links.
 
+mod evidence;
 mod explicit;
 mod implicit;
 
@@ -9,16 +10,19 @@ use agentic_models::{
     ServiceId, Side,
 };
 use models::interaction_kind::host_of;
-use models::{ConfigRoute, RouteTarget};
+use models::placeholders::OPEN;
+use models::{ConfigRoute, RouteTarget, TargetHint};
 
 use std::collections::BTreeSet;
 
 use crate::metrics::Metrics;
 use crate::points::Owners;
 
+use evidence::Evidence;
 pub use implicit::links as implicit_links;
 
 const TOOL: &str = "config_route";
+const WHY: &str = "the only service that fits the port and paths of the routes to this address";
 
 #[derive(Debug, Default)]
 pub struct Routed {
@@ -30,8 +34,47 @@ pub struct Routed {
 }
 
 /// Explicit routes linked to their target service; discovered ones kept.
-pub fn plan(routes: &[ConfigRoute], owners: &Owners, metrics: &mut Metrics) -> Routed {
+pub fn plan(
+    routes: &[ConfigRoute],
+    owners: &Owners,
+    receivers: &[ConnectionPoint],
+    metrics: &mut Metrics,
+) -> Routed {
+    let endpoints: Vec<&ConnectionPoint> = receivers
+        .iter()
+        .filter(|r| matches!(r.element, CodeElement::Endpoint(_)) && !r.service.0.is_empty())
+        .collect();
+    let owned = owned(routes, owners, metrics);
     let mut out = Routed::default();
+    for (id, route) in &owned {
+        out.gateways.insert(id.clone());
+        let point = initiator(route, id.clone());
+        if route.target == RouteTarget::Discovered {
+            out.discovered.push(point);
+            continue;
+        }
+        let named = explicit::target(&route.target, owners.services).map(|t| (t, None));
+        let found = named.or_else(|| {
+            let found = evidence(id, route, &owned)?;
+            let target = evidence::target(&found, owners.services, &endpoints)?;
+            Some((target, Some(WHY.into())))
+        });
+        match found {
+            Some((t, why)) if t != *id => out.links.push((t, link(route, point, why))),
+            _ => metrics.routes.unresolved += 1,
+        }
+    }
+    metrics.routes.linked += out.links.len();
+    out
+}
+
+/// Every route with each service that owns its file; routes without one are counted.
+fn owned<'a>(
+    routes: &'a [ConfigRoute],
+    owners: &Owners,
+    metrics: &mut Metrics,
+) -> Vec<(ServiceId, &'a ConfigRoute)> {
+    let mut out = Vec::new();
     for route in routes {
         metrics.routes.found += 1;
         let file = match &route.owner_root {
@@ -43,21 +86,36 @@ pub fn plan(routes: &[ConfigRoute], owners: &Owners, metrics: &mut Metrics) -> R
             eprintln!("[matcher] unassigned route: {file}");
             metrics.routes.unassigned += 1;
         }
-        for id in ids.iter().map(|sd| ServiceId(sd.name.clone())) {
-            out.gateways.insert(id.clone());
-            let point = initiator(route, id);
-            if route.target == RouteTarget::Discovered {
-                out.discovered.push(point);
-                continue;
-            }
-            match explicit::target(&route.target, owners.services) {
-                Some(t) if t != point.service => out.links.push((t, link(route, point, None))),
-                _ => metrics.routes.unresolved += 1,
-            }
-        }
+        out.extend(ids.iter().map(|sd| (ServiceId(sd.name.clone()), route)));
     }
-    metrics.routes.linked += out.links.len();
     out
+}
+
+/// The address of `route` with the paths of all routes to it in the same file: another file
+/// can be another profile, with another service there.
+fn evidence<'a>(
+    gateway: &'a ServiceId,
+    route: &'a ConfigRoute,
+    owned: &'a [(ServiceId, &ConfigRoute)],
+) -> Option<Evidence<'a>> {
+    let (RouteTarget::ServiceId(address) | RouteTarget::Url(address)) = &route.target else {
+        return None;
+    };
+    if route.hint == TargetHint::None {
+        return None;
+    }
+    let paths = owned
+        .iter()
+        .filter(|(id, r)| id == gateway && r.file_path == route.file_path)
+        .filter(|(_, r)| r.hint == TargetHint::PortAndPath)
+        .filter(|(_, r)| evidence::is_same_address(&r.target, &route.target))
+        .filter_map(|(_, r)| r.path.as_deref())
+        .filter(|path| !path.contains(OPEN));
+    Some(Evidence {
+        gateway,
+        address,
+        paths: paths.collect(),
+    })
 }
 
 fn initiator(route: &ConfigRoute, service: ServiceId) -> ConnectionPoint {

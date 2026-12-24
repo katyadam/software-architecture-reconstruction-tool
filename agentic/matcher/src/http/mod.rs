@@ -1,6 +1,7 @@
 //! HTTP adapter: REST call -> endpoint candidates by path segment unification.
 //! Copied from `synthesizer/src/sdg/matching.rs`; free to diverge.
 
+mod pattern;
 mod segments;
 
 use std::collections::BTreeSet;
@@ -13,6 +14,7 @@ use models::interaction_kind::{
 };
 
 use crate::services::Services;
+pub use pattern::covers;
 use segments::{has_evidence, has_word_evidence, is_var, literals, match_tag, segments};
 
 /// How a candidate was found.

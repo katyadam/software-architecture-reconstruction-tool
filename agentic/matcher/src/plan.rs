@@ -58,7 +58,7 @@ pub fn plan(
         attribution,
     };
     let points = points::build(ir, &owners, &substituter, &mut metrics);
-    let routed = routes::plan(&ir.config_routes, &owners, &mut metrics);
+    let routed = routes::plan(&ir.config_routes, &owners, &points.receivers, &mut metrics);
     let mut out = Out {
         links: routed.links,
         ..Out::default()

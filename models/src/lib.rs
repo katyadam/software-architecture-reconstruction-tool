@@ -36,7 +36,7 @@ pub use communication::{
     CommunicationProtocol, DestinationField, ExchangeType, MessageDestinationKind, MessageEdge,
     MessageRole, UnresolvedField,
 };
-pub use config_route::{ConfigRoute, RouteTarget};
+pub use config_route::{ConfigRoute, RouteTarget, TargetHint};
 pub use configuration::ConfigurationData;
 pub use endpoints::Endpoint;
 pub use entities::{Entity, Field};

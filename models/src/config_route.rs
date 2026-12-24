@@ -12,9 +12,31 @@ pub struct ConfigRoute {
     pub owner_root: Option<String>,
     /// Path pattern, e.g. `/orders/**`, when the route has one.
     pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "TargetHint::is_none")]
+    pub hint: TargetHint,
     /// Who declared it, e.g. `zuul`, `spring-cloud-gateway`, `nginx`.
     pub framework: String,
     pub target: RouteTarget,
+}
+
+/// What can tell the target when its host is a loopback address or not known, weakest first.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum TargetHint {
+    /// Nothing, e.g. for a deployed proxy, whose loopback address is its own container.
+    #[default]
+    None,
+    /// The port; the target gets another path than the gateway, or the adapter cannot tell.
+    Port,
+    /// The port and the path, which the target gets unchanged.
+    PortAndPath,
+}
+
+impl TargetHint {
+    fn is_none(&self) -> bool {
+        *self == Self::None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

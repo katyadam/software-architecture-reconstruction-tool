@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use models::RouteTarget;
 use models::placeholders::Properties;
+use models::{RouteTarget, TargetHint};
 
 use super::Found;
 
@@ -40,7 +40,12 @@ fn route(id: &str, fields: &BTreeMap<&str, &str>) -> Option<Found> {
         (None, Some(url)) => RouteTarget::Url(url),
         (None, None) => RouteTarget::ServiceId(id.to_string()),
     };
-    Some((path, target))
+    Some(Found {
+        path,
+        // `stripPrefix` is on by default.
+        hint: TargetHint::Port,
+        target,
+    })
 }
 
 /// Whether implicit discovery routes are switched off (`ignored-services: '*'`).
@@ -72,7 +77,7 @@ mod tests {
             ("zuul.routes.catalog", "/catalog/**"),
             ("zuul.routes.home.url", "forward:/home"),
         ]);
-        let got = routes(&p);
+        let got: Vec<_> = routes(&p).into_iter().map(|r| (r.path, r.target)).collect();
         assert_eq!(
             got,
             vec![
