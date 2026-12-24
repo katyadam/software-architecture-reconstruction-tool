@@ -20,6 +20,7 @@ use crate::pipeline::pass3::{
     callables::{FileEvaluation, build_merged_enums},
     callers::Callers,
     env::{ConstantsEnv, Env, build_file_env},
+    env_lookups::mark_unknown,
     evaluations::Evaluations,
     object_origins::origins_of,
     pass_module::PerFileModuleConsts,
@@ -48,8 +49,11 @@ pub(super) fn evaluate_restcalls(
     // No envs: only languages with a constant rule write `uri_parts`.
     let values = PathValues::new(project_ir, external_constants, HashMap::new());
     let (attrs, consts) = (per_file_attrs, per_file_module_consts);
-    let env_of =
-        |file: &TypedFileRecord| build_file_env(file, project_ir, &constants_env, attrs, consts);
+    let env_of = |file: &TypedFileRecord| {
+        let mut env = build_file_env(file, project_ir, &constants_env, attrs, consts);
+        mark_unknown(&mut env, file);
+        env
+    };
     let files = &project_ir.files;
     let evaluations =
         Evaluations::new(files, &global_callables, &env_of, external_constants, false);

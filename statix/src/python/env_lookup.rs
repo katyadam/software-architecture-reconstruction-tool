@@ -19,10 +19,7 @@ pub fn env_lookup(mut node: Node, code: &str) -> Option<EnvLookup> {
             let mut lookup = env_lookup(field(node, "left")?, code)?;
             // `""` is false: the right side is used.
             lookup.default = lookup.default.filter(|d| !d.is_empty());
-            lookup.default = lookup
-                .default
-                .or_else(|| string(field(node, "right")?, code));
-            Some(lookup)
+            Some(with_default(lookup, field(node, "right")?, code))
         }
         "conditional_expression" => conditional_lookup(node, code),
         _ => None,
@@ -61,18 +58,24 @@ fn subscript_lookup(node: Node, code: &str) -> Option<EnvLookup> {
     if !is_environ(text(field(node, "value")?, code)) {
         return None;
     }
-    Some(EnvLookup {
-        name: string(field(node, "subscript")?, code)?,
-        default: None,
-    })
+    let name = string(field(node, "subscript")?, code)?;
+    Some(EnvLookup::of(&name))
+}
+
+/// `lookup` with the default `value`, if it has none yet.
+fn with_default(mut lookup: EnvLookup, value: Node, code: &str) -> EnvLookup {
+    if lookup.default.is_none() {
+        lookup.default = string(value, code);
+        lookup.has_open_default |= lookup.default.is_none() && value.kind() != "none";
+    }
+    lookup
 }
 
 fn conditional_lookup(node: Node, code: &str) -> Option<EnvLookup> {
     let [value, condition, otherwise] = named_operands(node)[..] else {
         return None;
     };
-    let mut lookup = env_lookup(otherwise, code)?;
-    lookup.default = lookup.default.or_else(|| string(value, code));
+    let lookup = with_default(env_lookup(otherwise, code)?, value, code);
     let tested = condition.named_child(0)?;
     let test = code.get(tested.end_byte()..condition.end_byte())?;
     let is_unset = condition.kind() == "not_operator"
@@ -94,12 +97,13 @@ fn call_lookup(node: Node, code: &str) -> Option<EnvLookup> {
     if !reads_env {
         return None;
     }
-    Some(EnvLookup {
-        name: string(*args.first()?, code)?,
-        default: args.get(1).and_then(|arg| {
+    let lookup = EnvLookup::of(&string(*args.first()?, code)?);
+    Some(match args.get(1) {
+        Some(arg) => {
             let value = field(*arg, "value").filter(|_| arg.kind() == "keyword_argument");
-            string(value.unwrap_or(*arg), code)
-        }),
+            with_default(lookup, value.unwrap_or(*arg), code)
+        }
+        None => lookup,
     })
 }
 
@@ -128,6 +132,29 @@ mod tests {
 
     fn read(expression: &str) -> Option<(String, Option<String>)> {
         env_lookup_in(expression).map(|l| (l.name, l.default))
+    }
+
+    #[test]
+    fn default_that_is_no_literal_is_open() {
+        let has_default = |form: &str| env_lookup_in(form).map(|l| l.has_default());
+        for form in [
+            "os.getenv('X', DEF)",
+            "os.getenv('X', default=DEF)",
+            "os.getenv('X') or DEF",
+            "os.getenv('X', '') or DEF",
+            "DEF if os.getenv('X') is None else os.getenv('X')",
+            "os.getenv('X', 'd')",
+        ] {
+            assert_eq!(has_default(form), Some(true), "{form}");
+        }
+        for form in [
+            "os.environ['X']",
+            "os.getenv('X', None)",
+            "os.getenv('X', '')",
+            "os.getenv('X') or None",
+        ] {
+            assert_eq!(has_default(form), Some(false), "{form}");
+        }
     }
 
     #[test]

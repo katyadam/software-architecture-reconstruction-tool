@@ -3,7 +3,8 @@
 use models::ir::ast::Expr;
 
 use crate::{
-    symbolic::{SymbolicEvaluator, leaves, one_of},
+    env_lookup::is_hole,
+    symbolic::{SymbolicEvaluator, has_text, leaves, one_of},
     visitor::Visitor,
 };
 
@@ -20,6 +21,7 @@ impl SymbolicEvaluator<'_> {
     /// where only exact values count: there would be none.
     pub(crate) fn visit_or(&mut self, sides: &[Expr]) -> Expr {
         let mut values = Vec::new();
+        let mut unknown = None;
         for (at, side) in sides.iter().enumerate() {
             let value = self
                 .visit_expr(side)
@@ -36,6 +38,9 @@ impl SymbolicEvaluator<'_> {
             for value in leaves(&value) {
                 let is_true = is_true(value);
                 is_always_true &= is_true;
+                if matches!(value, Expr::Literal(text) if is_hole(text)) {
+                    unknown = Some(value.clone());
+                }
                 let is_passed = matches!(value, Expr::Var(name) if name == PASSED);
                 if is_true || is_passed && !self.ctx.exact {
                     values.push(value.clone());
@@ -45,7 +50,8 @@ impl SymbolicEvaluator<'_> {
                 break;
             }
         }
-        one_of(values).unwrap_or_default()
+        let value = one_of(values).unwrap_or_default();
+        unknown.filter(|_| !has_text(&value)).unwrap_or(value)
     }
 }
 
@@ -56,7 +62,9 @@ pub fn is_flag(value: &Expr) -> bool {
 /// Is `value` known and true?
 fn is_true(value: &Expr) -> bool {
     match value {
-        Expr::Literal(text) => !matches!(text.as_str(), "" | "None" | "False" | "0"),
+        Expr::Literal(text) => {
+            !matches!(text.as_str(), "" | "None" | "False" | "0") && !is_hole(text)
+        }
         value => !matches!(value, Expr::Empty | Expr::Var(_)),
     }
 }

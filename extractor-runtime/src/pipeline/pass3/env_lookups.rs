@@ -10,7 +10,7 @@ use models::ir::{
     ast::Expr,
     project::{ProjectIR, TypedFileRecord},
 };
-use statix::env_lookup::{ENV_READ, EnvUse, is_env_key, key, unknown_key};
+use statix::env_lookup::{ENV_READ, EnvUse, hole, is_env_key, key, unknown_key};
 
 use crate::pipeline::pass3::{
     env::{ConstantsEnv, Env, build_file_env},
@@ -167,6 +167,26 @@ pub(super) fn resolve_constants(env: &mut Env, file: &TypedFileRecord) {
         .collect();
     for (name, value) in resolved {
         env.insert(name, (Some("String".to_string()), Expr::Literal(value)));
+    }
+}
+
+/// Constants that are declared as a lookup without a known value become a hole, like the lookup
+/// itself in a URL: `{os.environ["BASE"]}` (#327). Those with a default in the code keep their
+/// text.
+pub(super) fn mark_unknown(env: &mut Env, file: &TypedFileRecord) {
+    let Some(evaluator) = evaluation_for(file.language) else {
+        return;
+    };
+    let is_unknown = |text: &str| {
+        let lookup = evaluator.env_lookup(text);
+        lookup.is_some_and(|lookup| !lookup.has_default())
+    };
+    for (_, value) in env.values_mut() {
+        if let Expr::Literal(text) = value
+            && is_unknown(text)
+        {
+            *text = hole(text);
+        }
     }
 }
 

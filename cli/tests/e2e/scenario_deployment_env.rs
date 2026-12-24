@@ -473,3 +473,103 @@ async fn constants_of_the_same_name_link_by_value() {
         }
     }
 }
+
+/// A constant without a known value is a hole in a URL, like the lookup itself (#327).
+#[tokio::test]
+async fn constant_without_a_value_is_an_unknown_base() {
+    let call = |value: &str, body: &str| {
+        format!(
+            "import os\nimport requests\n\nDEF = 'http://beta:80'\nB = {value}\n\n\ndef get(url):\n    requests.get(url)\n\n\ndef f():\n    {body}\n"
+        )
+    };
+    let hole = "{os.environ['BASE']}/items";
+    let known = "http://beta:80/items";
+    let deployed = deploy("alpha", "x", "value: 'http://beta:80'").replace("TOPIC", "BASE");
+    let lookup = "os.environ['BASE']";
+    let plus = "requests.get(B + '/items')";
+    for (value, body, manifest, expected) in [
+        (lookup, plus, "", hole),
+        (lookup, "requests.get(f'{B}/items')", "", hole),
+        (lookup, "get(B + '/items')", "", hole),
+        (
+            lookup,
+            "requests.get(f'http://{B}/items')",
+            "",
+            "http://{os.environ['BASE']}/items",
+        ),
+        ("os.getenv('BASE')", plus, "", "{os.getenv('BASE')}/items"),
+        // Known text beside it stays, also in a variable.
+        (
+            lookup,
+            "u = B + '/v9'\n    requests.get(f'{u}/items')",
+            "",
+            "{os.environ['BASE']}/v9/items",
+        ),
+        (
+            lookup,
+            "u = DEF + '/items?k=' + B\n    requests.get(u)",
+            "",
+            "http://beta:80/items?k={os.environ['BASE']}",
+        ),
+        (
+            lookup,
+            "b = B or None\n    requests.get(b + '/items')",
+            "",
+            hole,
+        ),
+        // A known alternative counts alone.
+        (
+            lookup,
+            "if B:\n        b = B\n    else:\n        b = DEF\n    u = b + '/items'\n    requests.get(u)",
+            "",
+            known,
+        ),
+        (
+            lookup,
+            "b = B or DEF\n    requests.get(b + '/items')",
+            "",
+            known,
+        ),
+        (lookup, plus, deployed.as_str(), known),
+        (
+            "os.getenv('BASE', 'http://no:80')",
+            plus,
+            deployed.as_str(),
+            known,
+        ),
+        // The name of a default is no literal, but the base is not unknown.
+        (
+            "os.getenv('BASE', DEF)",
+            plus,
+            "",
+            "os.getenv('BASE', DEF)/items",
+        ),
+    ] {
+        let code = call(value, body);
+        let mut files = vec![("src/alpha/call.py", code.as_str())];
+        if !manifest.is_empty() {
+            files.push(("k/a.yaml", manifest));
+        }
+        let got = run(&files).await;
+        // `get` without a caller.
+        let targets = got.targets.iter().filter(|target| *target != "url");
+        assert_eq!(targets.collect::<Vec<_>>(), [expected], "{value}, {body}");
+    }
+}
+
+/// Branches with paths of their own are no alternatives for one call: both count (#327).
+#[tokio::test]
+async fn unknown_base_with_a_path_of_its_own_stays() {
+    for base in ["B", "os.environ['BASE']"] {
+        let code = format!(
+            "import os\nimport requests\n\nB = os.environ['BASE']\n\n\ndef f(c):\n    if c:\n        b = {base}\n        u = f'{{b}}/orders'\n    else:\n        b = 'http://beta:80'\n        u = f'{{b}}/items'\n    requests.get(u)\n"
+        );
+        let got = run(&[("src/alpha/call.py", &code)]).await;
+        let known = "http://beta:80/items".to_string();
+        assert!(got.targets.contains(&known), "{base}: {:?}", got.targets);
+        if base == "B" {
+            let unknown = "{os.environ['BASE']}/orders".to_string();
+            assert_eq!(got.targets, BTreeSet::from([known, unknown]));
+        }
+    }
+}

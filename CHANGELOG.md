@@ -76,6 +76,7 @@
 - A REST call to an unknown host needs more than an equal version segment (`v1`, `v1.0`) to be linked: `http://vault:8200/v1/{engine}/{key}` no longer links every service with a `/v1/...` endpoint (#313)
 - Python: URL parts glued without a slash, `f"{BASE}{path}"` (#322)
 - A word before a hole, `/users{query}`, is evidence for an endpoint (#318)
+- Python: a constant from an environment variable without a known value is an unknown base, so its calls match by path (#327)
 
 # 0.6.0
 
