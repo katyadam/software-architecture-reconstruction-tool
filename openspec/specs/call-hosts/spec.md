@@ -40,7 +40,7 @@ A REST call whose literal host is a public name that no configured url has SHALL
 - **THEN** the call is matched against the endpoints of `shop`
 
 ### Requirement: Any other host leaves the choice to the path
-A REST call whose host is missing, partly unknown, written with upper-case letters, an IP address or another name that is not configured SHALL be matched by its path against the endpoints of all other services. Loopback hosts keep their own rule.
+A REST call whose host is missing, partly unknown, no lower-case DNS name, an IP address or another name that is not configured SHALL be matched by its path against the endpoints of all other services. Loopback hosts keep their own rule.
 
 #### Scenario: Alias
 - **WHEN** a call targets `http://stock:8080/items`, no service has the host `stock`, and `beta` serves `/items`
@@ -49,3 +49,11 @@ A REST call whose host is missing, partly unknown, written with upper-case lette
 #### Scenario: Host with a hole
 - **WHEN** a call targets `http://{env}.example.com/items`
 - **THEN** every other service that serves `/items` is linked
+
+#### Scenario: Python name without a value
+- **WHEN** Python code calls `"http://" + env + ".example.com" + PATH`, `PATH` is `/items` and `env` has no value
+- **THEN** the target is `http://{env}.example.com/items`, and every other service that serves `/items` is linked
+
+#### Scenario: Host in Go code
+- **WHEN** Go code calls `http://env.example.com/items` or `http://beta.addr/items`, which can stem from the variables `env` and `beta.addr`
+- **THEN** neither the public name nor `<host>.<namespace>` decides, and every other service that serves `/items` is linked

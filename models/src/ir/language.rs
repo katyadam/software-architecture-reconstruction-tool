@@ -27,6 +27,12 @@ impl Language {
         }
     }
 
+    /// Does a target keep a mark, like braces or quotes, where a name has no value? Go
+    /// extraction writes the bare name: `env.example.com` for `env + ".example.com"`.
+    pub fn marks_unknown_names(self) -> bool {
+        self != Language::Go
+    }
+
     /// Is the file at `path` test code?
     ///
     /// Lives here, not in `LanguageRules`, because the synthesizer needs it and

@@ -106,7 +106,7 @@ fn scope<'a>(
 
     if is_reflexive(target, services.urls(own), services.all_urls()) {
         (same_method().filter(|e| e.service == *own).collect(), true)
-    } else if let Some(host) = limiting_host(target, services.all_urls()) {
+    } else if let Some(host) = limiting_host(target, call.element.file(), services.all_urls()) {
         (
             same_method().filter(|e| owns_host(e, &host)).collect(),
             true,

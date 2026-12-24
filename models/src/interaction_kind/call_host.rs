@@ -1,6 +1,7 @@
 //! What the host of a call says about the services the call can reach.
 
 use super::host_of;
+use crate::ir::language::Language;
 
 /// Endings of public names. Country codes are recognised by their length. Newer endings
 /// (`dev`, `app`) are left out, because clusters use such words as namespaces.
@@ -9,8 +10,8 @@ const PUBLIC_ENDINGS: &[&str] = &["com", "org", "net", "edu", "gov", "mil"];
 /// The host that a call is limited to: a host in `all_urls`, also when written as a cluster
 /// name (`beta.ns`, `beta.ns.svc`, `beta.ns.svc.cluster.local`), or a public host that nobody
 /// in `all_urls` has. `None` if the host is missing, partly unknown, or can be another name
-/// of a service; then only the path can tell.
-pub fn limiting_host(target_uri: &str, all_urls: &[String]) -> Option<String> {
+/// of a service; then only the path can tell. `caller_file` gives the language of the call.
+pub fn limiting_host(target_uri: &str, caller_file: &str, all_urls: &[String]) -> Option<String> {
     let written = host_of(target_uri).trim_end_matches('.');
     let host = written.to_ascii_lowercase();
     let known = |name: &str| {
@@ -22,13 +23,17 @@ pub fn limiting_host(target_uri: &str, all_urls: &[String]) -> Option<String> {
     if known(&host) {
         return Some(host);
     }
-    // Code writes DNS names in lower case; `c.CartService` is an expression without a value.
-    if written.contains(|c: char| c == '{' || c.is_ascii_uppercase()) {
+    // Code writes DNS names in lower case; `c.CartService`, `pick(env).example.com` and
+    // `{env}.example.com` hold an expression without a value.
+    let is_name =
+        |c: char| c.is_alphanumeric() && !c.is_uppercase() || matches!(c, '-' | '_' | '.');
+    if !written.chars().all(is_name) {
         return None;
     }
     let labels: Vec<&str> = host.split('.').collect();
     match labels[..] {
         [service, _, "svc", ..] => known(service).then(|| service.to_string()),
+        _ if !Language::from_path(caller_file).marks_unknown_names() => None,
         _ if is_public(&labels) => Some(host),
         [service, _] => known(service).then(|| service.to_string()),
         _ => None,
@@ -50,7 +55,19 @@ mod tests {
 
     fn limit(host: &str) -> Option<String> {
         let urls = ["http://beta:8080", "https://shop.example.com"].map(String::from);
-        limiting_host(&format!("http://{host}/items"), &urls)
+        limiting_host(&format!("http://{host}/items"), "a.py", &urls)
+    }
+
+    #[test]
+    fn go_host_can_hold_a_name_without_a_value() {
+        let urls = ["http://beta:8080".to_string()];
+        let limit = |host: &str| limiting_host(&format!("http://{host}/items"), "a.go", &urls);
+        for host in ["env.example.com", "node.net", "beta.addr"] {
+            assert_eq!(limit(host), None, "{host}");
+        }
+        for host in ["beta:80", "beta.shop.svc.cluster.local"] {
+            assert_eq!(limit(host).as_deref(), Some("beta"), "{host}");
+        }
     }
 
     #[test]
@@ -71,7 +88,13 @@ mod tests {
 
     #[test]
     fn public_host_is_never_a_service() {
-        for host in ["example.com", "beta.example.com", "beta.com", "a.co.uk"] {
+        for host in [
+            "example.com",
+            "bücher.example.com",
+            "beta.example.com",
+            "beta.com",
+            "a.co.uk",
+        ] {
             assert_eq!(limit(host).as_deref(), Some(host));
         }
     }
@@ -91,11 +114,17 @@ mod tests {
             "{host}",
             "beta.CartService",
             "s.cfg.DB",
+            "pick(env).example.com",
+            "\"env\".example.com",
+            "%s.example.com",
             "beta.{ns}",
             "{env}.example.com",
         ] {
             assert_eq!(limit(host), None, "{host}");
         }
-        assert_eq!(limiting_host("/items", &["http://beta".into()]), None);
+        assert_eq!(
+            limiting_host("/items", "a.py", &["http://beta".into()]),
+            None
+        );
     }
 }

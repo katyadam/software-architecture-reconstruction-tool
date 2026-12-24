@@ -28,13 +28,15 @@ HTTP edges in the saved results of `branch-and-return-values` (75 corpora, `cli`
 4. `name.ns`: `name`, if configured, else none.
 5. Otherwise none.
 
-A trailing dot is ignored. A host with a hole or an upper-case letter can only match step 1: Go leaves an expression without a value as source text (`c.CartService`). Names are compared as a whole, never by prefix.
+A trailing dot is ignored. A host that is no lower-case DNS name can only match step 1: it has a hole (`{env}.example.com`) or holds an expression as source text (`c.CartService`, `pick(env).example.com`, Python `"env".example.com`). Names are compared as a whole, never by prefix.
 
 Public means: ends in `com`, `org`, `net`, `edu`, `gov` or `mil`, or has at least three labels and a two-letter ending (country code). `billing.qa` and `billing.dev` can be a service in a namespace, so they are not public. The price: `example.io` and `api.example.dev` still fall back. The full list of endings would need a dependency and would claim names like `billing.dev`.
 
 An IP address keeps the fallback: it can be the machine that a service of the project runs on.
 
 `localhost` was never a model for this: `is_reflexive` runs first and sends it to the caller's own endpoints.
+
+Python wrote the bare name too, if the last part of a `+` chain is a name: `"http://" + env + ".example.com" + PATH`. It now writes `http://{env}.example.com/...`, in hosts with a dot only. There it is the last evaluation step, so it is known which names have no value.
 
 ## Weak edges
 
@@ -46,6 +48,8 @@ HTTP links have no class for weak evidence; `guess` and `unresolved` exist for m
 | --- | --- |
 | `limiting_host` | `models/src/interaction_kind/call_host.rs` |
 | Callers: `scope` | `synthesizer/src/sdg/matching.rs`, `agentic/matcher/src/http/mod.rs` (a copy of the former) |
+| `Language::marks_unknown_names` | `models/src/ir/language.rs` |
+| `mark_names_in_host` | `python-extractor/src/extraction/restcalls/evaluation/uri_generator.rs` |
 | Urls of all configuration entries with the same name | `agentic/matcher/src/services.rs` |
 | The same for `cli` | `synthesizer/src/sdg/builder.rs` |
 
@@ -55,4 +59,14 @@ The last two are needed because a host counts as configured if any entry has it,
 
 - A configured gateway without endpoints now keeps its calls: the service behind it is no longer linked by the path. That is what issue #204 asks for, and what already happened if the gateway had one endpoint with that method. Following the gateway's routes would be a new feature.
 - A caller that uses its own Kubernetes name, or its own host with another port, is linked to nobody. Before, it was linked to other services.
-- Go writes `http://%s.example.com` with an unknown lower-case variable `env` as `http://env.example.com`, which looks like a public host.
+- Go calls to a public host still fall back to the path, see below.
+
+## Go
+
+Go evaluation leaves a name without a value as bare text. `fmt.Sprintf("http://%s.example.com", env)`, `"http://" + env + ".example.com"` and `"http://" + node.net` read as `env.example.com` and `node.net`, just like literal hosts. So steps 3 and 4 do not apply to Go: only an equal host or a `.svc` name limits the call. The language is known from the caller's file, as for test code.
+
+Marking such names as holes in `go-extractor` was tried and dropped:
+- All Sprintf arguments: later passes replace names inside the text, so `{c.CartService}` became `{cart:8080}`; 7 tests failed.
+- Only names in hosts that read as public: most evaluation scopes hold literals without quotes, so the known constant `shop.example.com` became a hole too, and a call to that configured host was linked to other services. It also changed path holes and topics that end in `.org`.
+
+It needs values that carry whether they are known through the whole Go evaluation.

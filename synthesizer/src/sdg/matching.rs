@@ -92,7 +92,7 @@ fn scope<'a>(
                 .collect(),
             true,
         )
-    } else if let Some(host) = limiting_host(target, all_urls) {
+    } else if let Some(host) = limiting_host(target, &call.data.file_path, all_urls) {
         (
             same_method().filter(|e| owns_host(e, &host)).collect(),
             true,
