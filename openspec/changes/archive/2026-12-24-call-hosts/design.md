@@ -2,7 +2,7 @@
 
 ## What the benchmark says
 
-HTTP edges in the saved results of `branch-and-return-values` (74 scored corpora, `cli` and `agentic`) that a call with a literal host outside the configuration supports. Self edges from `localhost` are left out.
+HTTP edges in the saved results of `branch-and-return-values` (75 corpora, `cli` and `agentic`) that a call with a literal host outside the configuration supports. Self edges from `localhost` are left out.
 
 | Corpus | Host in the call | Edges | Only support | Oracle |
 | --- | --- | --- | --- | --- |
