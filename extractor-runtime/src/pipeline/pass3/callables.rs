@@ -64,6 +64,8 @@ pub(super) struct FileEvaluation<'a> {
     pub evaluator: &'static dyn LanguageSpecificEvaluator,
     language: Language,
     pub env: Env,
+    /// The constants that the user gives.
+    given: &'a HashMap<String, String>,
     /// The functions of the file.
     own: Vec<ParsedCallable>,
     /// By hash of the nested function: the outer variables it reads.
@@ -76,7 +78,7 @@ impl<'a> FileEvaluation<'a> {
     pub fn new(
         file: &TypedFileRecord,
         global_callables: &'a IndexedCallables<'a>,
-        env: Env,
+        (env, given): (Env, &'a HashMap<String, String>),
         exact: bool,
         files: &[TypedFileRecord],
     ) -> Option<Self> {
@@ -85,6 +87,7 @@ impl<'a> FileEvaluation<'a> {
             evaluator: evaluation_for(file.language)?,
             language: file.language,
             env,
+            given,
             own: file.callables.clone(),
             captured: HashMap::new(),
             exact,
@@ -159,7 +162,7 @@ impl<'a> FileEvaluation<'a> {
             };
             let value = (Some("String".to_string()), value);
             // A constant that the user gives for an attribute counts more.
-            if !name.contains('.') || !env.contains_key(name) {
+            if !name.contains('.') || !self.given.contains_key(name) {
                 env.insert(name.clone(), value);
             }
         }

@@ -8,7 +8,7 @@ use statix::{
     callees::Callees,
     expr::{flatten_attr_to_dot_key, literals},
     python::{env_lookup::env_lookup_in, parser::parse_expression},
-    symbolic::AnalysisResult,
+    symbolic::{AnalysisResult, is_none},
 };
 
 use super::helper_calls::bind_url;
@@ -161,7 +161,7 @@ fn get_resolved_parts(
             .filter(|name| !name.contains(['{', '}']))
             .unwrap_or(part)
             .trim_end_matches(".value");
-        let expr = analysis_result.final_env.get(lookup_key);
+        let expr = value_of(lookup_key, analysis_result);
 
         if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
             all_parts.push(vec![part[1..part.len() - 1].to_string()]);
@@ -204,6 +204,12 @@ fn get_resolved_parts(
     }
     mark_names_in_host(&mut all_parts, &unknown);
     all_parts
+}
+
+/// `None` is no text, so a name with that value has none that is known.
+fn value_of<'r>(name: &str, analysis: &'r AnalysisResult) -> Option<&'r (Option<String>, Expr)> {
+    let value = analysis.final_env.get(name);
+    value.filter(|(_, value)| !is_none(value))
 }
 
 /// Writes the names without a value, at `unknown`, as `{name}` in a host with a dot:
@@ -278,7 +284,7 @@ fn resolve_fstring(
                 }
 
                 let var_name = expr_str.trim().trim_end_matches(".value");
-                let resolved = match analysis_result.final_env.get(var_name) {
+                let resolved = match value_of(var_name, analysis_result) {
                     Some((_, Expr::Literal(s))) => vec![s.clone()],
                     Some((_, Expr::Joined { vals })) if !literals(vals).is_empty() => {
                         literals(vals)

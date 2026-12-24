@@ -54,7 +54,7 @@ pub struct DeclaredTypes {
     /// Go: variables the file assigns or takes the address of, as written.
     /// Java: fields declared here (`Outer.field`) whose declaration does not give their value,
     /// and the bare name of each field of another object or type that the file assigns.
-    /// Python: only those bare names.
+    /// Python: only those bare names, and each module variable that a function binds as `global x`.
     pub assigned: BTreeSet<String>,
     /// Fields declared here (`Outer.field`) that other files can assign. Java only.
     pub exposed: BTreeSet<String>,

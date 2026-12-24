@@ -34,4 +34,9 @@ pub trait Evaluate {
 
     /// The value of `expr` in `file` where the names have the values in `names`.
     fn value(&self, file: &TypedFileRecord, expr: &Expr, names: &Env) -> Expr;
+
+    /// What `find` gives for `key`, a file and what is looked for there, found once for all
+    /// files. Empty while it is being found: files can need each other, and
+    /// what is found from that is not kept.
+    fn once(&self, key: (&str, &'static str), find: &dyn Fn() -> Env) -> Env;
 }

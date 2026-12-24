@@ -14,9 +14,10 @@ use crate::{
     blocks::{MAX_LEAVES, has_break, may_run, may_stop_after_each},
     call_site::{either, never_passed},
     error::ParseError,
+    or_value::OR_CALL,
     python::{env_lookup::env_lookup, matcher::python_convert_full_header_to_mangled_name},
     strings,
-    symbolic::has_effect,
+    symbolic::{has_effect, is_own_field},
     util::{named_operands, node_field_text, node_text, node_text_without_comments, site},
 };
 
@@ -172,7 +173,6 @@ pub(super) fn parse_block(
                 let none = || Ok(Expr::Literal("None".to_string()));
                 let expr = named_operands(child)
                     .first()
-                    .filter(|n| n.kind() != "none")
                     .map_or_else(none, |n| parse_expr(*n, source))?;
                 stmts.push(Stmt::Return(expr));
             }
@@ -355,7 +355,8 @@ fn left_is_pattern(assignment: Node) -> bool {
         .is_some_and(|left| left.kind().contains("pattern"))
 }
 
-/// Names `a, b = ..` binds, by position. Empty unless every target is a plain name.
+/// Names and own attributes that `a, self.b = ..` binds, by position. Empty unless every target is
+/// one of those.
 fn unpacked_names(assignment: Node, source: &str) -> Vec<String> {
     let left = assignment
         .child_by_field_name("left")
@@ -366,9 +367,12 @@ fn unpacked_names(assignment: Node, source: &str) -> Vec<String> {
     let names: Option<Vec<String>> = named_operands(left)
         .into_iter()
         .map(|n| {
-            node_text(n, source)
-                .ok()
-                .filter(|_| n.kind() == "identifier")
+            node_text(n, source).ok().filter(|name| {
+                n.kind() == "identifier"
+                    || n.kind() == "attribute"
+                        && is_own_field(name)
+                        && name.matches('.').count() == 1
+            })
         })
         .collect();
     names.unwrap_or_default()
@@ -422,6 +426,34 @@ fn parse_tuple(node: Node, source: &str) -> Result<Expr, ParseError> {
     })
 }
 
+/// `a or b or (c or d)`. Which value `and` has is not known, also as a side of `or`.
+fn parse_or(node: Node, source: &str) -> Result<Expr, ParseError> {
+    let is_or = |node: Node| {
+        node.kind() == "boolean_operator"
+            && node_field_text(node, "operator", source).is_ok_and(|operator| operator == "or")
+    };
+    if !is_or(node) {
+        return Ok(Expr::Empty);
+    }
+    // The tree of a chain is as deep as the chain is long: a loop keeps the stack small.
+    let mut args = Vec::new();
+    let mut pending = vec![node];
+    while let Some(node) = pending.pop() {
+        if is_or(node) || node.kind() == "parenthesized_expression" {
+            pending.extend(named_operands(node).into_iter().rev());
+        } else if matches!(node.kind(), "boolean_operator" | "conditional_expression") {
+            return Ok(Expr::Empty);
+        } else {
+            args.push(parse_expr(node, source)?);
+        }
+    }
+    Ok(Expr::Call {
+        name: OR_CALL.to_string(),
+        receiver: None,
+        args,
+    })
+}
+
 /// Parses the text of a single Python expression.
 pub fn parse_expression(text: &str) -> Option<Expr> {
     let mut parser = tree_sitter::Parser::new();
@@ -453,6 +485,8 @@ pub(super) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         "integer" => Ok(Expr::Literal(node_text(node, source)?)),
         "true" => Ok(Expr::Literal("True".to_string())),
         "false" => Ok(Expr::Literal("False".to_string())),
+        "none" => Ok(Expr::Literal("None".to_string())),
+        "boolean_operator" => parse_or(node, source),
         "identifier" => Ok(Expr::Var(node_text(node, source)?)),
 
         "await" => {
@@ -586,7 +620,11 @@ fn parse_conditional(
     let condition_node = node
         .child_by_field_name("condition")
         .ok_or(ParseError::FieldNotFound("if condition".to_string()))?;
-    let condition = parse_expr(condition_node, source)?;
+    let condition = match parse_expr(condition_node, source)? {
+        // Which side is true does not tell which branch runs.
+        Expr::Call { name, .. } if name == OR_CALL => Expr::Empty,
+        condition => condition,
+    };
 
     let consequence_node = node
         .child_by_field_name("consequence")

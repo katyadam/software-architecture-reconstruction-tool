@@ -9,9 +9,9 @@ use extractor_runtime::pipeline::{
 };
 use models::ir::evaluted::EvaluatedIR;
 
-const UNKNOWN: &str = "{self.base}/items";
+pub const UNKNOWN: &str = "{self.base}/items";
 
-fn evaluated(files: &[(&str, &str)]) -> EvaluatedIR {
+pub fn evaluated(files: &[(&str, &str)]) -> EvaluatedIR {
     let records = files
         .iter()
         .map(|(path, code)| dispatch_syntactic(code, path).unwrap().unwrap());
@@ -24,7 +24,7 @@ fn evaluated(files: &[(&str, &str)]) -> EvaluatedIR {
 
 /// Targets and topics of `code`, where `<URL>` is a method that gets `self.base + "/items"` and
 /// `<TOPIC>` one that sends to `self.base`.
-fn found(code: &str, others: &[(&str, &str)]) -> [Vec<String>; 2] {
+pub fn found(code: &str, others: &[(&str, &str)]) -> [Vec<String>; 2] {
     let url = "    def load(self):\n        requests.get(f'{self.base}/items')\n";
     let topic = "    def send(self, v):\n        self.producer.send(self.base, v)\n";
     [url, topic].map(|method| {
@@ -40,14 +40,15 @@ fn found(code: &str, others: &[(&str, &str)]) -> [Vec<String>; 2] {
     })
 }
 
-fn check(code: &str, others: &[(&str, &str)], values: &[&str]) {
+pub fn check(code: &str, others: &[(&str, &str)], values: &[&str]) {
     let [urls, topics] = found(code, others);
     let expected: Vec<_> = values.iter().map(|v| format!("{v}/items")).collect();
     assert_eq!(urls, expected, "{code}");
     assert_eq!(topics, values, "{code}");
 }
 
-const CLASS: &str = "class C:\n    def __init__(self, base):\n        self.base = base\n\n<USE>";
+pub const CLASS: &str =
+    "class C:\n    def __init__(self, base):\n        self.base = base\n\n<USE>";
 
 #[test]
 fn arguments_of_the_constructor() {
@@ -233,6 +234,15 @@ fn constants_of_the_user_count_more() {
     let record = dispatch_syntactic(code, "svc/m.py").unwrap().unwrap();
     let ir = build_project_ir(vec![record]);
     let given = HashMap::from([("Conf.base".to_string(), "http://a".to_string())]);
+    let calls = evaluate(&ir, &given, &HashMap::new(), &Default::default()).restcalls;
+    assert_eq!(calls[0].target_uri, "http://a/items");
+    // Also of an object that another file has by another name.
+    let config = "class Conf:\n    base = 'http://b'\n\nconf = Conf()\n";
+    let code = "import requests\nfrom config import conf as c\n\ndef load():\n    requests.get(c.base + '/items')\n";
+    let files = [("svc/m.py", code), ("svc/config.py", config)];
+    let records = files.map(|(path, code)| dispatch_syntactic(code, path).unwrap().unwrap());
+    let ir = build_project_ir(records.into());
+    let given = HashMap::from([("conf.base".to_string(), "http://a".to_string())]);
     let calls = evaluate(&ir, &given, &HashMap::new(), &Default::default()).restcalls;
     assert_eq!(calls[0].target_uri, "http://a/items");
 }

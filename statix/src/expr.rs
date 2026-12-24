@@ -1,6 +1,6 @@
 use models::{Parameter, ir::ast::Expr};
 
-use crate::strings::unquote;
+use crate::{strings::unquote, symbolic::is_none};
 
 /// Callee name of a concatenation whose operands may be unknown, unlike in `Expr::Concat`.
 /// No source identifier starts with `$` by convention.
@@ -79,11 +79,12 @@ pub fn flatten_attr_to_dot_key(object: &Expr, field: &str) -> String {
     }
 }
 
-/// The literals among `vals`, also in joined values inside them, each once.
+/// The literals among `vals`, also in joined values inside them, each once. `None` is no text.
 pub fn literals(vals: &[Expr]) -> Vec<String> {
     let mut found = Vec::new();
     for val in vals {
         let more = match val {
+            value if is_none(value) => vec![],
             Expr::Literal(text) => vec![text.clone()],
             Expr::Joined { vals } => literals(vals),
             _ => vec![],

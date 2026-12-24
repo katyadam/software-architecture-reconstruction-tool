@@ -21,6 +21,7 @@ use crate::{
     },
     helper_text::{FILL_CALL, JOIN_CALL, has_hole},
     matcher::CallableMatcher,
+    or_value::OR_CALL,
     visitor::Visitor,
 };
 
@@ -145,6 +146,7 @@ impl<'a> SymbolicEvaluator<'a> {
             _ => return value.clone(),
         };
         let value_of = |name: &str| match self.env.get(name)? {
+            (_, value) if is_none(value) => None,
             (_, Expr::Literal(value)) if self.ctx.tolerant || !value.contains('{') => {
                 Some(value.clone())
             }
@@ -512,7 +514,7 @@ impl SymbolicEvaluator<'_> {
         }
         let is_partial = self.ctx.matcher.keeps_partial_values();
         // `None` is no text, also not as one of several values.
-        let is_none = matches!(&last, Expr::Literal(text) if text == "None");
+        let is_none = is_none(&last);
         let last = if is_none { Expr::Empty } else { last };
         // An unknown value would be lost beside a known one.
         let is_unknown = !is_none && literals(std::slice::from_ref(&last)).is_empty();
@@ -535,6 +537,18 @@ impl SymbolicEvaluator<'_> {
 /// Tuples are struct literals without a type whose fields are named by position.
 fn is_tuple(type_name: &Option<String>, fields: &[(String, Expr)]) -> bool {
     type_name.is_none() && fields.first().is_some_and(|(name, _)| name == "0")
+}
+
+impl SymbolicEvaluator<'_> {
+    /// `value` as a part of a text, which the `None` of Python can't be.
+    pub(crate) fn text_part(&self, value: Expr) -> Expr {
+        // Only Python declares by assignment; elsewhere it is a text like any other.
+        if !self.ctx.matcher.assignment_declares() || !leaves(&value).into_iter().any(is_none) {
+            return value;
+        }
+        let texts = leaves(&value).into_iter().filter(|value| !is_none(value));
+        one_of(texts.cloned().collect()).unwrap_or_default()
+    }
 }
 
 impl<'a> Visitor for SymbolicEvaluator<'a> {
@@ -598,6 +612,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
     fn visit_concat(&mut self, left: &Expr, right: &Expr) -> Result<Self::Out, Self::Error> {
         let (left_type, left) = self.visit_operand(left)?;
         let (right_type, right) = self.visit_operand(right)?;
+        let (left, right) = (self.text_part(left), self.text_part(right));
 
         let concat_datatype = concat_datatype(&left_type, &right_type);
 
@@ -632,6 +647,9 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             // Any text is true as a condition, "false" too: `join` must not decide on it.
             let value = value.filter(|v| !matches!(v.to_lowercase().as_str(), "true" | "false"));
             return Ok((None, value.map_or(Expr::Empty, Expr::Literal)));
+        }
+        if name == OR_CALL {
+            return Ok((Some("String".to_string()), self.visit_or(args)));
         }
         if name == CONCAT_CALL {
             return Ok((Some("String".to_string()), self.lenient_concat(args)));
@@ -831,8 +849,8 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         catch_branch: &[Stmt],
     ) -> Result<Option<Expr>, EvalError> {
         // Handlers that only raise do not lead behind the `try`.
-        // ponytail: for exact values no handler without an effect does, as an old `None` would
-        // leave the new value unknown; a value for `None` would allow the join.
+        // ponytail: for exact values no handler without an effect does, as an old value that is
+        // not known would hide the new one; so an old known value is lost there.
         if self.ctx.matcher.assignment_declares()
             && !has_effect(catch_branch)
             && (self.ctx.exact || never_passed(catch_branch))
@@ -1010,7 +1028,7 @@ fn fits(expr: &Expr, left: &mut usize) -> bool {
 }
 
 /// One of `vals`, each once: helpers that call helpers would multiply them.
-fn one_of(vals: Vec<Expr>) -> Option<Expr> {
+pub(crate) fn one_of(vals: Vec<Expr>) -> Option<Expr> {
     let mut vals = distinct(vals);
     match vals.len() {
         0 | 1 => vals.pop(),
@@ -1024,6 +1042,11 @@ fn distinct(vals: Vec<Expr>) -> Vec<Expr> {
         .into_iter()
         .cloned()
         .collect()
+}
+
+/// Is `value` the `None` of Python? It is no text, but known, unlike `Expr::Empty`.
+pub fn is_none(value: &Expr) -> bool {
+    matches!(value, Expr::Literal(text) if text == "None")
 }
 
 /// Can `value` be part of a text? An early `return ""` or `return null` can't.

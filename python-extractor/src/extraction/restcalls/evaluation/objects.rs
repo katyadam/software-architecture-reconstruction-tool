@@ -9,13 +9,15 @@ use models::{
 };
 use statix::{
     objects::{Env, Evaluate, Object},
+    or_value::PASSED,
     python::parser::{KEYWORD, parse_expression},
-    symbolic::{has_text, leaves},
+    symbolic::{has_text, is_none, leaves},
 };
 
 use super::{
+    made_objects::is_bound_in,
     names::{Class, Names, is_same},
-    object_values::{Made, Values, field},
+    object_values::{MAX_CHAIN, Made, Values, typed},
     scope::Scope,
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
@@ -36,9 +38,10 @@ pub fn objects_of<'a>(
 ) -> HashMap<String, Vec<Object>> {
     let values = Values {
         names: Names::new(files),
+        files,
         evaluate,
     };
-    let finder = Finder { values, files };
+    let finder = Finder { values };
     let of_classes = finder.class_variables(file);
     let mut objects = HashMap::new();
     for hash in functions {
@@ -57,17 +60,16 @@ pub fn objects_of<'a>(
     objects
 }
 
-/// Those of `names` whose values are all known.
+/// Those of `names` whose values are all known. `None` is no text, so it hides no other value.
 fn known(names: Env) -> Object {
     let text = |value: &Expr| match value {
         Expr::Literal(text) if has_text(value) => Some(text.clone()),
         _ => None,
     };
     let texts = |value: &Expr| {
-        leaves(value)
-            .into_iter()
-            .map(text)
-            .collect::<Option<Vec<_>>>()
+        let values = leaves(value).into_iter().filter(|value| !is_none(value));
+        let texts = values.map(text).collect::<Option<Vec<_>>>();
+        texts.filter(|texts| !texts.is_empty())
     };
     let names = names.into_iter();
     names
@@ -77,13 +79,45 @@ fn known(names: Env) -> Object {
 
 struct Finder<'a, 'e> {
     values: Values<'a, 'e>,
-    files: &'a [TypedFileRecord],
 }
 
 impl<'a> Finder<'a, '_> {
+    /// What the function `hash` of `file` sees of each object that it can run on, and of the
+    /// others that have a name there.
+    fn seen_by(&self, file: &'a TypedFileRecord, hash: &str, depth: usize) -> Vec<Env> {
+        let own = self.own_seen_by(file, hash, depth).into_iter();
+        own.map(|own| self.with_named(file, hash, own)).collect()
+    }
+
+    /// `own` and the attributes of the objects that have a name in the function `hash`.
+    fn with_named(&self, file: &'a TypedFileRecord, hash: &str, mut own: Env) -> Env {
+        let mut named = self.values.module_objects(file);
+        let mut callables = file.callables.iter();
+        let function = callables.find(|c| c.metadata.hash == hash);
+        let is_module = |f: &&ParsedCallable| f.metadata.name == MODULE_CALLABLE_NAME;
+        let function = function.filter(|f| !is_module(f));
+        let around = std::iter::successors(function, |f| Some(function_around(file, f)?.0));
+        let around: Vec<_> = around.collect();
+        for function in around.into_iter().rev() {
+            named.retain(|name, _| !is_bound_in(function, name));
+            let hash = &function.metadata.hash;
+            let Some(function) = self.values.evaluate.function(file, hash) else {
+                continue;
+            };
+            let mut known = named.clone();
+            known.extend(own.clone());
+            for parameter in &function.metadata.parameters {
+                known.entry(parameter.name.clone()).or_default();
+            }
+            named.extend(self.values.objects_in(file, function, &known));
+        }
+        own.extend(named);
+        own
+    }
+
     /// The attributes of each object that the function `hash` of `file` can run on, in a
     /// constructor also its parameters. One without names if it is in no class.
-    fn seen_by(&self, file: &'a TypedFileRecord, hash: &str, depth: usize) -> Vec<Env> {
+    fn own_seen_by(&self, file: &'a TypedFileRecord, hash: &str, depth: usize) -> Vec<Env> {
         let method = method_around(file, hash);
         let class = method.and_then(|method| {
             let scope = Scope::of_caller(file, &method.metadata.hash);
@@ -139,16 +173,17 @@ impl<'a> Finder<'a, '_> {
         };
         for (file, call) in &makers {
             for args in self.arguments(file, call, depth - 1) {
-                add(self.values.object(class, Some(&args)));
+                add(self.values.object(class, Some(&args), MAX_CHAIN));
             }
         }
         if makers.is_empty() {
-            add(self.values.object(class, None));
+            add(self.values.object(class, None, MAX_CHAIN));
         }
         let mut related: Vec<_> = self.values.names.lineage(class);
         related.extend(makers.iter().map(|(file, _)| (*file, "")));
         for object in &mut made {
-            self.forget_assigned(&mut object.attributes, &related);
+            self.values
+                .forget_assigned(&mut object.attributes, &related);
         }
         made
     }
@@ -157,7 +192,7 @@ impl<'a> Finder<'a, '_> {
     fn files_beside(&self, (declaring, _): Class<'a>) -> impl Iterator<Item = &'a TypedFileRecord> {
         let is_test = |file: &TypedFileRecord| file.language.is_test_path(&file.file_path);
         let with_tests = is_test(declaring);
-        let files = self.files.iter();
+        let files = self.values.files.iter();
         files.filter(move |file| with_tests || !is_test(file))
     }
 
@@ -206,7 +241,8 @@ impl<'a> Finder<'a, '_> {
         let hash = hash.or(module.map(|module| module.metadata.hash.as_str()));
         let function = hash.and_then(|hash| evaluate.function(file, hash));
         let Some(function) = function else {
-            return vec![self.values.arguments(file, call, &evaluate.names_of(file))];
+            let names = evaluate.names_of(file);
+            return vec![self.values.arguments(file, arguments_of(call), &names)];
         };
         let objects = self
             .seen_by(file, &function.metadata.hash, depth)
@@ -215,10 +251,11 @@ impl<'a> Finder<'a, '_> {
             // Its callers can pass anything, not only the defaults.
             let parameters = function.metadata.parameters.iter().map(|p| &p.name);
             for name in parameters.chain(passed_from_outside(file, &function)) {
-                known.entry(name.clone()).or_default();
+                let passed = || typed(Expr::Var(PASSED.to_string()));
+                known.entry(name.clone()).or_insert_with(passed);
             }
             let names = evaluate.names_at(file, &function, Some(call.offset()), &known);
-            self.values.arguments(file, call, &names)
+            self.values.arguments(file, arguments_of(call), &names)
         });
         arguments.collect()
     }
@@ -234,7 +271,8 @@ impl<'a> Finder<'a, '_> {
             };
             let mut variables = self.values.class_body(class);
             self.values.forget_unsure(class, &mut variables);
-            self.forget_assigned(&mut variables, &self.values.names.lineage(class));
+            let related = self.values.names.lineage(class);
+            self.values.forget_assigned(&mut variables, &related);
             let variables = known(variables).into_iter();
             object.extend(variables.map(|(key, texts)| {
                 let variable = key.split_once('.').map_or("", |(_, variable)| variable);
@@ -242,31 +280,6 @@ impl<'a> Finder<'a, '_> {
             }));
         }
         object
-    }
-
-    /// Drops the attributes that a file sets from outside, if it knows one of `related`.
-    fn forget_assigned(&self, attributes: &mut Env, related: &[Class<'a>]) {
-        let is_related = |file| related.iter().any(|(other, _)| std::ptr::eq(file, *other));
-        for file in self.files {
-            let mut assigned = file.declared_types.assigned.iter().map(|name| field(name));
-            if file.language.is_test_path(&file.file_path)
-                || !assigned.any(|name| attributes.contains_key(&name))
-            {
-                continue;
-            }
-            let imports = || {
-                let mut imports = file.imports.iter();
-                imports.any(|import| {
-                    let target = self.values.names.imported(&import.codeword, file);
-                    target.is_some_and(|(target, _)| is_related(target))
-                })
-            };
-            if is_related(file) || imports() {
-                for name in &file.declared_types.assigned {
-                    attributes.remove(&field(name));
-                }
-            }
-        }
     }
 }
 

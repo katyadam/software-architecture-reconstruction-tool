@@ -44,7 +44,8 @@ pub(super) fn evaluate_message_edges(
     let (attrs, consts) = (per_file_attrs, per_file_module_consts);
     let env_of =
         |file: &TypedFileRecord| build_file_env(file, project_ir, &constants_env, attrs, consts);
-    let evaluations = Evaluations::new(&project_ir.files, &global_callables, &env_of, true);
+    let files = &project_ir.files;
+    let evaluations = Evaluations::new(files, &global_callables, &env_of, external_constants, true);
     let files = MessageFiles {
         project_ir,
         resolver: &resolver,
