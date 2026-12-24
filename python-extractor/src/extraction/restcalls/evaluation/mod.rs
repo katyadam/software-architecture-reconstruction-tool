@@ -6,6 +6,7 @@ mod made_objects;
 pub mod method_call;
 pub(crate) mod methods;
 mod names;
+pub mod object_index;
 mod object_values;
 pub mod objects;
 mod scope;

@@ -1,5 +1,7 @@
 //! What a name stands for in a file, and which method an object of a class has.
 
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
 use models::{
     Import, ParsedCallable,
     ir::{project::TypedFileRecord, syntax::DeclaredClass},
@@ -15,14 +17,24 @@ pub(super) type Class<'a> = (&'a TypedFileRecord, &'a str);
 /// With the class that declares it.
 pub(super) type Method<'a> = (Class<'a>, &'a ParsedCallable);
 
-pub(super) struct Names<'a>(Modules<'a>);
+pub(super) struct Names<'a> {
+    modules: Modules<'a>,
+    /// See [`Names::subclasses`].
+    pub(super) subclasses: RefCell<HashMap<ClassId<'a>, Rc<Vec<Class<'a>>>>>,
+}
+
+/// The file, as two can have one path, and the name.
+pub(super) type ClassId<'a> = (*const TypedFileRecord, &'a str);
 
 /// Not sure which method it is, or if there is one.
 struct Unsure;
 
 impl<'a> Names<'a> {
     pub fn new(files: &'a [TypedFileRecord]) -> Self {
-        Self(Modules::new(files.iter(), vec![]))
+        Self {
+            modules: Modules::new(files.iter(), vec![]),
+            subclasses: RefCell::default(),
+        }
     }
 
     /// The method `name` of an object of `class`; `None` if that is not sure.
@@ -130,7 +142,7 @@ impl<'a> Names<'a> {
     ) -> Option<(&'a TypedFileRecord, &'i Import)> {
         let mut imports = importer.imports.iter();
         let import = imports.find(|import| import.codeword == codeword)?;
-        Some((self.0.target_of(import, importer)?, import))
+        Some((self.modules.target_of(import, importer)?, import))
     }
 }
 

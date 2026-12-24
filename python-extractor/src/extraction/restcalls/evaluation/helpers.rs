@@ -1,6 +1,6 @@
 //! What the call of a helper runs in Python, and with which values.
 
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use models::{
     Callable, Import, Namespace, Parameter, ParsedCallable,
@@ -108,12 +108,21 @@ impl<'a> Names<'a> {
             .any(|other| of(*other) != of(class))
     }
 
-    /// The classes outside of tests with `class` as a base, also of a base.
+    /// The classes outside of tests with `class` as a base, also of a base. `files`: those of the
+    /// names.
     pub(super) fn subclasses(
         &self,
         class: Class<'a>,
         files: &'a [TypedFileRecord],
-    ) -> Vec<Class<'a>> {
+    ) -> Rc<Vec<Class<'a>>> {
+        let mut known = self.subclasses.borrow_mut();
+        let found = known.entry((std::ptr::from_ref(class.0), class.1));
+        found
+            .or_insert_with(|| Rc::new(self.find_subclasses(class, files)))
+            .clone()
+    }
+
+    fn find_subclasses(&self, class: Class<'a>, files: &'a [TypedFileRecord]) -> Vec<Class<'a>> {
         let running = files
             .iter()
             .filter(|f| !f.language.is_test_path(&f.file_path));

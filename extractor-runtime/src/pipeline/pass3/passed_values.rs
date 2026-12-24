@@ -50,8 +50,8 @@ pub(super) struct Route {
 /// The results of a function that runs on this object, with these defaults of its parameters.
 type Evaluate<'e, T> = &'e dyn Fn(&Object, Option<&ParsedCallable>) -> Vec<T>;
 
-pub(super) struct PassedValues<'a> {
-    pub evaluations: &'a Evaluations<'a>,
+pub(super) struct PassedValues<'e, 'a> {
+    pub evaluations: &'e Evaluations<'a>,
     callers: Callers<'a>,
     pub enums: &'a HashMap<String, Vec<String>>,
     /// What each function sees of the objects that it can run on.
@@ -80,9 +80,9 @@ struct Given {
     object: Object,
 }
 
-impl<'a> PassedValues<'a> {
+impl<'e, 'a> PassedValues<'e, 'a> {
     pub fn new(
-        evaluations: &'a Evaluations<'a>,
+        evaluations: &'e Evaluations<'a>,
         callers: Callers<'a>,
         enums: &'a HashMap<String, Vec<String>>,
     ) -> Self {

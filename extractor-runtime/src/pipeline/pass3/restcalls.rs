@@ -82,7 +82,7 @@ pub(super) fn evaluate_restcalls(
 fn evaluate_file_restcalls<'a>(
     file: &'a TypedFileRecord,
     values: &PathValues<'a>,
-    passed: &PassedValues<'a>,
+    passed: &PassedValues<'_, 'a>,
 ) -> Vec<Element<Evaluated>> {
     let files = &values.project_ir.files;
     let (evaluations, enums) = (passed.evaluations, passed.enums);
@@ -123,7 +123,7 @@ fn evaluate_file_restcalls<'a>(
 fn passed_on<'a>(
     function: (&'a TypedFileRecord, &str),
     objects: &[MadeObject],
-    passed: &PassedValues<'a>,
+    passed: &PassedValues<'_, 'a>,
     evaluate: &dyn Fn(&Object) -> Vec<Evaluated>,
     evaluate_passed: &dyn Fn(&Object, &ParsedCallable) -> Vec<Evaluated>,
 ) -> Vec<(Evaluated, Vec<Files>)> {

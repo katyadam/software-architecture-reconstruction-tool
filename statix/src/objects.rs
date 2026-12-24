@@ -17,6 +17,17 @@ pub type Object = BTreeMap<String, Vec<String>>;
 /// An object, and each set of files that makes it.
 pub type MadeObject = (Object, Vec<Files>);
 
+/// Finds the objects that the functions of a project can run on.
+pub trait FindObjects<'a> {
+    /// The names that each of `functions`, hashes in `file`, sees of them: once per kind.
+    fn objects_of(
+        &self,
+        file: &'a TypedFileRecord,
+        functions: &[&str],
+        evaluate: &dyn Evaluate,
+    ) -> HashMap<String, Vec<MadeObject>>;
+}
+
 /// Evaluates the code of any file of the project.
 pub trait Evaluate {
     /// The function `hash` of `file`, with the calls of helpers bound.

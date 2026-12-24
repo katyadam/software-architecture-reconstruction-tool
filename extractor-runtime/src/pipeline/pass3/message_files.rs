@@ -33,18 +33,18 @@ use crate::{
 };
 
 /// What the evaluation of the edges of any file needs.
-pub(super) struct MessageFiles<'a> {
+pub(super) struct MessageFiles<'e, 'a> {
     pub project_ir: &'a ProjectIR,
-    pub resolver: &'a Resolver<'a>,
+    pub resolver: &'e Resolver<'a>,
     pub callables: &'a IndexedCallables<'a>,
     pub env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
-    pub evaluations: &'a Evaluations<'a>,
-    pub calls_of: &'a CallsOf<'a>,
+    pub evaluations: &'e Evaluations<'a>,
+    pub calls_of: &'e CallsOf<'a>,
 }
 
 /// One file with the values of its names.
-pub(super) struct MessageFile<'a> {
-    files: &'a MessageFiles<'a>,
+pub(super) struct MessageFile<'e, 'a> {
+    files: &'e MessageFiles<'e, 'a>,
     file: &'a TypedFileRecord,
     pub env: Env,
     evaluation: Option<FileEvaluation<'a>>,
@@ -52,8 +52,8 @@ pub(super) struct MessageFile<'a> {
     objects: HashMap<String, Vec<MadeObject>>,
 }
 
-impl<'a> MessageFiles<'a> {
-    pub fn open(&'a self, file: &'a TypedFileRecord) -> MessageFile<'a> {
+impl<'e, 'a> MessageFiles<'e, 'a> {
+    pub fn open(&'e self, file: &'a TypedFileRecord) -> MessageFile<'e, 'a> {
         let functions = file
             .raw_message_edges
             .iter()
@@ -73,7 +73,7 @@ impl<'a> MessageFiles<'a> {
         }
     }
 
-    fn open_with(&'a self, file: &'a TypedFileRecord, evaluates: bool) -> MessageFile<'a> {
+    fn open_with(&'e self, file: &'a TypedFileRecord, evaluates: bool) -> MessageFile<'e, 'a> {
         let env = (self.env_of)(file);
         let evaluation = evaluates
             .then(|| {
@@ -92,7 +92,7 @@ impl<'a> MessageFiles<'a> {
     }
 }
 
-impl MessageFile<'_> {
+impl MessageFile<'_, '_> {
     /// `edge` once for each combination of values that its names can have, for each object that its
     /// function can run on. With the files that make the object.
     pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Found<MessageEdge> {

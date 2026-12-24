@@ -58,6 +58,8 @@ struct ByName<'p> {
     language: Language,
     project_ir: &'p ProjectIR,
     methods: Option<Box<dyn FindMethods<'p> + 'p>>,
+    /// What each call on an object runs, by the address of the call.
+    run: RefCell<HashMap<*const CallStatement, Option<&'p ParsedCallable>>>,
     /// By the name that the function or class has where it is declared.
     calls: HashMap<&'p str, Vec<CallIn<'p>>>,
 }
@@ -83,6 +85,7 @@ impl<'p> ByName<'p> {
             language,
             project_ir,
             methods: rules(language).methods(&project_ir.files),
+            run: RefCell::default(),
             calls,
         }
     }
@@ -122,10 +125,13 @@ impl<'p> ByName<'p> {
         if !matches!(callee.namespace, Namespace::Class(_)) {
             return false;
         }
-        let method = methods.method_on_self(object, name, (file, call));
-        let method = method.or_else(|| {
-            let class = class_of(object, call, file, self.project_ir)?;
-            methods.method_of(class, name)
+        let mut run = self.run.borrow_mut();
+        let method = run.entry(call).or_insert_with(|| {
+            let method = methods.method_on_self(object, name, (file, call));
+            method.or_else(|| {
+                let class = class_of(object, call, file, self.project_ir)?;
+                methods.method_of(class, name)
+            })
         });
         method.is_some_and(|method| method.metadata == *callee)
     }

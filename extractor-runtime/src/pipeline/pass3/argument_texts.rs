@@ -20,7 +20,7 @@ use crate::pipeline::pass3::{callables::FileEvaluation, passed_values::PassedVal
 const MAX_VALUES: usize = 256;
 
 pub(super) struct ArgumentTexts<'a, 's> {
-    values: &'s PassedValues<'a>,
+    values: &'s PassedValues<'s, 'a>,
     call: &'a ParsedCallStatement,
     hash: &'s str,
     evaluation: Rc<FileEvaluation<'a>>,
@@ -33,7 +33,7 @@ pub(super) struct ArgumentTexts<'a, 's> {
 impl<'a, 's> ArgumentTexts<'a, 's> {
     /// `sources`: arguments of `call`, in the function `hash` of `file`.
     pub fn new(
-        values: &'s PassedValues<'a>,
+        values: &'s PassedValues<'s, 'a>,
         (file, call): CallIn<'a>,
         hash: &'s str,
         sources: &'s [String],

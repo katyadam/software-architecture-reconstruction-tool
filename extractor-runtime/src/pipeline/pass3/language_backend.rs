@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
 use go_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as go_generate_target_uris;
 use java_extractor::extraction::calls::helper_calls::{
@@ -14,7 +14,7 @@ use models::{
 };
 use python_extractor::extraction::restcalls::evaluation::{
     helper_calls::{bind_call as python_bind_call, bind_helpers as python_bind_helpers},
-    objects::objects_of as python_objects_of,
+    object_index::Objects as PythonObjects,
     uri_generator as python_uris,
 };
 use statix::{
@@ -22,7 +22,7 @@ use statix::{
     go::matcher::GoCallableMatcher,
     java::matcher::JavaCallableMatcher,
     matcher::CallableMatcher,
-    objects::{Evaluate, MadeObject},
+    objects::FindObjects,
     python::{env_lookup::env_lookup_in, matcher::PythonCallableMatcher},
     symbolic::AnalysisResult,
 };
@@ -71,15 +71,8 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn with_holes(&self, template: &str) -> String;
     /// An expression of the source.
     fn parsed(&self, source: &str) -> Option<Expr>;
-    /// The names that each of `functions`, hashes in `file`, sees of the object that it runs on:
-    /// once per kind of object.
-    fn objects_of<'a>(
-        &self,
-        file: &'a TypedFileRecord,
-        functions: &[&str],
-        files: &'a [TypedFileRecord],
-        evaluate: &dyn Evaluate,
-    ) -> HashMap<String, Vec<MadeObject>>;
+    /// Finds the objects in `files`; `None` if the language has no rule for them.
+    fn objects<'a>(&self, files: &'a [TypedFileRecord]) -> Option<ObjectFinder<'a>>;
     /// The environment lookup an expression text stands for.
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup>;
     /// The part of an expression text that gives its value, if not the whole.
@@ -94,12 +87,7 @@ type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
 type CallOperands = fn(&RestCall, &TypedFileRecord, &[TypedFileRecord]) -> Vec<(String, Expr)>;
 type BoundHelpers = fn(&TypedFileRecord, &[TypedFileRecord], bool) -> Vec<(String, ParsedCallable)>;
 type BindCall = fn(&str, (&str, &str), &TypedFileRecord, &[TypedFileRecord]) -> Option<BoundCall>;
-type ObjectsOf = for<'a> fn(
-    &'a TypedFileRecord,
-    &[&str],
-    &'a [TypedFileRecord],
-    &dyn Evaluate,
-) -> HashMap<String, Vec<MadeObject>>;
+pub(crate) type ObjectFinder<'a> = Rc<dyn FindObjects<'a> + 'a>;
 type UriGenerator = fn(&str, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 
 struct EvaluatorStrategy {
@@ -110,7 +98,7 @@ struct EvaluatorStrategy {
     bound_call: BindCall,
     with_holes: fn(&str) -> String,
     parsed: fn(&str) -> Option<Expr>,
-    objects_of: ObjectsOf,
+    objects: for<'a> fn(&'a [TypedFileRecord]) -> Option<ObjectFinder<'a>>,
     env_lookup: fn(&str) -> Option<EnvLookup>,
     value_source: fn(&str) -> Option<String>,
     env_use: fn(&str) -> EnvUse,
@@ -166,14 +154,8 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.parsed)(source)
     }
 
-    fn objects_of<'a>(
-        &self,
-        file: &'a TypedFileRecord,
-        functions: &[&str],
-        files: &'a [TypedFileRecord],
-        evaluate: &dyn Evaluate,
-    ) -> HashMap<String, Vec<MadeObject>> {
-        (self.objects_of)(file, functions, files, evaluate)
+    fn objects<'a>(&self, files: &'a [TypedFileRecord]) -> Option<ObjectFinder<'a>> {
+        (self.objects)(files)
     }
 
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup> {
@@ -202,7 +184,7 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     // The generator writes them itself.
     with_holes: str::to_string,
     parsed: statix::java::parser::parse_expression,
-    objects_of: |_, _, _, _| HashMap::new(),
+    objects: |_| None,
     env_lookup: |_| None,
     value_source: |_| None,
     env_use: |_| EnvUse::default(),
@@ -216,7 +198,7 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
     with_holes: python_uris::with_holes,
     parsed: statix::python::parser::parse_expression,
-    objects_of: python_objects_of,
+    objects: |files| Some(Rc::new(PythonObjects::new(files))),
     env_lookup: env_lookup_in,
     value_source: python_extractor::extraction::message_edges::value_source,
     env_use: python_extractor::extraction::container_env::env_use,
@@ -231,7 +213,7 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     bound_call: |_, _, _, _| None,
     with_holes: str::to_string,
     parsed: |_| None,
-    objects_of: |_, _, _, _| HashMap::new(),
+    objects: |_| None,
     // The extractor already reduces lookups to the bare name.
     env_lookup: |_| None,
     value_source: |_| None,

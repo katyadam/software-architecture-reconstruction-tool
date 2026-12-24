@@ -78,7 +78,7 @@ impl<'a> Names<'a> {
         attribute: &str,
         files: &'a [TypedFileRecord],
     ) -> Option<Class<'a>> {
-        let lineage = [self.lineage(class), self.subclasses(class, files)].concat();
+        let lineage = [&self.lineage(class)[..], &self.subclasses(class, files)].concat();
         let mut bound = Vec::new();
         for (_, method) in definitions(&lineage) {
             collect_bindings(&method.ast.statements, 0, &mut bound);

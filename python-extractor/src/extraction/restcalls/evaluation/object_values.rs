@@ -48,7 +48,7 @@ pub(super) struct Made {
 }
 
 pub(super) struct Values<'a, 'e> {
-    pub names: Names<'a>,
+    pub names: &'e Names<'a>,
     pub files: &'a [TypedFileRecord],
     pub evaluate: &'e dyn Evaluate,
 }
