@@ -249,7 +249,7 @@ fn record_anonymous(node: Node, key: String, code: &str, types: &mut DeclaredTyp
     }
 }
 
-fn descendants(root: Node) -> Vec<Node> {
+pub(super) fn descendants(root: Node) -> Vec<Node> {
     let mut nodes = vec![root];
     let mut next = 0;
     while let Some(node) = nodes.get(next).copied() {

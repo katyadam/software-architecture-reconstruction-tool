@@ -5,7 +5,7 @@
 //! `delivery` and `replies` need all files.
 
 mod calls;
-mod delivery;
+pub(super) mod delivery;
 mod handlers;
 mod replies;
 
@@ -187,7 +187,7 @@ fn kafka_edge(
     }
 }
 
-fn named_children<'t>(node: Node<'t>) -> Vec<Node<'t>> {
+pub(super) fn named_children<'t>(node: Node<'t>) -> Vec<Node<'t>> {
     let mut cursor = node.walk();
     let children = node.named_children(&mut cursor);
     children.filter(|c| !c.is_extra()).collect()
