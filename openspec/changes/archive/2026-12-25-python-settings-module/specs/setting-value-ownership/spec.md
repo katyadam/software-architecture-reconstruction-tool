@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Python attributes of an imported module
-In Python a constant that is read as an attribute of an imported project module SHALL have the value that it has at the end of that module, in REST targets, message destinations and module-level values. This SHALL hold for `import pkg.mod`, `import pkg.mod as m`, `from pkg import mod` and relative forms. The module SHALL be looked up from the directories around the importer, and SHALL NOT be a same-named module of another service. The attribute SHALL stay unknown if the module does not assign it exactly once and to a known value, if the imports of that name in the file lead to different modules, if the name stands for an object in a module, or if other code of the file binds the name.
+In Python a constant that is read as an attribute of an imported project module SHALL have the value that it has at the end of that module, in REST targets, message destinations and module-level values. This SHALL hold for `import pkg.mod`, `import pkg.mod as m`, `from pkg import mod` and relative forms. The module SHALL be looked up from the directories around the importer, and SHALL NOT be a same-named module of another service. The attribute SHALL stay unknown if the module does not assign it exactly once and to a known value, if a later `import *` can replace it, if the imports of that name in the file lead to different modules, if the name stands for an object in a module, or if other code of the file binds the name.
 
 #### Scenario: Forms of the import
 - **WHEN** `shop/settings.py` has `BETA_URL = "http://beta"` and a file requests `settings.BETA_URL + "/items"` after `from shop import settings`

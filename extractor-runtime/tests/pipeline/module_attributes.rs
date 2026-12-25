@@ -62,6 +62,7 @@ fn another_object_with_the_name_of_the_module() {
         "def go():\n    for settings in load():\n        requests.get(<URL>)\n",
         "def go():\n    with load() as settings:\n        requests.get(<URL>)\n",
         "settings.BETA_URL = load()\ndef go():\n    requests.get(<URL>)\n",
+        "class settings:\n    BETA_URL = load()\ndef go():\n    requests.get(<URL>)\n",
         "settings = load()\ndef go():\n    requests.get(<URL>)\n",
         "def go(self):\n    requests.get(self.<URL>)\n",
     ] {
@@ -90,11 +91,15 @@ fn value_at_the_end_of_the_module() {
         let expected = ["items", "x"].map(|end| format!("http://{service}/api/{end}"));
         assert_eq!(targets, expected, "{conf}");
     }
+    let conf = "from .defaults import *\nBASE = 'http://a'\n";
+    let ir = evaluated(&[("a/conf.py", conf), ("a/views.py", views)]);
+    assert_eq!(ir.restcalls[0].target_uri, "http://a/items");
     // The second value is not known.
     for again in [
         "BASE += '/v2'",
         "BASE = load() + '/v2'",
         "from .local import BASE",
+        "try:\n    from .local import *\nexcept ImportError:\n    pass",
     ] {
         let conf = format!("BASE = 'http://a'\n{again}\n");
         let ir = evaluated(&[("a/conf.py", &conf), ("a/views.py", views)]);

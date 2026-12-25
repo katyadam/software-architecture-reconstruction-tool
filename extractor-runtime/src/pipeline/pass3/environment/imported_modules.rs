@@ -122,12 +122,14 @@ impl ImportedModules {
 // `settings` hides the module from the others too.
 fn binds(file: &TypedFileRecord, name: &str) -> bool {
     let root = name.split('.').next().unwrap_or(name);
-    file.callables.iter().any(|function| {
-        function.metadata.parameters.iter().any(|p| p.name == root)
-            || bound_names(&function.ast.statements)
-                .iter()
-                .any(|bound| bound.split('.').next() == Some(root))
-    })
+    let is_class = file.entities.iter().any(|class| class.name == root);
+    is_class
+        || file.callables.iter().any(|function| {
+            function.metadata.parameters.iter().any(|p| p.name == root)
+                || bound_names(&function.ast.statements)
+                    .iter()
+                    .any(|bound| bound.split('.').next() == Some(root))
+        })
 }
 
 impl Module {
