@@ -98,11 +98,13 @@ fn call_lookup(node: Node, code: &str) -> Option<EnvLookup> {
         return None;
     }
     let lookup = EnvLookup::of(&string(*args.first()?, code)?);
-    Some(match args.get(1) {
-        Some(arg) => {
-            let value = field(*arg, "value").filter(|_| arg.kind() == "keyword_argument");
-            with_default(lookup, value.unwrap_or(*arg), code)
-        }
+    let default = args.iter().skip(1).find_map(|arg| match arg.kind() {
+        "keyword_argument" if text(field(*arg, "name")?, code) != "default" => None,
+        "keyword_argument" => field(*arg, "value"),
+        _ => Some(*arg),
+    });
+    Some(match default {
+        Some(default) => with_default(lookup, default, code),
         None => lookup,
     })
 }
@@ -152,6 +154,7 @@ mod tests {
             "os.getenv('X', None)",
             "os.getenv('X', '')",
             "os.getenv('X') or None",
+            "os.getenv('X', validate=check)",
         ] {
             assert_eq!(has_default(form), Some(false), "{form}");
         }

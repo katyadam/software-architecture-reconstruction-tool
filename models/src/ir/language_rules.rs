@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::project::TypedFileRecord;
+use super::syntax::{DeclaredClass, EnvField};
 use crate::{CallStatement, Callable, Entity, ParsedCallStatement, ParsedCallable};
 
 /// An import edge between project files: `(importer, imported)`.
@@ -125,6 +126,17 @@ pub trait LanguageRules: Sync {
     /// object has, not data that a caller gives? Default: no.
     fn holds_settings(&self, _class: &Entity) -> bool {
         false
+    }
+
+    /// The fields that an object of `class` reads from the environment if `source` makes it, where
+    /// the class is called `name`. Default: no rule.
+    fn environment_fields(
+        &self,
+        _class: &DeclaredClass,
+        _name: &str,
+        _source: &str,
+    ) -> Vec<EnvField> {
+        Vec::new()
     }
 
     /// Finds the calls in `files` that run a function. Default: no rule, names and imports decide.

@@ -97,6 +97,17 @@ pub struct DeclaredClass {
     /// Attributes that a method sets in a way that its statements do not show, like
     /// `self.x += 1` or `cls.x = 1`.
     pub unread: BTreeSet<String>,
+    /// Method that makes an object -> fields that the object reads from the environment then.
+    pub environment: BTreeMap<String, Vec<EnvField>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvField {
+    pub name: String,
+    /// The variables that give the value, the first one that is set.
+    pub variables: Vec<String>,
+    /// Source of the value without them.
+    pub default: Option<String>,
 }
 
 impl DeclaredClass {

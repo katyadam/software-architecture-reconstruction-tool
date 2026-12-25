@@ -5,18 +5,24 @@
 //! keyed by the importer file path. Pass 3 layers these below project constants and
 //! CLI overrides so that `settings.cds_url` resolves without manual `constants.json`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use env_scraper::ScopedEnv;
 use models::{
     Entity, Scope,
-    ir::project::{ImportKind, ProjectIR, TypedFileRecord},
+    ir::{
+        project::{ImportKind, ProjectIR, TypedFileRecord},
+        syntax::EnvField,
+    },
 };
 use once_cell::sync::Lazy;
 use regex::Regex;
 
 use crate::pipeline::pass3::environment::{
-    constants::SettingValues, env_lookups, settings_parameters::settings_parameters,
+    constants::SettingValues,
+    env_lookups,
+    settings_fields::{emit, fields_of},
+    settings_parameters::settings_parameters,
 };
 
 /// Dotted attribute key (`"settings.cds_url"`) -> stripped literal default.
@@ -45,6 +51,10 @@ struct Binding<'a> {
     var_name: &'a str,
     /// Class name used on the right-hand side (e.g. `"Settings"`).
     class_ref: String,
+    /// The right-hand side.
+    source: &'a str,
+    /// Made by a method of the class, as in `Settings.load()`.
+    by_method: bool,
 }
 
 /// Resolve attribute defaults from class field declarations across the whole project.
@@ -79,34 +89,20 @@ pub fn resolve_all_scoped(
     external_constants: &HashMap<String, String>,
     scraped: &ScopedEnv,
 ) -> PerFileAttrMap {
-    // Stage 1: collect candidate bindings from global-scope assignments.
-    let bindings = collect_bindings(project_ir);
-
     // Index files by path once so Stage 2 lookups are O(1).
     let file_index: FileIndex<'_> = project_ir
         .files
         .iter()
         .map(|f| (f.file_path.as_str(), f))
         .collect();
-
     let file_at: FileAt = &|path| file_index.get(path).copied();
 
-    // Stage 2+3: resolve each binding to an entity and emit dotted constants.
     let mut result = PerFileAttrMap::new();
-    let of_variables = bindings.iter().filter_map(|binding| {
-        let (file, class) = (binding.importer_file, &binding.class_ref);
-        let entity = resolve_entity(file, class, project_ir, file_at)?;
-        Some((file, binding.var_name, entity))
-    });
-    let of_parameters = project_ir.files.iter().flat_map(|file| {
-        let parameters = settings_parameters(file, project_ir, file_at).into_iter();
-        parameters.map(|(name, entity)| (file.file_path.as_str(), name, entity))
-    });
-
-    for (file, name, entity) in of_variables.chain(of_parameters) {
+    for (file, name, entity, fields) in objects(project_ir, file_at) {
         let bucket = result.entry(file.to_string()).or_default();
         let settings = SettingValues::of(file, external_constants, scraped);
         emit_field_defaults(name, entity, bucket, &settings);
+        emit(name, &fields, external_constants, bucket);
     }
 
     for file in &project_ir.files {
@@ -123,6 +119,41 @@ pub fn resolve_all_scoped(
     result
 }
 
+/// Stages 1 and 2: the names that stand for an object of a known class, by file, and the fields
+/// that it reads from the environment.
+fn objects<'a>(
+    project_ir: &'a ProjectIR,
+    file_at: FileAt<'_, 'a>,
+) -> Vec<(&'a str, &'a str, &'a Entity, Vec<EnvField>)> {
+    let environment_fields = |entity: &Entity, made_by: (&str, &str)| {
+        let file = file_at(&entity.file_path);
+        file.map_or(vec![], |file| fields_of(entity, file, made_by))
+    };
+    let mut found = Vec::new();
+    let mut variables = HashSet::new();
+    for binding in collect_bindings(project_ir) {
+        let (file, class) = (binding.importer_file, &binding.class_ref);
+        let Some(entity) = resolve_entity(file, class, project_ir, file_at) else {
+            continue;
+        };
+        let fields = environment_fields(entity, (class, binding.source));
+        if !binding.by_method || !fields.is_empty() {
+            variables.insert((file, binding.var_name));
+            found.push((file, binding.var_name, entity, fields));
+        }
+    }
+    for file in &project_ir.files {
+        for (name, entity) in settings_parameters(file, project_ir, file_at) {
+            // What makes the variable of that name is known better.
+            if !variables.contains(&(file.file_path.as_str(), name)) {
+                let fields = environment_fields(entity, (&entity.name, ""));
+                found.push((file.file_path.as_str(), name, entity, fields));
+            }
+        }
+    }
+    found
+}
+
 /// Stage 1 — iterate all files and collect global-scope constructor bindings.
 fn collect_bindings<'a>(project_ir: &'a ProjectIR) -> Vec<Binding<'a>> {
     let mut bindings = Vec::new();
@@ -134,17 +165,26 @@ fn collect_bindings<'a>(project_ir: &'a ProjectIR) -> Vec<Binding<'a>> {
             }
 
             let class_ref = derive_class_ref(assignment);
-            if let Some(class_ref) = class_ref {
+            let by_method = class_ref.is_none();
+            if let Some(class_ref) = class_ref.or_else(|| class_of_method(&assignment.value)) {
                 bindings.push(Binding {
                     importer_file: &file.file_path,
                     var_name: &key.variable_name,
                     class_ref,
+                    source: &assignment.value,
+                    by_method,
                 });
             }
         }
     }
 
     bindings
+}
+
+/// `Settings` of `Settings.load()`, if it is a class.
+fn class_of_method(value: &str) -> Option<String> {
+    let (class, _) = value.split_once('(')?.0.split_once('.')?;
+    Some(class.trim().to_string())
 }
 
 /// Derive the class reference from an assignment.

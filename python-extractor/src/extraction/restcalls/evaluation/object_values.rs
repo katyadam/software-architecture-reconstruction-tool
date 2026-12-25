@@ -99,25 +99,6 @@ impl<'a> Values<'a, '_> {
         made
     }
 
-    /// The variables of the body of `class` and its bases, as attributes.
-    pub fn class_body(&self, class: Class<'a>) -> Env {
-        let mut attributes = Env::new();
-        for (file, class) in self.names.lineage(class).into_iter().rev() {
-            let variables = &file.declared_types.classes[class].variables;
-            if variables.is_empty() {
-                continue;
-            }
-            let mut names = self.evaluate.names_of(file);
-            for (name, source) in variables {
-                let expr = parse_expression(source).unwrap_or_default();
-                let value = typed(closed(self.evaluate.value(file, &expr, &names)));
-                names.insert(name.clone(), value.clone());
-                attributes.insert(field(name), value);
-            }
-        }
-        attributes
-    }
-
     /// Runs the constructor `init` with `args` on the object.
     fn construct(&self, init: Method<'a>, args: Option<&[Expr]>, made: &mut Made, left: usize) {
         let ((file, class), callable) = init;
@@ -372,7 +353,7 @@ fn own_fields(names: &Env) -> Env {
 }
 
 /// `value` for another function: a name in a hole would be one of that function.
-fn closed(value: Expr) -> Expr {
+pub(super) fn closed(value: Expr) -> Expr {
     let is_name = |hole: &str| {
         hole.chars()
             .all(|c| c.is_alphanumeric() || "_.".contains(c))

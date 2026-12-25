@@ -56,7 +56,11 @@ impl SymbolicEvaluator<'_> {
 }
 
 pub fn is_flag(value: &Expr) -> bool {
-    matches!(value, Expr::Literal(text) if matches!(text.to_lowercase().as_str(), "true" | "false"))
+    matches!(value, Expr::Literal(text) if is_flag_text(text))
+}
+
+pub fn is_flag_text(text: &str) -> bool {
+    matches!(text.to_lowercase().as_str(), "true" | "false")
 }
 
 /// Is `value` known and true?

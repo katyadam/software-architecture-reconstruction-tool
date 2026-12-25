@@ -1,4 +1,5 @@
 pub mod assignment;
+mod class_body;
 mod generated_constructors;
 pub mod helper_calls;
 mod helpers;

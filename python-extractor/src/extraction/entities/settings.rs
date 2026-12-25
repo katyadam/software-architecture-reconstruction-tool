@@ -22,7 +22,11 @@ pub(crate) fn annotated_class(annotation: &str) -> Option<&str> {
 
 pub(crate) fn holds_settings(class: &Entity) -> bool {
     let mut bases = class.superclasses.iter();
-    bases.any(|base| base.rsplit('.').next() == Some(SETTINGS_BASE))
+    bases.any(|base| is_settings_base(base))
+}
+
+pub(super) fn is_settings_base(base: &str) -> bool {
+    base.rsplit('.').next() == Some(SETTINGS_BASE)
 }
 
 #[cfg(test)]

@@ -31,6 +31,7 @@ use crate::pipeline::{
             file_env::build_constants_env,
             imported_modules::ImportedModules,
             pass_attr::PerFileAttrMap,
+            settings_fields::bind_deployed,
         },
         language_backend::evaluation_for,
     },
@@ -330,6 +331,7 @@ fn build_seed_env(base_env: &Env, file_attrs: Option<&HashMap<String, String>>) 
             env.entry(k.clone())
                 .or_insert_with(|| (Some("String".to_string()), Expr::Literal(v.clone())));
         }
+        bind_deployed(&mut env);
     }
     env
 }

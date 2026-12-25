@@ -15,7 +15,7 @@ use statix::{
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
     pass3::{
-        environment::file_env::Env,
+        environment::{file_env::Env, settings_fields::is_replaced},
         language_backend::{LanguageSpecificEvaluator, evaluation_for},
     },
 };
@@ -149,8 +149,10 @@ impl<'a> FileEvaluation<'a> {
                 },
             };
             let value = (Some("String".to_string()), value);
-            // A constant that the user gives for an attribute counts more.
-            if !name.contains('.') || !self.given.contains_key(name) {
+            // A constant that the user gives for an attribute counts more, and so does the
+            // deployment of the service that uses shared settings.
+            let is_given = self.given.contains_key(name) || is_replaced(&self.env, name, values);
+            if !name.contains('.') || !is_given {
                 env.insert(name.clone(), value);
             }
         }

@@ -20,6 +20,7 @@ use crate::pipeline::pass3::{
     environment::{
         file_env::{ConstantsEnv, Env, build_file_env},
         pass_module::PerFileModuleConsts,
+        settings_fields::is_unknown,
     },
     language_backend::evaluation_for,
     messages::{destination::final_destination, files::MessageFiles},
@@ -214,6 +215,9 @@ impl<'a> Resolver<'a> {
             return Resolved::known(cleaned);
         }
 
+        if is_unknown(env, &cleaned) {
+            return Resolved::unknown(cleaned.clone(), &cleaned);
+        }
         let by_name = |text: String| self.resolve_declared(&cleaned, text, file, env);
         resolve_from_env(&cleaned, env)
             .map(by_name)

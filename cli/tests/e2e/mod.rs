@@ -7,6 +7,7 @@ mod scenario_java;
 mod scenario_java_routes;
 mod scenario_kafka_java;
 mod scenario_kafka_python;
+mod scenario_library_settings;
 mod scenario_mixed;
 mod scenario_own_settings;
 mod scenario_python;
