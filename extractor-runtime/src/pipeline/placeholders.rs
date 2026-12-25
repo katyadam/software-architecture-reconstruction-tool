@@ -27,9 +27,10 @@ pub fn scopes_in_memory(files: &[(String, String)]) -> PropertyScopes {
     })
 }
 
-/// Gives message edges whose destination only the configuration tells that destination, and
-/// removes those that it does not bind.
-pub fn bind_message_edges(records: &mut [FileRecord], scopes: &PropertyScopes) {
+/// Completes message edges and endpoints that depend on the configuration of their module, and
+/// removes those that it does not bind or serve.
+pub fn bind_configuration(records: &mut [FileRecord], scopes: &PropertyScopes) {
+    java_extractor::extraction::endpoints::spring_data_rest::bind(records, scopes);
     java_extractor::extraction::message_edges::stream_bindings::bind(records, scopes);
 }
 

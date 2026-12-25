@@ -16,7 +16,7 @@ use crate::extraction::{
     calls::extractor::CallStatementsExtractor,
     endpoints::{
         declaring_type::declared_types,
-        extractor::EndpointsExtractor,
+        file_endpoints,
         route_facts::{qualify_own_constants, route_facts},
     },
     entities::extractor::EntitiesExtractor,
@@ -83,7 +83,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     rayon::scope(|s| {
         s.spawn(|_| assignments = Some(get_assignments_map(&tree, code)));
         s.spawn(|_| imports = Some(ImportsExtractor.extract(code, &tree, file_name)));
-        s.spawn(|_| endpoints = Some(EndpointsExtractor.extract(code, &tree, file_name)));
+        s.spawn(|_| endpoints = Some(file_endpoints(code, &tree, file_name)));
         s.spawn(|_| entities = Some(EntitiesExtractor.extract(code, &tree, file_name)));
         s.spawn(|_| callables = Some(CallablesExtractor.extract(code, &tree, file_name)));
         s.spawn(|_| calls = Some(CallStatementsExtractor.extract_parsed(code, &tree)));

@@ -25,6 +25,7 @@
 - `agentic`: gateway routes to `localhost` or to a placeholder without a value find their service by port and path (#119)
 - Java: domain events, commands and saga replies of Eventuate Tram, linked by channel and message class (#134)
 - Java: Spring Cloud Stream, `StreamBridge.send` and functional beans, linked by the destinations of their bindings (#136)
+- Java: Spring Data REST, repository interfaces have endpoints for collection, items and query methods, with annotation paths, `exported = false` and base path (#214)
 - gRPC: services of one name are told apart by their proto package, read from `.proto` files and generated code (Go, Java, Python); Go: grpc-gateway handlers are clients of the service, client stubs in fields and parameters are known by their type (#129)
 - Env lookups in code read the service's own deployment: Kubernetes `env`, `configMapKeyRef` and `envFrom`, kustomize overlays, and containers launched by code (`agentic` always, `cli` with `--scrape`) (#140)
 - Python: `urllib.request` calls, unpacked tuples, HTTP methods of class-based Django views (#140)

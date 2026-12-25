@@ -30,5 +30,6 @@ mod python_rabbitmq;
 mod python_url_helpers;
 mod rest_client_identification;
 mod spring_cloud_stream;
+mod spring_data_rest;
 mod topic_wrappers;
 mod type_inference;
