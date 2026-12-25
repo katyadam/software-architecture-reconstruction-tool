@@ -319,5 +319,6 @@ pub fn edge(
     }
 }
 
+pub mod service_names;
 #[cfg(test)]
 mod tests;

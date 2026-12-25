@@ -49,7 +49,8 @@ pub struct DeclaredTypes {
     pub constants: BTreeMap<String, BTreeMap<String, String>>,
     /// Dotted type path -> types it extends or implements, as written. Java only.
     pub supertypes: BTreeMap<String, Vec<String>>,
-    /// Simple names in the file that can denote a type, declared here or not.
+    /// Simple names in the file that can denote a type, declared here or not. Go: only
+    /// declared ones.
     pub mentioned: BTreeSet<String>,
     /// Go: variables the file assigns or takes the address of, as written.
     /// Java: fields declared here (`Outer.field`) whose declaration does not give their value,
@@ -70,6 +71,17 @@ pub struct DeclaredTypes {
     pub classes: BTreeMap<String, DeclaredClass>,
     /// Text of the file, until it is extracted again with the constants of its package. Go only.
     pub source: String,
+    /// gRPC services that a `.proto` file, or generated code that is not extracted, defines.
+    pub grpc_services: Vec<GrpcService>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrpcService {
+    /// With the proto package, as on the wire: `shop.orders.v1.OrdersService`.
+    pub full_name: String,
+    /// The `*_package` options of the `.proto` file (`java_package`, ..): where the
+    /// generated code of a language lies.
+    pub language_packages: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default)]

@@ -9,6 +9,7 @@ mod entity_field_resolution;
 mod eventuate_tram;
 mod framework_endpoints;
 mod go_package_constants;
+mod grpc_services;
 mod http_wrappers;
 mod identification;
 mod inline_url_helpers;

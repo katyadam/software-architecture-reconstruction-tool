@@ -86,6 +86,11 @@ fn message_addresses() {
         addr(edge(Grpc, MessageRole::Producer, "Orders")),
         rpc("Orders", "")
     );
+    // A constant has the name of a package segment.
+    assert_eq!(
+        addr(edge(Grpc, MessageRole::Producer, "Queues.queueName/Get")),
+        rpc("Queues.queueName", "Get")
+    );
     let mut rabbit = edge(RabbitMq, MessageRole::Producer, "Queues.queueName");
     rabbit.exchange = Some("ex".into());
     assert_eq!(

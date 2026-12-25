@@ -180,7 +180,7 @@ fn receiver_field_values(
 }
 
 /// Extracts the variable name from a Go method receiver in its callable signature.
-fn method_receiver_name(callable: &ParsedCallable) -> Option<&str> {
+pub(super) fn method_receiver_name(callable: &ParsedCallable) -> Option<&str> {
     callable
         .metadata
         .signature

@@ -151,6 +151,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 ///
 /// Takes all files: a receiver's type can be declared in another one.
 pub fn identify(files: &mut [TypedFileRecord]) {
+    message_edges::grpc_names::resolve(files);
     let java: Vec<&TypedFileRecord> = files
         .iter()
         .filter(|f| f.language == Language::Java)

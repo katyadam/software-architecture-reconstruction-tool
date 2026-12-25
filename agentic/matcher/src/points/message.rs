@@ -5,9 +5,12 @@ use models::substitute::Substituter;
 use models::{CommunicationProtocol, DestinationField, MessageEdge};
 
 /// `edge` with constant substitution in its destination. A field that is one of the
-/// constants is resolved.
+/// constants is resolved. The name of a gRPC service holds no constants.
 pub fn substituted(edge: &MessageEdge, substituter: &Substituter) -> MessageEdge {
     let mut out = edge.clone();
+    if edge.protocol == CommunicationProtocol::Grpc {
+        return out;
+    }
     out.destination = substituter.apply(edge.destination.trim());
     for field in DestinationField::ALL {
         let Some(raw) = edge.field(field) else {

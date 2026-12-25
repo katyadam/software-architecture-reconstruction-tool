@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use models::grpc_stubs::service_names::{same_service, service_of};
 use models::{CommunicationProtocol, MessageDestinationKind, MessageRole};
 
 use super::model::{AssignedMessageEdge, MessageConnection, MessageRequest};
@@ -189,27 +190,10 @@ fn matches(producer: &AssignedMessageEdge, destination: &AssignedMessageEdge) ->
     let destination = &destination.data;
     match producer.destination_kind {
         MessageDestinationKind::GrpcService => {
-            grpc_service_matches(&producer.destination, &destination.destination).then_some(true)
+            let services = [producer, destination].map(|edge| service_of(&edge.destination));
+            same_service(services[0], services[1]).then_some(true)
         }
         MessageDestinationKind::Unknown => None,
         _ => producer.agreement_on_destination(destination),
     }
-}
-
-/// A provider registers a service (`ProductService`), whereas a client invokes a method
-/// (`ProductService/GetProduct`). Match the shared service component.
-fn grpc_service_matches(producer: &str, consumer: &str) -> bool {
-    canonical_grpc_service(producer) == canonical_grpc_service(consumer)
-}
-
-/// Generated Go clients may be stored in fields such as `searchClient`, while their service
-/// registration is `RegisterSearchServer`. Other projects use `SearchService` for both. Treat
-/// the conventional `Service` suffix as optional only for gRPC service matching.
-fn canonical_grpc_service(destination: &str) -> &str {
-    destination
-        .split('/')
-        .next()
-        .unwrap_or_default()
-        .strip_suffix("Service")
-        .unwrap_or_else(|| destination.split('/').next().unwrap_or_default())
 }

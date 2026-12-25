@@ -105,7 +105,7 @@ fn upper_first(value: &str) -> String {
     first.to_uppercase().collect::<String>() + chars.as_str()
 }
 
-fn edge(
+pub(super) fn edge(
     role: MessageRole,
     destination: String,
     call: &CallStatement,

@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
+use models::grpc_stubs::service_names::simple_name;
 use models::grpc_stubs::{self, GrpcStubRules, split_member, strip_call};
 use models::{Assignment, AssignmentKey, CallStatement, MessageEdge, MessageRole};
 use regex::Regex;
@@ -50,12 +51,11 @@ impl JavaGrpcRules {
         Self { grpc_classes }
     }
 
-    /// `S` of `...<S>Grpc`.
+    /// `S` of `<S>Grpc`, with the Java package if it is written.
     fn grpc_class(qualifier: &str) -> Option<&str> {
-        let class = qualifier.rsplit('.').next()?;
-        class
+        qualifier
             .strip_suffix(GRPC_CLASS_SUFFIX)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !simple_name(s).is_empty())
     }
 
     /// `S` of a stub class name `<S>BlockingStub` / `<S>Stub` / ...
@@ -71,7 +71,7 @@ impl JavaGrpcRules {
         let base = base.split('<').next()?.trim();
         let (qualifier, name) = split_member(base).unwrap_or(("", base));
         if let Some(service) = Self::grpc_class(qualifier) {
-            let own_base = name.strip_suffix(SERVER_BASE_SUFFIX) == Some(service);
+            let own_base = name.strip_suffix(SERVER_BASE_SUFFIX) == Some(simple_name(service));
             return (own_base || name == ASYNC_SERVICE).then(|| service.to_string());
         }
         let service = name.strip_suffix(SERVER_BASE_SUFFIX)?;
@@ -107,7 +107,7 @@ impl GrpcStubRules for JavaGrpcRules {
         let (qualifier, name) = split_member(ty).unwrap_or(("", ty));
         let stub_of = Self::stub_class(name)?;
         match Self::grpc_class(qualifier) {
-            Some(service) => (stub_of == service).then(|| service.to_string()),
+            Some(service) => (stub_of == simple_name(service)).then(|| service.to_string()),
             None => self
                 .grpc_classes
                 .contains(stub_of)
