@@ -69,6 +69,9 @@ fn an_unknown_method_needs_a_known_host() {
         let call = format!("requests.request({method}, HOST + '/items')");
         assert_eq!(in_function(&call), known, "{method}");
     }
+    let wrapper = "def call(verb, path):\n    requests.request(verb, 'http://beta' + path)\n";
+    let got = found(&format!("{wrapper}def go(item):\n    call(item, '/items')"));
+    assert_eq!(got, ["UNKNOWN 'http://beta'/items"]);
     let setting = "M = os.getenv('M', 'GET')\ndef go():\n    requests.request(M, HOST + '/items')";
     assert_eq!(found(setting), known);
     for call in [

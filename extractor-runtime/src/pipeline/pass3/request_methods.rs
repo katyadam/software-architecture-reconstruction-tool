@@ -35,10 +35,12 @@ pub(super) fn settled((call, mut bindings): Evaluated) -> Option<Evaluated> {
     if text.is_some_and(|text| !text.contains(['{', '('])) {
         return None;
     }
-    // Beside a variable, a host has a brace or a quote that is left of the source.
+    // Quotes of the source can be left in a URL. Beside a variable, a host has one or a brace.
+    const QUOTES: [char; 2] = ['"', '\''];
     let has_host = || {
-        let host = host_of(&call.target_uri);
-        call.target_uri.starts_with("http") && !host.is_empty() && !host.contains(['{', '"', '\''])
+        let uri = call.target_uri.trim_start_matches(QUOTES);
+        let host = host_of(uri).trim_end_matches(QUOTES);
+        uri.starts_with("http") && !host.is_empty() && !host.contains(['{', '"', '\''])
     };
     (call.http_method != HttpMethod::Unknown || has_host()).then_some((call, bindings))
 }
