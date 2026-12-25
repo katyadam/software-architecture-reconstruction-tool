@@ -86,6 +86,7 @@
 - Python: URL parts glued without a slash, `f"{BASE}{path}"` (#322)
 - A word before a hole, `/users{query}`, is evidence for an endpoint (#318)
 - Python: a constant from an environment variable without a known value is an unknown base, so its calls match by path (#327)
+- Go: third-party modules that `go mod vendor` copied into `vendor` are not analysed; own modules there still are
 
 # 0.6.0
 

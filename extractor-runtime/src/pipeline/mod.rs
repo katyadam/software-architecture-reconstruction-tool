@@ -7,7 +7,7 @@ pub mod pass3;
 pub mod placeholders;
 pub mod routes;
 
-pub use files::{collect_files, collect_syntactic_records};
+pub use files::{collect_files, collect_syntactic_records, third_party};
 pub use pass1::dispatch_syntactic;
 pub use pass2::build_project_ir;
 pub use pass3::evaluate;

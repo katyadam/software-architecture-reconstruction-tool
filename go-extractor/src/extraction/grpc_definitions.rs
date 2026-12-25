@@ -3,7 +3,7 @@
 use models::ir::syntax::{FileRecord, GrpcService};
 use statix::grpc_services::definitions_record;
 
-const GENERATED_SUFFIX: &str = ".pb.go";
+pub(super) const GENERATED_SUFFIX: &str = ".pb.go";
 /// Field of the generated `grpc.ServiceDesc`.
 const SERVICE_NAME: &str = "ServiceName:";
 

@@ -138,6 +138,16 @@ pub trait LanguageRules: Sync {
     ) -> Vec<ImportEdge> {
         Vec::new()
     }
+
+    /// The files of this language among the project files `paths` that are copies of other
+    /// people's libraries, which need no analysis. `read` gives a file's text. Default: none.
+    fn third_party(
+        &self,
+        _paths: &[PathBuf],
+        _read: &dyn Fn(&Path) -> Option<String>,
+    ) -> Vec<PathBuf> {
+        Vec::new()
+    }
 }
 
 /// Every project file path by directory, for import rules that resolve to packages.

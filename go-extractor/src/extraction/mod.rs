@@ -23,6 +23,7 @@ pub mod route_facts;
 mod shared;
 mod source_form;
 mod struct_types;
+pub(crate) mod vendored_modules;
 
 use std::{collections::HashMap, path::Path};
 
