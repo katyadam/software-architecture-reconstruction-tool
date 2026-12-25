@@ -28,8 +28,12 @@ Creating an object SHALL NOT be a RabbitMQ producer by itself, whatever its clas
 - **THEN** there is no edge
 
 ### Requirement: Event classes of the same simple name are different
-If the sent and handled event classes of a Java project include two classes with the same simple name, their queues SHALL have the qualified names of the classes.
+If the sent and handled event classes of a Java project include different classes with the same simple name, their queues SHALL have the qualified names of the classes. Two classes SHALL count as different if one module declares both, or if one of them is both sent and handled. Otherwise they SHALL count as copies of one event.
 
 #### Scenario: Two classes FlightUpdated
 - **WHEN** A sends `lib.ev.FlightUpdated`, B handles that class and C handles `lib.old.FlightUpdated`
 - **THEN** A links to B and not to C
+
+#### Scenario: Copies of one event
+- **WHEN** A sends its own class `a.FlightUpdated`, B handles its own class `b.FlightUpdated`, and no other class of that name exists
+- **THEN** A links to B

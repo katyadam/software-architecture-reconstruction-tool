@@ -7,7 +7,7 @@ use super::{
     eventuate_tram::named_children,
     variable_types::{DeclaredTypes, function_scope_hash},
 };
-use crate::extraction::enclosing_lookup::{get_enclosing_node_by_kind, get_hashed_node_value};
+use crate::extraction::{enclosing_lookup::get_hashed_node_value, fields::descendants};
 
 const SPRING: &str = "org.springframework.amqp";
 const CLIENT: &str = "com.rabbitmq.client";
@@ -32,7 +32,20 @@ const SENDS: &[&str] = &[
 const HINTS: &[&str] = &["abbit", "mqp"];
 /// Types that do not tell what is sent: the value of the variable does.
 pub(super) const CARRIERS: &[&str] = &["Object", "String", "byte[]", "var", "Message"];
+/// Methods that write their object, by the start of their name.
+const CONVERSIONS: &[&str] = &["toJson", "toString", "toByte", "getBytes"];
+/// Types of arguments after the message.
+const OPTIONS: &[&str] = &[
+    "MessagePostProcessor",
+    "CorrelationData",
+    "ParameterizedTypeReference",
+];
 const ANY: &str = "Object";
+
+/// Is `method` like `toJson` in `event.toJson()`?
+pub(super) fn converts(method: &str) -> bool {
+    CONVERSIONS.iter().any(|name| method.starts_with(name))
+}
 
 /// The objects that the RabbitMQ sends in `code` take as message, once per type.
 pub(crate) fn sent(tree: &Tree, code: &str) -> Vec<SentObject> {
@@ -76,8 +89,11 @@ fn message<'t>(
     let scope = function_scope_hash(call, code);
     let object = text("object")?;
     let types = declared.variable_types(object, scope.as_deref());
-    // An inherited `rabbitTemplate` has its type in another file.
-    let is_named = || types.is_empty() && HINTS.iter().any(|hint| object.contains(hint));
+    // An inherited `rabbitTemplate` has its type in another file. Only a channel has `basicPublish`.
+    let is_named = || {
+        let tells = method == "basicPublish" || HINTS.iter().any(|hint| object.contains(hint));
+        types.is_empty() && tells
+    };
     if !types.iter().any(|t| declared.names_one_of(t, CLIENTS)) && !is_named() {
         return None;
     }
@@ -89,12 +105,19 @@ fn message<'t>(
     } else {
         last.min(2)
     };
-    let is_message = |n: &&Node| n.kind() != "lambda_expression";
-    let message = arguments[..=at].iter().rev().find(is_message)?;
-    let function = ["method_declaration", "constructor_declaration"]
-        .iter()
-        .find_map(|kind| get_enclosing_node_by_kind(call, kind))?;
-    Some((function, *message))
+    let is_option = |n: &Node| {
+        let created = n.child_by_field_name("type").map(|t| &code[t.byte_range()]);
+        let declared = declared.variable_types(&code[n.byte_range()], scope.as_deref());
+        let mut types = created.into_iter().chain(declared);
+        matches!(n.kind(), "lambda_expression" | "method_reference")
+            || types.any(|t| OPTIONS.iter().any(|option| t.starts_with(option)))
+    };
+    let message = arguments[..=at].iter().rev().find(|n| !is_option(n))?;
+    // The outermost one: an anonymous class sees the variables of the method around it.
+    let around = std::iter::successors(call.parent(), |n| n.parent());
+    let is_function =
+        |n: &Node| matches!(n.kind(), "method_declaration" | "constructor_declaration");
+    Some((around.filter(is_function).last()?, *message))
 }
 
 struct Objects<'t, 'c> {
@@ -127,8 +150,8 @@ impl<'t, 'c> Objects<'t, 'c> {
                 let name = node.child_by_field_name("name").map(|n| self.text(n));
                 let object = node.child_by_field_name("object");
                 // `event.toJson()`, but not `event.id()` or the `mapper` of `mapper.write(event)`.
-                let converts = name.is_some_and(|n| n.starts_with("to") || n == "getBytes");
-                let is_source = |o: &Node| converts || o.kind() == "method_invocation";
+                let is_source =
+                    |o: &Node| name.is_some_and(converts) || o.kind() == "method_invocation";
                 let object = object.filter(is_source);
                 return arguments
                     .into_iter()
@@ -232,15 +255,4 @@ impl<'t, 'c> Objects<'t, 'c> {
         }
         class.to_string()
     }
-}
-
-/// `root` and all named nodes below it, in no special order.
-fn descendants(root: Node) -> impl Iterator<Item = Node> {
-    let mut pending = vec![root];
-    std::iter::from_fn(move || {
-        let node = pending.pop()?;
-        let mut cursor = node.walk();
-        pending.extend(node.named_children(&mut cursor));
-        Some(node)
-    })
 }

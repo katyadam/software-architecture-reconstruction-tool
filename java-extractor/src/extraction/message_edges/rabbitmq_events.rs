@@ -11,7 +11,8 @@ use std::{
 };
 
 use models::{
-    CallStatement, CommunicationProtocol, MessageEdge, MessageRole, ParsedCallStatement,
+    AssignmentKey, CallStatement, CommunicationProtocol, MessageEdge, MessageRole,
+    ParsedCallStatement, Scope,
     ir::{
         language::Language,
         language_rules::FindCalls,
@@ -23,11 +24,11 @@ use models::{
 use super::{
     eventuate_tram::delivery::{qualified, with_supertypes},
     rabbitmq::event_producer,
-    rabbitmq_payloads::CARRIERS,
+    rabbitmq_payloads::{CARRIERS, converts},
 };
 use crate::{
     extraction::{
-        calls::{targets::Callers, type_inference::find_invoked_type},
+        calls::targets::Callers,
         endpoints::spring_data_rest::module_root,
         type_imports::{TypeIndex, by_type, import_edges},
     },
@@ -61,8 +62,8 @@ pub(crate) fn resolve(files: &mut [TypedFileRecord]) {
             classes.map(|c| Some(qualified(c?, f, &index))).collect()
         })
         .collect();
-    let classes = created.iter().flatten().map(|(_, class)| class);
-    let queues = queues(classes.chain(consumed.iter().flatten().flatten()));
+    let sent = created.iter().flatten().map(|(_, class)| class).collect();
+    let queues = queues(sent, consumed.iter().flatten().flatten().collect(), &index);
     let edges: Vec<Vec<_>> = (created.iter().zip(files.iter()))
         .map(|(created, file)| {
             let edge = |(call, class): &(&ParsedCallStatement, String)| {
@@ -89,28 +90,44 @@ fn handled(edge: &MessageEdge) -> Option<&str> {
     let is_handler = edge.protocol == CommunicationProtocol::RabbitMq
         && edge.role == MessageRole::Consumer
         && edge.handler.as_ref() == Some(&edge.function_name);
-    is_handler.then_some(edge.destination.as_str())
+    // All `Envelope<..>` are one class.
+    let class = Some(edge.destination.as_str()).filter(|_| is_handler);
+    class.filter(|class| !class.contains('<'))
 }
 
-/// Class -> name of its queue: the simple name, or the qualified one if two classes share that.
-fn queues<'a>(classes: impl Iterator<Item = &'a String>) -> BTreeMap<String, String> {
-    let mut by_name: BTreeMap<&str, BTreeSet<&String>> = BTreeMap::new();
-    for class in classes {
+/// Class -> name of its queue: the simple name, or the qualified one if the project has different
+/// classes of that name. Services often copy an event class into a package of their own, so two
+/// classes are different only if one module has both, or if one of them is sent and handled.
+fn queues(
+    sent: BTreeSet<&String>,
+    handled: BTreeSet<&String>,
+    index: &TypeIndex,
+) -> BTreeMap<String, String> {
+    let mut by_name: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+    for class in sent.union(&handled) {
         let simple = class.rsplit('.').next().unwrap_or(class);
-        by_name.entry(simple).or_default().insert(class);
+        by_name.entry(simple).or_default().push(class);
     }
-    let named = by_name.into_iter().flat_map(|(simple, classes)| {
-        let is_shared = classes.len() > 1;
-        let queue = move |class: &String| {
-            if is_shared {
-                class.clone()
-            } else {
-                simple.into()
-            }
-        };
-        classes.into_iter().map(move |c| (c.clone(), queue(c)))
-    });
-    named.collect()
+    let mut queues = BTreeMap::new();
+    for (simple, classes) in by_name {
+        // One from outside may be named after the wrong wildcard import.
+        let declared = classes.iter().filter(|c| index.contains_key(**c)).count();
+        let mut modules = BTreeSet::new();
+        let has_both = classes.iter().any(|class| {
+            let files = index.get(*class).into_iter().flatten();
+            let own: BTreeSet<&str> = files.map(|f| module_root(&f.file_path)).collect();
+            own.into_iter().any(|module| !modules.insert(module))
+        });
+        let is_paired = classes
+            .iter()
+            .any(|c| sent.contains(c) && handled.contains(c));
+        let differ = declared > 1 && (has_both || is_paired);
+        for class in classes {
+            let queue = if differ { class.as_str() } else { simple };
+            queues.insert(class.clone(), queue.to_string());
+        }
+    }
+    queues
 }
 
 fn is_main(file: &TypedFileRecord) -> bool {
@@ -134,9 +151,9 @@ impl<'a> Senders<'a> {
         for file in files.iter().filter(|f| is_main(f)) {
             let objects = file.declared_types.sent.iter();
             for object in objects.filter(|o| is_named_by_class(o)) {
-                match &object.parameter {
-                    Some((hash, at)) => sent.extend(passed(callers(), (file, hash, *at))),
-                    None => sent.push((file, object.class.clone())),
+                sent.push((file, object.class.clone()));
+                if let Some((hash, at)) = &object.parameter {
+                    sent.extend(passed(callers(), (file, hash, *at)));
                 }
             }
         }
@@ -203,54 +220,82 @@ fn passed<'a>(
                 .callables
                 .iter()
                 .find(|m| Some(&m.metadata.hash) == hash);
-            for word in argument.into_iter().flat_map(|a| words(&a.value)) {
+            let Some(argument) = argument else {
+                continue;
+            };
+            for word in values(&argument.value, call, file) {
                 let own = around.and_then(|m| {
                     let position = m.metadata.parameters.iter().position(|p| p.name == word)?;
                     Some((m, position))
                 });
-                let class = match (word.strip_prefix(NEW), own) {
-                    (Some(class), _) => Some(class.to_string()),
-                    (_, Some((m, at))) => m.metadata.parameters[at].datatype.clone(),
-                    _ => type_of(word, call, file),
+                let Some((m, at)) = own else {
+                    found.push((file, word));
+                    continue;
                 };
-                match (class, own) {
-                    (Some(class), Some((m, at))) if CARRIERS.contains(&class.as_str()) => {
-                        pending.push((file, &m.metadata.hash, at));
-                    }
-                    (Some(class), _) => found.push((file, class)),
-                    _ => {}
+                let class = m.metadata.parameters[at].datatype.clone();
+                let class = class.unwrap_or_default();
+                if CARRIERS.contains(&class.as_str()) {
+                    pending.push((file, &m.metadata.hash, at));
                 }
+                found.push((file, class));
             }
         }
     }
     found
 }
 
-/// `mapper.write(new X(1), e)` -> `mapper.write`, `new X`, `1`, `e`
-fn words(expression: &str) -> impl Iterator<Item = &str> {
-    let is_end = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.');
-    let mut rest = expression;
-    std::iter::from_fn(move || {
-        rest = rest.trim_start_matches(is_end);
-        let start = if rest.starts_with(NEW) { NEW.len() } else { 0 };
-        let end = rest[start..]
-            .find(is_end)
-            .map_or(rest.len(), |at| start + at);
-        let (word, after) = rest.split_at(end);
-        rest = after;
-        (!word.is_empty()).then_some(word)
-    })
+/// The classes that `expression`, an argument of `call`, creates or that its variables have, and
+/// the names of other variables. A variable that does not tell its class stands for its value.
+fn values(expression: &str, call: &CallStatement, file: &TypedFileRecord) -> Vec<String> {
+    let scopes = [
+        Scope::from_enclosing_function(call.enclosing_function_name.clone()),
+        Scope::from_enclosing_class(call.enclosing_class_name.clone()),
+    ];
+    let mut pending = vec![expression];
+    let mut seen = BTreeSet::new();
+    let mut found = Vec::new();
+    while let Some(expression) = pending.pop() {
+        for word in words(expression).filter(|w| seen.insert(w.to_string())) {
+            if let Some(class) = word.strip_prefix(NEW) {
+                found.push(class.to_string());
+                continue;
+            }
+            let assigned = scopes.iter().find_map(|scope| {
+                file.assignments.get(&AssignmentKey {
+                    scope: scope.clone(),
+                    variable_name: word.to_string(),
+                })
+            });
+            match assigned {
+                Some(a) if CARRIERS.contains(&a.variable_type.as_str()) => pending.push(&a.value),
+                Some(a) if !a.variable_type.is_empty() => found.push(a.variable_type.clone()),
+                _ => found.push(word.to_string()),
+            }
+        }
+    }
+    found
 }
 
-/// The type of the variable or field `name` where `call` stands.
-fn type_of(name: &str, call: &CallStatement, file: &TypedFileRecord) -> Option<String> {
-    let name = name.strip_prefix("this.").unwrap_or(name);
-    find_invoked_type(
-        name,
-        &call.enclosing_function_name,
-        &call.enclosing_class_name,
-        &file.assignments,
-    )
+/// `write(new X(1), this.e, f.toJson(), g.id(), "h")` -> `write`, `new X`, `1`, `e`, `f`, `g.id`
+fn words(expression: &str) -> impl Iterator<Item = &str> {
+    let is_end = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.');
+    // ponytail: an escaped quote in a text ends it; read the syntax tree if that matters.
+    let code = expression.split('"').step_by(2);
+    let words = code.flat_map(move |mut rest| {
+        std::iter::from_fn(move || {
+            rest = rest.trim_start_matches(is_end);
+            let start = if rest.starts_with(NEW) { NEW.len() } else { 0 };
+            let end = rest[start..].find(is_end);
+            let (word, after) = rest.split_at(end.map_or(rest.len(), |at| start + at));
+            rest = after;
+            (!word.is_empty()).then_some(word)
+        })
+    });
+    words.map(|word| {
+        let word = word.strip_prefix("this.").unwrap_or(word);
+        let object = word.rsplit_once('.').filter(|(_, method)| converts(method));
+        object.map_or(word, |(object, _)| object)
+    })
 }
 
 /// Module -> modules whose types it imports, and the reverse.

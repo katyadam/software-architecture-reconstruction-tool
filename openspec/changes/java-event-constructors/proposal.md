@@ -14,7 +14,7 @@ In Java, creating an object whose class name ends in `Created`, `Updated`, `Dele
 
 The handler `MessageHandler<E>` hides the queue, so the producer can only be paired by class. Four facts are needed:
 
-1. **A send call.** `convertAndSend`, `send`, `basicPublish` and their variants on a client of `org.springframework.amqp` or `com.rabbitmq.client`. A Kafka, JMS or WebSocket template is none. A receiver whose type is not in the file counts if its name says Rabbit or AMQP, because the field can be inherited.
+1. **A send call.** `convertAndSend`, `send`, `basicPublish` and their variants on a client of `org.springframework.amqp` or `com.rabbitmq.client`. A Kafka, JMS or WebSocket template is none. A receiver whose type is not in the file counts if its name says Rabbit or AMQP, because the field can be inherited, or if it has `basicPublish`.
 2. **The type of the message.** The variables, casts, `instanceof` tests and constructors that the message argument is made of. The other values of the function do not count: a service that reads `OrderCreated` and sends `StockReserved` would otherwise send both. If the message is a parameter of type `Object` or `String`, its callers tell the type.
 3. **The created class** is that type or a subtype, by qualified name.
 4. **A module that can use the sender**: it imports from the module of the send call, or the reverse, also through others. Without this a service that only reads a shared event class, and creates one, would send whatever another service sends.
@@ -25,7 +25,7 @@ The queue has the name of the class only by a convention. So the rule applies if
 
 ## Two classes of one name
 
-The queue is the simple name, as before. If the sent and handled classes of a project include two with one simple name, their queues get the qualified names, on both sides.
+The queue is the simple name, as before. It becomes the qualified name, on both sides, if the project has different classes of that name. Services often copy an event class into a package of their own, which must stay one event. So two classes are different only if one module has both, or if one of them is both sent and handled: then the other one is not its counterpart.
 
 ## Capabilities
 
@@ -37,7 +37,7 @@ The queue is the simple name, as before. If the sent and handled classes of a pr
 ## Impact
 
 - Both tools, Java projects with RabbitMQ only.
-- Not covered: a message that comes from a call (`send(factory.make())`), a list of events, a sending lambda in a field; event classes from a library outside the project; copies of an event class in different packages per service (they count as different classes).
+- Not covered: a message that comes from a call (`send(factory.make())`), a list of events, a sending lambda in a field; event classes from a library outside the project; for a sender that takes `Object`, callers that pass a loop variable or a generic one, and an interface of the sender with a second implementation.
 - A `MessageHandler<E>` of another library, or an own one without RabbitMQ, still counts as a RabbitMQ consumer. That needs the supertypes of the interface, which is another mechanism.
 
 ## Placement
