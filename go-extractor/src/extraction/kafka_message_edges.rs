@@ -9,6 +9,8 @@ use statix::strings::unquote;
 use super::source_form::{bound_source, evaluate_to_source, literal_content, string_literals};
 
 const PRODUCER_METHODS: &[&str] = &["WriteMessages", "Produce", "ProduceSync", "SendMessage"];
+/// Starts the fields of a composite literal.
+pub(super) const FIELDS: char = '{';
 const CONSUMER_METHODS: &[&str] = &["Subscribe", "SubscribeTopics", "ConsumePartition"];
 
 /// Dispatches a Go call to the supported Kafka producer or consumer recognizer.
@@ -26,17 +28,22 @@ pub(super) fn identify_message_edges(
         method if PRODUCER_METHODS.contains(&method) => {
             producer_from_record(call, file_path, scope)
         }
-        "NewWriter" => producer_from_config(call, file_path, scope),
+        // `Writer`: the literal `kafka.Writer{Topic: ..}`.
+        "NewWriter" | "Writer" if method != "Writer" || is_kafka_file => {
+            edges_from_config(MessageRole::Producer, call, file_path, scope)
+        }
         // Sarama's async producer sends a ProducerMessage into Input().
         "Input" if is_kafka_file => producer_from_record(call, file_path, scope),
         method if CONSUMER_METHODS.contains(&method) => {
             // Other buses have these methods too: one word is no sign of Kafka there.
             consumer_topics(call, file_path, scope, 0, is_kafka_file)
         }
-        "NewReader" => consumer_from_config(call, file_path, scope),
-        // Sarama ConsumerGroup.Consume(ctx, []string{"topic"}, handler).
+        "NewReader" => edges_from_config(MessageRole::Consumer, call, file_path, scope),
+        // Sarama ConsumerGroup.Consume(ctx, []string{"topic"}, handler). A text there is the
+        // consumer name of AMQP.
         "Consume" if is_kafka_file && call.arguments.len() > 1 => {
-            consumer_from_argument(call, file_path, scope, 1)
+            let is_topic = unquote(&call.arguments[1].value).is_none();
+            consumer_topics(call, file_path, scope, 1, is_topic)
         }
         // franz-go uses SeedTopics to configure the topics consumed by a client.
         "SeedTopics" => consumer_from_argument(call, file_path, scope, 0),
@@ -89,30 +96,29 @@ fn producer_from_record(
         .collect()
 }
 
-/// Creates producer edges from a Kafka writer configuration.
-fn producer_from_config(
+/// Creates edges from a Kafka reader or writer configuration.
+fn edges_from_config(
+    role: MessageRole,
     call: &CallStatement,
     file_path: &str,
     scope: &HashMap<String, String>,
 ) -> Vec<MessageEdge> {
     call.arguments
         .iter()
-        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, false))
-        .map(|topic| edge(MessageRole::Producer, topic, call, file_path))
+        .flat_map(|argument| config_topics(&argument.value, scope))
+        .map(|topic| edge(role.clone(), topic, call, file_path))
         .collect()
 }
 
-/// Creates consumer edges from a Kafka reader configuration.
-fn consumer_from_config(
-    call: &CallStatement,
-    file_path: &str,
-    scope: &HashMap<String, String>,
-) -> Vec<MessageEdge> {
-    call.arguments
-        .iter()
-        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, false))
-        .map(|topic| edge(MessageRole::Consumer, topic, call, file_path))
-        .collect()
+/// Topics of a configuration. The other fields of its literal, such as the brokers, are none.
+fn config_topics(raw: &str, scope: &HashMap<String, String>) -> Vec<String> {
+    let resolved = resolve_value(raw, scope);
+    if field_value(&resolved, "Topic").is_some() || !resolved.contains(FIELDS) {
+        return topics_from_field_or_literals(raw, scope, false);
+    }
+    field_value(&bound_source(raw, scope), "GroupTopics")
+        .map(|topics| topics_from_field_or_literals(&topics, scope, true))
+        .unwrap_or_default()
 }
 
 /// Creates consumer edges from a call argument at the supplied position.
@@ -153,7 +159,7 @@ fn topics_from_field_or_literals(
     let raw = resolve_value(raw, scope);
     let field_value = field_value(&bound, "Topic")
         .or_else(|| field_value(&raw, "Topic"))
-        .map(|value| resolve_value(&value, scope));
+        .map(|value| resolve_value(value.trim_start_matches('&'), scope));
     let mut topics = field_value
         .as_deref()
         .map(topic_literals)
@@ -194,16 +200,14 @@ fn topics_from_field_or_literals(
     topics
 }
 
-/// One lowercase word may be any text, unless it is in the place of a topic: in the field,
-/// or as the value of a name.
+/// One lowercase word may be any text, unless it is a literal in the place of a topic.
 fn is_topic_text(
     topic: &str,
     from_field: bool,
     is_topic: bool,
     scope: &HashMap<String, String>,
 ) -> bool {
-    let named = is_topic && scope.values().any(|value| value == topic);
-    (unquote(topic).is_some() && (from_field || named))
+    (unquote(topic).is_some() && (from_field || is_topic))
         || !is_unresolved_identifier(literal_content(topic), scope)
 }
 
@@ -311,7 +315,7 @@ fn edge(role: MessageRole, topic: String, call: &CallStatement, file_path: &str)
 mod tests {
     use std::collections::HashMap;
 
-    use super::topics_from_field_or_literals;
+    use super::{config_topics, topics_from_field_or_literals};
 
     #[test]
     /// Verifies topic parsing for nested record fields and literal topic lists.
@@ -350,5 +354,14 @@ mod tests {
             ),
             vec!["orders.created"]
         );
+    }
+
+    #[test]
+    fn brokers_of_a_configuration_are_no_topics() {
+        let topics = |raw: &str| config_topics(raw, &HashMap::new());
+        let brokers = "kafka.ReaderConfig{Brokers: []string{\"k:9092\"}";
+        assert!(topics(&format!("{brokers}}}")).is_empty());
+        let group = format!("{brokers}, GroupTopics: []string{{\"orders\", \"stock\"}}}}");
+        assert_eq!(topics(&group), vec!["\"orders\"", "\"stock\""]);
     }
 }

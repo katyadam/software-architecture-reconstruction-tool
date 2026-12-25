@@ -11,7 +11,7 @@ use tree_sitter::Node;
 
 use super::{
     ir::{assignment_pairs, declared_pairs, references_binding},
-    shared::{evaluate_expression_node, node_text, operands},
+    shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{assigned_value, is_literal_node, source_bindings},
 };
 
@@ -23,171 +23,193 @@ pub(super) fn collect_call_statements(
     hidden: Vec<String>,
     call_statements: &mut Vec<ParsedCallStatement>,
 ) {
-    let function_span = body
-        .parent()
-        .map(|f| SourceSpan::new(f.start_byte() as u32, f.end_byte() as u32));
     let mut scope = source_bindings(assignments, &Scope::Global);
     scope.extend(hidden.into_iter().map(|name| (name.clone(), name)));
-    collect_calls_in_source_order(
-        body,
+    let mut calls = Calls {
         code,
         callable,
-        function_span,
-        &mut scope,
-        call_statements,
-    );
+        function_span: body.parent().map(span),
+        scope,
+        found: call_statements,
+    };
+    // A stack, not recursion: function bodies nest deeply.
+    let mut pending = vec![Step::Visit(body)];
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Visit(node) => calls.visit(node, &mut pending),
+            Step::Assign(pairs) => calls.assign(pairs),
+            Step::Call(node) => calls.call(node),
+            Step::Send(node) => calls.send(node),
+        }
+    }
 }
 
-fn collect_calls_in_source_order(
-    node: Node,
-    code: &str,
-    callable: &Callable,
-    function_span: Option<SourceSpan>,
-    scope: &mut HashMap<String, String>,
-    call_statements: &mut Vec<ParsedCallStatement>,
-) {
-    enum TraversalItem<'a> {
-        Node(Node<'a>),
-        ApplyAssignments(Vec<(String, Node<'a>)>),
-        EmitCall(Node<'a>),
-        EmitChannelSend(Node<'a>),
-    }
+enum Step<'t> {
+    Visit(Node<'t>),
+    Assign(Vec<(String, Node<'t>)>),
+    Call(Node<'t>),
+    Send(Node<'t>),
+}
 
-    let mut pending = vec![TraversalItem::Node(node)];
-    while let Some(item) = pending.pop() {
-        match item {
-            TraversalItem::ApplyAssignments(pairs) => {
-                for (name, value) in pairs {
-                    let resolved = assigned_value(value, code, scope);
-                    // Do not turn assignments such as `r.Body = wrap(r.Body)` into
-                    // recursive scope bindings.
-                    if !references_binding(value, code, &name) {
-                        scope.insert(name, resolved);
-                    }
-                }
-            }
-            TraversalItem::EmitCall(node) => {
-                let Some(function_node) = node.child_by_field_name("function") else {
-                    continue;
-                };
-                let arguments = node.child_by_field_name("arguments");
-                call_statements.push(ParsedCallStatement {
-                    raw_arguments: raw_arguments(arguments, code),
-                    literal_arguments: literal_arguments(arguments, code, scope),
-                    metadata: CallStatement {
-                        function_name: normalize_whitespace(node_text(function_node, code)),
-                        arguments: parse_arguments(arguments, code, scope),
-                        enclosing_function_name: Some(callable.signature.clone()),
-                        enclosing_class_name: match &callable.namespace {
-                            Namespace::Class(name) => Some(name.clone()),
-                            Namespace::Module(_) => None,
-                        },
-                        enclosing_function_hash: Some(callable.hash.clone()),
-                        is_self_invoke: false,
-                        is_super_invoke: false,
-                        invoked_on: None,
-                        source_span: SourceSpan::default(),
-                        is_decorator: false,
-                    },
-                    call_span: SourceSpan::new(node.start_byte() as u32, node.end_byte() as u32),
-                    function_span: function_span.clone(),
-                });
-            }
-            TraversalItem::EmitChannelSend(node) => {
-                let Some(channel) = node.child_by_field_name("channel") else {
-                    continue;
-                };
-                let Some(message) = node.child_by_field_name("value") else {
-                    continue;
-                };
-                let channel_function = channel
-                    .child_by_field_name("function")
-                    .map(|function| node_text(function, code))
-                    .unwrap_or_else(|| node_text(channel, code));
-                call_statements.push(ParsedCallStatement {
-                    raw_arguments: vec![normalize_whitespace(node_text(message, code))],
-                    literal_arguments: vec![is_literal_node(message, code, scope)],
-                    metadata: CallStatement {
-                        function_name: normalize_whitespace(channel_function),
-                        arguments: vec![Argument {
-                            assigned_variable: "".to_string(),
-                            value: evaluate_expression_node(message, code, scope),
-                            datatype: None,
-                        }],
-                        enclosing_function_name: Some(callable.signature.clone()),
-                        enclosing_class_name: match &callable.namespace {
-                            Namespace::Class(name) => Some(name.clone()),
-                            Namespace::Module(_) => None,
-                        },
-                        enclosing_function_hash: Some(callable.hash.clone()),
-                        is_self_invoke: false,
-                        is_super_invoke: false,
-                        invoked_on: None,
-                        source_span: SourceSpan::default(),
-                        is_decorator: false,
-                    },
-                    call_span: SourceSpan::new(node.start_byte() as u32, node.end_byte() as u32),
-                    function_span: function_span.clone(),
-                });
-            }
-            TraversalItem::Node(node)
-                if matches!(
-                    node.kind(),
-                    "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec"
-                ) =>
-            {
+/// The calls found so far, with the values that names have at this place.
+struct Calls<'a> {
+    code: &'a str,
+    callable: &'a Callable,
+    function_span: Option<SourceSpan>,
+    scope: HashMap<String, String>,
+    found: &'a mut Vec<ParsedCallStatement>,
+}
+
+impl<'a> Calls<'a> {
+    /// Puts the steps for `node` on the stack, the last one first.
+    fn visit<'t>(&mut self, node: Node<'t>, pending: &mut Vec<Step<'t>>)
+    where
+        'a: 't,
+    {
+        match node.kind() {
+            "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec" => {
                 let pairs = match node.kind() {
-                    "var_spec" | "const_spec" => declared_pairs(node, code),
-                    _ => assignment_pairs(node, code),
+                    "var_spec" | "const_spec" => declared_pairs(node, self.code),
+                    _ => assignment_pairs(node, self.code),
                 };
-                pending.push(TraversalItem::ApplyAssignments(pairs.clone()));
-                for (_, value) in pairs.into_iter().rev() {
-                    pending.push(TraversalItem::Node(value));
-                }
+                pending.push(Step::Assign(pairs.clone()));
+                pending.extend(pairs.into_iter().rev().map(|(_, value)| Step::Visit(value)));
             }
-            TraversalItem::Node(node) if node.kind() == "call_expression" => {
-                pending.push(TraversalItem::EmitCall(node));
+            "call_expression" => {
+                pending.push(Step::Call(node));
                 if let Some(arguments) = node.child_by_field_name("arguments") {
-                    let arguments = arguments
-                        .named_children(&mut arguments.walk())
-                        .collect::<Vec<_>>();
-                    for argument in arguments.into_iter().rev() {
-                        pending.push(TraversalItem::Node(argument));
-                    }
+                    visit_children(arguments, pending);
                 }
                 // Chained calls: `a.X(..).Y(..)` holds `a.X(..)` in its function.
-                if let Some(function) = node.child_by_field_name("function") {
-                    pending.push(TraversalItem::Node(function));
-                }
+                pending.extend(node.child_by_field_name("function").map(Step::Visit));
             }
-            TraversalItem::Node(node) if node.kind() == "send_statement" => {
-                pending.push(TraversalItem::EmitChannelSend(node));
-                let children = node.named_children(&mut node.walk()).collect::<Vec<_>>();
-                for child in children.into_iter().rev() {
-                    pending.push(TraversalItem::Node(child));
-                }
+            "send_statement" => {
+                pending.push(Step::Send(node));
+                visit_children(node, pending);
             }
-            TraversalItem::Node(node) if node.kind() == "range_clause" => {
-                if let (Some(iterable), Some(binding)) = (
-                    node.child_by_field_name("right"),
-                    node.child_by_field_name("left"),
-                ) && let Some(variable) = binding
-                    .named_children(&mut binding.walk())
-                    .filter(|child| child.kind() == "identifier")
-                    .last()
-                {
-                    let name = node_text(variable, code).to_string();
-                    let value = evaluate_expression_node(iterable, code, scope);
-                    scope.insert(name, value);
+            "range_clause" => self.range(node),
+            _ => {
+                if is_topic_writer(node, self.code) {
+                    self.writer(node);
                 }
-            }
-            TraversalItem::Node(node) => {
-                let children = node.named_children(&mut node.walk()).collect::<Vec<_>>();
-                for child in children.into_iter().rev() {
-                    pending.push(TraversalItem::Node(child));
-                }
+                visit_children(node, pending);
             }
         }
+    }
+
+    fn assign(&mut self, pairs: Vec<(String, Node)>) {
+        for (name, value) in pairs {
+            let resolved = assigned_value(value, self.code, &self.scope);
+            // Do not turn assignments such as `r.Body = wrap(r.Body)` into
+            // recursive scope bindings.
+            if !references_binding(value, self.code, &name) {
+                self.scope.insert(name, resolved);
+            }
+        }
+    }
+
+    fn range(&mut self, node: Node) {
+        let part = |name| node.child_by_field_name(name);
+        if let (Some(iterable), Some(binding)) = (part("right"), part("left"))
+            && let Some(variable) = binding
+                .named_children(&mut binding.walk())
+                .filter(|child| child.kind() == "identifier")
+                .last()
+        {
+            let name = node_text(variable, self.code).to_string();
+            let value = evaluate_expression_node(iterable, self.code, &self.scope);
+            self.scope.insert(name, value);
+        }
+    }
+
+    fn call(&mut self, node: Node) {
+        let Some(function) = node.child_by_field_name("function") else {
+            return;
+        };
+        let arguments = node.child_by_field_name("arguments");
+        self.found.push(ParsedCallStatement {
+            raw_arguments: raw_arguments(arguments, self.code),
+            literal_arguments: literal_arguments(arguments, self.code, &self.scope),
+            metadata: call_metadata(
+                node_text(function, self.code),
+                parse_arguments(arguments, self.code, &self.scope),
+                self.callable,
+            ),
+            call_span: span(node),
+            function_span: self.function_span.clone(),
+        });
+    }
+
+    /// `channel <- message`, as a call of the function that returns the channel.
+    fn send(&mut self, node: Node) {
+        let part = |name| node.child_by_field_name(name);
+        if let (Some(channel), Some(message)) = (part("channel"), part("value")) {
+            let function = channel.child_by_field_name("function").unwrap_or(channel);
+            self.call_with(function, message, node);
+        }
+    }
+
+    /// `kafka.Writer{Topic: ..}`, as a call of its type: the topic of a kafka-go writer stands
+    /// there.
+    fn writer(&mut self, literal: Node) {
+        if let Some(datatype) = literal.child_by_field_name("type") {
+            self.call_with(datatype, literal, literal);
+        }
+    }
+
+    /// `node` as a call of `function` with one argument.
+    fn call_with(&mut self, function: Node, argument: Node, node: Node) {
+        let value = Argument {
+            assigned_variable: "".to_string(),
+            value: evaluate_expression_node(argument, self.code, &self.scope),
+            datatype: None,
+        };
+        let name = node_text(function, self.code);
+        self.found.push(ParsedCallStatement {
+            raw_arguments: vec![normalize_whitespace(node_text(argument, self.code))],
+            literal_arguments: vec![is_literal_node(argument, self.code, &self.scope)],
+            metadata: call_metadata(name, vec![value], self.callable),
+            call_span: span(node),
+            function_span: self.function_span.clone(),
+        });
+    }
+}
+
+fn visit_children<'t>(node: Node<'t>, pending: &mut Vec<Step<'t>>) {
+    let children: Vec<Node> = node.named_children(&mut node.walk()).collect();
+    pending.extend(children.into_iter().rev().map(Step::Visit));
+}
+
+fn span(node: Node) -> SourceSpan {
+    SourceSpan::new(node.start_byte() as u32, node.end_byte() as u32)
+}
+
+/// `kafka.Writer{Topic: ..}`
+fn is_topic_writer(node: Node, code: &str) -> bool {
+    let part = |name| node.child_by_field_name(name);
+    node.kind() == "composite_literal"
+        && part("type").is_some_and(|datatype| node_text(datatype, code).ends_with(".Writer"))
+        && part("body").is_some_and(|body| {
+            let keys = operands(body).into_iter().filter_map(first_operand);
+            keys.into_iter().any(|key| node_text(key, code) == "Topic")
+        })
+}
+
+fn call_metadata(name: &str, arguments: Vec<Argument>, callable: &Callable) -> CallStatement {
+    CallStatement {
+        function_name: normalize_whitespace(name),
+        arguments,
+        enclosing_function_name: Some(callable.signature.clone()),
+        enclosing_class_name: match &callable.namespace {
+            Namespace::Class(name) => Some(name.clone()),
+            Namespace::Module(_) => None,
+        },
+        enclosing_function_hash: Some(callable.hash.clone()),
+        is_self_invoke: false,
+        is_super_invoke: false,
+        invoked_on: None,
+        source_span: SourceSpan::default(),
+        is_decorator: false,
     }
 }
 

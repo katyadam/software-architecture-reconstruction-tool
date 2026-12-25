@@ -192,7 +192,7 @@ pub(super) fn method_receiver_name(callable: &ParsedCallable) -> Option<&str> {
 }
 
 /// Returns a constructor field after resolving constructor-local variables.
-fn constructor_field_value(
+pub(super) fn constructor_field_value(
     constructor: &ParsedCallable,
     receiver_type: &str,
     field: &str,

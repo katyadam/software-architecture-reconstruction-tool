@@ -75,7 +75,7 @@ pub(super) fn resolve_invocation(
 }
 
 /// Resolves all parameter-backed transport fields for one concrete invocation.
-fn resolve_edge(
+pub(super) fn resolve_edge(
     edge: &MessageEdge,
     callable: &ParsedCallable,
     invocation: &Invocation<'_>,
