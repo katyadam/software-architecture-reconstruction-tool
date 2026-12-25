@@ -8,7 +8,7 @@ use models::{
     },
 };
 
-use statix::strings::unquote;
+use statix::{env_lookup::field_of_key, strings::unquote};
 
 use crate::language_rules::rules;
 use crate::pipeline::{
@@ -206,7 +206,7 @@ fn fill_env_with_imported_constants(
         if let Some(source_attrs) = per_file_attrs.get(&resolved.source_file) {
             let prefix = format!("{}.", import.codeword);
             for (key, value) in source_attrs {
-                if key.starts_with(&prefix) {
+                if field_of_key(key).unwrap_or(key).starts_with(&prefix) {
                     env.entry(key.clone()).or_insert_with(|| {
                         (Some("String".to_string()), Expr::Literal(value.clone()))
                     });

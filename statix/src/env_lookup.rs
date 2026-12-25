@@ -9,6 +9,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use models::ir::ast::Expr;
 
+use crate::or_value::is_flag_text;
+
 /// Callee name of a lookup. No source identifier starts with `$` in Python or Go.
 pub const ENV_LOOKUP: &str = "$env";
 /// Present in the environment when the deployment was read.
@@ -16,6 +18,7 @@ pub const ENV_READ: &str = "$env";
 
 const VALUE_PREFIX: &str = "$env.";
 const UNKNOWN_PREFIX: &str = "$env?";
+const FIELD_PREFIX: &str = "$env=";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvLookup {
@@ -94,6 +97,35 @@ pub fn unknown_key(name: &str) -> String {
     format!("{UNKNOWN_PREFIX}{name}")
 }
 
+/// What the deployment sets the first of `variables` to that it sets, `Some(None)` if that is not
+/// known, also for a flag: as a text it would be true in a condition. Case does not matter.
+// ponytail: finds names in mixed case only as written; compare with all of `env` if that occurs.
+pub fn deployed<'e>(
+    env: &'e HashMap<String, (Option<String>, Expr)>,
+    variables: &[impl AsRef<str>],
+) -> Option<Option<&'e str>> {
+    let of_name = |name: &str| match env.get(&key(name)) {
+        Some((_, Expr::Literal(value))) => Some(Some(value.as_str()).filter(|v| !is_flag_text(v))),
+        _ => env.contains_key(&unknown_key(name)).then_some(None),
+    };
+    env.get(ENV_READ)?;
+    variables.iter().map(AsRef::as_ref).find_map(|name| {
+        of_name(name)
+            .or_else(|| of_name(&name.to_uppercase()))
+            .or_else(|| of_name(&name.to_lowercase()))
+    })
+}
+
+/// Environment key of the variables that give the attribute `field` its value, one per line.
+pub fn field_key(field: &str) -> String {
+    format!("{FIELD_PREFIX}{field}")
+}
+
+/// The attribute of a `field_key`.
+pub fn field_of_key(key: &str) -> Option<&str> {
+    key.strip_prefix(FIELD_PREFIX)
+}
+
 /// The text of a constant whose lookup `source` has no known value.
 pub fn hole(source: &str) -> String {
     format!("{{{source}}}")
@@ -120,4 +152,27 @@ pub(crate) fn has_name_hole(text: &str) -> bool {
 /// Whether an environment key belongs to this module, not to a source name.
 pub fn is_env_key(name: &str) -> bool {
     name.starts_with(ENV_READ)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_deployed_variable_in_any_case() {
+        let entry = |key: String, value: &str| (key, (None, Expr::Literal(value.to_string())));
+        let mut env = HashMap::from([
+            entry(key("BASE"), "b"),
+            entry(key("base"), "exact"),
+            entry(key("FLAG"), "False"),
+            entry(unknown_key("SECRET"), ""),
+        ]);
+        assert_eq!(deployed(&env, &["BASE"]), None);
+        env.extend([entry(ENV_READ.to_string(), "")]);
+        assert_eq!(deployed(&env, &["base"]), Some(Some("exact")));
+        assert_eq!(deployed(&env, &["other", "Base"]), Some(Some("b")));
+        assert_eq!(deployed(&env, &["secret", "base"]), Some(None));
+        assert_eq!(deployed(&env, &["flag"]), Some(None));
+        assert_eq!(deployed(&env, &["other"]), None);
+    }
 }

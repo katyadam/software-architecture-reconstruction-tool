@@ -9,7 +9,7 @@ use crate::{
     error::EvalError,
     expr::CONCAT_CALL,
     helper_text::{FILL_CALL, JOIN_CALL, has_hole},
-    or_value::OR_CALL,
+    or_value::{OR_CALL, is_flag_text},
     visitor::Visitor,
 };
 
@@ -23,7 +23,7 @@ impl<'a> SymbolicEvaluator<'a> {
         if name == ENV_LOOKUP {
             let value = EnvLookup::from_args(args).and_then(|l| l.value(self.ctx.deployed?));
             // Any text is true as a condition, "false" too: `join` must not decide on it.
-            let value = value.filter(|v| !matches!(v.to_lowercase().as_str(), "true" | "false"));
+            let value = value.filter(|v| !is_flag_text(v));
             return Ok(Some((None, value.map_or(Expr::Empty, Expr::Literal))));
         }
         if name == OR_CALL {

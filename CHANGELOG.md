@@ -82,6 +82,7 @@
 - Python: URL parts glued without a slash, `f"{BASE}{path}"` (#322)
 - A word before a hole, `/users{query}`, is evidence for an endpoint (#318)
 - Python: a constant from an environment variable without a known value is an unknown base, so its calls match by path (#327)
+- Python: fields of pydantic `BaseSettings` (with prefix and aliases), reads of `environs` and `django-environ`, and objects that a class method makes from them have the deployed value, also instead of a default (#199)
 
 # 0.6.0
 

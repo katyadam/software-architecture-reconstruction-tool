@@ -6,6 +6,8 @@ use statix::python::{env_lookup::env_lookup, ts_language};
 use statix::strings::unquote;
 use tree_sitter::{Node, Parser};
 
+use super::env_readers::with_plain_lookups;
+
 pub fn env_use(code: &str) -> EnvUse {
     let mut out = EnvUse::default();
     if !["environ", "getenv", "\"env\"", "'env'"]
@@ -15,10 +17,15 @@ pub fn env_use(code: &str) -> EnvUse {
         return out;
     }
     let mut parser = Parser::new();
-    let tree = match parser.set_language(&ts_language()) {
+    let mut tree = match parser.set_language(&ts_language()) {
         Ok(()) => parser.parse(code, None),
         Err(_) => None,
     };
+    let plain = (tree.as_ref()).and_then(|tree| with_plain_lookups(code, tree.root_node()));
+    if let Some(plain) = &plain {
+        tree = parser.parse(plain, None);
+    }
+    let code = plain.as_deref().unwrap_or(code);
     let mut open: Vec<Node> = tree.iter().map(|t| t.root_node()).collect();
     while let Some(node) = open.pop() {
         if let Some(lookup) = env_lookup(node, code) {
@@ -101,5 +108,7 @@ def job(settings):
             [want.map(|(n, v)| (n.to_string(), v.to_string())).to_vec()]
         );
         assert_eq!(env_use("print('env')"), EnvUse::default());
+        let environs = env_use("from environs import env\nX = env.str('X')\n");
+        assert_eq!(environs.reads.into_iter().collect::<Vec<_>>(), ["X"]);
     }
 }

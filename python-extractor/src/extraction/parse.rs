@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use models::{
     ParsedCallable,
     api::ExtractionError,
@@ -9,7 +11,7 @@ use models::{
     },
 };
 use statix::parse_python;
-use tree_sitter::Parser;
+use tree_sitter::{Parser, Tree};
 
 use crate::extraction::{
     assignments::map::get_assignments_map,
@@ -18,6 +20,7 @@ use crate::extraction::{
     endpoints::{EndpointStrategy, PythonEndpointStrategy},
     entities::{classes::declared_types, extractor::EntitiesExtractor},
     enums::identification::EnumIdentificator,
+    env_readers::with_plain_lookups,
     extractor::{ExtractParams, Extractor},
     imports::extractor::ImportsExtractor,
     message_edges::{grpc, kafka::KafkaIdentificationStrategy, rabbitmq},
@@ -28,22 +31,8 @@ use crate::extraction::{
 };
 
 pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, ExtractionError> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_python::LANGUAGE.into())
-        .map_err(|_| ExtractionError::Process("Error loading Python grammar".into()))?;
-
-    let tree = parser
-        .parse(code, None)
-        .ok_or_else(|| ExtractionError::Process("Error parsing code".into()))?;
-    if statix::util::tree_depth_exceeds(&tree, statix::util::MAX_TREE_DEPTH) {
-        return Err(ExtractionError::Process(format!(
-            "syntax tree deeper than {} levels",
-            statix::util::MAX_TREE_DEPTH
-        )));
-    }
-
-    let params = ExtractParams::new(&tree, code).file_name(file_name);
+    let (code, tree) = &parse(code)?;
+    let params = ExtractParams::new(tree, code).file_name(file_name);
 
     let mut assignments = None;
     let mut imports = None;
@@ -53,7 +42,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     let mut calls = None;
 
     rayon::scope(|s| {
-        s.spawn(|_| assignments = Some(get_assignments_map(&tree, code)));
+        s.spawn(|_| assignments = Some(get_assignments_map(tree, code)));
         s.spawn(|_| imports = Some(ImportsExtractor.extract(params)));
         s.spawn(|_| {
             let endpoint_strategy = PythonEndpointStrategy;
@@ -61,7 +50,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         });
         s.spawn(|_| entities = Some(EntitiesExtractor.extract(params)));
         s.spawn(|_| callables = Some(CallablesExtractor.extract(params)));
-        s.spawn(|_| calls = Some(CallsExtractor.extract(ExtractParams::new(&tree, code))));
+        s.spawn(|_| calls = Some(CallsExtractor.extract(ExtractParams::new(tree, code))));
     });
 
     let assignments = assignments
@@ -82,7 +71,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     // parse_python keys its map by function-body hash so that anonymous functions
     // with identical type signatures (e.g. multiple `_` route handlers) each get
     // the correct AST. Look up by callable.hash to exploit this guarantee.
-    let mut parsed_callables_map = parse_python(&tree, code);
+    let mut parsed_callables_map = parse_python(tree, code);
     let mut parsed_callables: Vec<ParsedCallable> = callables
         .into_iter()
         .map(|callable| {
@@ -101,7 +90,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         })
         .collect();
 
-    parsed_callables.push(build_module_callable(&tree, code, file_name));
+    parsed_callables.push(build_module_callable(tree, code, file_name));
 
     let call_statements = calls
         .into_iter()
@@ -123,6 +112,32 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         declared_types: declared_types(tree.root_node(), code),
         raw_restcalls: vec![],
     })
+}
+
+/// The source with every read of the environment in one form, and its tree.
+fn parse(code: &str) -> Result<(Cow<'_, str>, Tree), ExtractionError> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_python::LANGUAGE.into())
+        .map_err(|_| ExtractionError::Process("Error loading Python grammar".into()))?;
+    let mut parse = |code: &str| {
+        let tree = parser.parse(code, None);
+        tree.ok_or_else(|| ExtractionError::Process("Error parsing code".into()))
+    };
+    let tree = parse(code)?;
+    if statix::util::tree_depth_exceeds(&tree, statix::util::MAX_TREE_DEPTH) {
+        return Err(ExtractionError::Process(format!(
+            "syntax tree deeper than {} levels",
+            statix::util::MAX_TREE_DEPTH
+        )));
+    }
+    match with_plain_lookups(code, tree.root_node()) {
+        Some(plain) => {
+            let tree = parse(&plain)?;
+            Ok((Cow::Owned(plain), tree))
+        }
+        None => Ok((Cow::Borrowed(code), tree)),
+    }
 }
 
 /// Pass 2: identify Python REST calls and message edges from type-resolved

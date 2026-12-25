@@ -10,13 +10,14 @@ use models::ir::{
     ast::Expr,
     project::{ProjectIR, TypedFileRecord},
 };
-use statix::env_lookup::{ENV_READ, EnvUse, hole, is_env_key, key, unknown_key};
+use statix::env_lookup::{ENV_READ, EnvUse, field_of_key, hole, is_env_key, key, unknown_key};
 
 use crate::pipeline::pass3::{
     environment::{
         file_env::{ConstantsEnv, Env, build_file_env},
         pass_attr::PerFileAttrMap,
         pass_module::PerFileModuleConsts,
+        settings_fields::bind_deployed,
     },
     language_backend::evaluation_for,
     messages::edges::Resolver,
@@ -73,7 +74,7 @@ pub fn bind(
 pub(super) fn same_environment(attrs: &PerFileAttrMap, a: &str, b: &str) -> bool {
     let environment = |file: &str| -> BTreeMap<&str, &str> {
         let own = attrs.get(file).into_iter().flatten();
-        own.filter(|(name, _)| is_env_key(name))
+        own.filter(|(name, _)| is_env_key(name) && field_of_key(name).is_none())
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect()
     };
@@ -154,8 +155,10 @@ fn launched(
     out
 }
 
-/// Binds constants that are declared as a lookup to the value `file` reads.
+/// Binds constants that are declared as a lookup, and fields that are one, to the value `file`
+/// reads.
 pub(super) fn resolve_constants(env: &mut Env, file: &TypedFileRecord) {
+    bind_deployed(env);
     let Some(evaluator) = evaluation_for(file.language).filter(|_| env.contains_key(ENV_READ))
     else {
         return;

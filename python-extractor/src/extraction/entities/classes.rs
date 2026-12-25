@@ -9,7 +9,7 @@ use statix::{
 };
 use tree_sitter::Node;
 
-use super::attributes::mark_assigned;
+use super::{attributes::mark_assigned, environment::environment_of};
 
 pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
     let mut types = DeclaredTypes {
@@ -55,6 +55,9 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
         if is_second {
             let variables = class.variables.iter().map(|(name, _)| name.clone());
             class.unread.extend(variables);
+            class.environment.clear();
+        } else {
+            class.environment = environment_of(node, code);
         }
     }
     classes
