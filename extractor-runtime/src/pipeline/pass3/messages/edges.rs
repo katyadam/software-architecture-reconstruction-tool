@@ -1,4 +1,4 @@
-use std::{cmp::Reverse, collections::HashMap};
+use std::collections::HashMap;
 
 use models::{
     DestinationField, MessageDestinationKind, MessageEdge, MessageRole, Scope, UnresolvedField,
@@ -11,7 +11,7 @@ use models::{
 };
 use statix::{
     callables::IndexedCallables,
-    env_lookup::{ENV_READ, EnvLookup, is_env_key},
+    env_lookup::{ENV_READ, EnvLookup},
     strings::unquote,
 };
 
@@ -23,7 +23,10 @@ use crate::pipeline::pass3::{
         settings_fields::is_unknown,
     },
     language_backend::evaluation_for,
-    messages::{destination::final_destination, files::MessageFiles},
+    messages::{
+        destination::final_destination, files::MessageFiles,
+        similar_names::resolve_from_env_by_attr,
+    },
     values::{
         definitions::{SourceTexts, definition, initializer_default, is_local},
         evaluations::Evaluations,
@@ -33,9 +36,7 @@ use crate::pipeline::pass3::{
 
 const SELF_ATTRIBUTE_PREFIX: &str = "self.";
 pub(crate) const INITIALIZER_FUNCTION_PREFIX: &str = "__init__(";
-const ATTRIBUTE_SEPARATOR: char = '.';
-const SERVICE_PATH_SEPARATORS: &[char] = &['/', '\\', '-', '_'];
-const ENVIRONMENT_NAME_SEPARATOR: &str = "_";
+pub(super) const ATTRIBUTE_SEPARATOR: char = '.';
 
 /// Resolves all message edges using project-wide and per-file constant environments.
 pub(crate) fn evaluate_message_edges(
@@ -306,124 +307,13 @@ fn resolve_from_env(raw: &str, env: &Env) -> Option<String> {
     expr_to_string(expr)
 }
 
-/// Resolves an attribute by matching environment names and preferring the local service.
-/// Also tells whether the name is the attribute's own, not one that only ends in it.
-fn resolve_from_env_by_attr(raw: &str, file_path: &str, env: &Env) -> Option<(bool, String)> {
-    let attr = raw
-        .rsplit(ATTRIBUTE_SEPARATOR)
-        .next()
-        .unwrap_or(raw)
-        .to_ascii_uppercase();
-    if attr.is_empty() {
-        return None;
-    }
-
-    let mut candidates = env
-        .iter()
-        .filter(|(name, _)| !is_env_key(name))
-        .filter_map(|(name, (_, expr))| {
-            let upper_name = name.to_ascii_uppercase();
-            if upper_name == attr
-                || upper_name.ends_with(&format!("{ENVIRONMENT_NAME_SEPARATOR}{attr}"))
-            {
-                expr_to_string(expr).map(|value| (name.as_str(), value))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-
-    if candidates.is_empty() {
-        return None;
-    }
-
-    // Exact name first, then the local service, then name: never map order (#157).
-    candidates.sort_by_cached_key(|(name, _)| {
-        (
-            !name.eq_ignore_ascii_case(&attr),
-            Reverse(service_name_score(name, file_path)),
-            *name,
-        )
-    });
-
-    let (name, value) = candidates.into_iter().next()?;
-    Some((name.eq_ignore_ascii_case(&attr), value))
-}
-
-/// Scores how strongly an environment name matches the service path.
-fn service_name_score(env_name: &str, file_path: &str) -> usize {
-    let env_name = env_name.to_ascii_lowercase();
-    file_path
-        .split(SERVICE_PATH_SEPARATORS)
-        .filter(|part| part.len() > 2 && env_name.contains(&part.to_ascii_lowercase()))
-        .count()
-}
-
 /// Converts statically evaluable expressions into strings.
-fn expr_to_string(expr: &Expr) -> Option<String> {
+pub(super) fn expr_to_string(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Literal(value) => Some(value.clone()),
         Expr::Var(value) => Some(value.clone()),
         Expr::Concat(left, right) => Some(expr_to_string(left)? + &expr_to_string(right)?),
         Expr::Joined { vals } => vals.iter().map(expr_to_string).collect::<Option<String>>(),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn env_of(pairs: &[(&str, &str)]) -> Env {
-        pairs
-            .iter()
-            .map(|(k, v)| (k.to_string(), (None, Expr::Literal(v.to_string()))))
-            .collect()
-    }
-
-    #[test]
-    fn env_by_attr_prefers_exact_name_over_suffix() {
-        let pairs = [
-            ("MODEL_CONTROL_TOPIC", "model"),
-            ("CONTROL_TOPIC", "control"),
-            ("DATA_CONTROL_TOPIC", "data"),
-        ];
-        for _ in 0..50 {
-            let got = resolve_from_env_by_attr(
-                "settings.CONTROL_TOPIC",
-                "backend/automl/views/datasources.py",
-                &env_of(&pairs),
-            );
-            assert_eq!(got, Some((true, "control".to_string())));
-        }
-    }
-
-    #[test]
-    fn env_by_attr_breaks_suffix_ties_by_name() {
-        let pairs = [
-            ("MODEL_CONTROL_TOPIC", "model"),
-            ("DATA_CONTROL_TOPIC", "data"),
-        ];
-        for _ in 0..50 {
-            let got = resolve_from_env_by_attr("settings.CONTROL_TOPIC", "a/b.py", &env_of(&pairs));
-            assert_eq!(got, Some((false, "data".to_string())));
-        }
-    }
-
-    #[test]
-    fn env_by_attr_exact_name_beats_local_service_score() {
-        // FEDERATED_CONTROL_TOPIC scores 1 on this path; the exact name still wins.
-        let pairs = [
-            ("FEDERATED_CONTROL_TOPIC", "local"),
-            ("CONTROL_TOPIC", "control"),
-        ];
-        for _ in 0..50 {
-            let got = resolve_from_env_by_attr(
-                "settings.CONTROL_TOPIC",
-                "federated/automl/views.py",
-                &env_of(&pairs),
-            );
-            assert_eq!(got, Some((true, "control".to_string())));
-        }
     }
 }

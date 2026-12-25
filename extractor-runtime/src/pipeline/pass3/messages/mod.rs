@@ -5,3 +5,4 @@ mod destination_fields;
 pub(super) mod edges;
 mod files;
 mod local_values;
+mod similar_names;
