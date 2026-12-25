@@ -8,6 +8,7 @@ use statix::{bindings::count_bindings, strings::unquote};
 
 use crate::pipeline::pass3::{
     callables::FileEvaluation,
+    captured::is_captured,
     environment::{file_env::Env, pass_module::MODULE_CALLABLE_NAME},
     language_backend::evaluation_for,
     messages::{destination_fields::fields_of, edges::env_lookup_in, files::MessageFiles},
@@ -78,7 +79,7 @@ impl MessageFiles<'_, '_> {
             .filter(|name| {
                 !is_local(name, edge, file)
                     && !is_composed(name, edge, file)
-                    && !evaluation.is_captured(name, &edge.function_hash)
+                    && !is_captured(name, &edge.function_hash, &file.callables)
             })
             .collect();
         let constants = names.into_iter().filter_map(|name| {
@@ -132,12 +133,27 @@ impl MessageFiles<'_, '_> {
             let Some(raw) = edge.field(field).map(str::trim) else {
                 continue;
             };
-            if is_composed(raw, edge, file) {
+            let is_hidden = self.is_hidden(raw, edge, (file, env));
+            if is_hidden || is_composed(raw, edge, file) {
                 let source = self.known_source(raw, edge, (file, env));
                 let closed = source.unwrap_or_else(|| format!("{{{raw}}}"));
                 *edge.field_mut(field) = Some(closed);
             }
         }
+    }
+
+    /// Has the module a value for `name`, but the function of `edge` or one around it an unknown
+    /// one?
+    fn is_hidden(
+        &self,
+        name: &str,
+        edge: &MessageEdge,
+        (file, env): (&TypedFileRecord, &Env),
+    ) -> bool {
+        let is_own = || {
+            is_local(name, edge, file) || is_captured(name, &edge.function_hash, &file.callables)
+        };
+        unquote(name).is_none() && env.contains_key(name) && is_own()
     }
 
     /// The last value of `raw`, as in `x or NAME`, if it has a value or a declaration.
@@ -148,6 +164,10 @@ impl MessageFiles<'_, '_> {
         (file, env): (&TypedFileRecord, &Env),
     ) -> Option<String> {
         let source = evaluation_for(file.language)?.last_source(raw)?;
+        let root = source.split('.').next().unwrap_or_default();
+        if self.is_hidden(root, edge, (file, env)) {
+            return None;
+        }
         let resolved = self.resolver.resolve(&source, file, env);
         let is_known = resolved.guess
             || resolved

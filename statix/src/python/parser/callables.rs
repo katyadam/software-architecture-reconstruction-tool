@@ -13,7 +13,7 @@ use crate::{
     error::ParseError,
     python::matcher::python_convert_full_header_to_mangled_name,
     strings,
-    util::{node_field_text, node_text},
+    util::{named_operands, node_field_text, node_text},
 };
 
 pub(crate) fn find_function_nodes(root: Node) -> Vec<Node> {
@@ -174,6 +174,24 @@ fn make_nested_ref(
         key,
         hash,
         start: func_node.start_byte() as u32,
-        captured: outer_vars.iter().cloned().collect(),
+        captured: outer_vars
+            .iter()
+            .filter(|name| !is_global(func_node, name, source))
+            .cloned()
+            .collect(),
     })
+}
+
+/// Does `function` declare `name` as `global`?
+fn is_global(function: Node, name: &str, source: &str) -> bool {
+    let mut pending = vec![function];
+    while let Some(node) = pending.pop() {
+        let operands = named_operands(node);
+        let is_name = |n: &Node| &source[n.byte_range()] == name;
+        if node.kind() == "global_statement" && operands.iter().any(is_name) {
+            return true;
+        }
+        pending.extend(operands);
+    }
+    false
 }

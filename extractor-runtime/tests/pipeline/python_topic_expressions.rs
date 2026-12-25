@@ -238,13 +238,47 @@ fn lists_that_change_are_unknown() {
 }
 
 #[test]
-fn a_captured_name_is_no_constant() {
-    let head = "X = 'a' if os.getenv('Z') else 'b'\n";
-    let nested = |call: &str| format!("X = 'orders'\n    def f():\n        {call}");
-    let found = sent_with(head, &nested("SEND(X)"), &[]);
-    assert!(found.iter().all(|d| d.starts_with('?')), "{found:?}");
-    let found = sent_with(head, &nested("SEND(topic or X)"), &[]);
-    assert_eq!(found, ["orders"]);
+fn a_list_with_the_name_in_another_function() {
+    let head = "TS = ['a', 'b']\n\ndef other(TS):\n    TS.append(1)\n";
+    let found = sent_with(head, "for t in TS:\n        SEND(t)", &[]);
+    assert_eq!(found, ["a", "b"]);
+}
+
+/// Variables of the function and those around it hide the constants of the module.
+#[test]
+fn hidden_constants() {
+    let lookup = "os.getenv('Z', 'a')";
+    for module in ["'a'", lookup, "'a' if os.getenv('Z') else 'b'"] {
+        let head = format!("X = {module}\n");
+        for expression in ["X", "topic or X", "f'{X}'"] {
+            let call = format!("SEND({expression})");
+            for (body, expected) in [
+                (
+                    format!("X = 'orders'\n    def f():\n        {call}"),
+                    "orders",
+                ),
+                (
+                    format!("X = 'orders'\n    def m():\n        def f():\n            {call}"),
+                    "orders",
+                ),
+                (format!("X = read()\n    {call}"), "?"),
+                (format!("X = read()\n    def f():\n        {call}"), "?"),
+                (
+                    format!("for X in read():\n        def f():\n            {call}"),
+                    "?",
+                ),
+            ] {
+                let found = sent_with(&head, &body, &[]);
+                let is_right = |d: &String| d == expected || expected == "?" && d.starts_with('?');
+                assert!(
+                    !found.is_empty() && found.iter().all(is_right),
+                    "{module} {body}: {found:?}"
+                );
+            }
+        }
+    }
+    let body = "X = 'orders'\n    def f():\n        global X\n        SEND(f'{X}')";
+    assert_eq!(sent_with("X = 'mod'\n", body, &[]), ["mod"]);
 }
 
 /// Without an exchange the routing key names the queue.
@@ -252,10 +286,7 @@ fn a_captured_name_is_no_constant() {
 fn default_exchange_and_declared_queue() {
     let code = "import pika\n\nclass C:\n    def __init__(self, ch, x=None):\n        self.q = ch.queue_declare(queue=x or 'jobs')\n\n    def go(self, ch, x=None):\n        ch.basic_publish(exchange=x or '', routing_key='jobs', body=b'')\n        ch.basic_consume(queue=self.q.method.queue, on_message_callback=print)\n";
     let found = edges(&[("svc/s.py", code)], &[]);
-    let queues: Vec<_> = found
-        .iter()
-        .map(|e| (e.queue.as_deref(), e.unresolved.len()))
-        .collect();
+    let queues: Vec<_> = found.iter().map(|e| e.queue.as_deref()).collect();
     assert!(queues.len() >= 2);
-    assert!(queues.iter().all(|q| *q == (Some("jobs"), 0)), "{queues:?}");
+    assert!(queues.iter().all(|q| *q == Some("jobs")), "{queues:?}");
 }

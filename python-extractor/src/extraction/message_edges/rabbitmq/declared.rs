@@ -18,7 +18,7 @@ use statix::{
 use super::argument;
 use crate::extraction::{
     entities::attributes::rebound,
-    message_edges::{clean_value, last_source},
+    message_edges::{clean_value, last_source, value_source},
     module::MODULE_CALLABLE_NAME,
 };
 
@@ -354,11 +354,13 @@ fn names_in(source: &str) -> impl Iterator<Item = &str> {
     source.split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.'))
 }
 
-/// `source` if no name in it `is_other` where it is read, else the literal that it falls back to.
+/// `source` if no name in it `is_other` where it is read, else the literal that its `or` falls back to.
+/// Without quotes: another value is possible.
 fn readable(source: String, is_other: impl Fn(&str) -> bool) -> Option<String> {
     let is_unreadable = names_in(&source).any(is_other);
     match is_unreadable {
-        true => last_source(&source).filter(|last| unquote(last).is_some()),
+        true if value_source(&source).is_some() => None,
+        true => unquote(&last_source(&source)?).map(str::to_string),
         false => Some(source),
     }
 }

@@ -88,6 +88,7 @@
 - Python: a constant from an environment variable without a known value is an unknown base, so its calls match by path (#327)
 - Python: fields of pydantic `BaseSettings` (with prefix and aliases), reads of `environs` and `django-environ`, and objects that a class method makes from them have the deployed value, also instead of a default (#199)
 - Python: message destinations that are expressions: lookups with a default, `topic or "orders"`, conditionals, f-strings, `+` and `format`, also as module constants and as arguments of a wrapper; loops over literal lists give each value, in URLs too; an expression with an unknown part no longer links by a name in it (#299, #305, #266, #210)
+- Python: a variable of the function or of one around it hides the module constant with its name, in topics and URLs
 
 # 0.6.0
 

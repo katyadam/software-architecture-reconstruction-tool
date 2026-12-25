@@ -179,6 +179,17 @@ In Python a topic, queue, exchange or routing key that is an expression SHALL ha
 - **WHEN** a file has `PAYMENTS = "payments"` and a function sends to `x + ".payments"` with an unknown `x`
 - **THEN** the topic is unresolved and links no consumer of `payments`
 
+### Requirement: Python variables hide module constants
+In Python a variable that the function, or a function around it, binds SHALL hide the module constant with its name, also if its value is unknown. A name that the function declares `global` SHALL be that of the module.
+
+#### Scenario: Variable of the outer function
+- **WHEN** a module has `X = "a"`, and `go` sets `X = "orders"` and defines `f`, which sends to `X`
+- **THEN** the message goes to `orders`
+
+#### Scenario: Unknown value
+- **WHEN** a module has `X = "a"`, and a function sets `X = read()` and sends to `X`
+- **THEN** the topic is unresolved and links no consumer of `a`
+
 ### Requirement: Python loop variables
 In a Python function, the variable of a loop or comprehension over a list, set or tuple of string literals SHALL have each of them as value, also if the list is the only value of a variable of the function or module and no code changes it or uses its elements. A variable of another loop SHALL be unknown, and its name SHALL NOT be a destination.
 

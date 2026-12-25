@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use models::{
     ParsedCallable,
@@ -15,6 +15,7 @@ use statix::{
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
     pass3::{
+        captured::captured_names,
         environment::{file_env::Env, settings_fields::is_replaced},
         language_backend::{LanguageSpecificEvaluator, evaluation_for},
     },
@@ -160,21 +161,19 @@ impl<'a> FileEvaluation<'a> {
             true => HashMap::new(),
             false => self.captured_scopes(&env, Some(function_hash)),
         };
-        let captured = of_object.get(function_hash);
-        let captured = captured.or_else(|| self.captured.get(function_hash));
-        for (name, value) in captured.into_iter().flatten() {
-            // It hides that of the module.
-            if !object.contains_key(name) {
-                env.insert(name.clone(), value.clone());
+        let mut seen = HashSet::new();
+        for (name, hash) in captured_names(function_hash, &self.own) {
+            if object.contains_key(name) || !seen.insert(name) {
+                continue;
             }
+            let scope = of_object.get(hash).or_else(|| self.captured.get(hash));
+            match scope.and_then(|scope| scope.get(name)) {
+                Some(value) => env.insert(name.to_string(), value.clone()),
+                // Unknown, but it hides that of the module.
+                None => env.get_mut(name).map(std::mem::take),
+            };
         }
         env
-    }
-
-    /// Is `name` in the function `hash` a variable of the function around it?
-    pub fn is_captured(&self, name: &str, hash: &str) -> bool {
-        let mut nested = self.own.iter().flat_map(|c| &c.ast.nested);
-        nested.any(|n| n.hash == hash && n.captured.iter().any(|own| own == name))
     }
 
     fn context<'c>(&'c self, env: &'c Env) -> AnalysisContext<'c> {

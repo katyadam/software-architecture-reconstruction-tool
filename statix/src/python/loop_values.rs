@@ -74,13 +74,10 @@ fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
     let around = std::iter::successors(name.parent(), Node::parent);
     let scopes = around.filter(|n| matches!(n.kind(), "function_definition" | "module"));
     for scope in scopes {
-        let parameters = scope.child_by_field_name("parameters");
-        let mut bound = parameters.map_or(vec![], |p| bound_names(p, true, source));
         let body = scope.child_by_field_name("body").unwrap_or(scope);
-        bound.extend(bound_names(body, false, source));
-        match bound.iter().filter(|bound| **bound == own).count() {
+        match bindings(scope, &own, source) {
             0 => continue,
-            1 if !is_changed(body, is_name) => {}
+            1 if !is_changed(body, &own, source) => {}
             _ => return None,
         }
         let mut pending = vec![body];
@@ -100,19 +97,32 @@ fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
 
 /// Does code in `scope` use a method or an element of the variable, as `NAMES.append(x)` does, or
 /// set it from another function?
-fn is_changed(scope: Node, is_name: impl Fn(Node) -> bool) -> bool {
-    let mut pending = vec![scope];
-    while let Some(node) = pending.pop() {
+// ponytail: `fill(NAMES)` and `other = NAMES` are not seen; they can add values.
+fn is_changed(scope: Node, own: &str, source: &str) -> bool {
+    let is_name = |node: &Node| &source[node.byte_range()] == own;
+    let mut pending = vec![(scope, false)];
+    while let Some((node, is_hidden)) = pending.pop() {
         let operands = named_operands(node);
         let changes = match node.kind() {
-            "attribute" | "subscript" => operands.first().copied().is_some_and(&is_name),
-            "global_statement" | "nonlocal_statement" => operands.iter().copied().any(&is_name),
+            "attribute" | "subscript" => !is_hidden && operands.first().is_some_and(is_name),
+            "global_statement" | "nonlocal_statement" => operands.iter().any(is_name),
             _ => false,
         };
         if changes {
             return true;
         }
-        pending.extend(operands);
+        let is_hidden =
+            is_hidden || node.kind() == "function_definition" && bindings(node, own, source) > 0;
+        pending.extend(operands.into_iter().map(|operand| (operand, is_hidden)));
     }
     false
+}
+
+/// How often the function or module `scope` binds `own`.
+fn bindings(scope: Node, own: &str, source: &str) -> usize {
+    let parameters = scope.child_by_field_name("parameters");
+    let mut bound = parameters.map_or(vec![], |p| bound_names(p, true, source));
+    let body = scope.child_by_field_name("body").unwrap_or(scope);
+    bound.extend(bound_names(body, false, source));
+    bound.iter().filter(|bound| *bound == own).count()
 }

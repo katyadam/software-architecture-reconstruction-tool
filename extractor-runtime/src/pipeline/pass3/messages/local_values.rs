@@ -16,8 +16,8 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
-    callables::FileEvaluation, environment::file_env::Env, messages::expressions::is_composed,
-    values::definitions::is_local,
+    callables::FileEvaluation, captured::is_captured, environment::file_env::Env,
+    messages::expressions::is_composed, values::definitions::is_local,
 };
 
 /// What the fields of an edge need besides the variables of its function.
@@ -73,6 +73,7 @@ fn local_fields<'e>(
     object: &Object,
     bound: &Bound,
 ) -> Vec<(DestinationField, &'e str)> {
+    let is_outer = |raw: &str| is_captured(raw, &edge.function_hash, &file.callables);
     let is_name = |raw: &str| raw.chars().all(|c| c.is_alphanumeric() || c == '_');
     DestinationField::ALL
         .into_iter()
@@ -81,7 +82,7 @@ fn local_fields<'e>(
             object.contains_key(*raw)
                 || bound.has(raw)
                 || is_call(raw)
-                || is_name(raw) && is_local(raw, edge, file)
+                || is_name(raw) && (is_local(raw, edge, file) || is_outer(raw))
                 || is_composed(raw, edge, file)
         })
         .collect()
