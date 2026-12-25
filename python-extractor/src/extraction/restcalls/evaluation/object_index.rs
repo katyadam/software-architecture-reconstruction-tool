@@ -3,6 +3,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use models::{ParsedCallStatement, ir::project::TypedFileRecord};
+use statix::objects::Object;
 
 use super::names::{Class, ClassId, Names, is_same};
 
@@ -15,6 +16,8 @@ pub struct Objects<'a> {
     pub(super) files: &'a [TypedFileRecord],
     subclasses: RefCell<HashMap<ClassId<'a>, Rc<Vec<Class<'a>>>>>,
     makers: RefCell<HashMap<ClassId<'a>, Rc<Vec<Maker<'a>>>>>,
+    /// `C.x` for each class that a file can name.
+    pub(super) class_variables: RefCell<HashMap<*const TypedFileRecord, Object>>,
 }
 
 impl<'a> Objects<'a> {
@@ -24,6 +27,7 @@ impl<'a> Objects<'a> {
             files,
             subclasses: RefCell::default(),
             makers: RefCell::default(),
+            class_variables: RefCell::default(),
         }
     }
 
