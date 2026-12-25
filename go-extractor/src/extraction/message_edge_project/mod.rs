@@ -1,12 +1,13 @@
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use models::{
     CallStatement, MessageEdge, MessageRole, ParsedCallable,
     assignments::{Assignment, AssignmentKey},
-    ir::project::TypedFileRecord,
+    ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord},
 };
 
 mod callers;
@@ -14,6 +15,7 @@ mod definitions;
 mod grpc_packages;
 mod grpc_provenance;
 mod grpc_stubs;
+mod imported_packages;
 mod list_items;
 mod resolution;
 mod struct_fields;
@@ -24,34 +26,42 @@ mod wrapped_literals;
 use grpc_stubs::{GeneratedCalls, RESOLVED};
 
 use super::{shared::package_path, source_form::source_call};
+use imported_packages::ImportedPackages;
 
 /// Replaces Go message edges with concrete variants derived from project call
 /// sites, then drops gRPC producers whose service the project never proves.
 pub(super) fn resolve_message_edges(files: &mut [TypedFileRecord]) {
-    let read = |path: &Path| std::fs::read_to_string(path).ok();
+    // Each step looks for the same `go.mod` files.
+    let texts = RefCell::new(HashMap::<PathBuf, Option<String>>::new());
+    let read = |path: &Path| {
+        let mut texts = texts.borrow_mut();
+        let text = texts.entry(path.to_path_buf());
+        text.or_insert_with(|| std::fs::read_to_string(path).ok())
+            .clone()
+    };
     let generated = GeneratedCalls::find(files, read);
     let originals = wrapped_literals::unwrap(files, read);
     generated.apply(files);
     definitions::bind(files, read);
     let topics = topic_parameters::resolve(files, read);
-    resolve_variants(files, &generated.remote);
+    let snapshots = snapshots(files, &generated.remote, read);
+    resolve_variants(files, &snapshots);
     topics.apply(files);
     definitions::bind(files, read);
     wrapped_literals::restore(files, originals);
     grpc_provenance::drop_unproven_producers(files);
 }
 
-fn resolve_variants(files: &mut [TypedFileRecord], remote: &HashMap<usize, HashSet<usize>>) {
-    let snapshots = snapshots(files, remote);
+fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
     for file in files
         .iter_mut()
-        .filter(|file| file.language == models::ir::language::Language::Go)
+        .filter(|file| file.language == Language::Go)
     {
         file.raw_message_edges = file
             .raw_message_edges
             .iter()
             .flat_map(|edge| {
-                let Some(source) = snapshot_for(&snapshots, &file.file_path) else {
+                let Some(source) = snapshot_for(snapshots, &file.file_path) else {
                     return vec![edge.item.clone()];
                 };
                 let Some(callable) = source
@@ -61,27 +71,27 @@ fn resolve_variants(files: &mut [TypedFileRecord], remote: &HashMap<usize, HashS
                 else {
                     return vec![edge.item.clone()];
                 };
-                let known_values = values::known_values_for_source(&snapshots, &source.file_path);
+                let known_values = values::known_values_for_source(snapshots, &source.file_path);
                 let declared = resolution::resolve_declared_edge(
                     edge,
                     callable,
                     source,
-                    &snapshots,
+                    snapshots,
                     &known_values,
                 );
                 if (edge.role != MessageRole::Producer && callable.metadata.name.starts_with("New"))
-                    || has_ambiguous_method_name(callable, &snapshots)
+                    || has_ambiguous_method_name(callable, snapshots)
                 {
                     return declared;
                 }
                 let mut resolved = Vec::new();
-                for invocation in matching_calls(edge, callable, source, &snapshots) {
+                for invocation in matching_calls(edge, callable, source, snapshots) {
                     for edge in &declared {
                         resolved.extend(resolution::resolve_invocation(
                             edge,
                             callable,
                             invocation,
-                            &snapshots,
+                            snapshots,
                             &known_values,
                             0,
                             &mut HashSet::new(),
@@ -99,14 +109,22 @@ fn resolve_variants(files: &mut [TypedFileRecord], remote: &HashMap<usize, HashS
     }
 }
 
-/// `remote`: by file, the calls that run in another service.
+/// `remote`: by file, the calls that run in another service. `read` gives a file's text, for
+/// `go.mod`.
 fn snapshots(
     files: &[TypedFileRecord],
     remote: &HashMap<usize, HashSet<usize>>,
+    read: impl Fn(&Path) -> Option<String>,
 ) -> Vec<FileSnapshot> {
-    let go = files.iter().enumerate();
-    go.filter(|(_, file)| file.language == models::ir::language::Language::Go)
-        .map(|(at, file)| FileSnapshot::new(file, remote.get(&at)))
+    let go = || files.iter().filter(|file| file.language == Language::Go);
+    let project = ProjectFiles::new(go().map(|file| file.file_path.as_str()));
+    let packages = ImportedPackages::new(&go().collect::<Vec<_>>(), &project, read);
+    let all = files.iter().enumerate();
+    all.filter(|(_, file)| file.language == Language::Go)
+        .map(|(at, file)| FileSnapshot {
+            imported: packages.of(file),
+            ..FileSnapshot::new(file, remote.get(&at))
+        })
         .collect()
 }
 
@@ -123,7 +141,8 @@ fn has_ambiguous_method_name(callable: &ParsedCallable, files: &[FileSnapshot]) 
 
 pub(super) struct FileSnapshot {
     pub(super) file_path: String,
-    pub(super) import_modules: Vec<String>,
+    /// Directories of the project packages it imports; empty if only one package is looked at.
+    imported: HashSet<PathBuf>,
     pub(super) callables: Vec<ParsedCallable>,
     /// Arguments are in source form.
     pub(super) calls: Vec<CallStatement>,
@@ -144,11 +163,7 @@ impl FileSnapshot {
         let calls = file.call_statements.iter().enumerate();
         Self {
             file_path: file.file_path.clone(),
-            import_modules: file
-                .imports
-                .iter()
-                .map(|import| import.orig_module.clone())
-                .collect(),
+            imported: HashSet::new(),
             callables: file.callables.clone(),
             calls: calls
                 .filter(|(at, _)| is_local(at))
@@ -214,21 +229,7 @@ pub(super) fn matching_calls<'a>(
 /// Checks whether a caller belongs to or imports the callable's package.
 fn package_matches(caller: &FileSnapshot, target_file: &FileSnapshot) -> bool {
     let package = package_path(&target_file.file_path);
-    if package_path(&caller.file_path) == package {
-        return true;
-    }
-    let suffix = package
-        .rsplit('/')
-        .take(2)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join("/");
-    caller
-        .import_modules
-        .iter()
-        .any(|module| module.replace('\\', "/").ends_with(&suffix))
+    package_path(&caller.file_path) == package || caller.imported.contains(Path::new(&package))
 }
 
 #[cfg(test)]
