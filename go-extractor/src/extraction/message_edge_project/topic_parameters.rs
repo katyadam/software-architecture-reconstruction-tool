@@ -61,8 +61,18 @@ impl Topics {
                         .resolved
                         .contains(&(path.clone(), edge.function_hash.clone()))
             });
-            let edges = self.edges.remove(path).into_iter().flatten();
-            file.raw_message_edges.extend(edges.map(Into::into));
+            let mut edges = self.edges.remove(path).unwrap_or_default();
+            // The name of the wrapper may have told the same.
+            edges.retain(|new| {
+                let mut known = file.raw_message_edges.iter();
+                !known.any(|edge| {
+                    edge.role == new.role
+                        && edge.topic == new.topic
+                        && edge.function_hash == new.function_hash
+                })
+            });
+            file.raw_message_edges
+                .extend(edges.into_iter().map(Into::into));
         }
     }
 }
@@ -188,7 +198,10 @@ impl<'a> Walk<'a> {
         path: &mut Vec<String>,
     ) -> Vec<MessageEdge> {
         let id = format!("{}:{}", file.file_path, function.metadata.signature);
-        if path.len() > MAX_RESOLUTION_DEPTH || path.contains(&id) {
+        let topic = edge.topic.as_deref().unwrap_or_default();
+        // `topic = prefix + topic`: what a caller gives is not what the client gets.
+        let is_changed = file.declared_types.assigned.contains(topic);
+        if is_changed || path.len() > MAX_RESOLUTION_DEPTH || path.contains(&id) {
             return Vec::new();
         }
         path.push(id);
@@ -281,7 +294,14 @@ impl<'a> Walk<'a> {
             ..edge
         });
         bound
-            .flat_map(|edge| resolve_declared_edge(&edge, within, source, callers, &known))
+            .flat_map(|edge| {
+                let mut own = resolve_declared_edge(&edge, within, source, callers, &known);
+                if of_receiver(edge.topic.as_deref().unwrap_or_default(), within) {
+                    // A name that the constructor gives means nothing here.
+                    own.retain(|edge| is_topic(edge, within));
+                }
+                if own.is_empty() { vec![edge] } else { own }
+            })
             .collect()
     }
 }

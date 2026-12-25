@@ -11,7 +11,7 @@ use super::source_form::{bound_source, evaluate_to_source, literal_content, stri
 const PRODUCER_METHODS: &[&str] = &["WriteMessages", "Produce", "ProduceSync", "SendMessage"];
 /// Starts the fields of a composite literal.
 pub(super) const FIELDS: char = '{';
-const CONSUMER_METHODS: &[&str] = &["Subscribe", "SubscribeTopics", "ConsumePartition"];
+const CONSUMER_METHODS: &[&str] = &["Subscribe", "SubscribeTopics"];
 
 /// Dispatches a Go call to the supported Kafka producer or consumer recognizer.
 pub(super) fn identify_message_edges(
@@ -36,13 +36,14 @@ pub(super) fn identify_message_edges(
         "Input" if is_kafka_file => producer_from_record(call, file_path, scope),
         method if CONSUMER_METHODS.contains(&method) => {
             // Other buses have these methods too: one word is no sign of Kafka there.
-            consumer_topics(call, file_path, scope, 0, is_kafka_file)
+            let is_topic = is_kafka_file && is_name_or_list(call, 0, scope);
+            consumer_topics(call, file_path, scope, 0, is_topic)
         }
         "NewReader" => edges_from_config(MessageRole::Consumer, call, file_path, scope),
+        "ConsumePartition" => consumer_topics(call, file_path, scope, 0, is_kafka_file),
         // Sarama ConsumerGroup.Consume(ctx, []string{"topic"}, handler).
         "Consume" if is_kafka_file && call.arguments.len() > 1 => {
-            let is_topic = is_name_or_list(&call.arguments[1].value, scope);
-            consumer_topics(call, file_path, scope, 1, is_topic)
+            consumer_from_argument(call, file_path, scope, 1)
         }
         // franz-go uses SeedTopics to configure the topics consumed by a client.
         "SeedTopics" => consumer_from_argument(call, file_path, scope, 0),
@@ -71,10 +72,11 @@ fn producer_from_argument(
     scope: &HashMap<String, String>,
     index: usize,
 ) -> Vec<MessageEdge> {
+    let is_topic = is_name_or_list(call, index, scope);
     call.arguments
         .get(index)
         .into_iter()
-        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, true))
+        .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, is_topic))
         .map(|topic| edge(MessageRole::Producer, topic, call, file_path))
         .collect()
 }
@@ -110,8 +112,9 @@ fn edges_from_config(
 }
 
 /// Whether an argument is not a plain text, as the consumer name of AMQP is.
-fn is_name_or_list(argument: &String, scope: &HashMap<String, String>) -> bool {
-    unquote(argument).is_none() || scope.values().any(|value| value == argument)
+fn is_name_or_list(call: &CallStatement, index: usize, scope: &HashMap<String, String>) -> bool {
+    let argument = call.arguments.get(index).map(|argument| &argument.value);
+    argument.is_some_and(|text| unquote(text).is_none() || scope.values().any(|v| v == text))
 }
 
 /// Whether `call` stands for a literal of its type.
@@ -123,13 +126,16 @@ fn is_literal(call: &CallStatement) -> bool {
 
 /// Topics of a configuration. The other fields of its literal, such as the brokers, are none.
 fn config_topics(raw: &str, scope: &HashMap<String, String>) -> Vec<String> {
-    let resolved = resolve_value(raw, scope);
-    if field_value(&resolved, "Topic").is_some() || !resolved.contains(FIELDS) {
+    let (bound, resolved) = (bound_source(raw, scope), resolve_value(raw, scope));
+    if !resolved.contains(FIELDS) {
         return topics_from_field_or_literals(raw, scope, false);
     }
-    field_value(&bound_source(raw, scope), "GroupTopics")
-        .map(|topics| topics_from_field_or_literals(&topics, scope, true))
-        .unwrap_or_default()
+    let field = |name| field_value(&bound, name).or_else(|| field_value(&resolved, name));
+    ["Topic", "GroupTopics"]
+        .into_iter()
+        .filter_map(field)
+        .flat_map(|topics| topics_from_field_or_literals(&topics, scope, true))
+        .collect()
 }
 
 /// Creates consumer edges from a call argument at the supplied position.
@@ -139,7 +145,8 @@ fn consumer_from_argument(
     scope: &HashMap<String, String>,
     index: usize,
 ) -> Vec<MessageEdge> {
-    consumer_topics(call, file_path, scope, index, true)
+    let is_topic = is_name_or_list(call, index, scope);
+    consumer_topics(call, file_path, scope, index, is_topic)
 }
 
 fn consumer_topics(

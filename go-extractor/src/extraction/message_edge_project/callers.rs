@@ -145,7 +145,9 @@ impl<'a> Callers<'a> {
         let mut named = functions.filter(|(_, f)| f.name == name && is_function(&f.namespace));
         let (file, function) = named.next()?;
         let result = function.return_type.as_deref()?.trim_start_matches('(');
-        self.named_type(result.split([',', ')']).next()?, file)
+        // `(client *Client, err error)`
+        let first = result.split([',', ')']).next()?;
+        self.named_type(first.split_whitespace().last()?, file)
     }
 
     /// Import path of the library that the type or value of `receiver` comes from, if known.

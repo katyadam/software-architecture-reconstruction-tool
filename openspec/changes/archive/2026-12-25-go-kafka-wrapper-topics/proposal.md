@@ -21,7 +21,7 @@
 
 - `cli` and `agentic`, only in projects whose Go files import a Kafka client.
 - The function that uses the client must be reached by import path or declared type. Projects without a `go.mod` gain only within one package.
-- Not covered: a receiver that is a package variable without a value or that has an interface type with several implementations; a topic with a known and an unknown part; settings with a lowercase name; the value of a configuration field that viper fills; records collected in a list; `SendMessages`.
+- Not covered: a receiver that is a package variable or a `var` without a value, that has an interface type with several implementations, or that embeds the client; initializers of package variables; a `topics ...string` parameter; a list with constants or settings; a topic with a known and an unknown part, or a parameter that the function changes; settings with a lowercase name; the value of a configuration field that viper fills; records collected in a list; `SendMessages`.
 
 ## Placement
 
