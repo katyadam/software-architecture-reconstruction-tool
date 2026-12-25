@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use actix_multipart::{Field, Multipart};
 use actix_web::{HttpResponse, Responder, Result};
@@ -138,8 +139,14 @@ async fn collect_uploaded_files(
 /// Pass 2: cross-file type resolution.
 /// Pass 3: symbolic evaluation and URI resolution.
 fn run_extraction_pipeline(collected: &[(String, String, i64)]) -> EvaluatedIR {
+    let paths: Vec<PathBuf> = collected.iter().map(|(name, ..)| name.into()).collect();
+    let skipped = pipeline::third_party(&paths, &|path| {
+        let mut files = collected.iter();
+        files.find_map(|(name, text, _)| (Path::new(name) == path).then(|| text.clone()))
+    });
     let mut file_records: Vec<_> = collected
         .iter()
+        .filter(|(name, ..)| !skipped.contains(Path::new(name)))
         .filter_map(
             |(name, text, _)| match pipeline::dispatch_syntactic(text, name) {
                 Ok(Some(record)) => Some(record),
@@ -203,5 +210,25 @@ impl ExtractorRuntimeServiceImpl {
             .await?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uploaded_third_party_code_is_not_extracted() {
+        let library = "package mq\n\nfunc Library() {}\n";
+        let files = [
+            ("shop/go.mod", "module github.com/acme/shop\n"),
+            ("shop/main.go", "package main\n\nfunc main() {}\n"),
+            ("shop/vendor/modules.txt", "# github.com/lib/mq v1.0.0\n"),
+            ("shop/vendor/github.com/lib/mq/mq.go", library),
+        ];
+        let collected = files.map(|(name, text)| (name.to_string(), text.to_string(), 0));
+        let ir = run_extraction_pipeline(&collected);
+        let names: Vec<_> = ir.callables.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["main"]);
     }
 }
