@@ -43,6 +43,7 @@ A REST call whose literal host is a public name that no configured url has SHALL
 A repository builds its own services and pulls those of others, and its compose files say which is which. A REST call whose literal host is, as a whole and without case, the name of a compose service SHALL have no candidate if all of this holds:
 - The compose service has `image`, and no compose file of the project gives a service of that name `build`.
 - A compose file that has it also has a service with `build`.
+- Nothing in the compose files says that the project sets it up to reach its own services, like a gateway: it has no volume whose source is a path or starts with a variable, no `configs`, and does not name a service that has `build` or can be a configured one, in `depends_on` or `links` or as a whole word in a value of `environment` or in `command`. Mounted data cannot be told from mounted routes, so a product of others with such a volume SHALL be left to the path.
 - Neither its name nor the last component of its image name, without tag and digest, can be a configured service: the name, the last component of the directory or a host of one. One name can be the other if they are equal, or if one is the other with more words before or after it. A plural and an attached `service` make no other word. An image name with an open variable, and a service with `extends`, can be any.
 
 In every other case the path SHALL decide as before, also where no compose file or not every one could be read, and in Go code, where the host can be the name of a variable. `agentic` SHALL read the compose files always, `cli` only with `--scrape`; both SHALL use the same rule.
@@ -50,6 +51,14 @@ In every other case the path SHALL decide as before, also where no compose file 
 #### Scenario: Product of others
 - **WHEN** a compose file builds `alpha` and has `store` with `image: vendor/store:1`, a call targets `http://store:8080/items`, and `beta` serves `/items`
 - **THEN** the call has no candidate
+
+#### Scenario: Gateway
+- **WHEN** the compose service `gateway` has `image: nginx` and mounts `./nginx.conf`, or has `depends_on` or an address in `environment` with the built service `beta`, and a call targets `http://gateway/items`
+- **THEN** `beta` is linked
+
+#### Scenario: Product with its own data
+- **WHEN** `store` mounts only the named volume `data` and depends only on `store-db`, which is pulled too
+- **THEN** a call to it has no candidate
 
 #### Scenario: File with images only
 - **WHEN** no service in the compose file of `store` has `build`

@@ -25,7 +25,7 @@ A Python URL that `format`, `%` or `replace` builds has no known host (#182). Th
 
 - Code: `statix`, `python-extractor`, one line in `extractor-runtime`. Java and Go have no text methods, so their results stay. The rule for pulled services holds for every language.
 - Output: `cli` and `agentic`.
-- Not covered: `urljoin`, a topic text directly in the argument, `{user.id}` with a known object, padded values, `"%s" % row` where a variable holds the dictionary, a pulled gateway that passes calls on to a service of the project.
+- Not covered: `urljoin`, a topic text directly in the argument, `{user.id}` with a known object, padded values, `"%s" % row` where a variable holds the dictionary.
 
 ## Placement
 
