@@ -20,7 +20,7 @@ pub struct Objects<'a> {
 impl<'a> Objects<'a> {
     pub fn new(files: &'a [TypedFileRecord]) -> Self {
         Self {
-            names: Names::new(files),
+            names: Names::new(files, vec![]),
             files,
             subclasses: RefCell::default(),
             makers: RefCell::default(),

@@ -68,6 +68,9 @@ pub trait FindMethods<'a> {
         name: &str,
         call: (&'a TypedFileRecord, &CallStatement),
     ) -> Option<&'a ParsedCallable>;
+
+    /// The module that `name` stands for in `file`, as its imports say.
+    fn module_of(&self, name: &str, file: &TypedFileRecord) -> Option<&'a TypedFileRecord>;
 }
 
 pub trait LanguageRules: Sync {

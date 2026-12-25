@@ -3,19 +3,23 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use models::{
-    AssignmentKey, CallStatement, Callable, Namespace, ParsedCallable, Scope,
+    Assignment, AssignmentKey, CallStatement, Callable, Namespace, ParsedCallable, Scope,
     ir::{
+        ast::Stmt,
         language::Language,
         language_rules::{CallIn, FindCalls, FindMethods},
         project::{ImportKind, ProjectIR, TypedFileRecord},
     },
 };
 
-use statix::bindings::count_bindings;
+use statix::bindings::{count_bindings, count_values};
 
 use crate::{
     language_rules::rules,
-    pipeline::pass3::values::definitions::{MAX_STEPS, declaration, declares},
+    pipeline::pass3::{
+        environment::pass_module::MODULE_CALLABLE_NAME,
+        values::definitions::{MAX_STEPS, declaration, declares},
+    },
 };
 
 /// See [`Callers::calls_of`].
@@ -103,13 +107,73 @@ impl<'p> FindCalls<'p> for ByName<'p> {
             .copied()
             .filter(|(file, call)| {
                 let call = &call.metadata;
-                runs(call, callee, file, self.project_ir) || self.runs_method(call, callee, file)
+                runs(call, callee, file, self.project_ir)
+                    || self.runs_in_module(call, callee, file)
+                    || self.runs_method(call, callee, file)
             })
             .collect()
     }
 }
 
 impl<'p> ByName<'p> {
+    /// Does `call` run `callee` as a function of a module, `module.function(..)`?
+    fn runs_in_module(
+        &self,
+        call: &CallStatement,
+        callee: &Callable,
+        file: &TypedFileRecord,
+    ) -> bool {
+        let object = call.function_name.rsplit_once('.');
+        let (Namespace::Module(_), Some((module, called))) = (&callee.namespace, object) else {
+            return false;
+        };
+        let name = rules(self.language).simple_name(&callee.name);
+        match self.module_of(module, call, file) {
+            Some(module) if module.file_path == callee.file_path => called == name,
+            Some(module) => {
+                let mut own = module.callables.iter().map(|c| &c.metadata);
+                let is_own = own.any(|c| {
+                    matches!(c.namespace, Namespace::Module(_))
+                        && rules(self.language).simple_name(&c.name) == called
+                });
+                !is_own && is_named(called, name, callee, module, self.project_ir)
+            }
+            // The import graph also knows modules by the end of their path.
+            None => {
+                let kind = imported_from(callee, module, file, self.project_ir);
+                called == name
+                    && matches!(kind, Some(ImportKind::Module))
+                    && !is_rebound(module, call, file)
+            }
+        }
+    }
+
+    /// The module that `name` stands for at `call`.
+    fn module_of(
+        &self,
+        name: &str,
+        call: &CallStatement,
+        file: &TypedFileRecord,
+    ) -> Option<&'p TypedFileRecord> {
+        let module = self.methods.as_ref()?.module_of(name, file)?;
+        (!is_rebound(name, call, file)).then_some(module)
+    }
+
+    /// The class of `module.object`, and the file that names it.
+    fn class_in_module(
+        &self,
+        object: &str,
+        call: &CallStatement,
+        file: &TypedFileRecord,
+    ) -> Option<(&'p str, &'p TypedFileRecord)> {
+        let (module, object) = object.rsplit_once('.')?;
+        let module = self.module_of(module, call, file)?;
+        if !declares(object, module) {
+            return None;
+        }
+        made_class(declaration(object, module, self.project_ir, MAX_STEPS)?)
+    }
+
     /// Does `call` run `callee` as a method that its object inherits, on an object in an
     /// attribute, or on a class?
     fn runs_method(
@@ -139,7 +203,8 @@ impl<'p> ByName<'p> {
                 matches!(own, Namespace::Class(own) if own == class).then_some(method)
             };
             method.or_else(on_class).or_else(|| {
-                let class = class_of(object, call, file, self.project_ir)?;
+                let class = class_of(object, call, file, self.project_ir)
+                    .or_else(|| self.class_in_module(object, call, file))?;
                 methods.method_of(class, name)
             })
         });
@@ -158,24 +223,12 @@ fn runs(
         Some((receiver, called)) => (Some(receiver), called),
         None => (None, call.function_name.as_str()),
     };
-    let is = |symbol: &str, declared: &str, file: &TypedFileRecord| match file
-        .imports
-        .iter()
-        .find(|i| i.codeword == symbol)
-    {
-        Some(import) => {
-            import.orig_name == declared
-                && imported_from(callee, symbol, file, project_ir).is_some()
-        }
-        None => file.file_path == callee.file_path && declared == symbol,
+    let is = |symbol: &str, declared: &str, file: &TypedFileRecord| {
+        is_named(symbol, declared, callee, file, project_ir)
     };
     match (&callee.namespace, receiver) {
         (Namespace::Module(_), None) => {
             is(called, name, file) && is_unshadowed(called, callee, call, file)
-        }
-        (Namespace::Module(_), Some(module)) => {
-            let kind = imported_from(callee, module, file, project_ir);
-            called == name && matches!(kind, Some(ImportKind::Module))
         }
         (Namespace::Class(class), None) => callee.is_constructor && is(called, class, file),
         (Namespace::Class(class), Some(receiver)) if called == name => {
@@ -189,6 +242,34 @@ fn runs(
         }
         _ => false,
     }
+}
+
+/// Whether `file` calls `declared`, a name in the file of `callee`, `symbol`.
+fn is_named(
+    symbol: &str,
+    declared: &str,
+    callee: &Callable,
+    file: &TypedFileRecord,
+    project_ir: &ProjectIR,
+) -> bool {
+    match file.imports.iter().find(|i| i.codeword == symbol) {
+        Some(import) => {
+            import.orig_name == declared
+                && imported_from(callee, symbol, file, project_ir).is_some()
+        }
+        None => file.file_path == callee.file_path && declared == symbol,
+    }
+}
+
+/// Whether the imported `name` can be something else at `call`. `None` stands for an import that
+/// failed.
+fn is_rebound(name: &str, call: &CallStatement, file: &TypedFileRecord) -> bool {
+    let root = name.split('.').next().unwrap_or(name);
+    let hash = call.enclosing_function_hash.as_deref().unwrap_or_default();
+    let mut callables = file.callables.iter();
+    let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
+    bindings_in(root, hash, file, count_values) > 0
+        || module.is_some_and(|module| count_values(&module.ast.statements, root) > 0)
 }
 
 /// What `symbol` in `file` is, if it is imported from the file of `callee`.
@@ -230,10 +311,16 @@ fn defines(function: &ParsedCallable, nested_hash: &str) -> bool {
 /// How often the function around `call`, and the functions around that, bind `name`.
 pub(crate) fn bindings_at(name: &str, call: &CallStatement, file: &TypedFileRecord) -> usize {
     let hash = call.enclosing_function_hash.as_deref().unwrap_or_default();
-    bindings_in(name, hash, file)
+    bindings_in(name, hash, file, count_bindings)
 }
 
-fn bindings_in(name: &str, function_hash: &str, file: &TypedFileRecord) -> usize {
+/// `count`: how often statements bind a name.
+fn bindings_in(
+    name: &str,
+    function_hash: &str,
+    file: &TypedFileRecord,
+    count: fn(&[Stmt], &str) -> usize,
+) -> usize {
     let has_name = |c: &&ParsedCallable| rules(file.language).simple_name(&c.metadata.name) == name;
     let mut functions = file.callables.iter();
     let Some(function) = functions.find(|c| c.metadata.hash == function_hash) else {
@@ -244,10 +331,10 @@ fn bindings_in(name: &str, function_hash: &str, file: &TypedFileRecord) -> usize
     let nested = nested.filter(|c| defines(function, &c.metadata.hash));
     let around = file.callables.iter().filter(|c| defines(c, function_hash));
     parameters.filter(|p| p.name == name).count()
-        + count_bindings(&function.ast.statements, name)
+        + count(&function.ast.statements, name)
         + nested.count()
         + around
-            .map(|c| bindings_in(name, &c.metadata.hash, file))
+            .map(|c| bindings_in(name, &c.metadata.hash, file, count))
             .sum::<usize>()
 }
 
@@ -278,11 +365,17 @@ fn class_of<'a>(
             variable_name: object.to_string(),
         })
     });
-    let (assignment, file) = match own {
+    made_class(match own {
         Some(own) => (own, file),
         None if declares(object, file) => declaration(object, file, project_ir, MAX_STEPS)?,
         None => return None,
-    };
+    })
+}
+
+/// The class in `object = Class(..)`, with the file of the assignment.
+fn made_class<'a>(
+    (assignment, file): (&'a Assignment, &'a TypedFileRecord),
+) -> Option<(&'a str, &'a TypedFileRecord)> {
     let value = assignment.value.trim();
     let (class, _) = value.split_once('(')?;
     // Not `Class(..).other()`.

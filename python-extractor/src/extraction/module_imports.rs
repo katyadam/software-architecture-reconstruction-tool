@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use models::ir::language_rules::ImportEdge;
 use models::ir::project::TypedFileRecord;
-use models::{AssignmentKey, Import, Scope};
+use models::{AssignmentKey, Callable, Import, Namespace, Scope};
 
 const PACKAGE_FILES: [&str; 3] = ["pyproject.toml", "setup.py", "setup.cfg"];
 const MAX_REEXPORTS: usize = 8;
@@ -120,8 +120,8 @@ impl<'a> Modules<'a> {
             self.target(import, Path::new(&init.file_path), hops.checked_sub(1)?)
         };
         let (file, is_module) = reexported().or_else(submodule).unwrap_or((init, whole));
-        // An assignment in the package replaces what it imports.
-        Some((file, is_module && !assigns(init, name)))
+        // What the package itself declares replaces what it imports.
+        Some((file, is_module && !declares(init, name)))
     }
 
     fn module(&self, path: &Path) -> Option<&'a TypedFileRecord> {
@@ -133,11 +133,21 @@ impl<'a> Modules<'a> {
     }
 }
 
-fn assigns(file: &TypedFileRecord, name: &str) -> bool {
+fn declares(file: &TypedFileRecord, name: &str) -> bool {
+    let is_nested = |hash: &str| {
+        let mut nested = file.callables.iter().flat_map(|c| &c.ast.nested);
+        nested.any(|nested| nested.hash == hash)
+    };
+    let is_function = |c: &Callable| {
+        matches!(c.namespace, Namespace::Module(_))
+            && c.name.split('(').next() == Some(name)
+            && !is_nested(&c.hash)
+    };
     file.assignments.contains_key(&AssignmentKey {
         scope: Scope::Global,
         variable_name: name.to_string(),
-    })
+    }) || file.declared_types.classes.contains_key(name)
+        || file.callables.iter().any(|c| is_function(&c.metadata))
 }
 
 #[cfg(test)]
