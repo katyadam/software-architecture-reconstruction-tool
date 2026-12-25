@@ -10,6 +10,13 @@ use python_extractor::language_rules::PythonRules;
 struct NeutralRules;
 impl LanguageRules for NeutralRules {}
 
+pub(crate) const LANGUAGES: [Language; 4] = [
+    Language::Java,
+    Language::Python,
+    Language::Go,
+    Language::Unknown,
+];
+
 pub fn rules(language: Language) -> &'static dyn LanguageRules {
     match language {
         Language::Java => &JavaRules,

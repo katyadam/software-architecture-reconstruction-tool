@@ -172,11 +172,12 @@ fn bind_local(env: &mut Env, constants: &HashMap<String, ConstantValue>, name: &
 /// are considered; keying by `import.codeword` preserves `from m import x as y` aliases.
 /// Scalars overwrite same-named project constants; attrs only fill gaps.
 ///
-/// Two injections per resolved import:
+/// Injections:
 /// 1. Scalar string constant: `from m import base_url` -> inject `base_url = "http://..."`.
 /// 2. Object-instance attrs: `from m import settings` -> inject `settings.as_url = "aaaa"`
 ///    for every dotted attr default in per_file_attrs for the source file.
 ///    Instances are indexed as Constant (global assignments), not Entity (class defs).
+/// 3. Constants of an imported module: `import m` -> inject `m.base_url = "http://.."`.
 fn fill_env_with_imported_constants(
     env: &mut Env,
     file: &TypedFileRecord,
@@ -212,6 +213,13 @@ fn fill_env_with_imported_constants(
                 }
             }
         }
+    }
+
+    let modules = &per_file_module_consts.modules;
+    for (name, value) in modules.constants(&file.file_path, per_file_module_consts, per_file_attrs)
+    {
+        let bound = (Some("String".to_string()), Expr::Literal(value));
+        env.entry(name).or_insert(bound);
     }
 }
 

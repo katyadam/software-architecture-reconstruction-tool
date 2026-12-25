@@ -2,9 +2,9 @@
 //! statements so that the symbolic evaluator can propagate module-level
 //! assignments the same way it propagates function-local ones.
 
-use models::{Callable, Namespace, ParsedCallable};
+use models::{Callable, Namespace, ParsedCallable, ir::ast::Stmt};
 use statix::python::parser::parse_python_module_body;
-use tree_sitter::Tree;
+use tree_sitter::{Node, Tree};
 
 pub const MODULE_CALLABLE_NAME: &str = "<module>()";
 
@@ -20,7 +20,9 @@ pub fn module_hash(file_name: &str) -> String {
 /// for real function bodies. Every module callable carries a `None` return type
 /// so its mangled key is stable across `build_file_local_callables` call sites.
 pub fn build_module_callable(tree: &Tree, code: &str, file_name: &str) -> ParsedCallable {
-    let ast = parse_python_module_body(tree.root_node(), code);
+    let mut ast = parse_python_module_body(tree.root_node(), code);
+    ast.statements
+        .extend(bound_before_star(tree.root_node(), code).map(Stmt::Unread));
 
     let metadata = Callable {
         name: MODULE_CALLABLE_NAME.to_string(),
@@ -35,4 +37,29 @@ pub fn build_module_callable(tree: &Tree, code: &str, file_name: &str) -> Parsed
     };
 
     ParsedCallable { metadata, ast }
+}
+
+/// Names that the module assigns before its last `from x import *`, which can replace them.
+fn bound_before_star<'c>(root: Node, code: &'c str) -> impl Iterator<Item = String> + 'c {
+    let statements: Vec<Node> = root.named_children(&mut root.walk()).collect();
+    let star = statements
+        .iter()
+        .rposition(|statement| has_star(*statement));
+    let before = &statements[..star.unwrap_or(0)];
+    let names: Vec<_> = before
+        .iter()
+        .filter(|statement| statement.kind() == "expression_statement")
+        .filter_map(|statement| statement.named_child(0)?.child_by_field_name("left"))
+        .filter(|target| target.kind() == "identifier")
+        .map(|target| target.byte_range())
+        .collect();
+    names.into_iter().map(|name| code[name].to_string())
+}
+
+fn has_star(node: Node) -> bool {
+    match node.kind() {
+        "wildcard_import" => true,
+        "function_definition" | "class_definition" | "expression_statement" => false,
+        _ => node.named_children(&mut node.walk()).any(has_star),
+    }
 }

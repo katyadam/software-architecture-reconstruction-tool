@@ -29,6 +29,7 @@ use crate::pipeline::{
         environment::{
             env_lookups::{same_environment, without_environment},
             file_env::build_constants_env,
+            imported_modules::ImportedModules,
             pass_attr::PerFileAttrMap,
         },
         language_backend::evaluation_for,
@@ -49,6 +50,7 @@ pub struct PerFileModuleConsts {
     files: HashMap<String, ModuleConstsDelta>,
     /// The same without deployed values, if there are any: what other services see.
     undeployed: Option<Box<PerFileModuleConsts>>,
+    pub(super) modules: ImportedModules,
 }
 
 #[derive(Debug, Default)]
@@ -94,11 +96,16 @@ impl PerFileModuleConsts {
         name: &str,
         per_file_attrs: &'a PerFileAttrMap,
     ) -> Option<&'a str> {
-        let consts = match &self.undeployed {
-            Some(other) if !same_environment(per_file_attrs, importer, file_path) => other,
-            _ => self,
-        };
+        let consts = self.seen_by(importer, file_path, per_file_attrs);
         consts.get(file_path, name, per_file_attrs)
+    }
+
+    /// The values that `importer` gets from `file_path`, see `get_imported`.
+    pub(super) fn seen_by(&self, importer: &str, file_path: &str, attrs: &PerFileAttrMap) -> &Self {
+        match &self.undeployed {
+            Some(other) if !same_environment(attrs, importer, file_path) => other,
+            _ => self,
+        }
     }
 }
 
@@ -152,7 +159,7 @@ type Env = HashMap<String, (Option<String>, Expr)>;
 /// 1. Project constants (from Pass 2).
 /// 2. CLI `external_constants` (only fill gaps).
 /// 3. Per-file attribute defaults from `pass_attr::resolve_all`.
-/// 4. Second round only: values of the file's imported constants.
+/// 4. Second round: values of the file's imported constants; third round: also `module.NAME`.
 ///
 /// A project constant the file rebinds is not seeded, so an unresolvable rebinding
 /// drops the name instead of harvesting another file's value.
@@ -200,37 +207,40 @@ fn resolve(
         base_env,
         files,
         undeployed,
+        modules: ImportedModules::of(project_ir, per_file_attrs),
     };
 
     // ponytail: one round read from a snapshot, a re-export of a re-export sees round-one values.
-    let second_round: Vec<(String, ModuleConstsDelta)> = project_ir
-        .files
-        .iter()
-        .filter_map(|file| {
-            let imported = imported_constants(
+    // Attributes of modules come after it, so that they are never such a value.
+    for of_modules in [false, true] {
+        let evaluate = |file: &TypedFileRecord| {
+            let mut imported = imported_constants(
                 file,
                 project_ir,
                 external_constants,
                 per_file_attrs,
                 &result,
             );
+            if of_modules {
+                let read = result
+                    .modules
+                    .read_by_globals(file, &result, per_file_attrs);
+                let is_given = |name: &String| external_constants.contains_key(name);
+                let mut read = read.filter(|(name, _)| !is_given(name)).peekable();
+                read.peek()?;
+                imported.extend(read);
+            }
             if imported.is_empty() {
                 return None;
             }
-            let file_attrs = per_file_attrs.get(&file.file_path);
-            let final_env = evaluate_module(
-                file,
-                project_ir,
-                &global_callables,
-                &result.base_env,
-                file_attrs,
-                &imported,
-            )?;
-            let delta = literal_delta(&final_env, &result.base_env, file_attrs);
-            Some((file.file_path.clone(), delta))
-        })
-        .collect();
-    result.files.extend(second_round);
+            let (attrs, seed) = (per_file_attrs.get(&file.file_path), &result.base_env);
+            let env = evaluate_module(file, project_ir, &global_callables, seed, attrs, &imported)?;
+            Some((file.file_path.clone(), literal_delta(&env, seed, attrs)))
+        };
+        let round: Vec<(String, ModuleConstsDelta)> =
+            project_ir.files.iter().filter_map(evaluate).collect();
+        result.files.extend(round);
+    }
 
     result
 }
@@ -461,6 +471,7 @@ mod tests {
         assert_eq!(delta.changed.len(), 2, "only ADDED and OVERWRITTEN differ");
         let consts = PerFileModuleConsts {
             undeployed: None,
+            modules: Default::default(),
             base_env,
             files: [("f.py".to_string(), delta)].into_iter().collect(),
         };

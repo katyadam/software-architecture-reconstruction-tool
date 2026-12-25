@@ -3,9 +3,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use models::Import;
 use models::ir::language_rules::ImportEdge;
 use models::ir::project::TypedFileRecord;
+use models::{AssignmentKey, Import, Scope};
 
 const PACKAGE_FILES: [&str; 3] = ["pyproject.toml", "setup.py", "setup.cfg"];
 const MAX_REEXPORTS: usize = 8;
@@ -26,7 +26,10 @@ pub fn import_edges(files: &[&TypedFileRecord], exists: impl Fn(&Path) -> bool) 
 }
 
 /// Import roots of installable packages: a directory with a packaging file, and its `src`.
-fn installed_roots(files: &[&TypedFileRecord], exists: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+pub(crate) fn installed_roots(
+    files: &[&TypedFileRecord],
+    exists: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
     let dirs: BTreeSet<&Path> = files
         .iter()
         .flat_map(|f| Path::new(&f.file_path).ancestors().skip(1))
@@ -36,6 +39,9 @@ fn installed_roots(files: &[&TypedFileRecord], exists: impl Fn(&Path) -> bool) -
         .flat_map(|dir| [dir.to_path_buf(), dir.join("src")])
         .collect()
 }
+
+/// The file that a name comes from, and whether the name stands for the whole module.
+type Loaded<'a> = (&'a TypedFileRecord, bool);
 
 pub(crate) struct Modules<'a> {
     by_path: HashMap<&'a Path, &'a TypedFileRecord>,
@@ -57,6 +63,20 @@ impl<'a> Modules<'a> {
         import: &Import,
         importer: &TypedFileRecord,
     ) -> Option<&'a TypedFileRecord> {
+        Some(self.load(import, importer)?.0)
+    }
+
+    /// The file of the module that `import` gives `importer`; `None` for a name in a module.
+    pub fn module_of(
+        &self,
+        import: &Import,
+        importer: &TypedFileRecord,
+    ) -> Option<&'a TypedFileRecord> {
+        let (file, is_module) = self.load(import, importer)?;
+        is_module.then_some(file)
+    }
+
+    fn load(&self, import: &Import, importer: &TypedFileRecord) -> Option<Loaded<'a>> {
         self.target(import, Path::new(&importer.file_path), MAX_REEXPORTS)
     }
 
@@ -64,39 +84,44 @@ impl<'a> Modules<'a> {
     /// looked up in the directories above the importer's package, nearest first, then in the
     /// installable packages, where two matches are ambiguous.
     // ponytail: `import *` is not extracted, so names it re-exports stop at the package.
-    fn target(&self, import: &Import, importer: &Path, hops: usize) -> Option<&'a TypedFileRecord> {
+    fn target(&self, import: &Import, importer: &Path, hops: usize) -> Option<Loaded<'a>> {
         let dir = importer.parent()?;
         let module = import.orig_module.as_str();
         let name = import.orig_name.as_str();
         let path = module.trim_start_matches('.').replace('.', "/");
         let in_root = |root: &Path| self.named(&root.join(&path), name, hops);
-        let outside = |d: &&Path| !self.by_path.contains_key(d.join("__init__.py").as_path());
         match module.len() - module.trim_start_matches('.').len() {
-            0 => dir
-                .ancestors()
-                .filter(outside)
-                .find_map(in_root)
-                .or_else(|| {
-                    let found: Vec<_> = self.installed.iter().filter_map(|r| in_root(r)).collect();
-                    (found.len() == 1).then(|| found[0])
-                }),
+            0 => self.roots_around(importer).find_map(in_root).or_else(|| {
+                let found: Vec<_> = self.installed.iter().filter_map(|r| in_root(r)).collect();
+                (found.len() == 1).then(|| found[0])
+            }),
             dots => in_root(dir.ancestors().nth(dots - 1)?),
         }
+    }
+
+    /// The directories above the package of `file`, nearest first.
+    pub fn roots_around<'p>(&self, file: &'p Path) -> impl Iterator<Item = &'p Path> {
+        let dirs = file.ancestors().skip(1);
+        dirs.filter(|dir| !self.by_path.contains_key(dir.join("__init__.py").as_path()))
     }
 
     /// The file `name` comes from in the module or package at `path`; the module itself
     /// when `name` is empty. A name a package re-exports leads to its origin, so using
     /// one name of a facade does not reach the others.
-    fn named(&self, path: &Path, name: &str, hops: usize) -> Option<&'a TypedFileRecord> {
-        let submodule = || (!name.is_empty()).then(|| self.module(&path.join(name)))?;
+    fn named(&self, path: &Path, name: &str, hops: usize) -> Option<Loaded<'a>> {
+        let whole = name.is_empty();
+        let submodule = || Some((self.module(&path.join(name)).filter(|_| !whole)?, true));
         let Some(init) = self.by_path.get(path.join("__init__.py").as_path()) else {
-            return self.module(path).or_else(submodule);
+            let module = self.module(path).map(|file| (file, whole));
+            return module.or_else(submodule);
         };
         let reexported = || {
             let import = init.imports.iter().find(|i| i.codeword == name)?;
             self.target(import, Path::new(&init.file_path), hops.checked_sub(1)?)
         };
-        reexported().or_else(submodule).or(Some(init))
+        let (file, is_module) = reexported().or_else(submodule).unwrap_or((init, whole));
+        // An assignment in the package replaces what it imports.
+        Some((file, is_module && !assigns(init, name)))
     }
 
     fn module(&self, path: &Path) -> Option<&'a TypedFileRecord> {
@@ -106,6 +131,13 @@ impl<'a> Modules<'a> {
             .or_else(|| self.by_path.get(file.as_path()))
             .copied()
     }
+}
+
+fn assigns(file: &TypedFileRecord, name: &str) -> bool {
+    file.assignments.contains_key(&AssignmentKey {
+        scope: Scope::Global,
+        variable_name: name.to_string(),
+    })
 }
 
 #[cfg(test)]
