@@ -229,7 +229,7 @@ fn struct_field_value(
     };
     type_name
         .as_deref()
-        .filter(|name| name.trim_start_matches('&').ends_with(receiver_type))?;
+        .filter(|name| name.rsplit(['&', '.']).next() == Some(receiver_type))?;
     fields
         .iter()
         .find(|(name, _)| name == field)

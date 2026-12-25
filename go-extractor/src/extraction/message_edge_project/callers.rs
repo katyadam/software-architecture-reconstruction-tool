@@ -5,12 +5,21 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
-use models::{Namespace, ParsedCallStatement, ParsedCallable, Scope};
+use models::{Import, Namespace, ParsedCallStatement, ParsedCallable, Scope};
 
 use super::struct_fields::Structs;
 use crate::extraction::{
     kafka_message_edges::FIELDS, module_imports::Packages, source_form::merged_source_bindings,
 };
+
+const ARGUMENTS: char = '(';
+
+/// What gives a value: `events.Client{}` or `events.NewClient()`.
+#[derive(PartialEq)]
+enum Origin {
+    Type,
+    Function,
+}
 
 /// A call with its file and the function it is in.
 pub(super) type Call<'a> = (
@@ -79,7 +88,12 @@ impl<'a> Callers<'a> {
         let named = self.calls.get(target.metadata.name.as_str());
         let calls = named.into_iter().flatten().copied();
         calls
-            .filter(|(_, call)| call.metadata.arguments.len() == target.metadata.parameters.len())
+            .filter(|(_, call)| {
+                let (given, taken) = (call.metadata.arguments.len(), &target.metadata);
+                // Parameters like `headers ...Header` are not in the list.
+                let is_variadic = taken.signature.contains("...");
+                given == taken.parameters.len() || is_variadic && given > taken.parameters.len()
+            })
             .filter_map(|(caller, call)| Some((caller, call, enclosing(call, caller)?)))
             .filter(|(caller, call, within)| {
                 let name = &call.metadata.function_name;
@@ -117,18 +131,12 @@ impl<'a> Callers<'a> {
         file: &TypedFileRecord,
         within: &ParsedCallable,
     ) -> Option<(PathBuf, String)> {
-        let scope = Scope::Function(within.metadata.signature.clone());
-        let bindings = merged_source_bindings(&file.assignments, &scope);
-        let value = bindings.get(receiver).map_or(receiver, String::as_str);
-        if let Some((datatype, _)) = value.split_once(FIELDS) {
-            return self.named_type(datatype, file);
+        let (origin, name, file) = self.origin(receiver, file, within)?;
+        if origin == Origin::Type {
+            return self.named_type(&name, file);
         }
-        let Some((function, _)) = value.split_once('(') else {
-            let (datatype, file) = self.structs.type_of(value, within, file)?;
-            return self.named_type(datatype, file);
-        };
         // The first result of `events.NewClient(..)`.
-        let (dir, name) = self.named_type(function, file)?;
+        let (dir, name) = self.named_type(&name, file)?;
         let functions = self.files_in(&dir).flat_map(|file| {
             let functions = file.callables.iter().map(|c| &c.metadata);
             functions.map(move |function| (file, function))
@@ -138,6 +146,42 @@ impl<'a> Callers<'a> {
         let (file, function) = named.next()?;
         let result = function.return_type.as_deref()?.trim_start_matches('(');
         self.named_type(result.split([',', ')']).next()?, file)
+    }
+
+    /// Import path of the library that the type or value of `receiver` comes from, if known.
+    pub(super) fn library<'s>(
+        &'s self,
+        receiver: &str,
+        file: &'s TypedFileRecord,
+        within: &'s ParsedCallable,
+    ) -> Option<&'s str> {
+        let (_, name, file) = self.origin(receiver, file, within)?;
+        let (alias, _) = name.trim_start_matches(['*', '&']).split_once('.')?;
+        let import = file.imports.iter().find(|i| is_named(i, alias))?;
+        let is_library = self.package(alias, file).is_none();
+        is_library.then_some(import.orig_module.as_str())
+    }
+
+    /// The name of the type of `receiver`, or of the function that returns it, as written in the
+    /// given file.
+    fn origin<'s>(
+        &'s self,
+        receiver: &str,
+        file: &'s TypedFileRecord,
+        within: &'s ParsedCallable,
+    ) -> Option<(Origin, String, &'s TypedFileRecord)> {
+        let scope = Scope::Function(within.metadata.signature.clone());
+        let bindings = merged_source_bindings(&file.assignments, &scope);
+        let value = bindings.get(receiver).map_or(receiver, String::as_str);
+        let Some(end) = value.find([FIELDS, ARGUMENTS]) else {
+            let (datatype, file) = self.structs.type_of(value, within, file)?;
+            return Some((Origin::Type, datatype.to_string(), file));
+        };
+        let origin = match value[end..].starts_with(FIELDS) {
+            true => Origin::Type,
+            false => Origin::Function,
+        };
+        Some((origin, value[..end].to_string(), file))
     }
 
     /// Package directory and name of `name` as written in `file`: `*events.Client`.
@@ -152,8 +196,18 @@ impl<'a> Callers<'a> {
 
     /// Directory of the project package that `file` imports as `alias`.
     fn package(&self, alias: &str, file: &TypedFileRecord) -> Option<PathBuf> {
-        let import = file.imports.iter().find(|i| i.codeword == alias)?;
-        self.packages.dir_of(&import.orig_module, &file.file_path)
+        let mut imports = file.imports.iter();
+        let dir_of = |import: &Import| self.packages.dir_of(&import.orig_module, &file.file_path);
+        if let Some(import) = imports.clone().find(|i| i.codeword == alias) {
+            return dir_of(import);
+        }
+        // A package may have another name than its directory.
+        imports.find_map(|import| {
+            let dir = dir_of(import)?;
+            let is_package = |file: &TypedFileRecord| file.declared_types.package == alias;
+            let found = self.files_in(&dir).any(is_package);
+            found.then_some(dir)
+        })
     }
 }
 
@@ -168,6 +222,14 @@ pub(super) fn enclosing<'a>(
 
 pub(super) fn directory(file: &TypedFileRecord) -> &Path {
     Path::new(&file.file_path).parent().unwrap_or(Path::new(""))
+}
+
+/// Whether the package of `import` may be `name`: that of `nats.go` or `kafka-go` is `nats` or
+/// `kafka`.
+pub(super) fn is_named(import: &Import, name: &str) -> bool {
+    let word = import.codeword.as_str();
+    let short = word.strip_suffix("-go").or(word.strip_suffix(".go"));
+    word == name || short == Some(name)
 }
 
 /// Whether `name` is a parameter or variable of `function`, which hides an import.

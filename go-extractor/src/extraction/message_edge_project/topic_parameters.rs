@@ -12,7 +12,7 @@ use statix::strings::unquote;
 
 use super::{
     FileSnapshot, Invocation,
-    callers::{Call, Callers, directory, enclosing},
+    callers::{Call, Callers, directory, enclosing, is_named},
     resolution::{MAX_RESOLUTION_DEPTH, resolve_declared_edge, resolve_edge},
     snapshot_for,
     values::{constructor_field_value, method_receiver_name},
@@ -86,7 +86,12 @@ pub(super) fn resolve(files: &[TypedFileRecord], read: impl Fn(&Path) -> Option<
         callers: Callers::new(files, &project, read),
         packages: HashMap::new(),
     };
-    for (edge, function, file) in open {
+    for (edge, (file, call, function)) in open {
+        let receiver = call.metadata.function_name.rsplit_once('.');
+        let library = receiver.and_then(|(of, _)| walk.callers.library(of, file, function));
+        if library.is_some_and(|library| !is_library(library)) {
+            continue;
+        }
         for found in walk.follow(&edge, function, file, &mut Vec::new()) {
             let wrapper = (file.file_path.clone(), edge.function_hash.clone());
             topics.resolved.insert(wrapper);
@@ -109,9 +114,9 @@ fn is_library(module: &str) -> bool {
 /// Edges of a call of a Kafka client whose topic the function gets from outside: a parameter, or
 /// a field of the receiver.
 fn open_edges<'a>(
-    call: &ParsedCallStatement,
+    call: &'a ParsedCallStatement,
     file: &'a TypedFileRecord,
-) -> Vec<(MessageEdge, &'a ParsedCallable, &'a TypedFileRecord)> {
+) -> Vec<(MessageEdge, Call<'a>)> {
     let Some(callable) = enclosing(call, file).filter(|_| uses_library(call, file)) else {
         return Vec::new();
     };
@@ -133,7 +138,7 @@ fn open_edges<'a>(
         } else if !of_receiver(topic, callable) {
             return None;
         }
-        Some((edge, callable, file))
+        Some((edge, (file, call, callable)))
     });
     open.collect()
 }
@@ -146,9 +151,7 @@ fn uses_library(call: &ParsedCallStatement, file: &TypedFileRecord) -> bool {
             .split_once('.');
         let mut imports = file.imports.iter();
         package.is_some_and(|(package, _)| {
-            // The package of `kafka-go` is `kafka`.
-            let is = |name: &str| name.strip_suffix("-go").unwrap_or(name) == package;
-            imports.any(|i| is(&i.codeword) && is_library(&i.orig_module))
+            imports.any(|i| is_named(i, package) && is_library(&i.orig_module))
         })
     };
     let function = call.metadata.function_name.as_str();
@@ -264,6 +267,7 @@ impl<'a> Walk<'a> {
         let Some(source) = snapshot_for(callers, &caller.file_path) else {
             return Vec::new();
         };
+        let arguments = &call.metadata.arguments;
         let call = &source_call(call);
         let invocation = Invocation { call, file: source };
         // Values of the same name elsewhere in the project are no evidence.
@@ -273,7 +277,7 @@ impl<'a> Walk<'a> {
         let bound = bound.into_iter().map(|edge| MessageEdge {
             function_name: within.metadata.signature.clone(),
             function_hash: within.metadata.hash.clone(),
-            call_arguments: call.arguments.clone(),
+            call_arguments: arguments.clone(),
             ..edge
         });
         bound
@@ -303,12 +307,12 @@ fn is_name_here(edge: &MessageEdge, function: &ParsedCallable) -> bool {
 /// Whether the topic of `edge` is a value or a setting, also outside of `function`.
 fn is_topic(edge: &MessageEdge, function: &ParsedCallable) -> bool {
     let topic = edge.topic.as_deref().unwrap_or_default();
-    unquote(topic).is_some_and(|text| !text.is_empty())
-        || !(topic.is_empty()
-            || is_variable(topic)
-            || of_receiver(topic, function)
-            || topic.ends_with(')')
-            || topic.contains(|c: char| "\"`{}[]+".contains(c) || c.is_whitespace()))
+    let is_expression = |c: char| "\"`{}[]+".contains(c) || c.is_whitespace();
+    let is_unknown = is_variable(topic)
+        || of_receiver(topic, function)
+        || topic.ends_with(')')
+        || topic.contains(is_expression);
+    topic.contains(char::is_alphanumeric) && (unquote(topic).is_some() || !is_unknown)
 }
 
 #[cfg(test)]

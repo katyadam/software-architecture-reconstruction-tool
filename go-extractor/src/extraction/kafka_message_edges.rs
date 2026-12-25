@@ -29,7 +29,7 @@ pub(super) fn identify_message_edges(
             producer_from_record(call, file_path, scope)
         }
         // `Writer`: the literal `kafka.Writer{Topic: ..}`.
-        "NewWriter" | "Writer" if method != "Writer" || is_kafka_file => {
+        "NewWriter" | "Writer" if method != "Writer" || is_kafka_file && is_literal(call) => {
             edges_from_config(MessageRole::Producer, call, file_path, scope)
         }
         // Sarama's async producer sends a ProducerMessage into Input().
@@ -39,10 +39,9 @@ pub(super) fn identify_message_edges(
             consumer_topics(call, file_path, scope, 0, is_kafka_file)
         }
         "NewReader" => edges_from_config(MessageRole::Consumer, call, file_path, scope),
-        // Sarama ConsumerGroup.Consume(ctx, []string{"topic"}, handler). A text there is the
-        // consumer name of AMQP.
+        // Sarama ConsumerGroup.Consume(ctx, []string{"topic"}, handler).
         "Consume" if is_kafka_file && call.arguments.len() > 1 => {
-            let is_topic = unquote(&call.arguments[1].value).is_none();
+            let is_topic = is_name_or_list(&call.arguments[1].value, scope);
             consumer_topics(call, file_path, scope, 1, is_topic)
         }
         // franz-go uses SeedTopics to configure the topics consumed by a client.
@@ -90,7 +89,7 @@ fn producer_from_record(
         .iter()
         // Producer APIs may take a context before their message records.
         // Only inline message records can provide a statically known topic.
-        .filter(|argument| resolve_value(&argument.value, scope).contains('{'))
+        .filter(|argument| resolve_value(&argument.value, scope).contains(FIELDS))
         .flat_map(|argument| topics_from_field_or_literals(&argument.value, scope, false))
         .map(|topic| edge(MessageRole::Producer, topic, call, file_path))
         .collect()
@@ -108,6 +107,18 @@ fn edges_from_config(
         .flat_map(|argument| config_topics(&argument.value, scope))
         .map(|topic| edge(role.clone(), topic, call, file_path))
         .collect()
+}
+
+/// Whether an argument is not a plain text, as the consumer name of AMQP is.
+fn is_name_or_list(argument: &String, scope: &HashMap<String, String>) -> bool {
+    unquote(argument).is_none() || scope.values().any(|value| value == argument)
+}
+
+/// Whether `call` stands for a literal of its type.
+fn is_literal(call: &CallStatement) -> bool {
+    let literal = format!("{}{FIELDS}", call.function_name);
+    let mut arguments = call.arguments.iter();
+    arguments.any(|argument| argument.value.starts_with(&literal))
 }
 
 /// Topics of a configuration. The other fields of its literal, such as the brokers, are none.
