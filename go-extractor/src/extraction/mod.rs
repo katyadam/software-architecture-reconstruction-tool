@@ -17,6 +17,7 @@ mod package_resolution;
 mod project;
 mod rabbitmq;
 pub mod restcalls;
+pub mod reverse_proxies;
 pub mod route_facts;
 mod shared;
 mod source_form;

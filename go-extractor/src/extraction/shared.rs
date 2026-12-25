@@ -176,7 +176,7 @@ pub(super) fn lookup_callable(
         .or_else(|| callable_lookup.get(simple).cloned())
 }
 
-pub(super) fn walk_named(node: Node, visit: &mut impl FnMut(Node)) {
+pub(super) fn walk_named<'a>(node: Node<'a>, visit: &mut impl FnMut(Node<'a>)) {
     let mut pending = vec![node];
     while let Some(node) = pending.pop() {
         visit(node);
