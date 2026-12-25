@@ -1,6 +1,8 @@
+pub(crate) mod eventuate_tram;
 pub mod grpc;
 pub mod kafka;
 pub mod rabbitmq;
+mod variable_types;
 
 use std::collections::HashMap;
 
@@ -12,7 +14,7 @@ use tree_sitter::Tree;
 use kafka::KafkaIdentificationStrategy;
 use rabbitmq::RabbitMqIdentificationStrategy;
 
-/// RabbitMQ, Kafka and gRPC edges of one Java file.
+/// RabbitMQ, Kafka, Eventuate Tram and gRPC edges of one Java file.
 pub(crate) fn identify(
     calls: &[ParsedCallStatement],
     assignments: &HashMap<AssignmentKey, Assignment>,
@@ -40,6 +42,7 @@ pub(crate) fn identify(
     edges.extend(unplaced(
         kafka.identify_from_annotations(code, tree, file_name),
     ));
+    edges.extend(eventuate_tram::identify(tree, code, file_name));
     edges.extend(unplaced(grpc::identify_message_edges(
         &plain_calls,
         assignments,
