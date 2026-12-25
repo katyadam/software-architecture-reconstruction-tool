@@ -179,8 +179,10 @@ fn queue_matches(binding: &AssignedMessageEdge, consumer: &AssignedMessageEdge) 
     binding.data.queue.as_ref()?;
     let queue = MessageDestinationKind::Queue.fields();
     let proven = binding.data.agreement_on(&consumer.data, queue)?;
-    // The service that binds a queue is itself the target, whatever the queue is called.
-    Some(proven || binding.service.name == consumer.service.name)
+    // The service that binds a queue is itself the target, whatever the queue is called. One
+    // that the server names is another one in each service.
+    let is_own = binding.service.name == consumer.service.name;
+    (proven || is_own || binding.data.queue.as_deref() != Some("")).then_some(proven || is_own)
 }
 
 /// Compares protocol destinations, including fanout exchanges without routing keys.
@@ -195,6 +197,8 @@ fn matches(producer: &AssignedMessageEdge, destination: &AssignedMessageEdge) ->
                 .then_some(true)
         }
         MessageDestinationKind::Unknown => None,
+        // A queue that the server names is another one in each service.
+        MessageDestinationKind::Queue if producer.queue.as_deref() == Some("") => None,
         _ => producer.agreement_on_destination(destination),
     }
 }

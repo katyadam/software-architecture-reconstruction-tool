@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::project::TypedFileRecord;
-use crate::{CallStatement, Callable, ParsedCallStatement, ParsedCallable};
+use crate::{CallStatement, Callable, Entity, ParsedCallStatement, ParsedCallable};
 
 /// An import edge between project files: `(importer, imported)`.
 pub type ImportEdge = (String, String);
@@ -100,6 +100,17 @@ pub trait LanguageRules: Sync {
         _call: &CallStatement,
     ) -> Option<Vec<(String, String)>> {
         None
+    }
+
+    /// The class of a parameter with this annotation. Default: no rule.
+    fn annotated_class<'n>(&self, _annotation: &'n str) -> Option<&'n str> {
+        None
+    }
+
+    /// Are the declared values of the fields of `class` settings of the service, which every
+    /// object has, not data that a caller gives? Default: no.
+    fn holds_settings(&self, _class: &Entity) -> bool {
+        false
     }
 
     /// Finds the calls in `files` that run a function. Default: no rule, names and imports decide.

@@ -24,7 +24,7 @@ use crate::{
             call_sites::{CallsOf, bindings_at},
             wrappers::{FunctionId, inside, with_argument},
         },
-        environment::file_env::Env,
+        environment::{file_env::Env, settings_parameters::settings_parameters},
         messages::{
             destination_fields::{fields_of, is_read, is_source, sent_from, with_fields},
             edges::{Resolver, env_lookup_in, resolve_fields},
@@ -302,6 +302,14 @@ impl MessageFile<'_, '_> {
         variants
     }
 
+    /// Is `source` a known field of `root`, a parameter with settings?
+    fn is_setting(&self, source: &str, root: &str) -> bool {
+        let project_ir = self.files.project_ir;
+        let file_at = |path: &str| project_ir.files.iter().find(|f| f.file_path == path);
+        self.env.contains_key(source)
+            && settings_parameters(self.file, project_ir, &file_at).contains_key(root)
+    }
+
     /// The known values that `fields`, arguments of `call` in this file, have together: an edge
     /// for each. None if one of them is an expression that is no name, lookup or call: the
     /// resolver would take a part of it for the whole.
@@ -340,6 +348,7 @@ impl MessageFile<'_, '_> {
                 || bindings_at(root, &call.metadata, self.file) == 0
                     && (declares(root, self.file)
                         || resolver.values.eval_own(source, self.file).is_some())
+                || self.is_setting(source, root)
         };
         edges
             .into_iter()

@@ -20,9 +20,7 @@ use crate::extraction::{
     enums::identification::EnumIdentificator,
     extractor::{ExtractParams, Extractor},
     imports::extractor::ImportsExtractor,
-    message_edges::{
-        grpc, kafka::KafkaIdentificationStrategy, rabbitmq::RabbitMqIdentificationStrategy,
-    },
+    message_edges::{grpc, kafka::KafkaIdentificationStrategy, rabbitmq},
     module::build_module_callable,
     restcalls::identification::{
         method_call::MethodCallIdentificationStrategy, strategy::IdentificationStrategy, urllib,
@@ -135,7 +133,6 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 /// do, and a single stage is worth more than the earlier result.
 pub fn identify(file: &mut TypedFileRecord) {
     let restcall_strategy = MethodCallIdentificationStrategy::new();
-    let rabbitmq_strategy = RabbitMqIdentificationStrategy::new();
     let kafka_strategy = KafkaIdentificationStrategy::new();
 
     let mut restcalls: Vec<_> = file
@@ -148,14 +145,7 @@ pub fn identify(file: &mut TypedFileRecord) {
         .collect();
     restcalls.extend(urllib::identify(file));
 
-    let mut message_edges: Vec<_> = file
-        .call_statements
-        .iter()
-        .filter_map(|call| {
-            let edge = rabbitmq_strategy.identify_message_edge(&call.metadata, &file.file_path)?;
-            Some(Sited::at(call, edge))
-        })
-        .collect();
+    let mut message_edges = rabbitmq::identify_message_edges(file);
     message_edges.extend(file.call_statements.iter().flat_map(|call| {
         let edges = kafka_strategy.identify_message_edges(&call.metadata, &file.file_path);
         edges.into_iter().map(|edge| Sited::at(call, edge))

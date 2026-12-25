@@ -523,6 +523,60 @@ func subscribe() {
     assert!(sdg.message_connections.is_empty(), "{sdg:?}");
 }
 
+#[test]
+fn a_queue_named_by_the_server_links_no_services() {
+    let consume = r#"
+package main
+
+import amqp "github.com/rabbitmq/amqp091-go"
+
+func run(ch *amqp.Channel) {
+    q, _ := ch.QueueDeclare("", false, false, true, false, nil)
+    ch.QueueBind(q.Name, "a", "shop", false, nil)
+    ch.Consume(q.Name, "", true, false, false, false, nil)
+    ch.Publish("", q.Name, false, false, amqp.Publishing{})
+}
+"#;
+    let publish = r#"
+package main
+
+import amqp "github.com/rabbitmq/amqp091-go"
+
+func run(ch *amqp.Channel) {
+    ch.Publish("shop", "a", false, false, amqp.Publishing{})
+}
+"#;
+    let other = consume.replace("\"shop\"", "\"else\"");
+    let files = [
+        (publish, "go-microservices/broker-service/main.go"),
+        (consume, "go-microservices/listener-service/main.go"),
+        (other.as_str(), "go-microservices/logger-service/main.go"),
+    ];
+    let files = files.map(|(code, path)| go_extract(code, path).expect("should parse"));
+    let elements = CodeElementsAggregate::from(evaluate(
+        &build_project_ir(files.into()),
+        &HashMap::new(),
+        &HashMap::new(),
+        &PerFileModuleConsts::default(),
+    ));
+    let service = |name: &str| ServiceDescription {
+        java_analysis: None,
+        name: name.to_string(),
+        base_dir_path: format!("go-microservices/{name}-service"),
+        urls: vec![],
+    };
+    let sdg = direct_sdg_build(
+        &elements,
+        &ConfigurationData {
+            service_descriptions: ["broker", "listener", "logger"].map(service).into(),
+        },
+        &[],
+    );
+    let links = sdg.message_connections.iter();
+    let links: Vec<_> = links.map(|c| (&*c.source_id, &*c.target_id)).collect();
+    assert_eq!(links, [("broker", "listener")]);
+}
+
 fn messaging_configuration() -> ConfigurationData {
     ConfigurationData {
         service_descriptions: vec![

@@ -21,6 +21,7 @@
   - Python: test discovery and pyan3 call graph, with call-graph-precise selection (#76)
   - More precise change mapping (Java overloads and constructors, deleted methods, Python decorators and class-level lines), and docs/CI/IDE files no longer trigger a fallback (#76)
 - `agentic`: RabbitMQ messages reach the consumers of queues bound to the exchange, by the routing rules of direct, fanout and topic exchanges; Go: exchange types, queue variables (`q.Name`), `ConsumeWithContext` (#127, #310)
+- Python: RabbitMQ bindings and exchange types, queue variables, server-named queues, `aio_pika`, names from `BaseSettings` parameters and from calls on a class (`Orders.publish(..)`) (#139)
 - `agentic`: gateway routes to `localhost` or to a placeholder without a value find their service by port and path (#119)
 - Java: domain events, commands and saga replies of Eventuate Tram, linked by channel and message class (#134)
 - gRPC: services of one name are told apart by their proto package, read from `.proto` files and generated code (Go, Java, Python); Go: grpc-gateway handlers are clients of the service, client stubs in fields and parameters are known by their type (#129)
