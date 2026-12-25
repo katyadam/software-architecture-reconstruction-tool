@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Callers through a module
-A Python call `module.function(..)` SHALL count as a caller of the function if the imports of the file lead to that module: `import a.b`, `from a import b`, with an alias, relative or inside a function. The module `b` of `from a import b` SHALL be looked up around the importing file and in installable packages, never in another service. A name that the function around the call or the file binds to something else than `None` SHALL NOT stand for the module.
+A Python call `module.function(..)` SHALL count as a caller of the function if the imports of the file lead to that module: `import a.b`, `from a import b`, with an alias, relative or inside a function. The module `b` of `from a import b` SHALL be looked up around the importing file and in installable packages, not in other directories of another service. A name that the function around the call or the file binds to something else than `None` SHALL NOT stand for the module.
 
 #### Scenario: Module of a package
 - **WHEN** a file has `from alpha import http` and calls `http.fetch("http://beta/items")`, and `alpha/http.py` defines `fetch(url)`, which requests `url`

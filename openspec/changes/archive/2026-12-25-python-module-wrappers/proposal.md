@@ -30,4 +30,5 @@
 |---|---|
 | Which module a name stands for | `python-extractor/src/extraction/module_imports.rs` (exists, #198), `restcalls/evaluation/names.rs` |
 | Which function of a module a call runs, neutral | `extractor-runtime/src/pipeline/pass3/callers/call_sites.rs` |
+| What else a name can stand for at a call, moved out of `call_sites.rs` | `extractor-runtime/src/pipeline/pass3/callers/shadowing.rs` |
 | Names that statements bind | `statix/src/bindings.rs`, moved out of `call_site.rs` |

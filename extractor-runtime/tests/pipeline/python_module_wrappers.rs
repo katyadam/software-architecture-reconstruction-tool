@@ -61,6 +61,11 @@ fn places_of_the_import() {
             "",
             "try:\n        from a import http\n    except ImportError:\n        http = None\n    http.fetch('http://b/x')",
         ),
+        // Names of a scope inside the function.
+        (
+            "import a.http as h",
+            "n = [h for h in range(3)]\n    s = sorted(n, key=lambda h: h.a)\n    h.fetch('http://b/x')",
+        ),
         // The attribute of a class is no global name.
         (
             "from a import http\n\nclass C:\n    http = T()",
@@ -85,6 +90,18 @@ fn names_that_are_not_the_module() {
             "pass",
         ),
         ("http = T()", "http.fetch('http://b/x')"),
+        (
+            "from a import http\n\nclass http:\n    pass",
+            "http.fetch('http://b/x')",
+        ),
+        (
+            "from a import http\n\ndef http():\n    pass",
+            "http.fetch('http://b/x')",
+        ),
+        (
+            "from a import http\n\ndef other(**http):\n    http.fetch('http://b/x')",
+            "pass",
+        ),
         // The import does not tell which module it is.
         (
             "from a import http\n\ndef other():\n    from a.lib import http",
@@ -116,6 +133,7 @@ fn package_that_defines_the_name() {
         ("class http:\n    pass\n", &[]),
         ("def http():\n    pass\n", &[]),
         ("from .other import http\n", &[]),
+        ("from library import http\n", &[]),
     ] {
         let files = [
             ("a/m.py", &*code),
@@ -171,6 +189,13 @@ fn function_that_the_module_imports() {
     let own = "from .http import fetch\n\ndef fetch(url):\n    pass\n";
     let files = [files[0], ("a/lib/__init__.py", own), files[2]];
     assert!(targets(&files).is_empty());
+}
+
+#[test]
+fn function_inside_another_one() {
+    let code = caller("from a import http", "http.fetch('http://b/x')");
+    let nested = "import requests\n\ndef fetch(url):\n    pass\n\ndef other():\n    def fetch(url):\n        requests.get(url)\n";
+    assert!(targets(&[("a/m.py", &code), ("a/http.py", nested)]).is_empty());
 }
 
 #[test]

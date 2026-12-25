@@ -10,19 +10,31 @@ pub fn count_bindings(stmts: &[Stmt], name: &str) -> usize {
         .count()
 }
 
-/// How often `stmts` bind `name` to something else than `None`.
+/// How often `stmts` bind `name` to something else than `None`, for the code after them: not in
+/// scopes of their own, like that of a comprehension, which are branches that never run.
 pub fn count_values(stmts: &[Stmt], name: &str) -> usize {
-    let mut bound = Vec::new();
-    collect_bound(stmts, &mut bound);
-    let is_none = |value: &Expr| matches!(value, Expr::Literal(text) if text == "None");
-    let values = bound.into_iter().filter(|stmt| match stmt {
+    let is = |value: &Expr, text: &str| matches!(value, Expr::Literal(literal) if literal == text);
+    let count = |stmt: &Stmt| match stmt {
         Stmt::Declaration { name: n, value, .. } | Stmt::Assignment { name: n, value } => {
-            n == name && !is_none(value)
+            usize::from(n == name && !is(value, "None"))
         }
-        Stmt::Unread(n) => n == name,
-        _ => false,
-    });
-    values.count()
+        Stmt::Unread(n) => usize::from(n == name),
+        Stmt::If { condition, .. } if is(condition, "false") => 0,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            count_values(then_branch, name)
+                + count_values(else_branch.as_deref().unwrap_or_default(), name)
+        }
+        Stmt::TryCatch {
+            try_branch,
+            catch_branch,
+        } => count_values(try_branch, name) + count_values(catch_branch, name),
+        _ => 0,
+    };
+    stmts.iter().map(count).sum()
 }
 
 /// The name in each binding, but not in the repeated ones of loops.

@@ -5,19 +5,16 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use models::{
     Assignment, AssignmentKey, CallStatement, Callable, Namespace, ParsedCallable, Scope,
     ir::{
-        ast::Stmt,
         language::Language,
         language_rules::{CallIn, FindCalls, FindMethods},
         project::{ImportKind, ProjectIR, TypedFileRecord},
     },
 };
 
-use statix::bindings::{count_bindings, count_values};
-
 use crate::{
     language_rules::rules,
     pipeline::pass3::{
-        environment::pass_module::MODULE_CALLABLE_NAME,
+        callers::shadowing::{bindings_at, has_function, is_nested, is_rebound, is_unshadowed},
         values::definitions::{MAX_STEPS, declaration, declares},
     },
 };
@@ -129,14 +126,12 @@ impl<'p> ByName<'p> {
         };
         let name = rules(self.language).simple_name(&callee.name);
         match self.module_of(module, call, file) {
-            Some(module) if module.file_path == callee.file_path => called == name,
+            Some(module) if module.file_path == callee.file_path => {
+                called == name && !is_nested(callee, module)
+            }
             Some(module) => {
-                let mut own = module.callables.iter().map(|c| &c.metadata);
-                let is_own = own.any(|c| {
-                    matches!(c.namespace, Namespace::Module(_))
-                        && rules(self.language).simple_name(&c.name) == called
-                });
-                !is_own && is_named(called, name, callee, module, self.project_ir)
+                !has_function(called, module)
+                    && is_named(called, name, callee, module, self.project_ir)
             }
             // The import graph also knows modules by the end of their path.
             None => {
@@ -261,17 +256,6 @@ fn is_named(
     }
 }
 
-/// Whether the imported `name` can be something else at `call`. `None` stands for an import that
-/// failed.
-fn is_rebound(name: &str, call: &CallStatement, file: &TypedFileRecord) -> bool {
-    let root = name.split('.').next().unwrap_or(name);
-    let hash = call.enclosing_function_hash.as_deref().unwrap_or_default();
-    let mut callables = file.callables.iter();
-    let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
-    bindings_in(root, hash, file, count_values) > 0
-        || module.is_some_and(|module| count_values(&module.ast.statements, root) > 0)
-}
-
 /// What `symbol` in `file` is, if it is imported from the file of `callee`.
 fn imported_from<'p>(
     callee: &Callable,
@@ -287,55 +271,6 @@ fn imported_from<'p>(
     }
     let target = project_ir.import_graph.lookup(&file.file_path, symbol)?;
     (target.source_file == callee.file_path).then_some(&target.kind)
-}
-
-/// Whether no function around `call` binds the name `called` to something else than `callee`.
-fn is_unshadowed(
-    called: &str,
-    callee: &Callable,
-    call: &CallStatement,
-    file: &TypedFileRecord,
-) -> bool {
-    let definers = file.callables.iter().filter(|c| defines(c, &callee.hash));
-    let definers: Vec<_> = definers.map(|c| &c.metadata.hash).collect();
-    // The definition of a nested function is a binding itself.
-    let around = call.enclosing_function_hash.as_ref();
-    let in_reach = definers.is_empty() || around.is_some_and(|hash| definers.contains(&hash));
-    in_reach && bindings_at(called, call, file) == usize::from(!definers.is_empty())
-}
-
-fn defines(function: &ParsedCallable, nested_hash: &str) -> bool {
-    function.ast.nested.iter().any(|n| n.hash == nested_hash)
-}
-
-/// How often the function around `call`, and the functions around that, bind `name`.
-pub(crate) fn bindings_at(name: &str, call: &CallStatement, file: &TypedFileRecord) -> usize {
-    let hash = call.enclosing_function_hash.as_deref().unwrap_or_default();
-    bindings_in(name, hash, file, count_bindings)
-}
-
-/// `count`: how often statements bind a name.
-fn bindings_in(
-    name: &str,
-    function_hash: &str,
-    file: &TypedFileRecord,
-    count: fn(&[Stmt], &str) -> usize,
-) -> usize {
-    let has_name = |c: &&ParsedCallable| rules(file.language).simple_name(&c.metadata.name) == name;
-    let mut functions = file.callables.iter();
-    let Some(function) = functions.find(|c| c.metadata.hash == function_hash) else {
-        return 0;
-    };
-    let parameters = function.metadata.parameters.iter();
-    let nested = file.callables.iter().filter(has_name);
-    let nested = nested.filter(|c| defines(function, &c.metadata.hash));
-    let around = file.callables.iter().filter(|c| defines(c, function_hash));
-    parameters.filter(|p| p.name == name).count()
-        + count(&function.ast.statements, name)
-        + nested.count()
-        + around
-            .map(|c| bindings_in(name, &c.metadata.hash, file, count))
-            .sum::<usize>()
 }
 
 /// The declared class of `object`, or the one in `object = Class(..)`, and the file that names it.

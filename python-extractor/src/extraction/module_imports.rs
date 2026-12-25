@@ -115,11 +115,14 @@ impl<'a> Modules<'a> {
             let module = self.module(path).map(|file| (file, whole));
             return module.or_else(submodule);
         };
-        let reexported = || {
-            let import = init.imports.iter().find(|i| i.codeword == name)?;
-            self.target(import, Path::new(&init.file_path), hops.checked_sub(1)?)
+        let import = init.imports.iter().find(|i| i.codeword == name);
+        let found = match (import, hops.checked_sub(1)) {
+            // Not the submodule if a library has the name. `from . import name` ends there, as
+            // it leads back here until no hop is left.
+            (Some(import), Some(hops)) => self.target(import, Path::new(&init.file_path), hops),
+            _ => submodule(),
         };
-        let (file, is_module) = reexported().or_else(submodule).unwrap_or((init, whole));
+        let (file, is_module) = found.unwrap_or((init, whole));
         // What the package itself declares replaces what it imports.
         Some((file, is_module && !declares(init, name)))
     }

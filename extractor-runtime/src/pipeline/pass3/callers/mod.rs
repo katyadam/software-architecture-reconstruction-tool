@@ -3,4 +3,5 @@
 pub(super) mod argument_texts;
 pub(super) mod call_sites;
 pub(super) mod passed_values;
+pub(super) mod shadowing;
 pub(super) mod wrappers;
