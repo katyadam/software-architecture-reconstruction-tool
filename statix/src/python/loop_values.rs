@@ -40,26 +40,34 @@ pub(super) fn comprehension_targets(node: Node, source: &str) -> Vec<Stmt> {
 /// The elements of a list, set or tuple, also of one with a name; only string literals have a
 /// value.
 fn texts(node: Node, source: &str) -> Option<Expr> {
-    let node = match node.kind() {
-        "identifier" => assigned(node, source)?,
-        _ => node,
+    let is_named = node.kind() == "identifier";
+    let node = match is_named {
+        true => assigned(node, source)?,
+        false => node,
     };
     if !matches!(node.kind(), "list" | "set" | "tuple" | "expression_list") {
         return None;
     }
-    let vals = named_operands(node)
+    let elements = named_operands(node);
+    if is_named && !elements.iter().all(is_text) {
+        return None;
+    }
+    let vals = elements
         .into_iter()
-        .map(|element| match element.kind() {
-            "string" | "concatenated_string" => parse_expr(element, source).unwrap_or_default(),
-            _ => Expr::Empty,
+        .map(|element| match is_text(&element) {
+            true => parse_expr(element, source).unwrap_or_default(),
+            false => Expr::Empty,
         })
         .collect();
     Some(Expr::Joined { vals })
 }
 
+fn is_text(element: &Node) -> bool {
+    matches!(element.kind(), "string" | "concatenated_string")
+}
+
 /// The only value that the innermost function that binds the variable `name`, or else the module,
-/// gives it.
-// ponytail: `NAMES.append(x)` and `global NAMES` elsewhere are not seen; they add values.
+/// gives it. `None` if code there can change it.
 fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
     let is_name = |node: Node| source[node.byte_range()] == source[name.byte_range()];
     let own = node_text(name, source).ok()?;
@@ -72,7 +80,7 @@ fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
         bound.extend(bound_names(body, false, source));
         match bound.iter().filter(|bound| **bound == own).count() {
             0 => continue,
-            1 => {}
+            1 if !is_changed(body, is_name) => {}
             _ => return None,
         }
         let mut pending = vec![body];
@@ -88,4 +96,23 @@ fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
         return None;
     }
     None
+}
+
+/// Does code in `scope` use a method or an element of the variable, as `NAMES.append(x)` does, or
+/// set it from another function?
+fn is_changed(scope: Node, is_name: impl Fn(Node) -> bool) -> bool {
+    let mut pending = vec![scope];
+    while let Some(node) = pending.pop() {
+        let operands = named_operands(node);
+        let changes = match node.kind() {
+            "attribute" | "subscript" => operands.first().copied().is_some_and(&is_name),
+            "global_statement" | "nonlocal_statement" => operands.iter().copied().any(&is_name),
+            _ => false,
+        };
+        if changes {
+            return true;
+        }
+        pending.extend(operands);
+    }
+    false
 }

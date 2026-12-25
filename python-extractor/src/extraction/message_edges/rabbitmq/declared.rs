@@ -17,7 +17,9 @@ use statix::{
 
 use super::argument;
 use crate::extraction::{
-    entities::attributes::rebound, message_edges::clean_value, module::MODULE_CALLABLE_NAME,
+    entities::attributes::rebound,
+    message_edges::{clean_value, last_source},
+    module::MODULE_CALLABLE_NAME,
 };
 
 /// Longest chain of names that is followed.
@@ -222,8 +224,8 @@ impl<'a> DeclaredObjects<'a> {
                     && a.span.end_byte > span.start_byte
             }) || self.is_set_unseen(function, name)
         };
-        let is_stable = !names_in(&name).any(is_set_again);
-        is_stable.then_some(Declared { kind, name })
+        let name = readable(name, is_set_again)?;
+        Some(Declared { kind, name })
     }
 
     /// Is `function` the code of the module, in which a loop or the like sets `name`?
@@ -245,8 +247,8 @@ impl<'a> DeclaredObjects<'a> {
             let is_own = !is_module(function) && bindings(function, root) > 0;
             root != "self" && (is_own || bindings(place.function, root) > 0)
         };
-        let is_portable = !names_in(&declared.name).any(is_local);
-        is_portable.then_some(declared)
+        let name = readable(declared.name, is_local)?;
+        Some(Declared { name, ..declared })
     }
 
     /// Does the function of `place` see what `assigned`, in another function, binds?
@@ -350,6 +352,15 @@ fn bindings(function: &ParsedCallable, name: &str) -> usize {
 fn names_in(source: &str) -> impl Iterator<Item = &str> {
     let source = unquote(source).map_or(source, |_| "");
     source.split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.'))
+}
+
+/// `source` if no name in it `is_other` where it is read, else the literal that it falls back to.
+fn readable(source: String, is_other: impl Fn(&str) -> bool) -> Option<String> {
+    let is_unreadable = names_in(&source).any(is_other);
+    match is_unreadable {
+        true => last_source(&source).filter(|last| unquote(last).is_some()),
+        false => Some(source),
+    }
 }
 
 fn without_wait(value: &Expr) -> &Expr {

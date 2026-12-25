@@ -28,7 +28,7 @@ use crate::{
         messages::{
             destination_fields::{fields_of, is_read, is_source, sent_from, with_fields},
             edges::{Resolver, env_lookup_in, resolve_fields},
-            expressions::is_composed,
+            expressions::{is_composed, to_default_exchange},
             local_values::{
                 Bound, has_locals, is_call, reads_locals, reads_objects, with_local_values,
             },
@@ -128,8 +128,9 @@ impl MessageFile<'_, '_> {
                 add(&mut edges, edge, vec![origin]);
             }
         }
-        for (edge, _) in &mut edges {
-            self.files.close(edge, (self.file, &self.env));
+        for (found, _) in &mut edges {
+            self.files.close(found, (self.file, &self.env));
+            to_default_exchange(found, edge, self.file);
         }
         edges
     }

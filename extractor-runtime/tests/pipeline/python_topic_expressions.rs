@@ -111,9 +111,9 @@ fn constants_that_are_expressions() {
         let code = format!("{HEAD}{head}consumer = KafkaConsumer(TOPIC)\n");
         let found = destinations(edges(&[("svc/s.py", &code)], &[]));
         assert_eq!(found, expected, "{value}");
-        let code = format!("from conf import TOPIC\n\ndef go(p, v):\n    p.send(TOPIC, v)\n");
+        let code = "from conf import TOPIC\n\ndef go(p, v):\n    p.send(TOPIC, v)\n";
         let conf = format!("import os\n{head}");
-        let files = [("svc/s.py", code.as_str()), ("svc/conf.py", conf.as_str())];
+        let files = [("svc/s.py", code), ("svc/conf.py", conf.as_str())];
         assert_eq!(destinations(edges(&files, &[])), expected, "{value}");
     }
 }
@@ -219,4 +219,43 @@ fn consumers_and_rabbitmq_fields() {
         let found = destinations(edges(&[("svc/s.py", &code)], &[]));
         assert_eq!(found, [expected], "{call}");
     }
+}
+
+/// Code that adds a value or sets another one.
+#[test]
+fn lists_that_change_are_unknown() {
+    for (head, before) in [
+        ("", "ts = ['a']; ts.append(x)"),
+        ("", "ts = ['a', x]"),
+        (
+            "ts = ['a']\n\ndef load():\n    global ts\n    ts = read()\n",
+            "pass",
+        ),
+    ] {
+        let body = format!("{before}\n    for t in ts:\n        SEND(t)");
+        assert_eq!(sent_with(head, &body, &[]), ["?{t}"], "{head}{before}");
+    }
+}
+
+#[test]
+fn a_captured_name_is_no_constant() {
+    let head = "X = 'a' if os.getenv('Z') else 'b'\n";
+    let nested = |call: &str| format!("X = 'orders'\n    def f():\n        {call}");
+    let found = sent_with(head, &nested("SEND(X)"), &[]);
+    assert!(found.iter().all(|d| d.starts_with('?')), "{found:?}");
+    let found = sent_with(head, &nested("SEND(topic or X)"), &[]);
+    assert_eq!(found, ["orders"]);
+}
+
+/// Without an exchange the routing key names the queue.
+#[test]
+fn default_exchange_and_declared_queue() {
+    let code = "import pika\n\nclass C:\n    def __init__(self, ch, x=None):\n        self.q = ch.queue_declare(queue=x or 'jobs')\n\n    def go(self, ch, x=None):\n        ch.basic_publish(exchange=x or '', routing_key='jobs', body=b'')\n        ch.basic_consume(queue=self.q.method.queue, on_message_callback=print)\n";
+    let found = edges(&[("svc/s.py", code)], &[]);
+    let queues: Vec<_> = found
+        .iter()
+        .map(|e| (e.queue.as_deref(), e.unresolved.len()))
+        .collect();
+    assert!(queues.len() >= 2);
+    assert!(queues.iter().all(|q| *q == (Some("jobs"), 0)), "{queues:?}");
 }

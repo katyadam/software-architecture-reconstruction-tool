@@ -20,7 +20,7 @@ In Python a topic, queue, exchange or routing key that is an expression SHALL ha
 - **THEN** the topic is unresolved and links no consumer of `payments`
 
 ### Requirement: Python loop variables
-In a Python function, the variable of a loop or comprehension over a list, set or tuple of string literals SHALL have each of them as value, also if the list is the only value of a variable of the function or module. A variable of another loop SHALL be unknown, and its name SHALL NOT be a destination.
+In a Python function, the variable of a loop or comprehension over a list, set or tuple of string literals SHALL have each of them as value, also if the list is the only value of a variable of the function or module and no code changes it or uses its elements. A variable of another loop SHALL be unknown, and its name SHALL NOT be a destination.
 
 #### Scenario: List of topics
 - **WHEN** a function runs `for t in ["orders", "payments"]: producer.send(t, v)`

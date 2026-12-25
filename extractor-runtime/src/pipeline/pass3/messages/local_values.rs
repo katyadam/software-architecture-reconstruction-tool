@@ -34,10 +34,11 @@ impl Bound {
         self.constants.iter().any(|(name, _)| name == constant)
     }
 
-    /// `names`, those at the call, with the values of all this. `object` has its own constants.
-    fn with_values(&self, mut names: Env, object: &Object, evaluation: &FileEvaluation<'_>) -> Env {
+    /// `names`, those at the call, with the values of all this. A constant that the
+    /// object or a function around the call sets is another one.
+    fn with_values(&self, mut names: Env, evaluation: &FileEvaluation<'_>) -> Env {
         for (name, value) in &self.constants {
-            if !object.contains_key(name) {
+            if names.get(name) == evaluation.env.get(name) {
                 names.insert(name.clone(), (None, value.clone()));
             }
         }
@@ -160,7 +161,7 @@ pub(super) fn with_local_values(
         }
     }
     let names = at_call.unwrap_or_else(|| known_names(edge, (variant, object), evaluation));
-    let names = bound.with_values(names, object, evaluation);
+    let names = bound.with_values(names, evaluation);
     let values_of = |name: &str, fields: &[DestinationField]| {
         let value = names.get(name);
         let mut values = value.map_or(vec![], |(_, value)| known_values(value, fields));

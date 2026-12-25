@@ -37,9 +37,18 @@ fn is_call(raw: &str) -> bool {
 }
 
 /// The part of an expression that gives its value: the content of parentheses, the
-/// fallback of a conditional or an `or`, a prefixed literal without its prefix. `None` if that is
+/// fallback of a conditional, a prefixed literal without its prefix. `None` if that is
 /// the whole expression.
 pub fn value_source(expression: &str) -> Option<String> {
+    source_in(expression, false)
+}
+
+/// `value_source`, also of an `or`: what counts if nothing is known about the other values.
+pub fn last_source(expression: &str) -> Option<String> {
+    source_in(expression, true)
+}
+
+fn source_in(expression: &str, reads_or: bool) -> Option<String> {
     let (code, tree) = parse(expression)?;
     let own = tree.root_node().named_child(0)?.named_child(0)?;
     let whole = last_part(own).filter(|_| own.kind() == "parenthesized_expression")?;
@@ -48,7 +57,7 @@ pub fn value_source(expression: &str) -> Option<String> {
     while matches!(
         node.kind(),
         "parenthesized_expression" | "conditional_expression"
-    ) || node.kind() == "boolean_operator" && is_or(node)
+    ) || reads_or && node.kind() == "boolean_operator" && is_or(node)
     {
         node = last_part(node)?;
     }

@@ -163,9 +163,18 @@ impl<'a> FileEvaluation<'a> {
         let captured = of_object.get(function_hash);
         let captured = captured.or_else(|| self.captured.get(function_hash));
         for (name, value) in captured.into_iter().flatten() {
-            env.entry(name.clone()).or_insert_with(|| value.clone());
+            // It hides that of the module.
+            if !object.contains_key(name) {
+                env.insert(name.clone(), value.clone());
+            }
         }
         env
+    }
+
+    /// Is `name` in the function `hash` a variable of the function around it?
+    pub fn is_captured(&self, name: &str, hash: &str) -> bool {
+        let mut nested = self.own.iter().flat_map(|c| &c.ast.nested);
+        nested.any(|n| n.hash == hash && n.captured.iter().any(|own| own == name))
     }
 
     fn context<'c>(&'c self, env: &'c Env) -> AnalysisContext<'c> {

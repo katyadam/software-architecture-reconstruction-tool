@@ -4,7 +4,7 @@ use models::{
     DestinationField, MessageEdge,
     ir::{ast::Expr, project::TypedFileRecord},
 };
-use statix::bindings::count_bindings;
+use statix::{bindings::count_bindings, strings::unquote};
 
 use crate::pipeline::pass3::{
     callables::FileEvaluation,
@@ -74,9 +74,14 @@ impl MessageFiles<'_, '_> {
     ) -> Vec<(String, Expr)> {
         let has_parts = fields_of(edge).any(|field| is_composed(field, edge, file));
         let names = fields_of(edge).flat_map(names_in);
-        let names =
-            names.filter(|name| !is_local(name, edge, file) && !is_composed(name, edge, file));
-        let constants = names.filter_map(|name| {
+        let names: Vec<&str> = names
+            .filter(|name| {
+                !is_local(name, edge, file)
+                    && !is_composed(name, edge, file)
+                    && !evaluation.is_captured(name, &edge.function_hash)
+            })
+            .collect();
+        let constants = names.into_iter().filter_map(|name| {
             let is_given = self.evaluations.given.contains_key(name);
             let declared = self.declared_expression(name, file);
             if let Some(declared) = declared.filter(|_| !is_given) {
@@ -127,28 +132,43 @@ impl MessageFiles<'_, '_> {
             let Some(raw) = edge.field(field).map(str::trim) else {
                 continue;
             };
-            if is_composed(raw, edge, file) && !self.has_source(raw, edge, (file, env)) {
-                let hole = format!("{{{raw}}}");
-                *edge.field_mut(field) = Some(hole);
+            if is_composed(raw, edge, file) {
+                let source = self.known_source(raw, edge, (file, env));
+                let closed = source.unwrap_or_else(|| format!("{{{raw}}}"));
+                *edge.field_mut(field) = Some(closed);
             }
         }
     }
 
-    /// Does the last value of `raw`, as in `x or NAME`, have a value or a declaration?
-    fn has_source(
+    /// The last value of `raw`, as in `x or NAME`, if it has a value or a declaration.
+    fn known_source(
         &self,
         raw: &str,
         edge: &MessageEdge,
         (file, env): (&TypedFileRecord, &Env),
-    ) -> bool {
-        let source = evaluation_for(file.language).and_then(|e| e.value_source(raw));
-        source.is_some_and(|source| {
-            let resolved = self.resolver.resolve(&source, file, env);
-            !is_composed(&source, edge, file)
-                && (resolved.guess
-                    || resolved.unknown.is_none_or(|name| {
-                        definition(&name, edge, file, self.project_ir).is_some()
-                    }))
-        })
+    ) -> Option<String> {
+        let source = evaluation_for(file.language)?.last_source(raw)?;
+        let resolved = self.resolver.resolve(&source, file, env);
+        let is_known = resolved.guess
+            || resolved
+                .unknown
+                .is_none_or(|name| definition(&name, edge, file, self.project_ir).is_some());
+        (is_known && !is_composed(&source, edge, file)).then_some(source)
+    }
+}
+
+/// `edge` after `raw`, whose exchange is an expression, got its values: without an exchange the
+/// routing key names the queue.
+pub(super) fn to_default_exchange(
+    edge: &mut MessageEdge,
+    raw: &MessageEdge,
+    file: &TypedFileRecord,
+) {
+    let was_expression = raw.exchange.as_deref();
+    let was_expression = was_expression.is_some_and(|exchange| is_composed(exchange, raw, file));
+    let is_default = edge.exchange.as_deref().and_then(unquote) == Some("");
+    if was_expression && is_default && edge.queue.is_none() {
+        edge.exchange = None;
+        edge.queue = edge.routing_key.clone();
     }
 }
