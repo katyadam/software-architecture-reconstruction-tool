@@ -60,6 +60,14 @@ impl<'a> Packages<'a> {
         Self { project, own, all }
     }
 
+    /// Whether `import` is the path of the package that `file` lies in; `None` if no `go.mod`
+    /// tells its path.
+    pub(crate) fn is_path_of(&self, import: &str, file: &str) -> Option<bool> {
+        let (root, module) = self.own.get(file)?;
+        let dir = package_dir(import, root, module);
+        Some(dir.as_deref() == Path::new(file).parent())
+    }
+
     /// Directory of the package that `import`, written in `file`, names in the project.
     pub(crate) fn dir_of(&self, import: &str, file: &str) -> Option<PathBuf> {
         resolve(import, self.own.get(file)?, &self.all, self.project)
