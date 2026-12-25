@@ -11,7 +11,7 @@ use models::{
     },
 };
 
-use statix::call_site::count_bindings;
+use statix::bindings::count_bindings;
 
 use crate::{
     language_rules::rules,

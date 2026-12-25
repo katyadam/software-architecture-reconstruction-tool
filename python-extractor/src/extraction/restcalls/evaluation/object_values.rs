@@ -338,7 +338,7 @@ fn either(left: Expr, right: Expr) -> Expr {
 
 /// The attributes that `stmts` set.
 fn fields_set(stmts: &[Stmt]) -> BTreeSet<String> {
-    let bound = statix::call_site::bound_names(stmts).into_iter();
+    let bound = statix::bindings::bound_names(stmts).into_iter();
     bound
         .filter(|name| is_own_field(name))
         .map(str::to_string)

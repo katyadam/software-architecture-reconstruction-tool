@@ -10,7 +10,7 @@ use models::{
     source_code::SourceSpan,
 };
 use statix::{
-    call_site::count_bindings,
+    bindings::count_bindings,
     python::parser::{AWAIT_CALL, parse_expression},
     strings::unquote,
 };
