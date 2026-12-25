@@ -98,6 +98,14 @@ fn a_loop_does_not_run_twice_in_one_step() {
 }
 
 #[test]
+fn a_name_that_extends_itself() {
+    for text in ["'%s/items' % d", "'{}/items'.format(d)", "f'{d}/items'"] {
+        let body = format!("d = {text}\n    requests.get(d)");
+        assert_eq!(found("", &body), ["{d}/items"], "{text}");
+    }
+}
+
+#[test]
 fn no_url() {
     for body in [
         "d.get('items:{}'.format(item))",
