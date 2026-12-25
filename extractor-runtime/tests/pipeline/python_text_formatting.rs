@@ -61,11 +61,37 @@ fn a_function_that_gets_the_path() {
         let helper = format!("def url_of(path):\n    return {text}");
         let got = found(&helper, "requests.get(url_of('/items'))");
         assert_eq!(got, ["http://beta/items"]);
+        let got = found(&helper, "requests.get('{}/x/{}'.format(HOST, d.pop(item)))");
+        assert_eq!(got, ["http://beta/x/{unknown()}"]);
         // `key` is a variable of the helper, not of the function that calls it.
         let helper = "def url_of(n):\n    key = hash(n)\n    return '{}/{}'.format(HOST, key)";
         let got = found(helper, "key = 'a'\n    requests.get(url_of(1))");
         assert_eq!(got, ["http://beta/{key()}"]);
     }
+}
+
+#[test]
+fn names_in_a_helper_and_an_object() {
+    let helper = "def url_of(name):\n    return (HOST + '/{name}/x').format(name='items')";
+    let got = found(helper, "requests.get(url_of('other'))");
+    assert_eq!(got, ["http://beta/items/x"]);
+    let unknown = "def new_id(x):\n    return uuid4()";
+    let got = found(
+        unknown,
+        "requests.get('{}/items/{}'.format(HOST, new_id(item)))",
+    );
+    assert_eq!(got, ["http://beta/items/{unknown()}"]);
+    let class = "class A:\n    def __init__(self):\n        self.url = 'http://{host}/items'\n    def load(self):\n        requests.get(self.url.format(host='beta'))\n\nA().load()";
+    assert_eq!(found(class, "pass"), ["http://beta/items"]);
+}
+
+#[test]
+fn a_loop_does_not_run_twice_in_one_step() {
+    let body =
+        "url = HOST\n    for p in d:\n        url = '%s/%s' % (url, p)\n    requests.get(url)";
+    let mut got = found("", body);
+    got.sort();
+    assert_eq!(got, ["http://beta", "http://beta/{p}"]);
 }
 
 #[test]
@@ -101,6 +127,26 @@ fn a_local_lookup_has_its_default() {
         for body in [local, direct] {
             assert_eq!(found("", &body), ["http://beta/items"], "{body}");
         }
+    }
+}
+
+#[test]
+fn an_empty_default_is_no_value() {
+    let body = "base = os.getenv('B', '')\n    requests.get(f'{base}/items')";
+    assert_eq!(found("", body), ["{base}/items"]);
+}
+
+#[test]
+fn a_topic_with_an_unknown_part_is_unresolved() {
+    for text in [
+        "'%s.events' % os.environ['S']",
+        "'{}.events'.format(os.environ['S'])",
+    ] {
+        let code = format!(
+            "import os\nproducer = KafkaProducer()\nT = {text}\n\ndef go(v):\n    producer.send(T, v)\n"
+        );
+        let ir = evaluated(&[("svc/m.py", &code)]);
+        assert_eq!(ir.message_edges[0].unresolved.len(), 1, "{text}");
     }
 }
 

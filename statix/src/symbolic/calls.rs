@@ -5,7 +5,7 @@ use models::{Callable, ParsedCallable, ir::ast::Expr};
 use super::{Env, SymbolicEvaluator, VarType};
 use crate::{
     call_site::Ends,
-    env_lookup::{ENV_LOOKUP, ENV_READ, EnvLookup},
+    env_lookup::{ENV_LOOKUP, ENV_READ, ENV_SHARED, EnvLookup},
     error::EvalError,
     expr::CONCAT_CALL,
     helper_text::{FILL_CALL, JOIN_CALL, has_hole},
@@ -23,7 +23,7 @@ impl<'a> SymbolicEvaluator<'a> {
         if name == ENV_LOOKUP {
             let deployed = self.ctx.deployed.filter(|env| env.contains_key(ENV_READ));
             let value = EnvLookup::from_args(args).and_then(|lookup| match deployed {
-                None if self.ctx.env_defaults => lookup.default,
+                None if self.has_env_defaults() => lookup.default.filter(|text| !text.is_empty()),
                 deployed => lookup.value(deployed?),
             });
             // Any text is true as a condition, "false" too: `join` must not decide on it.
@@ -46,6 +46,12 @@ impl<'a> SymbolicEvaluator<'a> {
             )));
         }
         Ok(None)
+    }
+
+    /// See [`super::AnalysisContext::env_defaults`].
+    fn has_env_defaults(&self) -> bool {
+        let deployed = self.ctx.deployed;
+        self.ctx.env_defaults && deployed.is_none_or(|env| !env.contains_key(ENV_SHARED))
     }
 
     /// Values and types of the arguments of a call; those that can't be evaluated are unknown.

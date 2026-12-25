@@ -54,6 +54,8 @@ fn format(text: &str, args: &[Expr]) -> Option<Vec<Expr>> {
         let (field, after) = rest.split_once('}').filter(|_| brace == "{")?;
         rest = after;
         let (name, format) = field.split_at(field.find([':', '!']).unwrap_or(field.len()));
+        // An object that takes the text from its constructor marks the names in it.
+        let name = name.rsplit_once("().").map_or(name, |(_, name)| name);
         let at = match name {
             "" => automatic.next(),
             name => name.parse().ok(),
@@ -163,6 +165,8 @@ type Trim = for<'t> fn(&'t str, &[char]) -> &'t str;
 fn strip(text: &str, args: &[Expr], trim: Trim) -> Option<Vec<Expr>> {
     let chars: Vec<char> = match args {
         [] => " \t\r\n".chars().collect(),
+        // Not known.
+        [Expr::Literal(hole)] if hole.starts_with('{') => return Some(vec![literal(text)]),
         [Expr::Literal(chars)] => chars.chars().collect(),
         _ => return None,
     };
@@ -210,7 +214,10 @@ mod tests {
             ("'{{{}}}/{{x}}'.format(H)", "{beta}/{x}"),
             ("'{}/{:05d}/{}'.format(H, 1, 2)", "beta/{:05d}/2"),
             ("'{}/{}'.format(P, X)", "{P}/{X}"),
-            ("'{}/{}'.format(a.b, f(1))", "{a.b}/{f()}"),
+            ("'{}/{}'.format(a.b, f(1))", "{a.b}/{unknown()}"),
+            ("'{}/x'.format(os.environ['A'])", "{os.environ[\"A\"]}/x"),
+            ("'{__init__().h}/{__init__().}'.format(1, h=H)", "beta/1"),
+            ("'/a/'.rstrip(X)", "/a/"),
             ("'{}/{}/{x}'.format(H)", "beta/{}/{x}"),
             ("'{}/{}'.format(H, *args)", "beta/{}"),
             ("'{}/{h}'.format(E, h=H)", "{a}/beta"),

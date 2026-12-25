@@ -214,14 +214,25 @@ impl<'a> Binder<'a> {
                 args[0].clone()
             }
             _ => Expr::Call {
-                receiver: receiver.map(|r| match r {
-                    // Its fields are arguments, no variables.
-                    Expr::Literal(_) if name == "format" => Box::new(r.clone()),
-                    r => Box::new(self.expr(r, scope)),
+                receiver: receiver.map(|r| match name {
+                    "format" => Box::new(self.template(r, scope)),
+                    _ => Box::new(self.expr(r, scope)),
                 }),
                 name: name.to_string(),
                 args,
             },
+        }
+    }
+
+    /// The object of `format`: the fields in its literals are arguments, no variables.
+    fn template(&mut self, expr: &Expr, scope: &Scope<'a>) -> Expr {
+        match expr {
+            Expr::Literal(_) => expr.clone(),
+            Expr::Concat(left, right) => Expr::Concat(
+                Box::new(self.template(left, scope)),
+                Box::new(self.template(right, scope)),
+            ),
+            expr => self.expr(expr, scope),
         }
     }
 

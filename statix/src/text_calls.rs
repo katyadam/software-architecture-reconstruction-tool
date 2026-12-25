@@ -3,6 +3,7 @@
 use models::ir::ast::Expr;
 
 use crate::{
+    env_lookup::ENV_LOOKUP,
     expr::flatten_attr_to_dot_key,
     helper_text::text_or,
     symbolic::{SymbolicEvaluator, VarType, each_concat, is_none, is_own_field, leaves, one_of},
@@ -11,6 +12,9 @@ use crate::{
 
 /// Start of the callee name of a call that has no value unless its object is a text.
 pub const TEXT_CALL: &str = "$text:";
+
+/// Stands in a hole for a part that has no name.
+const UNKNOWN: &str = "unknown()";
 
 /// The parts of the text that a method gives for a text and the values of its arguments. An unknown
 /// one is a text with a hole, or empty where only exact values count. `None`: the text itself, as
@@ -86,10 +90,14 @@ impl SymbolicEvaluator<'_> {
         let name = match expr {
             Expr::Var(name) => name.clone(),
             Expr::Attr { object, field } => flatten_attr_to_dot_key(object, field),
-            Expr::Call { name, .. } => format!("{name}()"),
-            _ => "unknown()".to_string(),
+            Expr::Call { name, args, .. } if name == ENV_LOOKUP => match &args[..] {
+                [Expr::Literal(variable), ..] => self.ctx.matcher.lookup_source(variable),
+                _ => UNKNOWN.to_string(),
+            },
+            _ => UNKNOWN.to_string(),
         };
-        let is_foreign = self.has_foreign_holes && !is_own_field(&name) && !name.ends_with(')');
+        let is_foreign =
+            self.has_foreign_holes && !is_own_field(&name) && !name.ends_with([')', ']']);
         let mark = if is_foreign { "()" } else { "" };
         Expr::Literal(format!("{{{name}{mark}}}"))
     }

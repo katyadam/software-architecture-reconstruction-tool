@@ -47,6 +47,10 @@ impl crate::matcher::CallableMatcher for PythonCallableMatcher {
         filled
     }
 
+    fn lookup_source(&self, name: &str) -> String {
+        format!("os.environ[\"{name}\"]")
+    }
+
     fn text_method(&self, name: &str) -> Option<TextMethod> {
         text_methods::text_method(name)
     }

@@ -28,6 +28,11 @@ pub trait CallableMatcher {
         text.to_string()
     }
 
+    /// The code of a lookup of the environment variable `name`, for a hole.
+    fn lookup_source(&self, name: &str) -> String {
+        name.to_string()
+    }
+
     /// The method `name` of the texts of the language, if it makes another text.
     fn text_method(&self, _name: &str) -> Option<TextMethod> {
         None

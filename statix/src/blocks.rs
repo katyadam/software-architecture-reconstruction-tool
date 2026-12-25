@@ -179,6 +179,7 @@ fn reads(expr: &Expr, name: &str) -> bool {
         Expr::Call { receiver, args, .. } => {
             receiver.iter().any(|r| reads(r, name)) || args.iter().any(|arg| reads(arg, name))
         }
+        Expr::StructLiteral { fields, .. } => fields.iter().any(|(_, value)| reads(value, name)),
         _ => false,
     }
 }

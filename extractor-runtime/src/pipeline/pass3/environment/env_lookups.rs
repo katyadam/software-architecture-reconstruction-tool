@@ -10,7 +10,9 @@ use models::ir::{
     ast::Expr,
     project::{ProjectIR, TypedFileRecord},
 };
-use statix::env_lookup::{ENV_READ, EnvUse, field_of_key, hole, is_env_key, key, unknown_key};
+use statix::env_lookup::{
+    ENV_READ, ENV_SHARED, EnvUse, field_of_key, hole, is_env_key, key, unknown_key,
+};
 
 use crate::pipeline::pass3::{
     environment::{
@@ -48,6 +50,8 @@ pub fn bind(
         let path = file.file_path.as_str();
         // Shared code runs in several services: even a default may be wrong there.
         if scraped.deployment().service_of(path).is_none() {
+            let bucket = attrs.entry(file.file_path.clone()).or_default();
+            bucket.insert(ENV_SHARED.to_string(), String::new());
             continue;
         }
         let dir = path.rsplit_once(['/', '\\']).map_or("", |(dir, _)| dir);
