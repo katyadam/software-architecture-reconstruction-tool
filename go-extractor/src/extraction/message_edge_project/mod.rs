@@ -15,6 +15,7 @@ mod grpc_provenance;
 mod grpc_stubs;
 mod list_items;
 mod resolution;
+mod struct_fields;
 mod values;
 mod wrapped_literals;
 

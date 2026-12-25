@@ -8,13 +8,12 @@ use std::path::Path;
 use models::grpc_stubs::strip_call;
 use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
 use models::{
-    CallStatement, CommunicationProtocol, MessageEdge, MessageRole, Namespace, ParsedCallStatement,
-    ParsedCallable, Scope,
+    CallStatement, CommunicationProtocol, MessageEdge, MessageRole, ParsedCallStatement, Scope,
 };
 
-use super::{grpc_packages::GrpcPackages, values::method_receiver_name};
+use super::{grpc_packages::GrpcPackages, struct_fields::Structs};
 use crate::extraction::{
-    grpc_message_edges, message_edge_strategies::identify_message_edges, shared::package_path,
+    grpc_message_edges, message_edge_strategies::identify_message_edges,
     source_form::merged_source_bindings,
 };
 
@@ -45,7 +44,7 @@ impl GeneratedCalls {
         let project = ProjectFiles::new(files.iter().map(|f| f.file_path.as_str()));
         let stubs = Stubs {
             packages: GrpcPackages::new(files, &project, read),
-            structs: structs(files),
+            structs: Structs::new(files),
         };
         let mut edges = Vec::new();
         let mut remote = HashMap::<usize, HashSet<usize>>::new();
@@ -78,22 +77,6 @@ impl GeneratedCalls {
             }
         }
     }
-}
-
-/// Package directory and name of a struct -> its file and the types of its fields.
-type Structs<'a> = HashMap<(String, &'a str), (&'a TypedFileRecord, HashMap<&'a str, &'a str>)>;
-
-fn structs(files: &[TypedFileRecord]) -> Structs<'_> {
-    let go = files.iter().filter(|f| f.language == Language::Go);
-    go.flat_map(|file| {
-        let structs = file.declared_types.constants.iter();
-        structs.map(move |(name, fields)| {
-            let fields = fields.iter().map(|(f, t)| (f.as_str(), t.as_str()));
-            let key = (package_path(&file.file_path), name.as_str());
-            (key, (file, fields.collect()))
-        })
-    })
-    .collect()
 }
 
 struct Stubs<'a> {
@@ -136,38 +119,10 @@ impl Stubs<'_> {
         let hash = call.enclosing_function_hash.as_ref()?;
         let mut callables = file.callables.iter();
         let callable = callables.find(|c| c.metadata.hash == *hash)?;
-        let (datatype, file) = self.type_of(value, callable, file)?;
+        let (datatype, file) = self.structs.type_of(value, callable, file)?;
         let (qualifier, name) = qualified(datatype.trim_start_matches('*'));
         self.packages
             .service(qualifier, name, name.strip_suffix(CLIENT)?, file)
-    }
-
-    /// Declared type of the parameter `value`, or of the field `value` of the receiver or of
-    /// a parameter, and the file that declares it.
-    fn type_of<'s>(
-        &'s self,
-        value: &str,
-        callable: &'s ParsedCallable,
-        file: &'s TypedFileRecord,
-    ) -> Option<(&'s str, &'s TypedFileRecord)> {
-        let (root, field) = match value.split_once('.') {
-            Some((root, field)) => (root, Some(field)),
-            None => (value, None),
-        };
-        let parameters = &callable.metadata.parameters;
-        let parameter = parameters.iter().find(|p| p.name == root);
-        let datatype = match (&callable.metadata.namespace, parameter) {
-            (_, Some(parameter)) => parameter.datatype.as_deref()?,
-            (Namespace::Class(name), None) if method_receiver_name(callable) == Some(root) => name,
-            _ => return None,
-        };
-        let Some(field) = field else {
-            return Some((datatype, file));
-        };
-        let name = datatype.trim_start_matches('*');
-        let package = package_path(&file.file_path);
-        let (file, fields) = self.structs.get(&(package, name))?;
-        Some((fields.get(field)?, file))
     }
 }
 
