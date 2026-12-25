@@ -36,9 +36,11 @@ pub fn extract(
     let scopes = placeholders::scopes(&paths);
     let env = ScopedEnv::scrape(project).with_deployment(project, services);
     let pulled_hosts = pulled_hosts(project, services);
-    let config_routes = routes::collect(&paths, &scopes, &env);
-    let records = collect_syntactic_records(paths, false)?;
+    let mut config_routes = routes::collect(&paths, &scopes, &env);
+    let mut records = collect_syntactic_records(paths, false)?;
+    placeholders::bind_configuration(&mut records, &scopes);
     let project = build_project_ir(records);
+    config_routes.extend(routes::from_code(&project.files, &env, constants));
     let attribution = attribute(&project, services);
     let mut attrs = pass_attr::resolve_all(&project, constants);
     // Only drops the names the user set: no scraped value becomes a project constant.

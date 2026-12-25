@@ -3,6 +3,8 @@ pub mod grpc;
 pub(crate) mod grpc_names;
 pub mod kafka;
 pub mod rabbitmq;
+pub mod stream_bindings;
+mod stream_functions;
 mod variable_types;
 
 use std::collections::HashMap;
@@ -15,7 +17,7 @@ use tree_sitter::Tree;
 use kafka::KafkaIdentificationStrategy;
 use rabbitmq::RabbitMqIdentificationStrategy;
 
-/// RabbitMQ, Kafka, Eventuate Tram and gRPC edges of one Java file.
+/// RabbitMQ, Kafka, Spring Cloud Stream, Eventuate Tram and gRPC edges of one Java file.
 pub(crate) fn identify(
     calls: &[ParsedCallStatement],
     assignments: &HashMap<AssignmentKey, Assignment>,
@@ -43,6 +45,12 @@ pub(crate) fn identify(
     edges.extend(unplaced(
         kafka.identify_from_annotations(code, tree, file_name),
     ));
+    edges.extend(stream_functions::sent_by_bridge(
+        calls, tree, code, file_name,
+    ));
+    edges.extend(unplaced(stream_functions::functional_beans(
+        tree, code, file_name,
+    )));
     edges.extend(eventuate_tram::identify(tree, code, file_name));
     edges.extend(unplaced(grpc::identify_message_edges(
         &plain_calls,

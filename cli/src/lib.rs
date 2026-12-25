@@ -40,7 +40,8 @@ pub async fn get_all_code_elements(
         .map(|elements| elements.without_done_elsewhere(&config.service_descriptions));
     };
     let scopes = placeholders::scopes(&paths);
-    let file_records = collect_syntactic_records(paths, true)?;
+    let mut file_records = collect_syntactic_records(paths, true)?;
+    placeholders::bind_configuration(&mut file_records, &scopes);
     let project_ir = build_project_ir(file_records);
     let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
     let per_file_module_consts =
@@ -194,7 +195,8 @@ fn get_code_elements_from_paths_with_progress(
     report_progress: bool,
 ) -> Result<CodeElementsAggregate> {
     let scopes = placeholders::scopes(&paths);
-    let file_records = collect_syntactic_records(paths, report_progress)?;
+    let mut file_records = collect_syntactic_records(paths, report_progress)?;
+    placeholders::bind_configuration(&mut file_records, &scopes);
     let project_ir = build_project_ir(file_records);
     let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
     let per_file_module_consts =

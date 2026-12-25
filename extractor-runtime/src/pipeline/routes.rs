@@ -1,4 +1,4 @@
-//! Gateway and proxy routes from configuration. Language-neutral: each format's
+//! Gateway and proxy routes from configuration and code. Language-neutral: each format's
 //! adapter finds them; here only `${...}` in targets and paths is resolved, through the
 //! route's property scope with scraped env values underneath.
 
@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use env_scraper::ScopedEnv;
-use models::placeholders::{Properties, PropertyScopes, expand_known};
+use models::interaction_kind::host_of;
+use models::ir::project::TypedFileRecord;
+use models::placeholders::{OPEN, Properties, PropertyScopes, expand_known};
 use models::{ConfigRoute, RouteTarget};
 
 /// Every route of the project files `paths`, targets and paths resolved.
@@ -17,6 +19,35 @@ pub fn collect(paths: &[PathBuf], scopes: &PropertyScopes, env: &ScopedEnv) -> V
         let env = env.for_file(&scope_file(r));
         resolve(r, scopes, &env);
     }
+    routes
+}
+
+/// Every route that the code in `files` makes itself. One without a known host is left out: the
+/// name of a variable does not tell the service. The user's `constants` win over `env`.
+pub fn from_code(
+    files: &[TypedFileRecord],
+    env: &ScopedEnv,
+    constants: &HashMap<String, String>,
+) -> Vec<ConfigRoute> {
+    let mut routes = go_extractor::extraction::reverse_proxies::routes(files);
+    for r in &mut routes {
+        let read = env.lookups(&r.file_path).into_iter();
+        let read = read.filter_map(|(name, value)| Some((name, value?)));
+        let mut read: HashMap<String, String> = read.collect();
+        read.extend(constants.clone());
+        resolve(r, &PropertyScopes::default(), &read);
+        if let RouteTarget::Url(url) = &mut r.target {
+            // Code sets a host, a URL, or a scheme before the value of a variable that has one.
+            let address = url
+                .rsplit_once("://")
+                .map_or(url.as_str(), |(_, rest)| rest);
+            *url = format!("http://{address}");
+        }
+    }
+    routes.retain(|r| match &r.target {
+        RouteTarget::Url(url) => !host_of(url).is_empty() && !host_of(url).contains(OPEN),
+        _ => true,
+    });
     routes
 }
 
@@ -115,6 +146,27 @@ mod tests {
         let mut c = route("p/proxy/envoy.yaml", "http://${NONE}:80");
         resolve(&mut c, &scopes, &env);
         assert_eq!(c.target, RouteTarget::Url("http://${NONE}:80".into()));
+    }
+
+    #[test]
+    fn code_routes_need_a_known_host() {
+        let code = "package main\n\nimport (\n\t\"net/http/httputil\"\n\t\"net/url\"\n\t\"os\"\n)\n\nfunc main() {\n\tu, _ := url.Parse(os.Getenv(\"ORDER\"))\n\thttputil.NewSingleHostReverseProxy(u)\n\thttputil.NewSingleHostReverseProxy(&url.URL{Host: os.Getenv(\"STOCK\")})\n\thttputil.NewSingleHostReverseProxy(&url.URL{Host: os.Getenv(\"AUDIT\")})\n}\n";
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (path, text) in [
+            ("gw/main.go", code),
+            ("gw/.env", "ORDER=http://order:80\nSTOCK=stock:80\n"),
+            ("audit/.env", "AUDIT=audit:80\n"),
+        ] {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(&path, text).expect("write");
+        }
+        let main = dir.path().join("gw/main.go");
+        let record = crate::pipeline::dispatch_syntactic(code, main.to_str().expect("utf-8"));
+        let record = record.expect("extracts").expect("Go").into();
+        let routes = from_code(&[record], &ScopedEnv::scrape(dir.path()), &HashMap::new());
+        let targets: Vec<String> = routes.iter().map(|r| r.target.to_string()).collect();
+        assert_eq!(targets, ["http://order:80", "http://stock:80"]);
     }
 
     #[test]

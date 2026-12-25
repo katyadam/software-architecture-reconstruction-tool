@@ -192,7 +192,7 @@ pub(super) fn method_receiver_name(callable: &ParsedCallable) -> Option<&str> {
 }
 
 /// Returns a constructor field after resolving constructor-local variables.
-fn constructor_field_value(
+pub(super) fn constructor_field_value(
     constructor: &ParsedCallable,
     receiver_type: &str,
     field: &str,
@@ -229,7 +229,7 @@ fn struct_field_value(
     };
     type_name
         .as_deref()
-        .filter(|name| name.trim_start_matches('&').ends_with(receiver_type))?;
+        .filter(|name| name.rsplit(['&', '.']).next() == Some(receiver_type))?;
     fields
         .iter()
         .find(|(name, _)| name == field)
