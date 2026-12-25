@@ -101,15 +101,7 @@ impl SdgBuilderImpl {
         let mut assigned_restcalls = self.get_assigned_restcalls(restcalls, &with_all_urls);
         self.substitute_constants_in_restcalls(&mut assigned_restcalls, constants)?;
 
-        // Every URL of every configured service, flattened -- lets is_reflexive
-        // tell "nobody claims this authority" (loopback fallback applies) apart
-        // from "another service owns this authority" (never reflexive), even
-        // when that other service happens to be configured on localhost.
-        let all_urls: Vec<String> = configuration
-            .service_descriptions
-            .iter()
-            .flat_map(|service| service.urls.iter().cloned())
-            .collect();
+        let all_urls = all_urls(&configuration.service_descriptions);
 
         let (connections, unmatched) = self.create_connections(
             assigned_endpoints,
@@ -291,7 +283,8 @@ impl SdgBuilderImpl {
         let mut pairs = Vec::new();
         let mut unmatched = Vec::new();
         for restcall in restcalls.into_iter().filter(|c| !c.service.name.is_empty()) {
-            let found = match is_pulled(&restcall.data.target_uri, pulled_hosts) {
+            let call = &restcall.data;
+            let found = match is_pulled(&call.target_uri, &call.file_path, pulled_hosts) {
                 true => vec![],
                 false => candidates(&restcall, &endpoints, all_urls),
             };
@@ -310,6 +303,14 @@ impl SdgBuilderImpl {
         }
         (pairs, unmatched)
     }
+}
+
+/// Every URL of every configured service, flattened -- lets is_reflexive
+/// tell "nobody claims this authority" (loopback fallback applies) apart
+/// from "another service owns this authority" (never reflexive), even
+/// when that other service happens to be configured on localhost.
+fn all_urls(entries: &[ServiceDescription]) -> Vec<String> {
+    entries.iter().flat_map(|e| e.urls.clone()).collect()
 }
 
 /// The entries, each with the urls of all entries that have its name.

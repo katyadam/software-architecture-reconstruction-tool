@@ -70,11 +70,10 @@ pub fn plan(
             metrics.of(r.protocol).receivers += 1;
             by_protocol.entry(r.protocol).or_default().push(r);
         }
-        let services = Services::new(config);
         let ctx = Ctx {
             by_protocol,
             topology: &points.topology,
-            services: &services,
+            services: &Services::new(config),
             pulled_hosts: &ir.pulled_hosts,
             substituter: &substituter,
             jev,
@@ -219,14 +218,15 @@ fn http_one(
         .by_protocol
         .get(&call.protocol)
         .map_or(&[][..], Vec::as_slice);
-    let found = match is_pulled(&target, ctx.pulled_hosts) {
+    let is_pulled = is_pulled(&target, call.element.file(), ctx.pulled_hosts);
+    let found = match is_pulled {
         true => vec![],
         false => http::candidates(call, &target, receivers, ctx.services),
     };
     let points: Vec<&ConnectionPoint> = found.iter().map(|(r, _)| *r).collect();
     metrics.record(call.protocol, &points);
     let strong = matches!(found[..], [(_, MatchTag::Exact | MatchTag::Template)]);
-    if ctx.jev && !strong {
+    if ctx.jev && !strong && !is_pulled {
         out.pending.push(Pending {
             call: call.clone(),
             target,

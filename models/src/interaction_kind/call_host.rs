@@ -41,10 +41,11 @@ pub fn limiting_host(target_uri: &str, caller_file: &str, all_urls: &[String]) -
 }
 
 /// Whether the host of a call is one of `pulled`: services that the deployment runs from images of
-/// others. They are none of the configured services.
-pub fn is_pulled(target_uri: &str, pulled: &[String]) -> bool {
+/// others. They are none of the configured services. `caller_file` as for [`limiting_host`].
+pub fn is_pulled(target_uri: &str, caller_file: &str, pulled: &[String]) -> bool {
     let host = host_of(target_uri);
-    pulled.iter().any(|name| name.eq_ignore_ascii_case(host))
+    Language::from_path(caller_file).marks_unknown_names()
+        && pulled.iter().any(|name| name.eq_ignore_ascii_case(host))
 }
 
 /// `example.com`, `api.example.io`; not `billing.qa`, which can be a service in a namespace.
@@ -104,6 +105,16 @@ mod tests {
         ] {
             assert_eq!(limit(host).as_deref(), Some(host));
         }
+    }
+
+    #[test]
+    fn pulled_host() {
+        let is_pulled = |uri: &str, file: &str| super::is_pulled(uri, file, &["store".into()]);
+        assert!(is_pulled("http://Store:80/items", "A.java"));
+        // Can be a variable.
+        assert!(!is_pulled("http://store/items", "a.go"));
+        assert!(!is_pulled("http://{store}/items", "a.py"));
+        assert!(!is_pulled("http://store.shop/items", "a.py"));
     }
 
     #[test]

@@ -4,9 +4,9 @@
 A repository builds its own services and pulls those of others, and its compose files say which is which. A REST call whose literal host is, as a whole and without case, the name of a compose service SHALL have no candidate if all of this holds:
 - The compose service has `image`, and no compose file of the project gives a service of that name `build`.
 - A compose file that has it also has a service with `build`.
-- Neither its name nor the last component of its image name, without tag and digest, can be a configured service: the name, the last component of the directory or a host of one. One name can be the other if they are equal, or if one is the other with more words before or after it. An image name with an open variable can be any.
+- Neither its name nor the last component of its image name, without tag and digest, can be a configured service: the name, the last component of the directory or a host of one. One name can be the other if they are equal, or if one is the other with more words before or after it. A plural and an attached `service` make no other word. An image name with an open variable, and a service with `extends`, can be any.
 
-In every other case the path SHALL decide as before, also where no compose file was read. `agentic` SHALL read the compose files always, `cli` only with `--scrape`; both SHALL use the same rule.
+In every other case the path SHALL decide as before, also where no compose file or not every one could be read, and in Go code, where the host can be the name of a variable. `agentic` SHALL read the compose files always, `cli` only with `--scrape`; both SHALL use the same rule.
 
 #### Scenario: Product of others
 - **WHEN** a compose file builds `alpha` and has `store` with `image: vendor/store:1`, a call targets `http://store:8080/items`, and `beta` serves `/items`

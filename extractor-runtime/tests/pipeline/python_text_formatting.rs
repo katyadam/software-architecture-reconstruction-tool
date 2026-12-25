@@ -103,6 +103,8 @@ fn a_name_that_extends_itself() {
         let body = format!("d = {text}\n    requests.get(d)");
         assert_eq!(found("", &body), ["{d}/items"], "{text}");
     }
+    let body = "url = 'http://b'\n    if d:\n        url = f'{url}/v2'\n    requests.get(url)";
+    assert!(found("", body).contains(&"http://b/v2".to_string()));
 }
 
 #[test]

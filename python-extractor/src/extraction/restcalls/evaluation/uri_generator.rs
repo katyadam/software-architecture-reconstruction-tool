@@ -232,9 +232,6 @@ fn get_resolved_parts(
             .unwrap_or(part)
             .trim_end_matches(".value");
         let expr = value_of(lookup_key, analysis_result);
-        // In `url = "%s/x" % url` the name in the value is the one before, which has no value.
-        let earlier = format!("{{{lookup_key}}}");
-        let without_itself = |text: &str| text.replace(&earlier, &format!("{{{earlier}}}"));
 
         if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
             all_parts.push(vec![part[1..part.len() - 1].to_string()]);
@@ -244,11 +241,10 @@ fn get_resolved_parts(
         match expr {
             Some((_, Expr::Literal(s))) => {
                 if s.contains('{') || s.starts_with("f\"") || s.starts_with("f'") {
-                    all_parts.extend(resolve_fstring(
-                        &without_itself(s),
-                        analysis_result,
-                        enums_map,
-                    ));
+                    // In `url = "%s/x" % url` the name is the one before, which has no value.
+                    let before = format!("{{{lookup_key}}}");
+                    let s = s.replace(&before, &format!("{{{before}}}"));
+                    all_parts.extend(resolve_fstring(&s, analysis_result, enums_map));
                 } else {
                     all_parts.push(vec![s.clone()]);
                 }
@@ -259,10 +255,7 @@ fn get_resolved_parts(
                     vec![part.to_string()]
                 } else {
                     let texts = known.iter().flat_map(|text| match text.contains('{') {
-                        true => {
-                            let text = without_itself(text);
-                            combine(resolve_fstring(&text, analysis_result, enums_map))
-                        }
+                        true => combine(resolve_fstring(text, analysis_result, enums_map)),
                         false => vec![text.clone()],
                     });
                     texts.take(MAX_TARGET_URIS).collect()
