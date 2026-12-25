@@ -13,5 +13,5 @@ mod object_values;
 pub mod objects;
 mod scope;
 pub mod strategy;
-mod text_calls;
+pub(crate) mod text_calls;
 pub mod uri_generator;

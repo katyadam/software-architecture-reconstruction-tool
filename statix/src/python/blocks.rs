@@ -6,7 +6,10 @@ use std::collections::{BTreeSet, HashSet};
 use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
-use super::parser::{OWN_BREAKS, bind, bind_unknown, bound_names, parse_block, parse_expr};
+use super::{
+    loop_values::loop_targets,
+    parser::{OWN_BREAKS, bind_unknown, bound_names, parse_block},
+};
 use crate::{
     blocks::{each_value, has_break, may_repeat, may_run, unsure},
     call_site::{before_next_run, either},
@@ -163,36 +166,6 @@ fn last_target(targets: &[Stmt], block: Node, source: &str) -> Option<Stmt> {
     let value = vals.last().filter(|_| !is_rebound)?.clone();
     let name = name.clone();
     Some(Stmt::Assignment { name, value })
-}
-
-/// The names that `for` binds: unknown, or each text of `for url in ["a", "b"]`.
-fn loop_targets(node: Node, source: &str, scope_vars: &mut HashSet<String>) -> Vec<Stmt> {
-    let Some(left) = node.child_by_field_name("left") else {
-        return vec![];
-    };
-    let values = node
-        .child_by_field_name("right")
-        .filter(|_| left.kind() == "identifier")
-        .and_then(|iterable| texts(iterable, source));
-    bound_names(left, true, source)
-        .into_iter()
-        .map(|name| bind(name, values.clone().unwrap_or_default(), scope_vars))
-        .collect()
-}
-
-/// The elements of a list, set or tuple; only string literals have a value.
-fn texts(node: Node, source: &str) -> Option<Expr> {
-    if !matches!(node.kind(), "list" | "set" | "tuple" | "expression_list") {
-        return None;
-    }
-    let vals = named_operands(node)
-        .into_iter()
-        .map(|element| match element.kind() {
-            "string" | "concatenated_string" => parse_expr(element, source).unwrap_or_default(),
-            _ => Expr::Empty,
-        })
-        .collect();
-    Some(Expr::Joined { vals })
 }
 
 /// Names that the loop `node` counts with.

@@ -163,14 +163,28 @@ fn launched(
 /// reads.
 pub(super) fn resolve_constants(env: &mut Env, file: &TypedFileRecord) {
     bind_deployed(env);
-    let Some(evaluator) = evaluation_for(file.language).filter(|_| env.contains_key(ENV_READ))
-    else {
+    if env.contains_key(ENV_READ) {
+        bind_lookups(env, file);
+    }
+}
+
+/// `env` where constants that are declared as a lookup have the default in the code, if no
+/// deployment was read.
+pub(crate) fn with_defaults(mut env: Env, file: &TypedFileRecord) -> Env {
+    bind_lookups(&mut env, file);
+    env
+}
+
+fn bind_lookups(env: &mut Env, file: &TypedFileRecord) {
+    let Some(evaluator) = evaluation_for(file.language) else {
         return;
     };
     let resolved: Vec<(String, String)> = env
         .iter()
         .filter_map(|(name, (_, expr))| match expr {
-            Expr::Literal(text) => Some((name.clone(), evaluator.env_lookup(text)?.value(env)?)),
+            Expr::Literal(text) => {
+                Some((name.clone(), evaluator.env_lookup(text)?.known_value(env)?))
+            }
             _ => None,
         })
         .collect();

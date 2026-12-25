@@ -27,14 +27,15 @@ pub fn env_lookup(mut node: Node, code: &str) -> Option<EnvLookup> {
 }
 
 /// `env_lookup` of an expression given as text. Stored constants lack an outer quote,
-/// as in `d' if os.getenv('X') is None else os.getenv('X')`: it is put back.
+/// as in `d' if os.getenv('X') is None else os.getenv('X')` or `os.getenv('X') or 'd`: it is put
+/// back.
 pub fn env_lookup_in(expression: &str) -> Option<EnvLookup> {
     if !mentions_env(expression) {
         return None;
     }
-    ["", "'", "\""]
+    [("", ""), ("'", ""), ("\"", ""), ("", "'"), ("", "\"")]
         .iter()
-        .find_map(|quote| parse(&format!("{quote}{}", expression.trim())))?
+        .find_map(|(before, after)| parse(&format!("{before}{}{after}", expression.trim())))?
 }
 
 /// Cheap test before parsing.
@@ -183,6 +184,7 @@ mod tests {
             "'d' if not os.getenv('X') else os.getenv('X')",
             "'d' if os.getenv('X') is None else os.getenv('X')",
             "d\" if os.getenv('X') is None else os.getenv('X')",
+            "os.getenv('X') or 'd",
         ] {
             assert_eq!(read(form), with(Some("d")), "{form}");
         }

@@ -8,7 +8,7 @@ const METHODS: [&str; 3] = ["format", "replace", "join"];
 
 /// `expr`, whose helper calls are bound, with the calls of `METHODS` marked: they reach no method
 /// of the source that has the same name.
-pub(super) fn as_text_calls(expr: Expr) -> Expr {
+pub(crate) fn as_text_calls(expr: Expr) -> Expr {
     match expr {
         Expr::Concat(left, right) => Expr::Concat(
             Box::new(as_text_calls(*left)),

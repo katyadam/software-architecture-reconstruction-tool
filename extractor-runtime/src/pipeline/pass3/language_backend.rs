@@ -12,6 +12,7 @@ use models::{
     ParsedCallable, RestCall,
     ir::{ast::Expr, language::Language, project::TypedFileRecord},
 };
+use python_extractor::extraction::message_edges::expressions as python_destinations;
 use python_extractor::extraction::restcalls::evaluation::{
     helper_calls::{bind_call as python_bind_call, bind_helpers as python_bind_helpers},
     method_argument,
@@ -75,6 +76,17 @@ pub(crate) trait LanguageSpecificEvaluator {
         file: &TypedFileRecord,
         files: &[TypedFileRecord],
     ) -> Option<BoundCall>;
+    /// Is `source`, a destination in `function` (name and hash) of `file`, made of other values, so
+    /// that no name in it is the destination?
+    fn is_composed(&self, source: &str, function: (&str, &str), file: &TypedFileRecord) -> bool;
+    /// `source`, a destination that is an expression, bound like `bound_call` does.
+    fn bound_destination(
+        &self,
+        source: &str,
+        function: (&str, &str),
+        file: &TypedFileRecord,
+        files: &[TypedFileRecord],
+    ) -> Option<BoundCall>;
     /// `template` so that a name in it without a value stays a hole.
     fn with_holes(&self, template: &str) -> String;
     /// An expression of the source.
@@ -85,6 +97,8 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup>;
     /// The part of an expression text that gives its value, if not the whole.
     fn value_source(&self, expression: &str) -> Option<String>;
+    /// `value_source`, if nothing is known about the other values of the expression.
+    fn last_source(&self, expression: &str) -> Option<String>;
     /// Environment facts of a source text.
     fn env_use(&self, code: &str) -> EnvUse;
 }
@@ -95,6 +109,7 @@ type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
 type CallOperands = fn(&RestCall, &TypedFileRecord, &[TypedFileRecord]) -> Vec<(String, Expr)>;
 type BoundHelpers = fn(&TypedFileRecord, &[TypedFileRecord], bool) -> Vec<(String, ParsedCallable)>;
 type BindCall = fn(&str, (&str, &str), &TypedFileRecord, &[TypedFileRecord]) -> Option<BoundCall>;
+type IsComposed = fn(&str, (&str, &str), &TypedFileRecord) -> bool;
 pub(crate) type ObjectFinder<'a> = Rc<dyn FindObjects<'a> + 'a>;
 type MethodTexts = fn(&RestCall, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 type UriGenerator = fn(&str, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
@@ -106,11 +121,14 @@ struct EvaluatorStrategy {
     call_operands: CallOperands,
     bound_helpers: BoundHelpers,
     bound_call: BindCall,
+    is_composed: IsComposed,
+    bound_destination: BindCall,
     with_holes: fn(&str) -> String,
     parsed: fn(&str) -> Option<Expr>,
     objects: for<'a> fn(&'a [TypedFileRecord]) -> Option<ObjectFinder<'a>>,
     env_lookup: fn(&str) -> Option<EnvLookup>,
     value_source: fn(&str) -> Option<String>,
+    last_source: fn(&str) -> Option<String>,
     env_use: fn(&str) -> EnvUse,
 }
 
@@ -165,6 +183,20 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.bound_call)(source, function, file, files)
     }
 
+    fn is_composed(&self, source: &str, function: (&str, &str), file: &TypedFileRecord) -> bool {
+        (self.is_composed)(source, function, file)
+    }
+
+    fn bound_destination(
+        &self,
+        source: &str,
+        function: (&str, &str),
+        file: &TypedFileRecord,
+        files: &[TypedFileRecord],
+    ) -> Option<BoundCall> {
+        (self.bound_destination)(source, function, file, files)
+    }
+
     fn with_holes(&self, template: &str) -> String {
         (self.with_holes)(template)
     }
@@ -185,6 +217,10 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.value_source)(expression)
     }
 
+    fn last_source(&self, expression: &str) -> Option<String> {
+        (self.last_source)(expression)
+    }
+
     fn env_use(&self, code: &str) -> EnvUse {
         (self.env_use)(code)
     }
@@ -201,12 +237,15 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
         false => vec![],
     },
     bound_call: java_bind_call,
+    is_composed: |_, _, _| false,
+    bound_destination: java_bind_call,
     // The generator writes them itself.
     with_holes: str::to_string,
     parsed: statix::java::parser::parse_expression,
     objects: |_| None,
     env_lookup: |_| None,
     value_source: |_| None,
+    last_source: |_| None,
     env_use: |_| EnvUse::default(),
 };
 
@@ -217,11 +256,16 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     call_operands: python_uris::call_operands,
     bound_helpers: python_bind_helpers,
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
+    is_composed: python_destinations::is_composed,
+    bound_destination: |source, (_, hash), file, files| {
+        python_destinations::bind_destination(source, hash, file, files)
+    },
     with_holes: python_uris::with_holes,
     parsed: statix::python::parser::parse_expression,
     objects: |files| Some(Rc::new(PythonObjects::new(files))),
     env_lookup: env_lookup_in,
     value_source: python_extractor::extraction::message_edges::value_source,
+    last_source: python_extractor::extraction::message_edges::last_source,
     env_use: python_extractor::extraction::container_env::env_use,
 };
 
@@ -233,12 +277,15 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     call_operands: |_, _, _| vec![],
     bound_helpers: |_, _, _| vec![],
     bound_call: |_, _, _, _| None,
+    is_composed: |_, _, _| false,
+    bound_destination: |_, _, _, _| None,
     with_holes: str::to_string,
     parsed: |_| None,
     objects: |_| None,
     // The extractor already reduces lookups to the bare name.
     env_lookup: |_| None,
     value_source: |_| None,
+    last_source: |_| None,
     env_use: |_| EnvUse::default(),
 };
 

@@ -1,4 +1,4 @@
-//! Values of local variables in the fields of message edges.
+//! Values of local variables and expressions in the fields of message edges.
 
 use std::collections::BTreeMap;
 
@@ -16,12 +16,47 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
-    callables::FileEvaluation, environment::file_env::Env, values::definitions::is_local,
+    callables::FileEvaluation, captured::is_captured, environment::file_env::Env,
+    messages::expressions::is_composed, values::definitions::is_local,
 };
 
-/// Whether a field of `edge` holds the name of a variable of its function.
+/// What the fields of an edge need besides the variables of its function.
+#[derive(Default)]
+pub(super) struct Bound {
+    /// The fields that are calls or other expressions, by their text.
+    pub expressions: Vec<(String, Expr)>,
+    /// The values of constants that the environment can't hold, by name.
+    pub constants: Vec<(String, Expr)>,
+}
+
+impl Bound {
+    fn has(&self, constant: &str) -> bool {
+        self.constants.iter().any(|(name, _)| name == constant)
+    }
+
+    /// `names`, those at the call, with the values of all this. A constant that the
+    /// object or a function around the call sets is another one.
+    fn with_values(&self, mut names: Env, evaluation: &FileEvaluation<'_>) -> Env {
+        for (name, value) in &self.constants {
+            if names.get(name) == evaluation.env.get(name) {
+                names.insert(name.clone(), (None, value.clone()));
+            }
+        }
+        for (text, expression) in &self.expressions {
+            // Those of helpers have one.
+            if !names.contains_key(text) {
+                let value = evaluation.value(expression, &names);
+                names.insert(text.clone(), (None, value));
+            }
+        }
+        names
+    }
+}
+
+/// Whether a field of `edge` holds the name of a variable of its function, or an expression that
+/// is no call.
 pub(super) fn has_locals(edge: &MessageEdge, file: &TypedFileRecord) -> bool {
-    let mut fields = local_fields(edge, file, &Object::new()).into_iter();
+    let mut fields = local_fields(edge, file, &Object::new(), &Bound::default()).into_iter();
     fields.any(|(_, raw)| !is_call(raw))
 }
 
@@ -30,19 +65,25 @@ pub(super) fn is_call(raw: &str) -> bool {
     raw.ends_with(')') && !raw.starts_with(['"', '\'', '(']) && raw.contains('(')
 }
 
-/// The fields of `edge` that hold the name of a variable of its function or one in `object`, or
-/// a call.
+/// The fields of `edge` that hold the name of a variable of its function or one in `object` or
+/// `bound`, or an expression.
 fn local_fields<'e>(
     edge: &'e MessageEdge,
     file: &TypedFileRecord,
     object: &Object,
+    bound: &Bound,
 ) -> Vec<(DestinationField, &'e str)> {
+    let is_outer = |raw: &str| is_captured(raw, &edge.function_hash, &file.callables);
     let is_name = |raw: &str| raw.chars().all(|c| c.is_alphanumeric() || c == '_');
     DestinationField::ALL
         .into_iter()
         .filter_map(|field| Some((field, edge.field(field)?.trim())))
         .filter(|(_, raw)| {
-            object.contains_key(*raw) || is_call(raw) || is_name(raw) && is_local(raw, edge, file)
+            object.contains_key(*raw)
+                || bound.has(raw)
+                || is_call(raw)
+                || is_name(raw) && (is_local(raw, edge, file) || is_outer(raw))
+                || is_composed(raw, edge, file)
         })
         .collect()
 }
@@ -61,7 +102,10 @@ pub(super) fn reads_objects(edge: &MessageEdge, objects: &[MadeObject]) -> bool 
 
 pub(super) fn reads_locals(file: &TypedFileRecord) -> bool {
     let mut edges = file.raw_message_edges.iter();
-    edges.any(|edge| edge.offset.is_some() && !local_fields(edge, file, &Object::new()).is_empty())
+    edges.any(|edge| {
+        edge.offset.is_some()
+            && !local_fields(edge, file, &Object::new(), &Bound::default()).is_empty()
+    })
 }
 
 /// The values of `bound` that can stand in `fields`, if all are known.
@@ -89,49 +133,59 @@ fn known_values(bound: &Expr, fields: &[DestinationField]) -> Vec<String> {
 
 /// `edge` once for each value that its local variables have at the call, as literals. A field
 /// stays unless all its values are known. `variant`: its function with other defaults. `object`:
-/// what that sees of the object that it runs on. `calls`: the fields that are bound calls, by
-/// their text.
-/// `is_value(name, text)`: is it no source text?
+/// what that sees of the object that it runs on. `is_value(name, text)`: is it no source text?
 pub(super) fn with_local_values(
     edge: &Sited<MessageEdge>,
     (variant, object): (Option<&ParsedCallable>, &Object),
     file: &TypedFileRecord,
     evaluation: &FileEvaluation<'_>,
-    calls: &[(String, Expr)],
+    bound: &Bound,
     is_value: impl Fn(&str, &str) -> bool,
 ) -> Vec<MessageEdge> {
     let unchanged = vec![edge.item.clone()];
     // Fields with the same variable have the same value.
     let mut variables: BTreeMap<&str, Vec<DestinationField>> = BTreeMap::new();
-    for (field, name) in local_fields(edge, file, object) {
+    for (field, name) in local_fields(edge, file, object, bound) {
         variables.entry(name).or_default().push(field);
     }
     if variables.is_empty() || edge.offset.is_none() {
         return unchanged;
     }
-    let names = names_at(edge, (variant, object), evaluation, calls);
-    if names.is_none() {
-        // Of an object, the values from before the function are known.
-        variables.retain(|name, _| object.contains_key(*name));
+    let at_call = names_at(edge, (variant, object), evaluation, bound);
+    if at_call.is_none() {
+        // Its variables have no sure value then. Of an object, those from before it are known.
+        variables.retain(|name, _| {
+            object.contains_key(*name) || bound.has(name) || is_composed(name, edge, file)
+        });
+        if variables.is_empty() {
+            return unchanged;
+        }
     }
-    let names = names.unwrap_or_else(|| evaluation.names_in(&edge.function_hash, object));
+    let names = at_call.unwrap_or_else(|| known_names(edge, (variant, object), evaluation));
+    let names = bound.with_values(names, evaluation);
     let values_of = |name: &str, fields: &[DestinationField]| {
-        let bound = names.get(name);
-        let mut values = bound.map_or(vec![], |(_, value)| known_values(value, fields));
+        let value = names.get(name);
+        let mut values = value.map_or(vec![], |(_, value)| known_values(value, fields));
         values.retain(|v| is_value(name, v));
         values
     };
-    let mut variables: Vec<(Vec<String>, Vec<DestinationField>)> = variables
+    let known = variables
         .into_iter()
         .map(|(name, fields)| (values_of(name, &fields), fields))
-        .filter(|(values, _)| !values.is_empty())
-        .collect();
+        .filter(|(values, _)| !values.is_empty());
+    combined(unchanged, known.collect())
+}
+
+/// `edges` once for each of the values of `variables`, which stand in those fields.
+fn combined(
+    mut edges: Vec<MessageEdge>,
+    mut variables: Vec<(Vec<String>, Vec<DestinationField>)>,
+) -> Vec<MessageEdge> {
     // Which values of two variables belong together is not known.
     let several = variables.iter().filter(|(values, _)| values.len() > 1);
     if several.count() > 1 {
         variables.retain(|(values, _)| values.len() == 1);
     }
-    let mut edges = unchanged;
     for (values, fields) in variables {
         edges = edges
             .iter()
@@ -141,27 +195,39 @@ pub(super) fn with_local_values(
     edges
 }
 
-/// The names that the function sees at the call of `edge`, and the values of `calls` there.
-/// `None` if it can't be evaluated.
+/// The names that the function sees at the call of `edge`. `None` if it can't be evaluated.
 fn names_at(
     edge: &Sited<MessageEdge>,
     (variant, object): (Option<&ParsedCallable>, &Object),
     evaluation: &FileEvaluation<'_>,
-    calls: &[(String, Expr)],
+    bound: &Bound,
 ) -> Option<Env> {
-    let name = &edge.function_name;
-    if !name.is_empty() {
-        let function = (name.as_str(), edge.function_hash.as_str());
-        let at_call = evaluation.at_call(function, variant, edge.offset, calls, object);
-        return at_call.ok().map(|analysis| analysis.final_env);
+    let function = (edge.function_name.as_str(), edge.function_hash.as_str());
+    if function.0.is_empty() {
+        // The module itself.
+        return Some(evaluation.names_in(function.1, object));
     }
-    // The module itself.
-    let mut names = evaluation.names_in(&edge.function_hash, object);
-    for (text, call) in calls {
-        let value = evaluation.value(call, &names);
-        names.insert(text.clone(), (None, value));
-    }
-    Some(names)
+    let calls = &bound.expressions;
+    let at_call = evaluation.at_call(function, variant, edge.offset, calls, object);
+    at_call.ok().map(|analysis| analysis.final_env)
+}
+
+/// `names_at` for a function that can't be evaluated: what fails there is unknown.
+fn known_names(
+    edge: &Sited<MessageEdge>,
+    (variant, object): (Option<&ParsedCallable>, &Object),
+    evaluation: &FileEvaluation<'_>,
+) -> Env {
+    let hash = &edge.function_hash;
+    let mut before = evaluation.names_in(hash, object);
+    let function = variant.cloned().or_else(|| evaluation.function(hash));
+    let Some(function) = function else {
+        return before;
+    };
+    before.retain(|name, _| object.contains_key(name));
+    let mut names = evaluation.names_at(&function, edge.offset, &before);
+    names.extend(before);
+    names
 }
 
 fn with_value(edge: &MessageEdge, fields: &[DestinationField], value: &str) -> MessageEdge {

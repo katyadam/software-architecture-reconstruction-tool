@@ -5,7 +5,7 @@ use models::{
     ir::project::TypedFileRecord,
 };
 
-use crate::pipeline::pass3::messages::local_values::is_call;
+use crate::pipeline::pass3::messages::{expressions::is_composed, local_values::is_call};
 
 /// `edge` as one of the function that `origin` is in, if that is in another file: a service that
 /// only shares the file of `edge` does not send it.
@@ -51,9 +51,12 @@ pub(super) fn fields_of(edge: &MessageEdge) -> impl Iterator<Item = &str> {
     fields.filter_map(|field| edge.field(field)).map(str::trim)
 }
 
-/// Is `parameter` a destination of `edge`, or an argument of a call that gives one?
-pub(super) fn is_read(parameter: &str, edge: &MessageEdge) -> bool {
-    let is_field = |field| field == parameter || is_call(field) && mentions(field, parameter);
+/// Is `parameter` a destination of `edge`, or a part of an expression that gives one?
+pub(super) fn is_read(parameter: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
+    let is_field = |field| {
+        field == parameter
+            || mentions(field, parameter) && (is_call(field) || is_composed(field, edge, file))
+    };
     fields_of(edge).any(is_field)
 }
 

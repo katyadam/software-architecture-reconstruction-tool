@@ -359,7 +359,7 @@ fn python_literal_in_an_expression_stays_a_literal() {
     for expression in [
         r#"None if flag else "payments""#,
         r#""payments" if flag else "payments""#,
-        r#"None if flag else ("x" if flag > 2 else "payments")"#,
+        r#"None if flag else (None if flag > 2 else "payments")"#,
         r#"("payments")"#,
         r#"f"payments""#,
     ] {

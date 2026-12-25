@@ -1,6 +1,7 @@
 mod blocks;
 pub mod env_lookup;
 pub mod imports;
+mod loop_values;
 pub mod matcher;
 pub mod parser;
 mod text_methods;
