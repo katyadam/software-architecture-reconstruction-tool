@@ -3,6 +3,8 @@ pub mod grpc;
 pub(crate) mod grpc_names;
 pub mod kafka;
 pub mod rabbitmq;
+pub(crate) mod rabbitmq_events;
+pub(crate) mod rabbitmq_payloads;
 pub mod stream_bindings;
 mod stream_functions;
 mod variable_types;

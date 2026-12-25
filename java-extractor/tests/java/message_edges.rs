@@ -76,7 +76,8 @@ class EventMapper {
     assert!(edges.iter().any(|edge| {
         edge.role == MessageRole::Consumer && edge.queue.as_deref() == Some("\"FlightUpdated\"")
     }));
-    assert!(edges.iter().any(|edge| {
+    // Creating an object sends nothing.
+    assert!(!edges.iter().any(|edge| {
         edge.role == MessageRole::Producer && edge.queue.as_deref() == Some("\"FlightUpdated\"")
     }));
 }

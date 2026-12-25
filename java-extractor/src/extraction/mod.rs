@@ -103,6 +103,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 
     let mut declared_types = declared_types(tree.root_node(), code);
     fields::record_changes(tree.root_node(), code, &mut declared_types);
+    declared_types.sent = message_edges::rabbitmq_payloads::sent(&tree, code);
     let mut route_facts = route_facts(&tree, code, &imports, &declared_types);
     qualify_own_constants(&mut endpoints, &mut route_facts, &declared_types);
 
@@ -143,7 +144,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 }
 
 /// Pass 2: identify Spring REST calls from type-resolved call statements,
-/// after the Pass 1 (Feign) ones, and resolve the classes of Eventuate Tram messages.
+/// after the Pass 1 (Feign) ones, and resolve the classes of Eventuate Tram and RabbitMQ messages.
 ///
 /// `SpringIdentificationStrategy` requires `CallStatement::invoked_on`, which is
 /// populated by `calls::evaluator::evaluate_invocations` during Pass 2. Running
@@ -177,6 +178,7 @@ pub fn identify(files: &mut [TypedFileRecord]) {
             file.callables = callables;
         }
     }
+    message_edges::rabbitmq_events::resolve(files);
 }
 
 fn identify_in(file: &TypedFileRecord, index: &TypeIndex) -> Vec<Sited<RestCall>> {

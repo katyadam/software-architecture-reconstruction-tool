@@ -50,14 +50,6 @@ const RABBIT_QUEUE_KEY: &str = "queues";
 const RABBIT_VALUE_KEY: &str = "value";
 const MESSAGE_HANDLER_PREFIX: &str = "MessageHandler<";
 const DESTINATION_SEPARATOR: &str = ":";
-const EVENT_CONSTRUCTOR_SUFFIXES: &[&str] = &[
-    "Created",
-    "Updated",
-    "Deleted",
-    "Reserved",
-    "Cancelled",
-    "Rejected",
-];
 
 #[derive(Default)]
 pub struct RabbitMqIdentificationStrategy;
@@ -213,9 +205,6 @@ impl RabbitMqIdentificationStrategy {
             METHOD_BASIC_CONSUME => self.identify_basic_consume(call, file_path),
             METHOD_SEND_MESSAGE => self.identify_wrapper_send(call, file_path),
             METHOD_QUEUE => self.identify_queue_declaration(call, file_path),
-            _ if looks_like_integration_event_constructor(&method) => {
-                Some(self.identify_integration_event_constructor(call, file_path, &method))
-            }
             _ => None,
         }
     }
@@ -332,26 +321,23 @@ impl RabbitMqIdentificationStrategy {
             file_path,
         ))
     }
+}
 
-    fn identify_integration_event_constructor(
-        &self,
-        call: &CallStatement,
-        file_path: &str,
-        contract: &str,
-    ) -> MessageEdge {
-        edge(
-            MessageRole::Producer,
-            MessageDestinationKind::Queue,
-            contract.to_string(),
-            None,
-            None,
-            // The library names the queue after the class: a value, not a name to resolve.
-            Some(format!("\"{contract}\"")),
-            None,
-            call,
-            file_path,
-        )
-    }
+/// The producer for the event that the constructor `call` creates. `queue`: the name of its class,
+/// as `identify_from_message_handlers` names the queue.
+pub(super) fn event_producer(call: &CallStatement, file_path: &str, queue: &str) -> MessageEdge {
+    edge(
+        MessageRole::Producer,
+        MessageDestinationKind::Queue,
+        queue.to_string(),
+        None,
+        None,
+        // A value, not a name to resolve.
+        Some(format!("\"{queue}\"")),
+        None,
+        call,
+        file_path,
+    )
 }
 
 fn rabbit_listener_query() -> &'static Query {
@@ -458,14 +444,4 @@ fn extract_message_handler_contract(interface_text: &str) -> Option<String> {
     let start = interface_text.find(MESSAGE_HANDLER_PREFIX)? + MESSAGE_HANDLER_PREFIX.len();
     let end = interface_text[start..].find('>')? + start;
     Some(interface_text[start..end].trim().to_string())
-}
-
-fn looks_like_integration_event_constructor(method: &str) -> bool {
-    method
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_uppercase())
-        && EVENT_CONSTRUCTOR_SUFFIXES
-            .iter()
-            .any(|suffix| method.ends_with(suffix))
 }

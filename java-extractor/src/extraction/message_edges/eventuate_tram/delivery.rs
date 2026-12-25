@@ -37,7 +37,11 @@ pub(super) fn resolve(
 }
 
 /// `a.b.Outer.Inner`, the qualified name of the class written `name` in `file`.
-pub(super) fn qualified(name: &str, file: &TypedFileRecord, index: &TypeIndex) -> String {
+pub(in crate::extraction::message_edges) fn qualified(
+    name: &str,
+    file: &TypedFileRecord,
+    index: &TypeIndex,
+) -> String {
     if let Some((declaring, path)) = declaration(name, file, index) {
         return in_package(&declaring.declared_types.package, &path);
     }
@@ -158,7 +162,10 @@ impl<'e, 'a> Messages<'e, 'a> {
 }
 
 /// `class` and all its supertypes, by qualified name.
-pub(super) fn with_supertypes(class: &str, index: &TypeIndex) -> BTreeSet<String> {
+pub(in crate::extraction::message_edges) fn with_supertypes(
+    class: &str,
+    index: &TypeIndex,
+) -> BTreeSet<String> {
     let mut pending = vec![class.to_string()];
     let mut seen = BTreeSet::new();
     while let Some(class) = pending.pop() {
