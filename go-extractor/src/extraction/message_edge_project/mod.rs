@@ -9,12 +9,15 @@ use models::{
     ir::project::TypedFileRecord,
 };
 
+mod callers;
 mod definitions;
 mod grpc_packages;
 mod grpc_provenance;
 mod grpc_stubs;
 mod list_items;
 mod resolution;
+mod struct_fields;
+mod topic_parameters;
 mod values;
 mod wrapped_literals;
 
@@ -30,7 +33,9 @@ pub(super) fn resolve_message_edges(files: &mut [TypedFileRecord]) {
     let originals = wrapped_literals::unwrap(files, read);
     generated.apply(files);
     definitions::bind(files, read);
+    let topics = topic_parameters::resolve(files, read);
     resolve_variants(files, &generated.remote);
+    topics.apply(files);
     definitions::bind(files, read);
     wrapped_literals::restore(files, originals);
     grpc_provenance::drop_unproven_producers(files);
