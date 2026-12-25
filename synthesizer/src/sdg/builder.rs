@@ -9,7 +9,7 @@ use models::{
 use crate::{
     connectors::dto::Constant,
     errors::builder::BuilderError,
-    sdg::interaction_kind::{InteractionKind, InteractionSignals, classify},
+    sdg::interaction_kind::{InteractionKind, InteractionSignals, classify, is_pulled},
     sdg::matching::{MatchTag, candidates},
     sdg::message_connection_strategies,
     sdg::model::{
@@ -48,6 +48,7 @@ impl SdgBuilder for SdgBuilderImpl {
             message_edges,
             configuration,
             constants,
+            &[],
         )
         .map(|(sdg, _)| sdg)
     }
@@ -80,6 +81,7 @@ impl SdgBuilderImpl {
         message_edges: &[MessageEdge],
         configuration: &ConfigurationData,
         constants: &[Constant],
+        pulled_hosts: &[String],
     ) -> Result<(Sdg, Vec<UnmatchedCall>), BuilderError> {
         let unassigned = Unassigned::count(
             endpoints,
@@ -109,8 +111,12 @@ impl SdgBuilderImpl {
             .flat_map(|service| service.urls.iter().cloned())
             .collect();
 
-        let (connections, unmatched) =
-            self.create_connections(assigned_endpoints, assigned_restcalls, &all_urls);
+        let (connections, unmatched) = self.create_connections(
+            assigned_endpoints,
+            assigned_restcalls,
+            &all_urls,
+            pulled_hosts,
+        );
         let assigned_message_edges =
             self.get_assigned_message_edges(message_edges, &configuration.service_descriptions);
         let message_connections = self.create_message_connections(assigned_message_edges);
@@ -223,9 +229,10 @@ impl SdgBuilderImpl {
         endpoints: Vec<AssignedEndpoint>,
         restcalls: Vec<AssignedRestCall>,
         all_urls: &[String],
+        pulled_hosts: &[String],
     ) -> (Vec<Connection>, Vec<UnmatchedCall>) {
         let (restcall_endpoint, unmatched) =
-            self.create_endpoint_restcall_pairs(endpoints, restcalls, all_urls);
+            self.create_endpoint_restcall_pairs(endpoints, restcalls, all_urls, pulled_hosts);
 
         let mut connections_map: BTreeMap<String, Connection> = BTreeMap::new();
 
@@ -276,6 +283,7 @@ impl SdgBuilderImpl {
         endpoints: Vec<AssignedEndpoint>,
         restcalls: Vec<AssignedRestCall>,
         all_urls: &[String],
+        pulled_hosts: &[String],
     ) -> (
         Vec<(AssignedRestCall, AssignedEndpoint, MatchTag)>,
         Vec<UnmatchedCall>,
@@ -283,7 +291,10 @@ impl SdgBuilderImpl {
         let mut pairs = Vec::new();
         let mut unmatched = Vec::new();
         for restcall in restcalls.into_iter().filter(|c| !c.service.name.is_empty()) {
-            let found = candidates(&restcall, &endpoints, all_urls);
+            let found = match is_pulled(&restcall.data.target_uri, pulled_hosts) {
+                true => vec![],
+                false => candidates(&restcall, &endpoints, all_urls),
+            };
             if found.is_empty() {
                 unmatched.push(UnmatchedCall {
                     source: restcall.service.name.clone(),

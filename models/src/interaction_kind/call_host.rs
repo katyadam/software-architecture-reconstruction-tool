@@ -40,6 +40,13 @@ pub fn limiting_host(target_uri: &str, caller_file: &str, all_urls: &[String]) -
     }
 }
 
+/// Whether the host of a call is one of `pulled`: services that the deployment runs from images of
+/// others. They are none of the configured services.
+pub fn is_pulled(target_uri: &str, pulled: &[String]) -> bool {
+    let host = host_of(target_uri);
+    pulled.iter().any(|name| name.eq_ignore_ascii_case(host))
+}
+
 /// `example.com`, `api.example.io`; not `billing.qa`, which can be a service in a namespace.
 fn is_public(labels: &[&str]) -> bool {
     let Some((ending, names)) = labels.split_last() else {

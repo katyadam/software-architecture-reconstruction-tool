@@ -1,7 +1,7 @@
 //! Env values of the configured services, from the Kubernetes manifests of a project.
 
 mod manifests;
-mod owner;
+pub(crate) mod owner;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};

@@ -189,6 +189,7 @@ fn assemble(
             .collect(),
         resolved_call_edges: vec![],
         config_routes: vec![],
+        pulled_hosts: vec![],
         restcall_sites: vec![],
         message_sites,
     }

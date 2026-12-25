@@ -9,6 +9,7 @@ use agentic_models::{
 };
 use models::ConfigurationData;
 use models::configuration::{Attribution, ServiceDescription};
+use models::interaction_kind::is_pulled;
 use models::ir::evaluted::EvaluatedIR;
 use models::substitute::Substituter;
 
@@ -74,6 +75,7 @@ pub fn plan(
             by_protocol,
             topology: &points.topology,
             services: &services,
+            pulled_hosts: &ir.pulled_hosts,
             substituter: &substituter,
             jev,
         };
@@ -138,6 +140,7 @@ struct Ctx<'a> {
     by_protocol: BTreeMap<Protocol, Vec<&'a ConnectionPoint>>,
     topology: &'a Topology,
     services: &'a Services<'a>,
+    pulled_hosts: &'a [String],
     substituter: &'a Substituter,
     jev: bool,
 }
@@ -216,7 +219,10 @@ fn http_one(
         .by_protocol
         .get(&call.protocol)
         .map_or(&[][..], Vec::as_slice);
-    let found = http::candidates(call, &target, receivers, ctx.services);
+    let found = match is_pulled(&target, ctx.pulled_hosts) {
+        true => vec![],
+        false => http::candidates(call, &target, receivers, ctx.services),
+    };
     let points: Vec<&ConnectionPoint> = found.iter().map(|(r, _)| *r).collect();
     metrics.record(call.protocol, &points);
     let strong = matches!(found[..], [(_, MatchTag::Exact | MatchTag::Template)]);

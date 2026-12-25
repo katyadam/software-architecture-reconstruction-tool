@@ -28,16 +28,21 @@ impl ServiceKeys {
     }
 
     fn new(service: &ServiceDescription) -> Self {
+        let names = Self::names_of(service);
         let base = service.base_dir_path.clone();
-        let mut dirs = base.split(['/', '\\']);
+        Self { names, base }
+    }
+
+    /// The name of the service, of its directory and of its hosts.
+    pub fn names_of(service: &ServiceDescription) -> BTreeSet<String> {
+        let mut dirs = service.base_dir_path.split(['/', '\\']);
         let dir = dirs.rfind(|c| !matches!(*c, "" | "."));
         let hosts = service.urls.iter().filter_map(|url| host_label(url));
-        let names = hosts
+        hosts
             .chain([service.name.as_str()])
             .chain(dir)
             .map(normalized)
-            .collect();
-        Self { names, base }
+            .collect()
     }
 
     /// Rank of the service directory if `file` lies below it, see `BaseMatch::rank`.

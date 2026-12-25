@@ -7,6 +7,8 @@
 - [x] 1.3 Evaluate them in the argument of a call
 - [x] 1.4 Give a local environment lookup its default where no deployment was read
 
+- [x] 1.5 Give a call to a pulled service no candidate
+
 ## 2. Verification
 
 - [x] 2.1 Run the checks for all touched crates
