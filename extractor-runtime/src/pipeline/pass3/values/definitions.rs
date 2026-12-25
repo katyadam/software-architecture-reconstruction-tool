@@ -55,7 +55,7 @@ impl SourceTexts {
         if declared_literal(name, file, project_ir, MAX_STEPS) == Some(text) {
             return false;
         }
-        if has_hole(text) {
+        if has_hole(text) && declaration(name, file, project_ir, MAX_STEPS).is_some() {
             return true;
         }
         let name = name.rsplit('.').next().unwrap_or(name).to_lowercase();

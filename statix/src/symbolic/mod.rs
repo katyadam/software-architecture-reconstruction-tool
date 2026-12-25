@@ -21,6 +21,7 @@ pub use branches::has_effect;
 pub use calls::is_own_field;
 pub(crate) use values::{each_concat, one_of};
 pub use values::{has_text, is_none, leaves};
+pub(crate) use visitor::is_name;
 
 pub type VarName = String;
 

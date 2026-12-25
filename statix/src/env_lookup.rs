@@ -123,7 +123,7 @@ pub fn deployed<'e>(
 }
 
 /// `http://localhost:81`, `127.0.0.1:81` or `localhost`.
-fn is_loopback(address: &str) -> bool {
+pub(crate) fn is_loopback(address: &str) -> bool {
     let (_, host) = address.split_once("://").unwrap_or(("", address));
     is_reflexive(&format!("http://{host}"), &[], &[])
 }

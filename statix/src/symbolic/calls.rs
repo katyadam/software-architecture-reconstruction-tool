@@ -5,7 +5,7 @@ use models::{Callable, ParsedCallable, ir::ast::Expr};
 use super::{Env, SymbolicEvaluator, VarType};
 use crate::{
     call_site::Ends,
-    env_lookup::{ENV_LOOKUP, ENV_READ, ENV_SHARED, EnvLookup},
+    env_lookup::{ENV_LOOKUP, ENV_READ, ENV_SHARED, EnvLookup, is_loopback},
     error::EvalError,
     expr::CONCAT_CALL,
     helper_text::{FILL_CALL, JOIN_CALL, has_hole},
@@ -23,7 +23,10 @@ impl<'a> SymbolicEvaluator<'a> {
         if name == ENV_LOOKUP {
             let deployed = self.ctx.deployed.filter(|env| env.contains_key(ENV_READ));
             let value = EnvLookup::from_args(args).and_then(|lookup| match deployed {
-                None if self.has_env_defaults() => lookup.default.filter(|text| !text.is_empty()),
+                None if self.has_env_defaults() => lookup.default.filter(|text| {
+                    // A loopback address stands for another service, but does not name it.
+                    !text.is_empty() && !is_loopback(text)
+                }),
                 deployed => lookup.value(deployed?),
             });
             // Any text is true as a condition, "false" too: `join` must not decide on it.

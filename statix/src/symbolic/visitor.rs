@@ -303,7 +303,8 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
     }
 }
 
-fn is_name(object: &Expr) -> bool {
+/// Whether `object` is a variable or a chain of fields of one.
+pub(crate) fn is_name(object: &Expr) -> bool {
     match object {
         Expr::Attr { object, .. } => is_name(object),
         object => matches!(object, Expr::Var(_)),

@@ -215,7 +215,7 @@ impl<'a> Binder<'a> {
             }
             _ => Expr::Call {
                 receiver: receiver.map(|r| match name {
-                    "format" => Box::new(self.template(r, scope)),
+                    "format" => Box::new(self.template(r, &args, scope)),
                     _ => Box::new(self.expr(r, scope)),
                 }),
                 name: name.to_string(),
@@ -224,13 +224,21 @@ impl<'a> Binder<'a> {
         }
     }
 
-    /// The object of `format`: the fields in its literals are arguments, no variables.
-    fn template(&mut self, expr: &Expr, scope: &Scope<'a>) -> Expr {
+    /// The object of `format`: a literal with the name of an argument has fields, no variables.
+    fn template(&mut self, expr: &Expr, args: &[Expr], scope: &Scope<'a>) -> Expr {
+        let has_field = |text: &str| {
+            args.iter().any(|arg| match arg {
+                Expr::StructLiteral { fields, .. } => fields
+                    .iter()
+                    .any(|(name, _)| text.contains(&format!("{{{name}}}"))),
+                _ => false,
+            })
+        };
         match expr {
-            Expr::Literal(_) => expr.clone(),
+            Expr::Literal(text) if has_field(text) => expr.clone(),
             Expr::Concat(left, right) => Expr::Concat(
-                Box::new(self.template(left, scope)),
-                Box::new(self.template(right, scope)),
+                Box::new(self.template(left, args, scope)),
+                Box::new(self.template(right, args, scope)),
             ),
             expr => self.expr(expr, scope),
         }

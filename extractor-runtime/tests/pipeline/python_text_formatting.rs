@@ -75,6 +75,9 @@ fn names_in_a_helper_and_an_object() {
     let helper = "def url_of(name):\n    return (HOST + '/{name}/x').format(name='items')";
     let got = found(helper, "requests.get(url_of('other'))");
     assert_eq!(got, ["http://beta/items/x"]);
+    let mixed = "def url_of(base, n):\n    return (f'{base}/items' + '/{}').format(n)";
+    let got = found(mixed, "requests.get(url_of('http://beta', 1))");
+    assert_eq!(got, ["http://beta/items/1"]);
     let unknown = "def new_id(x):\n    return uuid4()";
     let got = found(
         unknown,
@@ -131,7 +134,9 @@ fn a_local_lookup_has_its_default() {
 }
 
 #[test]
-fn an_empty_default_is_no_value() {
+fn a_default_that_names_no_host_is_no_value() {
+    let body = "base = os.getenv('B', 'http://localhost:80')\n    requests.get(f'{base}/items')";
+    assert_eq!(found("", body), ["{base}/items"]);
     let body = "base = os.getenv('B', '')\n    requests.get(f'{base}/items')";
     assert_eq!(found("", body), ["{base}/items"]);
 }
@@ -148,6 +153,9 @@ fn a_topic_with_an_unknown_part_is_unresolved() {
         let ir = evaluated(&[("svc/m.py", &code)]);
         assert_eq!(ir.message_edges[0].unresolved.len(), 1, "{text}");
     }
+    let code = "producer = KafkaProducer()\nclass T:\n    A = '{a}.events'\n\ndef go(v):\n    producer.send(T.A, v)\n";
+    let ir = evaluated(&[("svc/m.py", code)]);
+    assert!(ir.message_edges[0].unresolved.is_empty());
 }
 
 #[test]

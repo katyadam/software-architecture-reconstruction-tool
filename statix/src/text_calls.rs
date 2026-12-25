@@ -6,7 +6,9 @@ use crate::{
     env_lookup::ENV_LOOKUP,
     expr::flatten_attr_to_dot_key,
     helper_text::text_or,
-    symbolic::{SymbolicEvaluator, VarType, each_concat, is_none, is_own_field, leaves, one_of},
+    symbolic::{
+        SymbolicEvaluator, VarType, each_concat, is_name, is_none, is_own_field, leaves, one_of,
+    },
     visitor::Visitor,
 };
 
@@ -76,7 +78,11 @@ impl SymbolicEvaluator<'_> {
         if let Expr::Concat(left, right) = expr {
             return concat(vec![self.text_or_hole(left), self.text_or_hole(right)]);
         }
-        let value = self.visit_expr(expr).ok().map(|(_, value)| value);
+        let value = match expr {
+            // Read by its last name only, which another object can have too.
+            Expr::Attr { object, .. } if !is_name(object) => None,
+            expr => self.visit_expr(expr).ok().map(|(_, value)| value),
+        };
         match value {
             Some(value) if self.ctx.exact => self.text_part(value),
             None if self.ctx.exact => Expr::Empty,
@@ -89,7 +95,9 @@ impl SymbolicEvaluator<'_> {
     fn hole(&self, expr: &Expr) -> Expr {
         let name = match expr {
             Expr::Var(name) => name.clone(),
-            Expr::Attr { object, field } => flatten_attr_to_dot_key(object, field),
+            Expr::Attr { object, field } if is_name(object) => {
+                flatten_attr_to_dot_key(object, field)
+            }
             Expr::Call { name, args, .. } if name == ENV_LOOKUP => match &args[..] {
                 [Expr::Literal(variable), ..] => self.ctx.matcher.lookup_source(variable),
                 _ => UNKNOWN.to_string(),

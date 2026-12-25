@@ -130,14 +130,17 @@ fn replace(text: &str, args: &[Expr]) -> Option<Vec<Expr>> {
         [Expr::Literal(old), new, Expr::Literal(count)] => (old, new, count.parse().ok()?),
         _ => return None,
     };
-    if old.is_empty() {
+    // The same hole can stand for another value.
+    if old.is_empty() || old.starts_with('{') && old.contains("()") {
         return None;
     }
     let is_in_hole =
         |at: usize| !old.contains('{') && text[..at].rfind('{') > text[..at].rfind('}');
-    let found = text.match_indices(old.as_str());
     let (mut parts, mut end) = (Vec::new(), 0);
-    for (at, _) in found.filter(|(at, _)| !is_in_hole(*at)).take(count) {
+    let found = text
+        .match_indices(old.as_str())
+        .filter(|(at, _)| !is_in_hole(*at));
+    for (at, _) in found.take(count) {
         parts.extend([literal(&text[end..at]), new.clone()]);
         end = at + old.len();
     }
@@ -218,6 +221,8 @@ mod tests {
             ("'{}/x'.format(os.environ['A'])", "{os.environ[\"A\"]}/x"),
             ("'{__init__().h}/{__init__().}'.format(1, h=H)", "beta/1"),
             ("'/a/'.rstrip(X)", "/a/"),
+            ("'{}/a'.format(f(1)).replace(f(2), 'b')", "{unknown()}/a"),
+            ("'{}/a'.format(f(1).H)", "{unknown()}/a"),
             ("'{}/{}/{x}'.format(H)", "beta/{}/{x}"),
             ("'{}/{}'.format(H, *args)", "beta/{}"),
             ("'{}/{h}'.format(E, h=H)", "{a}/beta"),
