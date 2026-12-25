@@ -133,7 +133,7 @@ A call that looks like a request, such as `client.get("/items")`, SHALL be no re
 - **THEN** there is one request, with the address of the object
 
 ### Requirement: Callers through a module
-A Python call `module.function(..)` SHALL count as a caller of the function if the imports of the file lead to that module: `import a.b`, `from a import b`, with an alias, relative or inside a function. The module `b` of `from a import b` SHALL be looked up around the importing file and in installable packages, not in other directories of another service. A name that the function around the call or the file binds to something else than `None` SHALL NOT stand for the module.
+A Python call `module.function(..)` SHALL count as a caller of the function if the imports of the file lead to that module: `import a.b`, `from a import b`, with an alias, relative or inside a function. The module `b` of `from a import b` SHALL be looked up around the importing file and in installable packages, not in other directories of another service. A name that the function around the call binds to something else than `None` SHALL NOT stand for the module, nor SHALL the name of `from a import b` if the file binds it.
 
 #### Scenario: Module of a package
 - **WHEN** a file has `from alpha import http` and calls `http.fetch("http://beta/items")`, and `alpha/http.py` defines `fetch(url)`, which requests `url`

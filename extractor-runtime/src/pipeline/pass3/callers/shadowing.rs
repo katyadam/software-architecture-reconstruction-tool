@@ -10,14 +10,21 @@ use crate::{
     language_rules::rules, pipeline::pass3::environment::pass_module::MODULE_CALLABLE_NAME,
 };
 
-/// Whether the imported `name` can be something else at `call`. `None` stands for an import that
-/// failed.
-pub(super) fn is_rebound(name: &str, call: &CallStatement, file: &TypedFileRecord) -> bool {
+/// Whether the functions around `call` bind the imported `name` to something else. `None` stands
+/// for an import that failed.
+pub(super) fn is_rebound_around(name: &str, call: &CallStatement, file: &TypedFileRecord) -> bool {
     let root = name.split('.').next().unwrap_or(name);
     let hash = call.enclosing_function_hash.as_deref().unwrap_or_default();
+    bindings_in(root, hash, file, count_values) > 0
+}
+
+/// Whether the functions around `call`, or `file` anywhere else, bind the imported `name` to
+/// something else.
+pub(super) fn is_rebound(name: &str, call: &CallStatement, file: &TypedFileRecord) -> bool {
+    let root = name.split('.').next().unwrap_or(name);
     let mut callables = file.callables.iter();
     let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
-    bindings_in(root, hash, file, count_values) > 0
+    is_rebound_around(name, call, file)
         || file.declared_types.classes.contains_key(root)
         || has_function(root, file)
         || module.is_some_and(|module| count_values(&module.ast.statements, root) > 0)

@@ -61,6 +61,8 @@ fn places_of_the_import() {
             "",
             "try:\n        from a import http\n    except ImportError:\n        http = None\n    http.fetch('http://b/x')",
         ),
+        // The function has its own import.
+        ("h = T()", "import a.http as h\n    h.fetch('http://b/x')"),
         // Names of a scope inside the function.
         (
             "import a.http as h",

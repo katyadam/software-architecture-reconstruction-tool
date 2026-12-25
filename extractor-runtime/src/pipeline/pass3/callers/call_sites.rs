@@ -14,7 +14,9 @@ use models::{
 use crate::{
     language_rules::rules,
     pipeline::pass3::{
-        callers::shadowing::{bindings_at, has_function, is_nested, is_rebound, is_unshadowed},
+        callers::shadowing::{
+            bindings_at, has_function, is_nested, is_rebound, is_rebound_around, is_unshadowed,
+        },
         values::definitions::{MAX_STEPS, declaration, declares},
     },
 };
@@ -133,12 +135,13 @@ impl<'p> ByName<'p> {
                 !has_function(called, module)
                     && is_named(called, name, callee, module, self.project_ir)
             }
-            // The import graph also knows modules by the end of their path.
+            // The import graph knows a plain `import`, also by the end of its path. That can be one
+            // inside the function, whatever the file binds.
             None => {
                 let kind = imported_from(callee, module, file, self.project_ir);
                 called == name
                     && matches!(kind, Some(ImportKind::Module))
-                    && !is_rebound(module, call, file)
+                    && !is_rebound_around(module, call, file)
             }
         }
     }
