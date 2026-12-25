@@ -1,7 +1,6 @@
 use models::grpc_stubs::service_names::{same_service, service_of, simple_name};
 use models::{
-    CommunicationProtocol, Endpoint, HttpMethod, MessageDestinationKind, MessageEdge, MessageRole,
-    RestCall,
+    CommunicationProtocol, Endpoint, MessageDestinationKind, MessageEdge, MessageRole, RestCall,
 };
 use std::{
     collections::HashMap,
@@ -101,7 +100,7 @@ fn match_rest_links(
     for endpoint in endpoints {
         let endpoint_module = module_for_file(&endpoint.file_path, project_dir, module_roots);
         for restcall in restcalls {
-            if !http_methods_match(restcall.http_method, endpoint.http_method) {
+            if !restcall.http_method.can_be(endpoint.http_method) {
                 continue;
             }
             if !rest_uris_match(&restcall.target_uri, &endpoint.uri) {
@@ -124,10 +123,6 @@ fn match_rest_links(
         }
     }
     links
-}
-
-fn http_methods_match(caller: HttpMethod, endpoint: HttpMethod) -> bool {
-    caller == HttpMethod::Unknown || endpoint == HttpMethod::Unknown || caller == endpoint
 }
 
 /// Returns true when the caller's target URI path matches the endpoint URI (possibly with

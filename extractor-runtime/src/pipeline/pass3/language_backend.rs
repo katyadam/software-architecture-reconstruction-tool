@@ -14,6 +14,7 @@ use models::{
 };
 use python_extractor::extraction::restcalls::evaluation::{
     helper_calls::{bind_call as python_bind_call, bind_helpers as python_bind_helpers},
+    method_argument,
     object_index::Objects as PythonObjects,
     uri_generator as python_uris,
 };
@@ -38,6 +39,13 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn generate_uris(
         &self,
         template: &str,
+        analysis: &AnalysisResult,
+        enums: &HashMap<String, Vec<String>>,
+    ) -> Vec<String>;
+    /// The texts that the method of `call` can have, if it is an argument that is no literal.
+    fn method_texts(
+        &self,
+        call: &RestCall,
         analysis: &AnalysisResult,
         enums: &HashMap<String, Vec<String>>,
     ) -> Vec<String>;
@@ -88,11 +96,13 @@ type CallOperands = fn(&RestCall, &TypedFileRecord, &[TypedFileRecord]) -> Vec<(
 type BoundHelpers = fn(&TypedFileRecord, &[TypedFileRecord], bool) -> Vec<(String, ParsedCallable)>;
 type BindCall = fn(&str, (&str, &str), &TypedFileRecord, &[TypedFileRecord]) -> Option<BoundCall>;
 pub(crate) type ObjectFinder<'a> = Rc<dyn FindObjects<'a> + 'a>;
+type MethodTexts = fn(&RestCall, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 type UriGenerator = fn(&str, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 
 struct EvaluatorStrategy {
     matcher_factory: MatcherFactory,
     uri_generator: UriGenerator,
+    method_texts: MethodTexts,
     call_operands: CallOperands,
     bound_helpers: BoundHelpers,
     bound_call: BindCall,
@@ -116,6 +126,15 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         enums: &HashMap<String, Vec<String>>,
     ) -> Vec<String> {
         (self.uri_generator)(template, analysis, enums)
+    }
+
+    fn method_texts(
+        &self,
+        call: &RestCall,
+        analysis: &AnalysisResult,
+        enums: &HashMap<String, Vec<String>>,
+    ) -> Vec<String> {
+        (self.method_texts)(call, analysis, enums)
     }
 
     fn call_operands(
@@ -174,6 +193,7 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
 static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(JavaCallableMatcher::new()),
     uri_generator: |template, analysis, _enums| java_generate_target_uris(template, analysis),
+    method_texts: |_, _, _| vec![],
     call_operands: java_call_operands,
     // REST calls find their helpers by name and in `call_operands`.
     bound_helpers: |file, files, exact| match exact {
@@ -193,6 +213,7 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
 static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(PythonCallableMatcher::new()),
     uri_generator: python_uris::generate_target_uris,
+    method_texts: method_argument::method_texts,
     call_operands: python_uris::call_operands,
     bound_helpers: python_bind_helpers,
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
@@ -207,6 +228,7 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
 static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(GoCallableMatcher::new()),
     uri_generator: go_generate_target_uris,
+    method_texts: |_, _, _| vec![],
     // The extractor already puts the text of helpers in the target.
     call_operands: |_, _, _| vec![],
     bound_helpers: |_, _, _| vec![],

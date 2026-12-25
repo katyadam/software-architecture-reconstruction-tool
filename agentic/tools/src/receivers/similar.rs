@@ -9,14 +9,14 @@ use super::{address_key, row};
 /// Max rows of `similar`.
 const SIMILAR: usize = 10;
 
-/// Other service, same protocol and, for HTTP, same method; closest address first.
+/// Other service, same protocol and, for HTTP, same method if it is known; closest address first.
 pub fn similar(point: &ConnectionPoint, receivers: &[&ConnectionPoint]) -> Vec<String> {
     let key = address_key(&point.address);
     let mut found: Vec<(f64, &ConnectionPoint)> = receivers
         .iter()
         .copied()
         .filter(|r| r.protocol == point.protocol && r.service != point.service)
-        .filter(|r| method(&r.address) == method(&point.address))
+        .filter(|r| method(&point.address).is_none_or(|m| method(&r.address) == Some(m)))
         .map(|r| {
             (
                 1.0 - normalized_levenshtein(&key, &address_key(&r.address)),
@@ -36,10 +36,10 @@ pub fn similar(point: &ConnectionPoint, receivers: &[&ConnectionPoint]) -> Vec<S
         .collect()
 }
 
-/// HTTP method; `None` for any other address, so non-HTTP never filters.
-fn method(address: &Address) -> Option<Option<HttpMethod>> {
+/// HTTP method; `None` if it is not known and for any other address, so those never filter.
+fn method(address: &Address) -> Option<HttpMethod> {
     match address {
-        Address::Http { method, .. } => Some(*method),
+        Address::Http { method, .. } => *method,
         _ => None,
     }
 }

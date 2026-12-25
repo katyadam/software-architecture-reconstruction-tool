@@ -4,7 +4,7 @@ use models::{Argument, CallStatement, HttpMethod, RestCall};
 use statix::python::env_lookup::env_lookup_in;
 
 use crate::extraction::restcalls::identification::{
-    HTTP_METHODS, strategy::IdentificationStrategy,
+    HTTP_METHODS, request, strategy::IdentificationStrategy,
 };
 
 const QUOTES: [char; 2] = ['"', '\''];
@@ -29,10 +29,17 @@ impl MethodCallIdentificationStrategy {
     }
 }
 
-/// The argument of an HTTP call that has the URL.
-pub(crate) fn url_argument(call_args: &[Argument]) -> Option<&str> {
-    let named = call_args.iter().find(|arg| arg.assigned_variable == "url");
-    Some(&named.or_else(|| call_args.first())?.value)
+/// The argument of `call` that has the URL.
+pub(crate) fn url_argument(call: &RestCall) -> Option<&str> {
+    let arguments = &call.call_arguments;
+    let at = request::starts_with_method(arguments, call.http_method);
+    url_at(arguments, usize::from(at))
+}
+
+/// `url=`, else the argument at this position.
+pub(super) fn url_at(arguments: &[Argument], position: usize) -> Option<&str> {
+    let url = request::named(arguments, "url").or_else(|| arguments.get(position));
+    Some(&url?.value)
 }
 
 /// `url("items")` or `"{}{}".format(BASE, path)`: only their value can be a URI.
@@ -56,9 +63,8 @@ pub(crate) fn is_text_without_path(template: &str) -> bool {
     !template.contains('/') && operands.any(|operand| leading_literal(operand).is_some())
 }
 
-/// Target argument of an HTTP call. `None` for text that cannot be a URI.
-pub(super) fn target_uri(call_args: &[Argument]) -> Option<String> {
-    let raw = url_argument(call_args)?;
+/// Target of an HTTP call with `raw` as its URL. `None` for text that cannot be a URI.
+pub(super) fn target_uri(raw: &str) -> Option<String> {
     if env_lookup_in(raw).is_some() {
         return Some(format!("{{{raw}}}"));
     }
@@ -158,10 +164,13 @@ fn take_quoted(text: &str) -> Option<(&str, &str)> {
 }
 
 impl IdentificationStrategy for MethodCallIdentificationStrategy {
-    // To recognize REST call we just need the function_name to end with any HTTP method
+    // The function_name ends with an HTTP method, or an argument has the method.
     fn identify_restcall(&self, call: &CallStatement, file_path: &str) -> Option<RestCall> {
-        let http_method = self.identify_http_method(&call.function_name)?;
-        let target_uri = target_uri(&call.arguments)?;
+        let (http_method, url) = match self.identify_http_method(&call.function_name) {
+            Some(method) => (method, url_at(&call.arguments, 0)?),
+            None => request::method_and_url(call)?,
+        };
+        let target_uri = target_uri(url)?;
         // FastAPI uses @app.<method> to declare an endpoint — not an outbound call.
         if call.is_decorator {
             return None;

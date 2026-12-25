@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use log::info;
 use models::{
-    ParsedCallable, RestCall,
+    HttpMethod, ParsedCallable, RestCall,
     ir::{
         ast::Expr,
         origins::{Element, Files, Found, Origin, Site, add, join_sites, merge},
@@ -23,6 +23,7 @@ use crate::pipeline::pass3::{
         file_env::{ConstantsEnv, Env, build_file_env},
         pass_module::PerFileModuleConsts,
     },
+    request_methods::{settled, with_methods},
     values::{evaluations::Evaluations, object_origins::origins_of, path_values::PathValues},
 };
 
@@ -30,7 +31,7 @@ use crate::pipeline::pass3::{
 pub type OperandBindings = BTreeMap<String, String>;
 
 /// A result for a call in the source.
-type Evaluated = (RestCall, OperandBindings);
+pub(super) type Evaluated = (RestCall, OperandBindings);
 
 /// Bindings are empty unless the output is a residual. `by_service`: also the results for a
 /// service that shares a function whose other callers are known.
@@ -98,18 +99,22 @@ fn evaluate_file_restcalls<'a>(
     file.raw_restcalls
         .iter()
         .map(|call| {
-            let restcall = values.with_target(call);
+            let mut restcall = values.with_target(call);
             let evaluator = evaluation.evaluator;
             let operands = evaluator.call_operands(&restcall, file, files);
             let objects = objects.get(&call.function_hash);
             let objects = objects.map_or(&no_object[..], |objects| objects);
+            let mut with_holes = restcall.clone();
+            with_holes.target_uri = evaluator.with_holes(&restcall.target_uri);
+            if call.http_method == HttpMethod::Unknown {
+                // It needs a known host, and the name of a variable is none.
+                restcall.clone_from(&with_holes);
+            }
             let evaluate = |object: &Object| {
                 let at = (call.offset, object, None);
                 evaluate_single_restcall(&restcall, at, &operands, &evaluation, enums)
             };
             let found = found_on(objects, &evaluate);
-            let mut with_holes = restcall.clone();
-            with_holes.target_uri = evaluator.with_holes(&restcall.target_uri);
             let evaluate_passed = |object: &Object, function: &ParsedCallable| {
                 let at = (call.offset, object, Some(function));
                 evaluate_single_restcall(&with_holes, at, &operands, &evaluation, enums)
@@ -143,6 +148,9 @@ fn passed_on<'a>(
     });
     let mut found = Vec::new();
     for ((call, is_passed), routes) in results {
+        let Some(call) = settled(call) else {
+            continue;
+        };
         if is_passed {
             passed.remember(&function.0.file_path, &routes);
         }
@@ -170,7 +178,13 @@ fn found_on(
             }
         }
     }
-    found
+    let mut results = Vec::new();
+    for (call, origins) in found {
+        if let Some(call) = settled(call) {
+            add(&mut results, call, origins);
+        }
+    }
+    results
 }
 
 /// `passed`: the results for the values of callers, with the files that give them. `found`: those
@@ -239,7 +253,10 @@ fn evaluate_single_restcall(
     let uris = evaluation
         .evaluator
         .generate_uris(&restcall.target_uri, &analysis, merged_enums);
-    with_bindings(restcall, uris, &analysis.final_env)
+    let methods = evaluation
+        .evaluator
+        .method_texts(restcall, &analysis, merged_enums);
+    with_methods(with_bindings(restcall, uris, &analysis.final_env), &methods)
 }
 
 fn with_bindings(restcall: &RestCall, uris: Vec<String>, env: &Env) -> Vec<Evaluated> {
