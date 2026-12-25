@@ -1,5 +1,6 @@
 use crate::callables::CallableLookup;
 use crate::symbolic::VarType;
+use crate::text_calls::TextMethod;
 
 pub trait CallableMatcher {
     fn find_closest_callable(
@@ -25,6 +26,16 @@ pub trait CallableMatcher {
     /// `text` with the values that `value_of` knows in its holes.
     fn fill_holes(&self, text: &str, _value_of: &dyn Fn(&str) -> Option<String>) -> String {
         text.to_string()
+    }
+
+    /// The code of a lookup of the environment variable `name`, for a hole.
+    fn lookup_source(&self, name: &str) -> String {
+        name.to_string()
+    }
+
+    /// The method `name` of the texts of the language, if it makes another text.
+    fn text_method(&self, _name: &str) -> Option<TextMethod> {
+        None
     }
 
     fn clone_box(&self) -> Box<dyn CallableMatcher>;

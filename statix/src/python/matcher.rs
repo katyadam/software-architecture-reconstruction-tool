@@ -1,5 +1,8 @@
 use crate::callables::CallableLookup;
-use crate::{matcher::find_closest_callable_impl, symbolic::VarType};
+use crate::{
+    matcher::find_closest_callable_impl, python::text_methods, symbolic::VarType,
+    text_calls::TextMethod,
+};
 
 #[derive(Clone, Default)]
 pub struct PythonCallableMatcher {}
@@ -42,6 +45,14 @@ impl crate::matcher::CallableMatcher for PythonCallableMatcher {
             }
         }
         filled
+    }
+
+    fn lookup_source(&self, name: &str) -> String {
+        format!("os.environ[\"{name}\"]")
+    }
+
+    fn text_method(&self, name: &str) -> Option<TextMethod> {
+        text_methods::text_method(name)
     }
 
     fn clone_box(&self) -> Box<dyn crate::matcher::CallableMatcher> {

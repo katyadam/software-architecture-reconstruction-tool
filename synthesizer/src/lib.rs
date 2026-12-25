@@ -54,6 +54,7 @@ pub fn direct_sdg_build_with_unmatched(
             &all_code_elements.message_edges,
             configuration,
             constants,
+            &all_code_elements.pulled_hosts,
         )
         .unwrap_or_else(|e| panic!("SDG build failed: {e}"))
 }

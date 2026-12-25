@@ -3,6 +3,7 @@ pub mod env_lookup;
 pub mod imports;
 pub mod matcher;
 pub mod parser;
+mod text_methods;
 
 /// Tree-sitter node kinds that carry an identifier in the Python grammar.
 pub const IDENTIFIER_KINDS: &[&str] = &["identifier"];

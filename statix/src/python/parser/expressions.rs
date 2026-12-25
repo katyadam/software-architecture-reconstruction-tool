@@ -7,6 +7,7 @@ use crate::{
     error::ParseError,
     or_value::OR_CALL,
     python::{env_lookup::env_lookup, ts_language},
+    text_calls::TEXT_CALL,
     util::{named_operands, node_field_text, node_text, node_text_without_comments},
 };
 
@@ -156,10 +157,10 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
             .ok_or(ParseError::FieldNotFound("method receiver".to_string()))?;
         let method_name = node_field_text(function_node, "attribute", source)?;
         let receiver = parse_expr(receiver_node, source)?;
-        let mut args = Vec::new();
-        for arg in named_operands(args_node) {
-            args.push(parse_argument(arg, source)?);
-        }
+        let args = match method_name.as_str() {
+            "join" => parse_joined(args_node, source)?,
+            _ => parse_arguments(args_node, source)?,
+        };
         return Ok(Expr::Call {
             name: method_name,
             receiver: Some(Box::new(receiver)),
@@ -168,15 +169,25 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
     }
 
     let name = node_text(function_node, source)?;
-    let mut args = Vec::new();
-    for arg in named_operands(args_node) {
-        args.push(parse_argument(arg, source)?);
-    }
     Ok(Expr::Call {
         name,
         receiver: None,
-        args,
+        args: parse_arguments(args_node, source)?,
     })
+}
+
+fn parse_arguments(node: Node, source: &str) -> Result<Vec<Expr>, ParseError> {
+    let args = named_operands(node).into_iter();
+    args.map(|arg| parse_argument(arg, source)).collect()
+}
+
+/// The arguments of `"/".join([a, b])`: the list like a tuple.
+fn parse_joined(node: Node, source: &str) -> Result<Vec<Expr>, ParseError> {
+    match named_operands(node)[..] {
+        _ if node.kind() == "generator_expression" => Ok(vec![Expr::Empty]),
+        [list] if list.kind() == "list" => Ok(vec![parse_tuple(list, source)?]),
+        _ => parse_arguments(node, source),
+    }
 }
 
 fn parse_argument(node: Node, source: &str) -> Result<Expr, ParseError> {
@@ -204,13 +215,34 @@ fn parse_binary(node: Node, source: &str) -> Result<Expr, ParseError> {
     let right_node = node
         .child_by_field_name("right")
         .ok_or(ParseError::FieldNotFound("right operand".to_string()))?;
-    let left = parse_expr(left_node, source)?;
-    let right = parse_expr(right_node, source)?;
-    let operator = node_field_text(node, "operator", source)?;
+    let left = Box::new(parse_expr(left_node, source)?);
+    Ok(match node_field_text(node, "operator", source)?.as_str() {
+        "+" => Expr::Concat(left, Box::new(parse_expr(right_node, source)?)),
+        "%" => Expr::Call {
+            name: format!("{TEXT_CALL}%"),
+            receiver: Some(left),
+            args: vec![match right_node.kind() {
+                "dictionary" => parse_dictionary(right_node, source)?,
+                _ => parse_expr(right_node, source)?,
+            }],
+        },
+        _ => Expr::Empty,
+    })
+}
 
-    if operator == "+" {
-        Ok(Expr::Concat(Box::new(left), Box::new(right)))
-    } else {
-        Ok(Expr::Empty)
+/// The entries with a text as key, like keywords.
+fn parse_dictionary(node: Node, source: &str) -> Result<Expr, ParseError> {
+    let mut fields = Vec::new();
+    for pair in named_operands(node) {
+        if let Some(key) = pair.child_by_field_name("key")
+            && let Some(value) = pair.child_by_field_name("value")
+            && let Expr::Literal(key) = parse_expr(key, source)?
+        {
+            fields.push((key, parse_expr(value, source)?));
+        }
     }
+    Ok(Expr::StructLiteral {
+        type_name: Some(KEYWORD.to_string()),
+        fields,
+    })
 }

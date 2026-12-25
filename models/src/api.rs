@@ -22,6 +22,8 @@ pub struct CodeElementsAggregate {
     pub resolved_call_edges: Vec<ResolvedCallEdge>,
     /// The sites in `restcalls` whose values come from other code.
     pub restcall_sites: Vec<Site>,
+    /// Hosts of the deployment that are no service of the project; empty if none was read.
+    pub pulled_hosts: Vec<String>,
 }
 
 impl CodeElementsAggregate {
@@ -45,6 +47,7 @@ impl CodeElementsAggregate {
             call_statements,
             resolved_call_edges,
             restcall_sites: vec![],
+            pulled_hosts: vec![],
         }
     }
 

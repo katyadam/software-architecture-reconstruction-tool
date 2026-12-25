@@ -21,6 +21,7 @@ pub use branches::has_effect;
 pub use calls::is_own_field;
 pub(crate) use values::{each_concat, one_of};
 pub use values::{has_text, is_none, leaves};
+pub(crate) use visitor::is_name;
 
 pub type VarName = String;
 
@@ -48,6 +49,8 @@ pub struct AnalysisContext<'a> {
     /// A name without a value, one that unread code binds, and a call that no extractor bound are
     /// unknown and do not fail the function.
     pub tolerant: bool,
+    /// Where no deployment was read, an environment lookup has the default in the code.
+    pub env_defaults: bool,
     /// Bound helpers that can still be evaluated: methods that call each other can have very many paths.
     helpers_left: Cell<usize>,
 }
@@ -64,6 +67,7 @@ impl<'a> AnalysisContext<'a> {
             exact: false,
             last_return: false,
             tolerant: false,
+            env_defaults: false,
             helpers_left: Cell::new(MAX_HELPERS),
         }
     }
@@ -83,7 +87,7 @@ pub struct SymbolicEvaluator<'a> {
     /// is dropped. `None` for the method of the call, its variables are read at the end.
     ends: Option<Ends>,
     /// The extractor gave the holes of this method their values; those left are of the caller.
-    has_foreign_holes: bool,
+    pub(crate) has_foreign_holes: bool,
 }
 
 // TODO: Should also take class fields to environment!

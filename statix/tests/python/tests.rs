@@ -659,8 +659,7 @@ def get_url() -> str:
 }
 
 #[test]
-fn strip_methods_are_identity_on_receiver() {
-    // rstrip/lstrip/strip should return their receiver unchanged.
+fn strip_methods_change_a_known_text() {
     let code = r#"
 def get_url() -> str:
     raw = settings.svc_url
@@ -689,8 +688,7 @@ def get_url() -> str:
 
     assert_eq!(
         result.return_value,
-        Expr::Literal("http://service:9000/".to_string()),
-        "rstrip should be identity: receiver value is returned unchanged"
+        Expr::Literal("http://service:9000".to_string())
     );
 }
 

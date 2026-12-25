@@ -37,6 +37,14 @@ impl Callees<'_> {
                 receiver,
                 args,
             } => self.resolve_call(name, receiver.as_deref(), args),
+            Expr::StructLiteral { type_name, fields } => {
+                let fields = fields.iter();
+                let fields = fields.map(|(name, value)| (name.clone(), self.resolve(value)));
+                Expr::StructLiteral {
+                    type_name: type_name.clone(),
+                    fields: fields.collect(),
+                }
+            }
             other => other.clone(),
         }
     }

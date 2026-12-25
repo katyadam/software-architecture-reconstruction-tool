@@ -16,6 +16,9 @@ pub const ENV_LOOKUP: &str = "$env";
 /// Present in the environment when the deployment was read.
 pub const ENV_READ: &str = "$env";
 
+/// Present instead of `ENV_READ` where the code is of no service, so that several can run it.
+pub const ENV_SHARED: &str = "$env!";
+
 const VALUE_PREFIX: &str = "$env.";
 const UNKNOWN_PREFIX: &str = "$env?";
 const FIELD_PREFIX: &str = "$env=";
@@ -120,7 +123,7 @@ pub fn deployed<'e>(
 }
 
 /// `http://localhost:81`, `127.0.0.1:81` or `localhost`.
-fn is_loopback(address: &str) -> bool {
+pub(crate) fn is_loopback(address: &str) -> bool {
     let (_, host) = address.split_once("://").unwrap_or(("", address));
     is_reflexive(&format!("http://{host}"), &[], &[])
 }

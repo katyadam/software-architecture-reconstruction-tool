@@ -172,6 +172,7 @@ impl<'a> FileEvaluation<'a> {
         let mut context = AnalysisContext::new(&self.callables, self.evaluator.matcher().into());
         context.deployed = Some(env);
         context.exact = self.exact;
+        context.env_defaults = !self.exact;
         context
     }
 

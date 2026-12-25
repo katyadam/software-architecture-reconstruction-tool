@@ -55,6 +55,9 @@ impl SourceTexts {
         if declared_literal(name, file, project_ir, MAX_STEPS) == Some(text) {
             return false;
         }
+        if has_hole(text) && declaration(name, file, project_ir, MAX_STEPS).is_some() {
+            return true;
+        }
         let name = name.rsplit('.').next().unwrap_or(name).to_lowercase();
         let word = text.chars().all(|c| c.is_alphanumeric() || c == '_');
         let whole = self.0.get(text);
@@ -130,6 +133,13 @@ fn stored(value: &str) -> &str {
         false => value,
     };
     value.trim_matches(['"', '\''])
+}
+
+/// Whether an evaluated text has an unknown part. `${` and `#{` open placeholders, which
+/// have their own step.
+fn has_hole(text: &str) -> bool {
+    text.match_indices(HOLE)
+        .any(|(at, _)| !text[..at].ends_with(['$', '#']))
 }
 
 /// Literal default of the initializer parameter `name`, if all initializers agree.

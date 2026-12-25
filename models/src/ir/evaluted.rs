@@ -17,6 +17,8 @@ pub struct EvaluatedIR {
     pub resolved_call_edges: Vec<ResolvedCallEdge>,
     /// Gateway and proxy routes from configuration; not synthesized.
     pub config_routes: Vec<ConfigRoute>,
+    /// Hosts of the deployment that are no service of the project; not synthesized.
+    pub pulled_hosts: Vec<String>,
     /// The sites in `restcalls` whose values come from other files; not synthesized.
     pub restcall_sites: Vec<Site>,
     /// The same for `message_edges`.

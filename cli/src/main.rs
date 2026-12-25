@@ -193,7 +193,7 @@ async fn main() -> Result<()> {
         .then(|| TypeSafeClient::new().expect("TypeSafe client to instantiate"));
 
     let extraction = Instant::now();
-    let all_code_elements = enrich_with_wala_inputs(
+    let mut all_code_elements = enrich_with_wala_inputs(
         get_all_code_elements(
             &args.project_dir,
             &external_constants,
@@ -209,6 +209,10 @@ async fn main() -> Result<()> {
         Duration::from_secs(args.wala_timeout_seconds),
         java_inputs.as_ref(),
     );
+    if args.scrape {
+        all_code_elements.pulled_hosts =
+            env_scraper::pulled_hosts(&args.project_dir, &config.service_descriptions);
+    }
     let extraction_elapsed = extraction.elapsed();
 
     println!("✅ Extraction successful!");

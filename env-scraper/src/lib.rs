@@ -6,9 +6,11 @@ pub mod discovery;
 pub mod kubernetes;
 pub mod merge;
 pub mod parsers;
+mod pulled_services;
 pub mod routes;
 pub mod scoped;
 
+pub use pulled_services::pulled_hosts;
 pub use scoped::ScopedEnv;
 
 use std::collections::HashMap;
