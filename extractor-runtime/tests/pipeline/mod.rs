@@ -20,6 +20,7 @@ mod java_routes;
 mod java_service_lookup;
 mod java_url_variable;
 mod literal_destinations;
+mod module_attributes;
 mod module_resolution;
 mod pass3_evaluation;
 mod paths_that_end;
