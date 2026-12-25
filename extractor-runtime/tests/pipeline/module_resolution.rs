@@ -31,11 +31,6 @@ fn run_pipeline(
 /// function body. Exercises the synthetic `<module>` callable end-to-end
 /// (pass_attr populates `settings.x`, pass_module evaluates the `<module>`
 /// body to derive `aaa_url`, restcalls.rs layers it into `file_env`).
-///
-/// `.rstrip("/")` is identity in the current evaluator (unknown method on a
-/// string receiver returns the receiver unchanged — see
-/// `statix/src/symbolic/visitor.rs::visit_call`), so the URI keeps its trailing slash.
-/// This test validates propagation, not string-method semantics.
 #[test]
 fn single_file_derived_global() {
     let code = r#"
@@ -59,7 +54,7 @@ def fetch():
         "exactly one restcall expected"
     );
     assert_eq!(
-        evaluated.restcalls[0].target_uri, "http://single/",
+        evaluated.restcalls[0].target_uri, "http://single",
         "same-file module-level global must be visible to the function body"
     );
 }
@@ -103,8 +98,8 @@ def fetch():
         "exactly one restcall expected"
     );
     assert_eq!(
-        evaluated.restcalls[0].target_uri, "http://aaa/",
-        "consumer must see singletons.aaa_url resolved (rstrip is identity today)"
+        evaluated.restcalls[0].target_uri, "http://aaa",
+        "consumer must see singletons.aaa_url resolved"
     );
 }
 
@@ -252,8 +247,8 @@ def fetch():
     );
 
     assert_eq!(
-        evaluated.restcalls[0].target_uri, "http://from-field/",
-        "derived module-level literal must flow through the attr pass (rstrip is identity today)"
+        evaluated.restcalls[0].target_uri, "http://from-field",
+        "derived module-level literal must flow through the attr pass"
     );
 }
 

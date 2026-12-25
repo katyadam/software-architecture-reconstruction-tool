@@ -121,7 +121,7 @@ impl<'a> SymbolicEvaluator<'a> {
     }
 
     /// Binds `text`, the source of an operand, to the value a variable would get from it here.
-    /// Only if a method it calls gives a text: the URL generators read all else themselves.
+    /// Only if a known method that it calls gives a text: the URL generators read all else.
     fn bind_operand(&mut self, text: &str, operand: &Expr) {
         let is_bound = self.env.get(text).is_some_and(|(_, old)| has_text(old));
         if is_bound || !self.calls_for_text(operand) {
@@ -153,8 +153,9 @@ impl<'a> SymbolicEvaluator<'a> {
                 receiver,
                 args,
             } => {
-                self.callee(name, &vec![None; args.len()]).is_some()
-                    && self.visit_expr(expr).is_ok_and(|(_, v)| has_text(&v))
+                let is_known = self.ctx.matcher.text_method(name).is_some()
+                    || self.callee(name, &vec![None; args.len()]).is_some();
+                is_known && self.visit_expr(expr).is_ok_and(|(_, v)| has_text(&v))
                     || receiver.as_deref().is_some_and(|r| self.calls_for_text(r))
                     || args.iter().any(|arg| self.calls_for_text(arg))
             }

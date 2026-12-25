@@ -145,3 +145,10 @@ In Python an object `C.load()` SHALL have the fields that the class method `load
 #### Scenario: Changed dictionary
 - **WHEN** the method also runs `config["queue"] = other`
 - **THEN** `settings.queue` is unknown
+
+### Requirement: Local lookups without a deployment
+Where no deployment was read, an environment lookup in a Python function SHALL have the default in the code, as one at module level does. In a message destination it SHALL stay unresolved.
+
+#### Scenario: Default in a function
+- **WHEN** `cli` runs without `--scrape` and a function has `base = os.getenv("B_URL", "http://beta")` and calls `requests.get(f"{base}/items")`
+- **THEN** the target is `http://beta/items`

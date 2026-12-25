@@ -35,13 +35,19 @@ pub(crate) fn url_argument(call_args: &[Argument]) -> Option<&str> {
     Some(&named.or_else(|| call_args.first())?.value)
 }
 
-/// `url("items")`: only a helper can make a URI of it.
+/// `url("items")` or `"{}{}".format(BASE, path)`: only their value can be a URI.
 pub(crate) fn is_call_without_path(raw: &str) -> bool {
     let callee = raw.split_once('(').map(|(callee, _)| callee);
-    callee.is_some_and(is_dotted_name)
-        && raw.ends_with(')')
-        && raw.contains(QUOTES)
-        && !raw.contains('/')
+    let is_call = callee.is_some_and(is_dotted_name) && raw.ends_with(')');
+    (is_call || is_formatted_literal(raw)) && raw.contains(QUOTES) && !raw.contains('/')
+}
+
+/// `"..".format(..)` or `".." % ..`.
+fn is_formatted_literal(raw: &str) -> bool {
+    leading_literal(raw).is_some_and(|(_, _, after)| {
+        let after = after.trim_start();
+        after.starts_with('%') || after.starts_with(".format(")
+    })
 }
 
 /// Names and quoted text without a `/`, as in `f"{BASE}{path}"`: only values can make a URI of it.

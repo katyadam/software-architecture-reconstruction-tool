@@ -214,8 +214,12 @@ impl<'a> Binder<'a> {
                 args[0].clone()
             }
             _ => Expr::Call {
+                receiver: receiver.map(|r| match r {
+                    // Its fields are arguments, no variables.
+                    Expr::Literal(_) if name == "format" => Box::new(r.clone()),
+                    r => Box::new(self.expr(r, scope)),
+                }),
                 name: name.to_string(),
-                receiver: receiver.map(|r| Box::new(self.expr(r, scope))),
                 args,
             },
         }

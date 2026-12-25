@@ -12,7 +12,7 @@ use statix::{
     symbolic::{AnalysisResult, is_none},
 };
 
-use super::helper_calls::bind_url;
+use super::{helper_calls::bind_url, text_calls::as_text_calls};
 use crate::extraction::restcalls::identification::method_call::{
     is_call_without_path, is_dotted_name, is_text_without_path, url_argument,
 };
@@ -95,8 +95,8 @@ pub fn with_holes(template: &str) -> String {
 /// Name for the value of the URL argument; no Python name starts like this.
 const URL: &str = "$url";
 
-/// The URL of `call` if it has a call in it. From the argument itself: the template has lost
-/// quotes.
+/// The URL of `call` if it has a call or a `%` in it. From the argument itself: the template has
+/// lost quotes.
 pub fn call_operands(
     call: &RestCall,
     file: &TypedFileRecord,
@@ -109,10 +109,10 @@ pub fn call_operands(
         reaches: &|object, callee| is_visible(object, &callee.metadata, file, files),
     };
     url_argument(&call.call_arguments)
-        .filter(|raw| raw.contains('('))
+        .filter(|raw| raw.contains(['(', '%']))
         .and_then(parse_expression)
         .map(|url| bind_url(&url, &call.function_hash, file, files))
-        .map(|url| (URL.to_string(), callees.resolve(&url)))
+        .map(|url| (URL.to_string(), callees.resolve(&as_text_calls(url))))
         .into_iter()
         .collect()
 }

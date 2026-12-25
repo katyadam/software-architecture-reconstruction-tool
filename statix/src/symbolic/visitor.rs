@@ -11,6 +11,7 @@ use crate::{
     callees::KEEPS_TEXT,
     error::EvalError,
     expr::{concat_datatype, flatten_attr_to_dot_key},
+    text_calls::TEXT_CALL,
     visitor::Visitor,
 };
 
@@ -108,13 +109,24 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if let Some(value) = self.visit_added_call(name, args)? {
             return Ok(value);
         }
+        let mut object = None;
+        if let (Some(method), Some(receiver)) = (self.ctx.matcher.text_method(name), receiver) {
+            let value = self.receiver_text(receiver);
+            if let Some(text) = self.text_call(method, &value.1, args) {
+                return Ok((Some("String".to_string()), text));
+            }
+            object = Some(value);
+        }
+        if name.starts_with(TEXT_CALL) {
+            return Ok((None, Expr::Empty));
+        }
         // Only the extractor is sure which method a call runs.
         if self.ctx.exact && !(is_bound(name) && self.ctx.callables_map.contains_key(name)) {
             return Ok((None, Expr::Empty));
         }
         let on_this = receiver.is_none_or(|r| matches!(r, Expr::Var(name) if name == "this"));
-        let (recv_type, recv_val) = receiver
-            .map(|r| self.visit_expr(r).unwrap_or((None, Expr::Empty)))
+        let (recv_type, recv_val) = object
+            .or_else(|| receiver.and_then(|r| self.visit_expr(r).ok()))
             .unwrap_or((None, Expr::Empty));
 
         let (evaluated_args, arg_types) = self.visit_args(args);
