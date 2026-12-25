@@ -290,3 +290,13 @@ fn default_exchange_and_declared_queue() {
     assert!(queues.len() >= 2);
     assert!(queues.iter().all(|q| *q == Some("jobs")), "{queues:?}");
 }
+
+/// Another function gives it, so the deployed value with its name still counts.
+#[test]
+fn an_unpacked_name_is_no_loop_variable() {
+    let deployed = [(ENV_READ.to_string(), ""), (key("CONTROL_TOPIC"), "orders")];
+    let head = "\ndef load():\n    return os.environ.get('H'), os.environ.get('CONTROL_TOPIC')\n";
+    let body = "host, control_topic = load()\n    SEND(control_topic)";
+    let found = sent_with(head, body, &deployed);
+    assert!(!found.iter().any(|d| d.contains('{')), "{found:?}");
+}

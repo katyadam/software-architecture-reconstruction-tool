@@ -2,7 +2,10 @@
 
 use models::{
     AssignmentKey, ParsedCallable, Scope,
-    ir::{ast::Expr, project::TypedFileRecord},
+    ir::{
+        ast::{Expr, SiteKind, Stmt},
+        project::TypedFileRecord,
+    },
 };
 use statix::{
     bindings::count_bindings,
@@ -25,7 +28,7 @@ pub fn is_composed(source: &str, function: (&str, &str), file: &TypedFileRecord)
     }
 }
 
-/// Does the function bind `name`, but not by an assignment or as a parameter?
+/// Is `name` the target of a loop or comprehension in the function, and nothing else there?
 fn is_loop_variable(name: &str, (function, hash): (&str, &str), file: &TypedFileRecord) -> bool {
     let assigned = AssignmentKey {
         scope: Scope::Function(function.to_string()),
@@ -34,9 +37,42 @@ fn is_loop_variable(name: &str, (function, hash): (&str, &str), file: &TypedFile
     let mut callables = file.callables.iter();
     let function = callables.find(|c| c.metadata.hash == hash);
     function.is_some_and(|ParsedCallable { metadata, ast }| {
-        count_bindings(&ast.statements, name) > 0
+        is_loop_target(name, &ast.statements)
             && !metadata.parameters.iter().any(|p| p.name == name)
             && !file.assignments.contains_key(&assigned)
+    })
+}
+
+/// The targets of a loop are bound first in its body, those of a comprehension in a branch that
+/// never runs.
+fn is_loop_target(name: &str, stmts: &[Stmt]) -> bool {
+    let mut is_start = false;
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Site { kind, .. } => {
+            is_start = *kind == SiteKind::Loop;
+            false
+        }
+        Stmt::Declaration { name: bound, .. } | Stmt::Assignment { name: bound, .. } => {
+            is_start && bound == name
+        }
+        Stmt::If {
+            condition: Expr::Literal(text),
+            then_branch,
+            ..
+        } if text == "false" => count_bindings(then_branch, name) > 0,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            is_loop_target(name, then_branch)
+                || is_loop_target(name, else_branch.as_deref().unwrap_or_default())
+        }
+        Stmt::TryCatch {
+            try_branch,
+            catch_branch,
+        } => is_loop_target(name, try_branch) || is_loop_target(name, catch_branch),
+        _ => false,
     })
 }
 
