@@ -50,7 +50,7 @@ impl<'t, 'c> Names<'t, 'c> {
             match node.kind() {
                 "call" => names.calls.push(node),
                 "import_statement" | "import_from_statement" => names.import(node, code),
-                _ => bindings.extend(bound_by(node).into_iter().map(|name| (name, node))),
+                _ => bindings.extend(bound_by(node, code).into_iter().map(|name| (name, node))),
             }
         }
         for (name, node) in bindings {
@@ -207,8 +207,9 @@ fn scope_of(node: Node) -> Node {
     scope
 }
 
-/// The names that `node` itself binds; imports are read elsewhere.
-fn bound_by(node: Node) -> Vec<Node> {
+/// The names that `node` itself binds; imports are read elsewhere. `env.prefix = ..` makes another
+/// reader of `env`.
+fn bound_by<'t>(node: Node<'t>, code: &str) -> Vec<Node<'t>> {
     let target = match node.kind() {
         "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => "left",
         "named_expression" | "function_definition" | "class_definition" => "name",
@@ -224,6 +225,9 @@ fn bound_by(node: Node) -> Vec<Node> {
     while let Some(node) = pending.pop() {
         match node.kind() {
             "identifier" => names.push(node),
+            "attribute" if code[node.byte_range()].ends_with(".prefix") => {
+                pending.extend(node.child_by_field_name("object"));
+            }
             "attribute" | "subscript" | "type" => {}
             "default_parameter" | "typed_default_parameter" => {
                 pending.extend(node.child_by_field_name("name"));
@@ -272,6 +276,7 @@ mod tests {
             "from environs import Env\nenv = Env()\nenv = other",
             "from environs import Env\nfor env in [Env()]: pass",
             "from os import environ\nenv = environ",
+            "import environ\nenv = environ.Env()\nenv.prefix = 'A_'",
         ] {
             assert_eq!(after(setup, "env('X')"), "env('X')", "{setup}");
         }

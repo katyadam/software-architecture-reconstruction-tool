@@ -5,7 +5,7 @@ use models::{
     ir::{ast::Expr, language::Language, project::TypedFileRecord},
 };
 use statix::{
-    call_site::{CallSite, bound_names},
+    call_site::CallSite,
     callables::{CallableLookup, IndexedCallables, LayeredCallables},
     error::EvalError,
     objects::Object,
@@ -15,7 +15,7 @@ use statix::{
 use crate::pipeline::{
     pass2::callables::mangle_callable_name,
     pass3::{
-        environment::{file_env::Env, settings_fields::is_deployed},
+        environment::{file_env::Env, settings_fields::is_replaced},
         language_backend::{LanguageSpecificEvaluator, evaluation_for},
     },
 };
@@ -151,8 +151,7 @@ impl<'a> FileEvaluation<'a> {
             let value = (Some("String".to_string()), value);
             // A constant that the user gives for an attribute counts more, and so does the
             // deployment of the service that uses shared settings.
-            let is_given = self.given.contains_key(name)
-                || is_deployed(&self.env, name) && !self.binds(function_hash, name);
+            let is_given = self.given.contains_key(name) || is_replaced(&self.env, name, values);
             if !name.contains('.') || !is_given {
                 env.insert(name.clone(), value);
             }
@@ -167,13 +166,6 @@ impl<'a> FileEvaluation<'a> {
             env.entry(name.clone()).or_insert_with(|| value.clone());
         }
         env
-    }
-
-    /// Has the function its own variable for the object of the attribute `name`?
-    fn binds(&self, function_hash: &str, name: &str) -> bool {
-        let object = name.split('.').next().unwrap_or(name);
-        let function = self.callables.get(function_hash);
-        function.is_some_and(|f| bound_names(&f.ast.statements).contains(&object))
     }
 
     fn context<'c>(&'c self, env: &'c Env) -> AnalysisContext<'c> {

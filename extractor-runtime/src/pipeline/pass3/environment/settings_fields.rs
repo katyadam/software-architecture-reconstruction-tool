@@ -65,7 +65,7 @@ pub(super) fn emit(
 }
 
 /// Gives each such field in `env` the value that the deployment sets, and none if that is not
-/// known. The others lose the names of their variables.
+/// known. The key of its variables then holds the default; the others lose that key.
 pub(super) fn bind_deployed(env: &mut Env) {
     let fields: Vec<(String, Vec<String>)> = env
         .iter()
@@ -78,21 +78,27 @@ pub(super) fn bind_deployed(env: &mut Env) {
         })
         .collect();
     for (field, variables) in fields {
-        match deployed(env, &variables).map(|value| value.map(str::to_string)) {
-            Some(Some(value)) => {
-                env.insert(field, (Some("String".to_string()), Expr::Literal(value)));
-            }
-            Some(None) => {
-                env.remove(&field);
-            }
-            None => {
-                env.remove(&field_key(&field));
-            }
+        let key = field_key(&field);
+        let Some(value) = deployed(env, &variables).map(|value| value.map(str::to_string)) else {
+            env.remove(&key);
+            continue;
+        };
+        let default = env.remove(&field).unwrap_or_default();
+        env.insert(key, default);
+        if let Some(value) = value {
+            env.insert(field, (Some("String".to_string()), Expr::Literal(value)));
         }
     }
 }
 
-/// Does the deployment set the attribute `name`? Then `env` has its value, if that is known.
-pub(in crate::pipeline::pass3) fn is_deployed(env: &Env, name: &str) -> bool {
-    env.contains_key(&field_key(name))
+/// Are `values`, those of the attribute `name` of an object, only the default that the deployment
+/// replaces? So they are for shared settings, which are evaluated without a deployment.
+pub(in crate::pipeline::pass3) fn is_replaced(env: &Env, name: &str, values: &[String]) -> bool {
+    let default = env.get(&field_key(name));
+    matches!((default, values), (Some((_, Expr::Literal(default))), [value]) if default == value)
+}
+
+/// Does the deployment set the attribute `name` to a value that is not known?
+pub(in crate::pipeline::pass3) fn is_unknown(env: &Env, name: &str) -> bool {
+    env.contains_key(&field_key(name)) && !env.contains_key(name)
 }

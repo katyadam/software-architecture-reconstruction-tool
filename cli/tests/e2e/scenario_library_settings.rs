@@ -97,6 +97,23 @@ async fn argument_wins_over_the_deployed_value() {
 }
 
 #[tokio::test]
+async fn loopback_address_is_not_deployed() {
+    let want = both("http://default", "http://default");
+    let deployed = "BASE: http://localhost:81";
+    assert_eq!(of(SETTINGS, CLIENT, deployed).await, want);
+}
+
+#[tokio::test]
+async fn constructor_can_change_the_deployed_value() {
+    let conf = SETTINGS.replace(
+        "\n\nsettings",
+        "\n\n    def __init__(self):\n        super().__init__()\n        self.base = self.base + '/api'\n\nsettings",
+    );
+    let want = both("http://beta/api", "http://default/api");
+    assert_eq!(of(&conf, CLIENT, "BASE: http://beta").await, want);
+}
+
+#[tokio::test]
 async fn shared_settings_have_the_value_of_each_service() {
     let compose = "services:\n  alpha:\n    build: ./alpha\n    environment: {BASE: 'http://a'}\n  beta:\n    build: ./beta\n    environment: {BASE: 'http://b'}\n";
     let client = CLIENT.replace("conf", "common.conf");

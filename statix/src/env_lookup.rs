@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use models::ir::ast::Expr;
+use models::{interaction_kind::is_reflexive, ir::ast::Expr};
 
 use crate::or_value::is_flag_text;
 
@@ -98,7 +98,9 @@ pub fn unknown_key(name: &str) -> String {
 }
 
 /// What the deployment sets the first of `variables` to that it sets, `Some(None)` if that is not
-/// known, also for a flag: as a text it would be true in a condition. Case does not matter.
+/// known, also for a flag: as a text it would be true in a condition. A loopback address, as in
+/// the sample settings of a developer, counts as not set: it names no other service. Case does not
+/// matter.
 // ponytail: finds names in mixed case only as written; compare with all of `env` if that occurs.
 pub fn deployed<'e>(
     env: &'e HashMap<String, (Option<String>, Expr)>,
@@ -109,11 +111,18 @@ pub fn deployed<'e>(
         _ => env.contains_key(&unknown_key(name)).then_some(None),
     };
     env.get(ENV_READ)?;
-    variables.iter().map(AsRef::as_ref).find_map(|name| {
+    let found = variables.iter().map(AsRef::as_ref).find_map(|name| {
         of_name(name)
             .or_else(|| of_name(&name.to_uppercase()))
             .or_else(|| of_name(&name.to_lowercase()))
-    })
+    });
+    found.filter(|value| !value.is_some_and(is_loopback))
+}
+
+/// `http://localhost:81`, `127.0.0.1:81` or `localhost`.
+fn is_loopback(address: &str) -> bool {
+    let (_, host) = address.split_once("://").unwrap_or(("", address));
+    is_reflexive(&format!("http://{host}"), &[], &[])
 }
 
 /// Environment key of the variables that give the attribute `field` its value, one per line.
@@ -165,6 +174,8 @@ mod tests {
             entry(key("BASE"), "b"),
             entry(key("base"), "exact"),
             entry(key("FLAG"), "False"),
+            entry(key("SAMPLE"), "http://localhost:81/x"),
+            entry(key("HOST"), "127.0.0.1"),
             entry(unknown_key("SECRET"), ""),
         ]);
         assert_eq!(deployed(&env, &["BASE"]), None);
@@ -173,6 +184,8 @@ mod tests {
         assert_eq!(deployed(&env, &["other", "Base"]), Some(Some("b")));
         assert_eq!(deployed(&env, &["secret", "base"]), Some(None));
         assert_eq!(deployed(&env, &["flag"]), Some(None));
+        assert_eq!(deployed(&env, &["sample"]), None);
+        assert_eq!(deployed(&env, &["host"]), None);
         assert_eq!(deployed(&env, &["other"]), None);
     }
 }
