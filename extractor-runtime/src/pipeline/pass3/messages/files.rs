@@ -21,7 +21,8 @@ use crate::{
     pipeline::pass3::{
         callables::FileEvaluation,
         callers::{
-            call_sites::{CallsOf, bindings_at},
+            call_sites::CallsOf,
+            shadowing::bindings_at,
             wrappers::{FunctionId, inside, with_argument},
         },
         environment::{file_env::Env, settings_parameters::settings_parameters},

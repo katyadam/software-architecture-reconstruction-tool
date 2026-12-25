@@ -1,6 +1,6 @@
 //! What a name stands for in a file, and which method an object of a class has.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
 use models::{
     Import, ParsedCallable,
@@ -30,9 +30,10 @@ pub(super) type ClassId<'a> = (*const TypedFileRecord, &'a str);
 struct Unsure;
 
 impl<'a> Names<'a> {
-    pub fn new(files: &'a [TypedFileRecord]) -> Self {
+    /// `installed`: the import roots of installable packages, if they count.
+    pub fn new(files: &'a [TypedFileRecord], installed: Vec<PathBuf>) -> Self {
         Self {
-            modules: Modules::new(files.iter(), vec![]),
+            modules: Modules::new(files.iter(), installed),
             subclasses: RefCell::default(),
         }
     }
@@ -132,6 +133,16 @@ impl<'a> Names<'a> {
         };
         let (declaring, import) = self.imported(module, file)?;
         declared(declaring, name.unwrap_or(&import.orig_name))
+    }
+
+    /// The module that `name` stands for in `file`; `None` if its imports do not lead to one.
+    pub fn module(&self, name: &str, file: &TypedFileRecord) -> Option<&'a TypedFileRecord> {
+        let imports = file.imports.iter().filter(|i| i.codeword == name);
+        let mut found = imports.map(|import| self.modules.module_of(import, file));
+        let first = found.next()??;
+        found
+            .all(|other| other.is_some_and(|other| std::ptr::eq(other, first)))
+            .then_some(first)
     }
 
     /// The file that `importer` gets `codeword` from, and the import.

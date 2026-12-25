@@ -96,7 +96,7 @@ impl<'a> Binder<'a> {
         Self {
             files,
             exact,
-            names: Names::new(files),
+            names: Names::new(files, vec![]),
             found: Vec::new(),
             is_changed: false,
         }

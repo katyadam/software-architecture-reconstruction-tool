@@ -1,11 +1,13 @@
 //! Import edges between Python files: an import leads to the module it loads the name from.
 
-use std::collections::{BTreeSet, HashMap};
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use models::ir::language_rules::ImportEdge;
 use models::ir::project::TypedFileRecord;
-use models::{AssignmentKey, Import, Scope};
+use models::{AssignmentKey, Callable, Import, Namespace, Scope};
 
 const PACKAGE_FILES: [&str; 3] = ["pyproject.toml", "setup.py", "setup.cfg"];
 const MAX_REEXPORTS: usize = 8;
@@ -46,6 +48,9 @@ type Loaded<'a> = (&'a TypedFileRecord, bool);
 pub(crate) struct Modules<'a> {
     by_path: HashMap<&'a Path, &'a TypedFileRecord>,
     installed: Vec<PathBuf>,
+    /// Of all directories and files, without the ending: most imports are of libraries, and not
+    /// worth a look in every root.
+    names: OnceCell<HashSet<&'a OsStr>>,
 }
 
 impl<'a> Modules<'a> {
@@ -53,6 +58,7 @@ impl<'a> Modules<'a> {
         let by_path = files.map(|f| (Path::new(f.file_path.as_str()), f));
         Self {
             by_path: by_path.collect(),
+            names: OnceCell::new(),
             installed,
         }
     }
@@ -90,7 +96,13 @@ impl<'a> Modules<'a> {
         let name = import.orig_name.as_str();
         let path = module.trim_start_matches('.').replace('.', "/");
         let in_root = |root: &Path| self.named(&root.join(&path), name, hops);
+        let names = || {
+            let paths = self.by_path.keys();
+            paths.flat_map(|p| p.iter().chain(p.file_stem())).collect()
+        };
+        let first = path.split('/').next().unwrap_or(&path);
         match module.len() - module.trim_start_matches('.').len() {
+            0 if !self.names.get_or_init(names).contains(OsStr::new(first)) => None,
             0 => self.roots_around(importer).find_map(in_root).or_else(|| {
                 let found: Vec<_> = self.installed.iter().filter_map(|r| in_root(r)).collect();
                 (found.len() == 1).then(|| found[0])
@@ -115,13 +127,16 @@ impl<'a> Modules<'a> {
             let module = self.module(path).map(|file| (file, whole));
             return module.or_else(submodule);
         };
-        let reexported = || {
-            let import = init.imports.iter().find(|i| i.codeword == name)?;
-            self.target(import, Path::new(&init.file_path), hops.checked_sub(1)?)
+        let import = init.imports.iter().find(|i| i.codeword == name);
+        let found = match (import, hops.checked_sub(1)) {
+            // Not the submodule if a library has the name. `from . import name` ends there, as
+            // it leads back here until no hop is left.
+            (Some(import), Some(hops)) => self.target(import, Path::new(&init.file_path), hops),
+            _ => submodule(),
         };
-        let (file, is_module) = reexported().or_else(submodule).unwrap_or((init, whole));
-        // An assignment in the package replaces what it imports.
-        Some((file, is_module && !assigns(init, name)))
+        let (file, is_module) = found.unwrap_or((init, whole));
+        // What the package itself declares replaces what it imports.
+        Some((file, is_module && !declares(init, name)))
     }
 
     fn module(&self, path: &Path) -> Option<&'a TypedFileRecord> {
@@ -133,11 +148,21 @@ impl<'a> Modules<'a> {
     }
 }
 
-fn assigns(file: &TypedFileRecord, name: &str) -> bool {
+fn declares(file: &TypedFileRecord, name: &str) -> bool {
+    let is_nested = |hash: &str| {
+        let mut nested = file.callables.iter().flat_map(|c| &c.ast.nested);
+        nested.any(|nested| nested.hash == hash)
+    };
+    let is_function = |c: &Callable| {
+        matches!(c.namespace, Namespace::Module(_))
+            && c.name.split('(').next() == Some(name)
+            && !is_nested(&c.hash)
+    };
     file.assignments.contains_key(&AssignmentKey {
         scope: Scope::Global,
         variable_name: name.to_string(),
-    })
+    }) || file.declared_types.classes.contains_key(name)
+        || file.callables.iter().any(|c| is_function(&c.metadata))
 }
 
 #[cfg(test)]

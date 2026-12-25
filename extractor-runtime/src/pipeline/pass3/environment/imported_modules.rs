@@ -11,7 +11,7 @@ use models::{
     },
 };
 use statix::{
-    call_site::{bound_names, count_bindings},
+    bindings::{bound_names, count_bindings},
     env_lookup::{key, unknown_key},
 };
 

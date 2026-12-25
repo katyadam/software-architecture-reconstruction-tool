@@ -26,6 +26,7 @@ mod pass3_evaluation;
 mod paths_that_end;
 mod python_attribute_forms;
 mod python_attributes;
+mod python_module_wrappers;
 mod python_nested_blocks;
 mod python_rabbitmq;
 mod python_request_calls;

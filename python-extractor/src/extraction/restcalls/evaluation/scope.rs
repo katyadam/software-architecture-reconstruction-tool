@@ -4,7 +4,7 @@ use models::{
     AssignmentKey, ParsedCallable, Scope as ModuleScope,
     ir::{ast::Expr, project::TypedFileRecord},
 };
-use statix::{call_site::count_bindings, expr::flatten_attr_to_dot_key, strings::unquote};
+use statix::{bindings::count_bindings, expr::flatten_attr_to_dot_key, strings::unquote};
 
 use super::{
     helpers::simple_name,

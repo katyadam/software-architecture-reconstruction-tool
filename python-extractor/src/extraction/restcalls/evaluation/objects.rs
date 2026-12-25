@@ -48,7 +48,9 @@ impl<'a> FindObjects<'a> for Objects<'a> {
             values,
             objects: self,
         };
-        let of_classes = finder.class_variables(file);
+        let mut known_files = self.class_variables.borrow_mut();
+        let of_classes = known_files.entry(std::ptr::from_ref(file));
+        let of_classes = of_classes.or_insert_with(|| finder.class_variables(file));
         let mut objects = HashMap::new();
         for hash in functions {
             objects.entry(hash.to_string()).or_insert_with(|| {

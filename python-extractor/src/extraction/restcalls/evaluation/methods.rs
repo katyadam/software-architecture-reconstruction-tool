@@ -6,12 +6,14 @@ use models::{
 };
 
 use super::names::Names;
+use crate::extraction::module_imports::installed_roots;
 
 pub struct Methods<'a>(Names<'a>, &'a [TypedFileRecord]);
 
 impl<'a> Methods<'a> {
     pub fn new(files: &'a [TypedFileRecord]) -> Self {
-        Self(Names::new(files), files)
+        let installed = installed_roots(&files.iter().collect::<Vec<_>>(), |p| p.exists());
+        Self(Names::new(files, installed), files)
     }
 }
 
@@ -46,5 +48,9 @@ impl<'a> FindMethods<'a> for Methods<'a> {
             _ => None,
         };
         found.map(|(_, method)| method)
+    }
+
+    fn module_of(&self, name: &str, file: &TypedFileRecord) -> Option<&'a TypedFileRecord> {
+        self.0.module(name, file)
     }
 }

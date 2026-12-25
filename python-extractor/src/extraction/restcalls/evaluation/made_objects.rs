@@ -9,7 +9,7 @@ use models::{
     },
 };
 use statix::{
-    call_site::bound_names,
+    bindings::bound_names,
     expr::flatten_attr_to_dot_key,
     objects::Env,
     or_value::is_flag,

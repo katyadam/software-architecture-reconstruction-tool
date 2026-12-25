@@ -6,7 +6,8 @@ use models::ir::ast::{Expr, Stmt};
 use tree_sitter::Node;
 
 use crate::{
-    call_site::{before_next_run, collect_bound, either},
+    bindings::collect_bound,
+    call_site::{before_next_run, either},
     util::named_operands,
 };
 
