@@ -28,7 +28,7 @@ use crate::{
         messages::{
             destination_fields::{fields_of, is_read, is_source, sent_from, with_fields},
             edges::{Resolver, env_lookup_in, resolve_fields},
-            expressions::{is_composed, to_default_exchange},
+            expressions::{is_bound_once, is_composed, to_default_exchange},
             local_values::{
                 Bound, has_locals, is_call, reads_locals, reads_objects, with_local_values,
             },
@@ -346,6 +346,7 @@ impl MessageFile<'_, '_> {
                 || env_lookup_in(source, self.file).is_some()
                 || bindings_at(root, &call.metadata, self.file) == 0
                     && (declares(root, self.file)
+                        || is_bound_once(source, self.file)
                         || resolver.values.eval_own(source, self.file).is_some())
                 || self.is_setting(source, root)
         };

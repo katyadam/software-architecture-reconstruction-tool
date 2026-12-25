@@ -291,12 +291,15 @@ fn default_exchange_and_declared_queue() {
     assert!(queues.iter().all(|q| *q == Some("jobs")), "{queues:?}");
 }
 
-/// Another function gives it, so the deployed value with its name still counts.
+/// `host, topic = load()` in the module, passed to a function whose parameter hides the name.
 #[test]
-fn an_unpacked_name_is_no_loop_variable() {
+fn an_unpacked_name_has_its_value() {
     let deployed = [(ENV_READ.to_string(), ""), (key("CONTROL_TOPIC"), "orders")];
-    let head = "\ndef load():\n    return os.environ.get('H'), os.environ.get('CONTROL_TOPIC')\n";
-    let body = "host, control_topic = load()\n    SEND(control_topic)";
-    let found = sent_with(head, body, &deployed);
-    assert!(!found.iter().any(|d| d.contains('{')), "{found:?}");
+    for name in ["control_topic", "t"] {
+        let code = format!(
+            "import os\nfrom kafka import KafkaConsumer\n\ndef load():\n    return os.environ.get('H'), os.environ.get('CONTROL_TOPIC')\n\ndef create(h, {name}):\n    return KafkaConsumer({name}, group_id='x')\n\nif __name__ == '__main__':\n    host, {name} = load()\n    c = create(host, {name})\n"
+        );
+        let found = destinations(edges(&[("svc/s.py", &code)], &deployed));
+        assert_eq!(found, ["orders"], "{name}");
+    }
 }

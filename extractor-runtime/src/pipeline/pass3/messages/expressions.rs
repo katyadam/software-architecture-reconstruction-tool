@@ -28,6 +28,13 @@ fn names_in(source: &str) -> impl Iterator<Item = &str> {
     names.filter(|name| name.starts_with(|c: char| c.is_alphabetic() || c == '_'))
 }
 
+/// Does the code of the module bind `name` exactly once, also as in `host, name = load()`?
+pub(super) fn is_bound_once(name: &str, file: &TypedFileRecord) -> bool {
+    let mut callables = file.callables.iter();
+    let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
+    module.is_some_and(|module| count_bindings(&module.ast.statements, name) == 1)
+}
+
 impl MessageFiles<'_, '_> {
     /// The expression that the constant `name` of `file` is declared as, and the file that does.
     fn declared_expression<'f>(
@@ -38,9 +45,7 @@ impl MessageFiles<'_, '_> {
         let evaluator = evaluation_for(file.language)?;
         let (constant, source) = declaration(name, file, self.project_ir, MAX_STEPS)?;
         let value = constant.value.trim();
-        let mut callables = source.callables.iter();
-        let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)?;
-        let is_sure = count_bindings(&module.ast.statements, &constant.variable_name) == 1;
+        let is_sure = is_bound_once(&constant.variable_name, source);
         (is_sure && evaluator.is_composed(value, ("", ""), source)).then_some((value, source))
     }
 
