@@ -5,12 +5,18 @@ use models::{
     ir::{language::Language, syntax::FileRecord},
 };
 
+use super::message_edges::stream_bindings::TESTS;
+
 /// Extracts Java ecosystem message bindings from configuration files.
 ///
 /// The runtime delegates configuration files to the Java extractor because
 /// these bindings are part of Spring Cloud Stream's Java messaging model.
 /// Framework-specific syntax remains encapsulated in this crate.
 pub fn extract_syntactic(text: &str, file_path: &str) -> Option<FileRecord> {
+    // Values for tests.
+    if file_path.contains(TESTS) {
+        return None;
+    }
     let raw_message_edges = text
         .lines()
         .filter_map(|line| spring_cloud_stream_binding_edge(line, file_path))
