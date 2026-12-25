@@ -60,6 +60,15 @@ fn forms_of_the_method() {
 fn an_unknown_method_needs_a_known_host() {
     let known = in_function("requests.request(item, HOST + '/items')");
     assert_eq!(known, ["UNKNOWN http://beta/items"]);
+    for method in [
+        "'GET' if flag else 'PUT'",
+        "item or 'GET'",
+        "item['m']",
+        "item.m()",
+    ] {
+        let call = format!("requests.request({method}, HOST + '/items')");
+        assert_eq!(in_function(&call), known, "{method}");
+    }
     let setting = "M = os.getenv('M', 'GET')\ndef go():\n    requests.request(M, HOST + '/items')";
     assert_eq!(found(setting), known);
     for call in [
