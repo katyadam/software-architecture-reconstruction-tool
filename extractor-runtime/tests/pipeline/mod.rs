@@ -29,5 +29,6 @@ mod python_nested_blocks;
 mod python_rabbitmq;
 mod python_url_helpers;
 mod rest_client_identification;
+mod spring_cloud_stream;
 mod topic_wrappers;
 mod type_inference;

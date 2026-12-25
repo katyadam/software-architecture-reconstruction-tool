@@ -138,7 +138,7 @@ async fn collect_uploaded_files(
 /// Pass 2: cross-file type resolution.
 /// Pass 3: symbolic evaluation and URI resolution.
 fn run_extraction_pipeline(collected: &[(String, String, i64)]) -> EvaluatedIR {
-    let file_records: Vec<_> = collected
+    let mut file_records: Vec<_> = collected
         .iter()
         .filter_map(
             |(name, text, _)| match pipeline::dispatch_syntactic(text, name) {
@@ -151,6 +151,13 @@ fn run_extraction_pipeline(collected: &[(String, String, i64)]) -> EvaluatedIR {
             },
         )
         .collect();
+
+    let texts: Vec<(String, String)> = collected
+        .iter()
+        .map(|(name, text, _)| (name.clone(), text.clone()))
+        .collect();
+    let scopes = pipeline::placeholders::scopes_in_memory(&texts);
+    pipeline::placeholders::bind_message_edges(&mut file_records, &scopes);
 
     // TODO: Take external constants that are saved in db or supplied as JSON and put them here
     let external_constants = HashMap::new();
@@ -165,11 +172,6 @@ fn run_extraction_pipeline(collected: &[(String, String, i64)]) -> EvaluatedIR {
         &per_file_attrs,
         &per_file_module_consts,
     );
-    let texts: Vec<(String, String)> = collected
-        .iter()
-        .map(|(name, text, _)| (name.clone(), text.clone()))
-        .collect();
-    let scopes = pipeline::placeholders::scopes_in_memory(&texts);
     pipeline::placeholders::resolve_message_edges(&mut ir, &scopes);
     ir
 }
