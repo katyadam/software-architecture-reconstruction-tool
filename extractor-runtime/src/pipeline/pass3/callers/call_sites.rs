@@ -110,8 +110,8 @@ impl<'p> FindCalls<'p> for ByName<'p> {
 }
 
 impl<'p> ByName<'p> {
-    /// Does `call` run `callee` as a method that its object inherits, or on an object in an
-    /// attribute?
+    /// Does `call` run `callee` as a method that its object inherits, on an object in an
+    /// attribute, or on a class?
     fn runs_method(
         &self,
         call: &'p CallStatement,
@@ -128,7 +128,17 @@ impl<'p> ByName<'p> {
         let mut run = self.run.borrow_mut();
         let method = run.entry(call).or_insert_with(|| {
             let method = methods.method_on_self(object, name, (file, call));
-            method.or_else(|| {
+            // `Orders.publish(..)`. Not on a subclass or by another name: whether the object is an
+            // argument is told by the name of the class.
+            let on_class = || {
+                let root = object.split('.').next().unwrap_or(object);
+                let is_free = bindings_at(root, call, file) == 0;
+                let method = is_free.then(|| methods.method_of((object, file), name))??;
+                let class = object.rsplit('.').next().unwrap_or(object);
+                let own = &method.metadata.namespace;
+                matches!(own, Namespace::Class(own) if own == class).then_some(method)
+            };
+            method.or_else(on_class).or_else(|| {
                 let class = class_of(object, call, file, self.project_ir)?;
                 methods.method_of(class, name)
             })

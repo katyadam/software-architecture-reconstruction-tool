@@ -26,6 +26,7 @@ mod paths_that_end;
 mod python_attribute_forms;
 mod python_attributes;
 mod python_nested_blocks;
+mod python_rabbitmq;
 mod python_url_helpers;
 mod rest_client_identification;
 mod topic_wrappers;

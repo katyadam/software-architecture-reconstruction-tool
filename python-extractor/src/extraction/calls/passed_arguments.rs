@@ -18,9 +18,12 @@ pub(crate) fn passed_arguments(
     {
         return None;
     }
-    // A method is called on its object.
-    let is_method = matches!(callee.namespace, Namespace::Class(_));
-    let bound = |name: &str| is_method && matches!(name, "self" | "cls");
+    // A method is called on its object, or on its class with the object as an argument.
+    let receiver = call.function_name.rsplit('.').nth(1);
+    let bound = |name: &str| match &callee.namespace {
+        Namespace::Class(class) => name == "cls" || name == "self" && receiver != Some(class),
+        Namespace::Module(_) => false,
+    };
     let names = callee.parameters.iter().map(|p| p.name.as_str());
     let mut positional = names
         .filter(|name| !bound(name) && *name != "/")
@@ -78,6 +81,10 @@ mod tests {
             (
                 "class C:\n    @staticmethod\n    def f(a): pass\nC.f(x)",
                 &["a=x"],
+            ),
+            (
+                "class C:\n    def f(self, a): pass\nC.f(o, x)",
+                &["self=o", "a=x"],
             ),
         ] {
             assert_eq!(passed(code).unwrap(), expected, "{code}");

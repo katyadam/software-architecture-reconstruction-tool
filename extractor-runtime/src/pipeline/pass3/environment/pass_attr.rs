@@ -15,7 +15,9 @@ use models::{
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use crate::pipeline::pass3::environment::{constants::SettingValues, env_lookups};
+use crate::pipeline::pass3::environment::{
+    constants::SettingValues, env_lookups, settings_parameters::settings_parameters,
+};
 
 /// Dotted attribute key (`"settings.cds_url"`) -> stripped literal default.
 type AttrMap = HashMap<String, String>;
@@ -26,6 +28,9 @@ pub type PerFileAttrMap = HashMap<String, AttrMap>;
 
 /// Temporary index built once per `resolve_all` call for O(1) file lookups.
 type FileIndex<'a> = HashMap<&'a str, &'a TypedFileRecord>;
+
+/// Finds a file by its path.
+pub(super) type FileAt<'f, 'a> = &'f dyn Fn(&str) -> Option<&'a TypedFileRecord>;
 
 /// Regex matching a bare constructor call at the start of an assignment value.
 /// Captures the class name from expressions like `Settings()` or `MyClass( )`.
@@ -84,18 +89,24 @@ pub fn resolve_all_scoped(
         .map(|f| (f.file_path.as_str(), f))
         .collect();
 
+    let file_at: FileAt = &|path| file_index.get(path).copied();
+
     // Stage 2+3: resolve each binding to an entity and emit dotted constants.
     let mut result = PerFileAttrMap::new();
+    let of_variables = bindings.iter().filter_map(|binding| {
+        let (file, class) = (binding.importer_file, &binding.class_ref);
+        let entity = resolve_entity(file, class, project_ir, file_at)?;
+        Some((file, binding.var_name, entity))
+    });
+    let of_parameters = project_ir.files.iter().flat_map(|file| {
+        let parameters = settings_parameters(file, project_ir, file_at).into_iter();
+        parameters.map(|(name, entity)| (file.file_path.as_str(), name, entity))
+    });
 
-    for binding in &bindings {
-        let Some(entity) = resolve_entity(binding, project_ir, &file_index) else {
-            continue;
-        };
-
-        let bucket = result.entry(binding.importer_file.to_string()).or_default();
-
-        let settings = SettingValues::of(binding.importer_file, external_constants, scraped);
-        emit_field_defaults(binding.var_name, entity, bucket, &settings);
+    for (file, name, entity) in of_variables.chain(of_parameters) {
+        let bucket = result.entry(file.to_string()).or_default();
+        let settings = SettingValues::of(file, external_constants, scraped);
+        emit_field_defaults(name, entity, bucket, &settings);
     }
 
     for file in &project_ir.files {
@@ -142,7 +153,7 @@ fn collect_bindings<'a>(project_ir: &'a ProjectIR) -> Vec<Binding<'a>> {
 /// 1. Non-empty `variable_type` (covers annotated bindings like `var: MyClass = MyClass()`).
 /// 2. Regex match on `value` for bare constructor calls like `MyClass()`.
 /// 3. `None` if neither applies.
-fn derive_class_ref(assignment: &models::Assignment) -> Option<String> {
+pub(super) fn derive_class_ref(assignment: &models::Assignment) -> Option<String> {
     if !assignment.variable_type.is_empty() {
         return Some(assignment.variable_type.clone());
     }
@@ -151,35 +162,31 @@ fn derive_class_ref(assignment: &models::Assignment) -> Option<String> {
     captures.get(1).map(|m| m.as_str().to_string())
 }
 
-/// Stage 2 — resolve a `Binding` to its class `Entity`.
+/// Stage 2 — resolve a class name in `importer_file` to its `Entity`.
 ///
 /// Lookup order:
 /// 1. `ImportGraph::lookup` in the importer file — if resolved to `ImportKind::Entity`,
 ///    find the `TypedFileRecord` for the source file and locate the entity there.
 /// 2. Local fallback — scan the importer file's own entities for a name match.
-fn resolve_entity<'a>(
-    binding: &Binding<'_>,
+pub(super) fn resolve_entity<'a>(
+    importer_file: &str,
+    class_ref: &str,
     project_ir: &'a ProjectIR,
-    file_index: &FileIndex<'a>,
+    file_at: FileAt<'_, 'a>,
 ) -> Option<&'a Entity> {
     // Primary: try import graph resolution.
     if let Some(resolved) = project_ir
         .import_graph
-        .lookup(binding.importer_file, &binding.class_ref)
+        .lookup(importer_file, class_ref)
         .filter(|r| matches!(r.kind, ImportKind::Entity))
-        && let Some(source_record) = file_index.get(resolved.source_file.as_str())
+        && let Some(source_record) = file_at(&resolved.source_file)
     {
         // Prefer signature match; fall back to name match.
         let entity = source_record
             .entities
             .iter()
             .find(|e| e.signature == resolved.fully_qualified_name)
-            .or_else(|| {
-                source_record
-                    .entities
-                    .iter()
-                    .find(|e| e.name == binding.class_ref)
-            });
+            .or_else(|| source_record.entities.iter().find(|e| e.name == class_ref));
 
         if entity.is_some() {
             return entity;
@@ -187,11 +194,11 @@ fn resolve_entity<'a>(
     }
 
     // Fallback: look for a locally-defined entity in the importer file.
-    let importer_record = file_index.get(binding.importer_file)?;
+    let importer_record = file_at(importer_file)?;
     importer_record
         .entities
         .iter()
-        .find(|e| e.name == binding.class_ref)
+        .find(|e| e.name == class_ref)
 }
 
 /// Stage 3 — emit `"var_name.field_name" -> stripped_value` into `bucket`.
