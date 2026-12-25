@@ -63,12 +63,11 @@ impl Language {
     }
 }
 
-/// Below a Gradle source set for tests by convention: `src/contractTest/`, `src/integrationTest/`.
+/// Below a Gradle source set for tests by convention: `src/contractTest/java/`.
 fn in_test_source_set(path: &str) -> bool {
-    let set = path.split('/').skip(1);
-    path.split('/')
-        .zip(set)
-        .any(|(parent, set)| parent == "src" && set.ends_with("Test"))
+    let segments: Vec<&str> = path.split('/').collect();
+    let is_set = |s: &[&str]| s[0] == "src" && s[1].ends_with("Test") && s[2] == "java";
+    segments.windows(3).any(is_set)
 }
 
 /// A whole path segment equal to `test` or `tests` -- so `latest/` does not match.
@@ -123,7 +122,7 @@ mod tests {
             "/usr/src/app/src/integrationTest/java/x/Config.java"
         ));
         assert!(!is_test("a/src/main/java/x/loadTest/Base.java"));
-        assert!(!is_test("a/contractTest/Base.java"));
+        assert!(!is_test("src/loadTest/src/main/java/x/Base.java"));
     }
 
     #[test]

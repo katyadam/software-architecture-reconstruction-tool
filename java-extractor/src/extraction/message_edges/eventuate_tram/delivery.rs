@@ -151,7 +151,9 @@ impl<'e, 'a> Messages<'e, 'a> {
                     .any(|known| class.starts_with(known))
         };
         let classes = with_supertypes(class, self.index);
-        classes.contains(base) || !self.index.contains_key(base) && classes.iter().any(is_unknown)
+        // A base from outside, or a type parameter, tells nothing.
+        let is_vague = || !base.starts_with(PACKAGE) || classes.iter().any(is_unknown);
+        classes.contains(base) || !self.index.contains_key(base) && is_vague()
     }
 }
 
@@ -175,7 +177,7 @@ pub(super) fn with_supertypes(class: &str, index: &TypeIndex) -> BTreeSet<String
 }
 
 /// Which classes of `handled` does `file` create: `new X(..)`, `X::new` as an argument, or a call
-/// like `X.of(..)`?
+/// of a generated factory?
 fn created_in(
     file: &TypedFileRecord,
     handled: &BTreeSet<String>,
@@ -188,13 +190,15 @@ fn created_in(
         let (receiver, name) =
             split_receiver_and_name(&call.metadata.function_name).unwrap_or_default();
         let name = name.split('<').next().unwrap_or(name);
-        let created = match receiver {
-            "" => name.to_string(),
+        let created = match (receiver, name) {
+            ("", _) => name.to_string(),
+            // By Lombok, in no code. Other factories have a `new` in their own code.
+            (_, "builder" | "of") => receiver.to_string(),
             _ => format!("{receiver}.{name}"),
         };
         let references = call.raw_arguments.iter();
         let references = references.filter_map(|a| Some(a.strip_suffix("::new")?.to_string()));
-        references.chain([created, receiver.to_string()])
+        references.chain([created])
     });
     let known = classes.filter(|class| names.contains(&simple(class)));
     let known = known.map(|class| qualified(&class, file, index));

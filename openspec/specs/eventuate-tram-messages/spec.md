@@ -1,6 +1,9 @@
 # eventuate-tram-messages Specification
 
-## ADDED Requirements
+## Purpose
+Defines how domain events, commands and saga replies of Eventuate Tram become message edges, and which publisher reaches which handler.
+
+## Requirements
 
 ### Requirement: Domain events use the aggregate class as channel
 The extractor SHALL report a producer for each `DomainEventPublisher.publish` call and each class that extends a publisher base class of Eventuate Tram, and a consumer for each `@EventuateDomainEventHandler` method and each `onEvent` of a `DomainEventHandlersBuilder` chain. A class given as aggregate type SHALL be resolved to its qualified name through the package and imports of the file. Types SHALL be identified by their import from Eventuate Tram.
@@ -36,7 +39,7 @@ The extractor SHALL report a producer for `CommandProducer.send`, `CommandWithDe
 - **THEN** both services are linked
 
 ### Requirement: Saga replies
-The extractor SHALL report a reply from a command handler to a saga only if the saga invokes participants, uses a class that sends that command to that channel, and the handler returns a value.
+The extractor SHALL report a reply from a command handler to a saga only if the saga invokes participants, calls the method, or reads the endpoint, that builds that command for that channel, and the handler returns a value.
 
 #### Scenario: Reply to a saga
 - **WHEN** a saga invokes a participant through a proxy and the handler of the command returns a result
@@ -47,7 +50,7 @@ The extractor SHALL report a reply from a command handler to a saga only if the 
 - **THEN** there is no link back
 
 ### Requirement: Test source sets are test code
-A Java file under `src/<name>Test/` SHALL count as test code.
+A Java file under `src/<name>Test/java/` SHALL count as test code.
 
 #### Scenario: Contract test
 - **WHEN** only a file under `src/contractTest/java` publishes an event

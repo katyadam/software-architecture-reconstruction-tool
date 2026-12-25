@@ -17,12 +17,12 @@ Services that talk through Eventuate Tram get no messaging edge (#134). Domain e
 The dispatcher of the framework compares the class name in the message header with the class of each handler for equality, and ignores an event without a handler. The publisher writes the runtime class of the event into the header.
 
 - A publisher that creates the event in the call (`new X(..)`) sends exactly `X`.
-- Otherwise only a base type is known: the type argument of the publisher class, or `DomainEvent`. It sends the subtypes of the base that production code of the project creates. An event has to be created before it can be sent, so a class that nothing creates is not sent. This is what an unknown type means: no proof, no edge.
+- Otherwise only a base type is known: the type argument of the publisher class, the declared type of the variable, or `DomainEvent`. It sends the subtypes of the base that production code of the project creates. An event has to be created before it can be sent, so a class that nothing creates is not sent. This is what an unknown type means: no proof, no edge.
 - A handled class that the project does not declare has no known supertypes. It counts as a possible subtype of a base that the project does not declare either, but it must still be created somewhere.
 
 ## Reply rule
 
-`SagaManagerImpl` subscribes to `getSagaType() + "-reply"`, where the type is the class name of the saga, and passes this channel as `replyTo` with each command. A participant answers to it. So the reply is a message on a real channel. It is reported only if all of this holds: a saga class invokes participants and has no `notifyParticipant` step (those ask for no reply) and no own `getSagaType`; it uses a class that sends the command; the channel and the class of the command equal those of the handler; the handler does not return `void`.
+`SagaManagerImpl` subscribes to `getSagaType() + "-reply"`, where the type is the class name of the saga, and passes this channel as `replyTo` with each command. A participant answers to it. So the reply is a message on a real channel. It is reported only if all of this holds: a saga class invokes participants and has no `notifyParticipant` step (those ask for no reply) and no own `getSagaType`; it calls the method, or reads the endpoint, that builds the command; the channel and the class of the command equal those of the handler; the handler does not return `void`.
 
 ## Protocol
 

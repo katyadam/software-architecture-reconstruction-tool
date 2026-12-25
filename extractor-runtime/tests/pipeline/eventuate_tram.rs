@@ -109,7 +109,7 @@ fn command_links(result: &str, step: &str) -> Vec<String> {
         "package h;\nimport x.Reserve;\nimport io.eventuate.tram.commands.consumer.*;\nclass H {{\n  Object all() {{ return CommandHandlersBuilder.fromChannel(\"customers\").onMessage(Reserve.class, this::on).build(); }}\n  {result} on(CommandMessage<Reserve> c) {{ }}\n}}"
     );
     let saga = format!(
-        "package s;\nimport x.Proxy;\nimport io.eventuate.tram.sagas.simpledsl.SimpleSaga;\nclass S implements SimpleSaga<D> {{\n  Proxy proxy;\n  Object d = step().{step}(this::go).build();\n}}"
+        "package s;\nimport x.Proxy;\nimport io.eventuate.tram.sagas.simpledsl.SimpleSaga;\nclass S implements SimpleSaga<D> {{\n  Proxy proxy;\n  Object d = step().{step}(this::go).build();\n  Object go(D d) {{ return proxy.reserve(); }}\n}}"
     );
     links(&[
         ("a/Proxy.java", PROXY),
@@ -132,7 +132,7 @@ fn a_handler_replies_to_the_saga() {
 /// The number of links from a publisher of any event to a handler of `ext.Moved`.
 fn moved_links(event: &str, creates: &str) -> usize {
     let publisher = format!(
-        "package p;\nimport shop.d.*;\nimport io.eventuate.tram.events.publisher.DomainEventPublisher;\nclass A {{\n  DomainEventPublisher events;\n  void go(java.util.List<Object> es) {{ {creates} events.publish(\"c\", 1, es); }}\n}}"
+        "package p;\nimport shop.d.*;\nimport io.eventuate.tram.events.common.DomainEvent;\nimport io.eventuate.tram.events.publisher.DomainEventPublisher;\nclass A {{\n  DomainEventPublisher events;\n  void go(java.util.List<DomainEvent> es) {{ {creates} events.publish(\"c\", 1, es); }}\n}}"
     );
     let handler = handler("Moved", "c");
     links(&[
@@ -154,4 +154,18 @@ fn unknown_supertypes_can_be_events() {
     assert_eq!(moved_links(wildcards, ""), 0);
     let no_event = "package shop.d;\npublic class Moved implements java.io.Serializable {}";
     assert_eq!(moved_links(no_event, create), 0);
+}
+
+#[test]
+fn a_direct_send_gets_no_saga_reply() {
+    let notifier = "package x;\nimport io.eventuate.tram.commands.producer.CommandProducer;\npublic class Proxy {\n  CommandProducer producer;\n  void reserve() { producer.sendNotification(\"customers\", new Reserve(), null); }\n}";
+    let handler = "package h;\nimport x.Reserve;\nimport io.eventuate.tram.commands.consumer.CommandMessage;\nimport io.eventuate.tram.commands.consumer.annotations.EventuateCommandHandler;\nclass H {\n  @EventuateCommandHandler(subscriberId = \"s\", channel = \"customers\")\n  public Object on(CommandMessage<Reserve> c) { return c; }\n}";
+    let saga = "package s;\nimport x.Proxy;\nimport io.eventuate.tram.sagas.simpledsl.SimpleSaga;\nclass S implements SimpleSaga<D> {\n  Proxy proxy;\n  Object d = step().invokeParticipant(this::go).build();\n  void go() { proxy.reserve(); }\n}";
+    let files = [
+        ("a/Proxy.java", notifier),
+        ("a/Reserve.java", RESERVE),
+        ("a/S.java", saga),
+        ("b/H.java", handler),
+    ];
+    assert_eq!(links(&files), ["a/Proxy.java -> b/H.java: customers"]);
 }

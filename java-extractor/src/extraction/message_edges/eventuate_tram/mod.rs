@@ -134,8 +134,15 @@ impl<'a> SourceFile<'a> {
             .iter()
             .find_map(|kind| get_enclosing_node_by_kind(node, kind));
         let start = function.map_or(0, |f| f.start_byte());
+        // The name of a field with an initializer.
+        let field = || get_enclosing_node_by_kind(node, "variable_declarator");
+        let field = || field()?.child_by_field_name("name").map(|n| self.text(n));
+        let name = match function {
+            Some(function) => self.header(function),
+            None => field().unwrap_or_default().to_string(),
+        };
         let edge = MessageEdge {
-            function_name: function.map_or(String::new(), |f| self.header(f)),
+            function_name: name,
             function_hash: function.map_or(String::new(), |f| get_hashed_node_value(f, self.code)),
             ..kafka_edge(role, channel, Some(message), self.file_path)
         };

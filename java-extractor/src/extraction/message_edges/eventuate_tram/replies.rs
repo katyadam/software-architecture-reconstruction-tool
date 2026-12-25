@@ -35,7 +35,10 @@ pub(super) fn replies(
     edges: &[Vec<Sited<MessageEdge>>],
 ) -> Vec<(usize, MessageEdge)> {
     let commands = |at: usize, role: MessageRole| {
-        let of_role = edges[at].iter().filter(move |e| e.role == role);
+        // A direct call names its own channel for the reply, or none.
+        let is_built = |e: &&Sited<MessageEdge>| e.call_arguments.is_empty();
+        let of_role = edges[at].iter().filter(is_built);
+        let of_role = of_role.filter(move |e| e.role == role);
         of_role.filter_map(move |e| Some((e, command(e, &files[at], files, index)?)))
     };
     let mut found = Vec::new();
@@ -45,26 +48,18 @@ pub(super) fn replies(
         };
         let sent: Vec<Command> = (0..files.len())
             .filter(|other| !edges[*other].is_empty() && uses(file, &files[*other], index))
-            .flat_map(|other| commands(other, MessageRole::Producer).map(|(_, c)| c))
+            .flat_map(|other| {
+                let sent = commands(other, MessageRole::Producer);
+                let sent = sent.filter(move |(e, _)| other == at || names(file, &e.function_name));
+                sent.map(|(_, c)| c)
+            })
             .collect();
         let channel = format!("\"{}-reply\"", saga.replace('$', "_DLR_"));
         let before = found.len();
         for (other, handling) in files.iter().enumerate() {
             let handlers = commands(other, MessageRole::Consumer);
             let handlers = handlers.filter(|(e, c)| sent.contains(c) && answers(e, handling));
-            found.extend(handlers.map(|(handler, _)| {
-                let reply = MessageEdge {
-                    function_name: handler.function_name.clone(),
-                    function_hash: handler.function_hash.clone(),
-                    ..kafka_edge(
-                        MessageRole::Producer,
-                        channel.clone(),
-                        None,
-                        &handling.file_path,
-                    )
-                };
-                (other, reply)
-            }));
+            found.extend(handlers.map(|(h, _)| (other, reply(h, channel.clone()))));
         }
         if found.len() > before {
             let reads = kafka_edge(MessageRole::Consumer, channel, None, &file.file_path);
@@ -74,11 +69,20 @@ pub(super) fn replies(
     found
 }
 
+/// The message on `channel` that `handler` sends.
+fn reply(handler: &MessageEdge, channel: String) -> MessageEdge {
+    MessageEdge {
+        function_name: handler.function_name.clone(),
+        function_hash: handler.function_hash.clone(),
+        ..kafka_edge(MessageRole::Producer, channel, None, &handler.file_path)
+    }
+}
+
 /// The class name of the saga that `file` declares, if its commands ask for a reply there.
 // ponytail: one step without a reply hides the replies to all steps; bind each step to its command
 // if real projects mix them.
 fn saga_of(file: &TypedFileRecord, index: &TypeIndex) -> Option<String> {
-    if file.language != Language::Java {
+    if file.language != Language::Java || Language::Java.is_test_path(&file.file_path) {
         return None;
     }
     let calls = |method: &str| {
@@ -109,6 +113,19 @@ fn uses(saga: &TypedFileRecord, other: &TypedFileRecord, index: &TypeIndex) -> b
         declaration(name, saga, index).is_some_and(|(f, _)| f.file_path == other.file_path)
     };
     saga.file_path == other.file_path || saga.declared_types.mentioned.iter().any(is_other)
+}
+
+/// Does `saga` call the method `header` of its proxy, or read the field of that name?
+fn names(saga: &TypedFileRecord, header: &str) -> bool {
+    let name = simple_name(header);
+    let is_named = |argument: &String| {
+        let owner = argument.trim().strip_suffix(name);
+        owner.is_some_and(|o| o.ends_with('.') || o.ends_with("::"))
+    };
+    saga.call_statements.iter().any(|call| {
+        let called = split_receiver_and_name(&call.metadata.function_name);
+        called.is_some_and(|(_, n)| n == name) || call.raw_arguments.iter().any(is_named)
+    })
 }
 
 fn command(

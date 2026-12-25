@@ -4,7 +4,10 @@ use models::{MessageEdge, MessageRole, ir::project::Sited};
 use tree_sitter::Node;
 
 use super::{ANY_SUBTYPE, CLASS, COMMAND, DOMAIN_EVENT, SourceFile, named_children};
-use crate::extraction::message_edges::variable_types::function_scope_hash;
+use crate::{
+    extraction::message_edges::variable_types::function_scope_hash,
+    parsing::arguments::parse_call_arguments,
+};
 
 /// Base classes whose first type argument is the aggregate and whose last one is the event.
 const PUBLISHER_CLASSES: &[&str] = &[
@@ -47,7 +50,13 @@ fn direct(node: Node, file: &SourceFile) -> Option<Edges> {
         return None;
     }
     let channel = file.channel(arguments[0]);
-    Some(producers(&channel, sent(*messages, base, file), node, file))
+    let mut edges = producers(&channel, sent(*messages, base, file), node, file);
+    // `replies` tells by the arguments that no saga sends this.
+    let call_arguments = parse_call_arguments(node.child_by_field_name("arguments")?, file.code);
+    for edge in &mut edges {
+        edge.call_arguments = call_arguments.clone();
+    }
+    Some(edges)
 }
 
 fn producers(channel: &str, messages: Vec<String>, node: Node, file: &SourceFile) -> Edges {
@@ -59,13 +68,23 @@ fn producers(channel: &str, messages: Vec<String>, node: Node, file: &SourceFile
 
 /// The classes that `node`, a message or a list of messages, creates; any subtype of `base` if
 /// something else can be in there.
-// ponytail: a variable counts as `base`; read its declared type if a channel has several senders.
 fn sent(node: Node, base: &str, file: &SourceFile) -> Vec<String> {
-    created(node, file).unwrap_or_else(|| vec![format!("{ANY_SUBTYPE}{base}{CLASS}")])
+    // Events come in a list, so `new ArrayList(events)` is no event.
+    let is_list = base == DOMAIN_EVENT && node.kind() == "object_creation_expression";
+    let known = created(node, file).filter(|_| !is_list);
+    known.unwrap_or_else(|| vec![format!("{ANY_SUBTYPE}{base}{CLASS}")])
 }
 
 fn created(node: Node, file: &SourceFile) -> Option<Vec<String>> {
     match node.kind() {
+        "identifier" => {
+            let scope = function_scope_hash(node, file.code);
+            let types = file
+                .declared
+                .variable_types(file.text(node), scope.as_deref());
+            let types: Vec<_> = types.into_iter().map(item_type).collect();
+            (!types.is_empty()).then_some(types)
+        }
         "object_creation_expression" => {
             // An anonymous subclass has another name.
             if named_children(node)
@@ -98,6 +117,15 @@ fn created(node: Node, file: &SourceFile) -> Option<Vec<String>> {
         }
         _ => None,
     }
+}
+
+/// `List<? extends X>` or `X` -> any subtype of `X`.
+fn item_type(declared: &str) -> String {
+    let item = match declared.trim_end_matches('>').rsplit_once('<') {
+        Some((_, item)) => item.rsplit([',', ' ']).next().unwrap_or(item),
+        None => declared,
+    };
+    format!("{ANY_SUBTYPE}{item}{CLASS}")
 }
 
 /// A call of a builder chain with its arguments.
@@ -178,7 +206,7 @@ pub(super) fn publisher_class(node: Node, file: &SourceFile) -> Option<Sited<Mes
         return None;
     };
     let is_publisher = |class: &&str| file.is_tram_type(file.text(name), class);
-    if arguments.kind() != "type_arguments" || !PUBLISHER_CLASSES.iter().any(|c| is_publisher(&c)) {
+    if arguments.kind() != "type_arguments" || !PUBLISHER_CLASSES.iter().any(is_publisher) {
         return None;
     }
     let arguments = named_children(arguments);
