@@ -37,7 +37,7 @@ pub fn extract(
     let env = ScopedEnv::scrape(project).with_deployment(project, services);
     let config_routes = routes::collect(&paths, &scopes, &env);
     let mut records = collect_syntactic_records(paths, false)?;
-    placeholders::bind_message_edges(&mut records, &scopes);
+    placeholders::bind_configuration(&mut records, &scopes);
     let project = build_project_ir(records);
     let attribution = attribute(&project, services);
     let mut attrs = pass_attr::resolve_all(&project, constants);

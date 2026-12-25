@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use extractor_runtime::pipeline::{
     build_project_ir, dispatch_syntactic, evaluate,
     pass3::{pass_attr, pass_module},
-    placeholders::{bind_message_edges, resolve_message_edges, scopes_in_memory},
+    placeholders::{bind_configuration, resolve_message_edges, scopes_in_memory},
 };
 use models::MessageRole;
 
@@ -42,7 +42,7 @@ fn edges_with(code: &str, main: &str, test: &str) -> Vec<String> {
         .iter()
         .filter_map(|(path, text)| dispatch_syntactic(text, path).unwrap())
         .collect();
-    bind_message_edges(&mut records, &scopes);
+    bind_configuration(&mut records, &scopes);
     let ir = build_project_ir(records);
     let none = HashMap::new();
     let attrs = pass_attr::resolve_all(&ir, &none);

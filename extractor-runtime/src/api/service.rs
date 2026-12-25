@@ -157,7 +157,7 @@ fn run_extraction_pipeline(collected: &[(String, String, i64)]) -> EvaluatedIR {
         .map(|(name, text, _)| (name.clone(), text.clone()))
         .collect();
     let scopes = pipeline::placeholders::scopes_in_memory(&texts);
-    pipeline::placeholders::bind_message_edges(&mut file_records, &scopes);
+    pipeline::placeholders::bind_configuration(&mut file_records, &scopes);
 
     // TODO: Take external constants that are saved in db or supplied as JSON and put them here
     let external_constants = HashMap::new();
