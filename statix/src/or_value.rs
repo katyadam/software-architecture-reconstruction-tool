@@ -1,4 +1,4 @@
-//! The value of `a or b`.
+//! The values of `a or b` and `a if c else b`.
 
 use models::ir::ast::Expr;
 
@@ -11,10 +11,20 @@ use crate::{
 /// Callee name of `a or b or c`, with each side as an argument.
 pub const OR_CALL: &str = "$or";
 
+/// Callee name of `a if c else b`, with `a` and `b` as arguments.
+pub const IF_CALL: &str = "$if";
+
 /// Name of a value that a caller passes and that is not known; no source name is like this.
 pub const PASSED: &str = "?";
 
 impl SymbolicEvaluator<'_> {
+    /// Each of `sides`: which one counts is not known.
+    pub(crate) fn visit_either(&mut self, sides: &[Expr]) -> Expr {
+        let values = sides.iter().map(|side| self.visit_expr(side));
+        let values = values.map(|value| value.map_or(Expr::Empty, |(_, value)| value));
+        one_of(values.collect()).unwrap_or_default()
+    }
+
     /// The values of the first side that are true, and those of the next one if there are others.
     /// Where nothing is known about a side, the next one counts alone, like the default of a
     /// parameter or of an environment lookup. One that a caller passes stays possible, but not

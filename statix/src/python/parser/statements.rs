@@ -15,6 +15,7 @@ use crate::{
     blocks::{MAX_LEAVES, has_break, may_stop_after_each},
     error::ParseError,
     python::blocks::{in_function, is_exit, parse_loop, parse_match, suppresses},
+    python::loop_values::comprehension_targets,
     util::{named_operands, site},
 };
 
@@ -55,6 +56,7 @@ fn enter_statement(child: Node, source: &str, stmts: &mut Vec<Stmt>) {
         };
         let mut inside = vec![site(scope, kind)];
         inside.extend(unread(scope, source));
+        inside.extend(comprehension_targets(scope, source));
         inside.push(site(scope, SiteKind::Statement));
         // What it binds is gone after it.
         stmts.push(Stmt::If {

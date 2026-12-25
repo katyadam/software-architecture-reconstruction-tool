@@ -61,9 +61,20 @@ pub fn bind_call<'a>(
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
 ) -> Option<(Expr, Vec<(String, ParsedCallable)>)> {
+    let bound = bind_expr(&parse_expression(source)?, hash, file, files);
+    Some(bound).filter(|(call, _)| gives_text(call))
+}
+
+/// `expr`, written in the function `hash` of `file`, with its helper calls bound, and the helpers.
+pub(crate) fn bind_expr<'a>(
+    expr: &Expr,
+    hash: &str,
+    file: &'a TypedFileRecord,
+    files: &'a [TypedFileRecord],
+) -> (Expr, Vec<(String, ParsedCallable)>) {
     let mut binder = Binder::new(files, true);
-    let call = binder.expr(&parse_expression(source)?, &Scope::of_caller(file, hash));
-    gives_text(&call).then(|| (call, binder.helpers(file)))
+    let expr = binder.expr(expr, &Scope::of_caller(file, hash));
+    (expr, binder.helpers(file))
 }
 
 /// `expr`, the URL of a call in the function `hash`, with its helper calls bound.

@@ -88,6 +88,23 @@ impl EnvLookup {
             _ => self.default.clone(),
         }
     }
+
+    /// `value`, or the default in the code where no deployment was read. Code that several
+    /// services can run has none.
+    pub fn known_value(&self, env: &HashMap<String, (Option<String>, Expr)>) -> Option<String> {
+        match env.contains_key(ENV_READ) || env.contains_key(ENV_SHARED) {
+            true => self.value(env),
+            false => self.default_in_code(),
+        }
+    }
+
+    /// Not a loopback address: it stands for another service, but does not name it.
+    pub(crate) fn default_in_code(&self) -> Option<String> {
+        let default = self.default.as_ref();
+        default
+            .filter(|text| !text.is_empty() && !is_loopback(text))
+            .cloned()
+    }
 }
 
 /// Environment key of a deployed value.

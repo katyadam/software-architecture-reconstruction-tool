@@ -20,6 +20,14 @@ pub const AWAIT_CALL: &str = "$await";
 
 /// Parses the text of a single Python expression.
 pub fn parse_expression(text: &str) -> Option<Expr> {
+    parse_with(text, parse_expr)
+}
+
+/// The value that `read` gives for the expression `text`.
+pub(super) fn parse_with(
+    text: &str,
+    read: fn(Node, &str) -> Result<Expr, ParseError>,
+) -> Option<Expr> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&ts_language()).ok()?;
     // In parentheses it can have several lines.
@@ -29,7 +37,7 @@ pub fn parse_expression(text: &str) -> Option<Expr> {
     if root.has_error() {
         return None;
     }
-    parse_expr(root.named_child(0)?.named_child(0)?, &code).ok()
+    read(root.named_child(0)?.named_child(0)?, &code).ok()
 }
 
 pub(crate) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {

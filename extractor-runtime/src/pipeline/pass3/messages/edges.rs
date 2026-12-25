@@ -18,6 +18,7 @@ use statix::{
 use crate::pipeline::pass3::{
     callers::call_sites::Callers,
     environment::{
+        env_lookups::with_defaults,
         file_env::{ConstantsEnv, Env, build_file_env},
         pass_module::PerFileModuleConsts,
         settings_fields::is_unknown,
@@ -49,8 +50,12 @@ pub(crate) fn evaluate_message_edges(
     let resolver = Resolver::new(project_ir, external_constants);
     let global_callables = IndexedCallables::new(&project_ir.callable_map);
     let (attrs, consts) = (per_file_attrs, per_file_module_consts);
-    let env_of =
-        |file: &TypedFileRecord| build_file_env(file, project_ir, &constants_env, attrs, consts);
+    let env_of = |file: &TypedFileRecord| {
+        with_defaults(
+            build_file_env(file, project_ir, &constants_env, attrs, consts),
+            file,
+        )
+    };
     let callers = Callers::new(project_ir);
     let files = &project_ir.files;
     let evaluations = Evaluations::new(files, &global_callables, &env_of, external_constants, true);
@@ -205,11 +210,15 @@ impl<'a> Resolver<'a> {
         if let Some(literal) = unquote(raw.trim()) {
             return Resolved::known(literal.to_string());
         }
-        if let Some(value) = env_lookup_in(raw, file).and_then(|lookup| lookup.value(env)) {
+        if let Some(value) = env_lookup_in(raw, file).and_then(|lookup| lookup.known_value(env)) {
             return Resolved::known(value);
         }
         if let Some(source) = evaluation_for(file.language).and_then(|e| e.value_source(raw)) {
             return self.resolve(&source, file, env);
+        }
+        // An expression without a known value, see `MessageFiles::close`.
+        if raw.starts_with('{') && raw.ends_with('}') {
+            return Resolved::unknown(raw.to_string(), raw);
         }
         let cleaned = statix::strings::clean_python_string(raw.trim());
         if cleaned.is_empty() {

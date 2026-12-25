@@ -5,11 +5,11 @@ use models::{Callable, ParsedCallable, ir::ast::Expr};
 use super::{Env, SymbolicEvaluator, VarType};
 use crate::{
     call_site::Ends,
-    env_lookup::{ENV_LOOKUP, ENV_READ, ENV_SHARED, EnvLookup, is_loopback},
+    env_lookup::{ENV_LOOKUP, ENV_READ, ENV_SHARED, EnvLookup},
     error::EvalError,
     expr::CONCAT_CALL,
     helper_text::{FILL_CALL, JOIN_CALL, has_hole},
-    or_value::{OR_CALL, is_flag_text},
+    or_value::{IF_CALL, OR_CALL, is_flag_text},
     visitor::Visitor,
 };
 
@@ -23,10 +23,7 @@ impl<'a> SymbolicEvaluator<'a> {
         if name == ENV_LOOKUP {
             let deployed = self.ctx.deployed.filter(|env| env.contains_key(ENV_READ));
             let value = EnvLookup::from_args(args).and_then(|lookup| match deployed {
-                None if self.has_env_defaults() => lookup.default.filter(|text| {
-                    // A loopback address stands for another service, but does not name it.
-                    !text.is_empty() && !is_loopback(text)
-                }),
+                None if self.has_env_defaults() => lookup.default_in_code(),
                 deployed => lookup.value(deployed?),
             });
             // Any text is true as a condition, "false" too: `join` must not decide on it.
@@ -35,6 +32,9 @@ impl<'a> SymbolicEvaluator<'a> {
         }
         if name == OR_CALL {
             return Ok(Some((Some("String".to_string()), self.visit_or(args))));
+        }
+        if name == IF_CALL {
+            return Ok(Some((Some("String".to_string()), self.visit_either(args))));
         }
         if name == CONCAT_CALL {
             return Ok(Some((
