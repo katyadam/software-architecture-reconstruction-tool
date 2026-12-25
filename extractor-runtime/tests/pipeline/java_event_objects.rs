@@ -59,6 +59,8 @@ fn an_object_is_sent_if_a_sender_takes_its_type() {
         "void go(Object o) { String s = json.write((Event) o); rabbit.convertAndSend(key(), s); }",
         "void go(Event e) { rabbit.convertAndSend(key(), e, this::headers); }",
         "void go(Event e) { try (Channel c = open()) { c.basicPublish(\"x\", key(), null, e.toJson().getBytes()); } }",
+        "void go(Object o) { switch (o) { case Event e -> rabbit.convertAndSend(key(), e); default -> {} } }",
+        "void go(Event e) { Message<Event> m = MessageBuilder.withPayload(e).build(); rabbit.send(key(), m); }",
         "void go(Event e) { later(new Task() { public void run() { rabbit.convertAndSend(key(), e); } }); }",
         "void go(java.util.List<Event> es) { for (Event e : es) rabbit.convertAndSend(key(), e); }",
     ] {
@@ -72,6 +74,7 @@ fn an_object_that_no_sender_takes_is_not_sent() {
         "void go(Event e) { log.info(e); }",
         "void go(Event e) { rabbit.convertAndSend(\"x\", key(), new Row(e.id())); }",
         "void go(Event e) { rabbit.convertAndSend(\"x\", key(), e.total()); }",
+        "void go(Event e) { rabbit.convertAndSend(\"x\", key(), new Row(e)); }",
         "void go(Object e) { rabbit.convertAndSend(\"x\", key(), e); }",
         "void go(Event e) { this.other.convertAndSend(\"x\", key(), e); }",
         "void go() { Event e = new Other(1L); rabbit.convertAndSend(\"x\", key(), e); }",
@@ -84,7 +87,7 @@ fn an_object_that_no_sender_takes_is_not_sent() {
 /// `a` has a publisher for any object, `c` creates an event that nobody publishes.
 #[test]
 fn a_service_sends_what_it_passes_to_its_publisher() {
-    let publisher = "package a;\nimport org.springframework.amqp.core.AmqpTemplate;\npublic class P {\n  private AmqpTemplate amqp;\n  void publish(Object e) { send(e); }\n  void send(Object e) { amqp.convertAndSend(key(), e); }\n}";
+    let publisher = "package a;\nimport org.springframework.amqp.core.AmqpTemplate;\npublic class P {\n  private AmqpTemplate amqp;\n  void publish(Object e) { String id = next(); send(e); }\n  void send(Object e) { amqp.convertAndSend(key(), e); }\n}";
     let other =
         "package c;\nimport acme.lib.*;\nclass C { Object none() { return new PriceChange(0L); } }";
     let sent_by = |body: &str| {

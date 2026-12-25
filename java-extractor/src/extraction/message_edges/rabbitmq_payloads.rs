@@ -31,7 +31,7 @@ const SENDS: &[&str] = &[
 /// What the source of each file with such a client contains.
 const HINTS: &[&str] = &["abbit", "mqp"];
 /// Types that do not tell what is sent: the value of the variable does.
-pub(super) const CARRIERS: &[&str] = &["Object", "String", "byte[]", "var", "Message"];
+const CARRIERS: &[&str] = &["Object", "String", "byte[]", "var", "Message", "JsonNode"];
 /// Methods that write their object, by the start of their name.
 const CONVERSIONS: &[&str] = &["toJson", "toString", "toByte", "getBytes"];
 /// Types of arguments after the message.
@@ -41,6 +41,11 @@ const OPTIONS: &[&str] = &[
     "ParameterizedTypeReference",
 ];
 const ANY: &str = "Object";
+
+/// Does a variable of the type `class` not tell what is sent? `Message<X>` is like `Message`.
+pub(super) fn is_carrier(class: &str) -> bool {
+    CARRIERS.contains(&class.split('<').next().unwrap_or(class))
+}
 
 /// Is `method` like `toJson` in `event.toJson()`?
 pub(super) fn converts(method: &str) -> bool {
@@ -140,8 +145,12 @@ impl<'t, 'c> Objects<'t, 'c> {
             "identifier" | "field_access" => return self.variable(self.text(node)),
             "lambda_expression" | "class_body" => return,
             "object_creation_expression" | "cast_expression" => {
-                if let Some(class) = node.child_by_field_name("type") {
-                    self.add(self.text(class), None);
+                let class = node.child_by_field_name("type").map(|c| self.text(c));
+                let class = class.unwrap_or_default();
+                self.add(class, None);
+                // `new StockReserved(order)` is another object, `new Envelope<>(order)` has it.
+                if node.kind() != "cast_expression" && !class.contains('<') && !is_carrier(class) {
+                    return;
                 }
             }
             "method_invocation" => {
@@ -177,25 +186,27 @@ impl<'t, 'c> Objects<'t, 'c> {
             };
             let class = |field| node.child_by_field_name(field).map(|n| self.text(n));
             match node.kind() {
-                "formal_parameter" if is_name("name") => {
+                "formal_parameter" | "enhanced_for_statement" if is_name("name") => {
                     is_local = true;
-                    let own = self.function.child_by_field_name("parameters");
-                    let position = own
-                        .map(named_children)
-                        .and_then(|p| p.iter().position(|p| *p == node));
-                    self.add(class("type").unwrap_or_default(), position);
-                }
-                "enhanced_for_statement" if is_name("name") => {
-                    is_local = true;
-                    self.add(class("type").unwrap_or_default(), None);
+                    self.add(class("type").unwrap_or_default(), self.position(node));
                 }
                 "instanceof_expression" if is_name("name") || is_name("left") => {
                     is_local |= is_name("name");
                     self.add(class("right").unwrap_or_default(), None);
                 }
+                // `case X name ->`
+                "type_pattern" => {
+                    if let [class, variable] = named_children(node)[..]
+                        && self.text(variable) == name
+                    {
+                        is_local = true;
+                        self.add(self.text(class), None);
+                    }
+                }
                 "variable_declarator" if is_name("name") => {
                     is_local = true;
-                    let class = node.parent().and_then(|p| p.child_by_field_name("type"));
+                    let declaration = node.parent();
+                    let class = declaration.and_then(|d| d.child_by_field_name("type"));
                     self.assigned(class, node.child_by_field_name("value"));
                 }
                 "assignment_expression" if is_name("left") => {
@@ -211,6 +222,12 @@ impl<'t, 'c> Objects<'t, 'c> {
         }
     }
 
+    /// The index of `parameter`, if the function itself has it.
+    fn position(&self, parameter: Node) -> Option<usize> {
+        let own = named_children(self.function.child_by_field_name("parameters")?);
+        own.iter().position(|p| *p == parameter)
+    }
+
     /// A variable of the type `class` gets `value`.
     fn assigned(&mut self, class: Option<Node<'t>>, value: Option<Node<'t>>) {
         let class = class.map_or(ANY, |c| self.text(c));
@@ -218,7 +235,7 @@ impl<'t, 'c> Objects<'t, 'c> {
         if !value.as_ref().is_some_and(is_new) {
             self.add(class, None);
         }
-        if let Some(value) = value.filter(|v| is_new(v) || CARRIERS.contains(&class)) {
+        if let Some(value) = value.filter(|v| is_new(v) || is_carrier(class)) {
             self.read(value);
         }
     }
@@ -229,7 +246,7 @@ impl<'t, 'c> Objects<'t, 'c> {
         let hash = || get_hashed_node_value(self.function, self.code);
         self.sent.push(SentObject {
             parameter: parameter
-                .filter(|_| CARRIERS.contains(&class.as_str()))
+                .filter(|_| is_carrier(&class))
                 .map(|at| (hash(), at)),
             class,
             reads_class: self.text(self.function).contains("getClass()"),
