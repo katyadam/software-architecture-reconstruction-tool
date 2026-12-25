@@ -1,0 +1,298 @@
+//! What a name in a Go function stands for, by its lexical scopes.
+
+use tree_sitter::Node;
+
+use super::enclosing_declaration;
+use crate::extraction::shared::{node_text, operands, walk_named};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Binding<'a> {
+    /// `value`: the only one that the variable gets.
+    Local {
+        value: Option<Node<'a>>,
+        datatype: Option<Node<'a>>,
+    },
+    /// Of a closure in the function.
+    Closure {
+        datatype: Node<'a>,
+    },
+    /// Of the function declaration itself; no code gives it another value.
+    Parameter {
+        index: usize,
+        datatype: Node<'a>,
+    },
+    Receiver {
+        datatype: Node<'a>,
+    },
+    /// Not declared in the function.
+    Outer,
+}
+
+const UNKNOWN: Binding = Binding::Local {
+    value: None,
+    datatype: None,
+};
+
+pub(super) fn binding<'a>(identifier: Node<'a>, code: &str) -> Binding<'a> {
+    let name = node_text(identifier, code);
+    let mut scope = identifier.parent();
+    while let Some(node) = scope {
+        match node.kind() {
+            "source_file" => return Binding::Outer,
+            "function_declaration" | "method_declaration" => return declared(node, name, code),
+            "func_literal" => {
+                if let Some((_, datatype)) = parameter(node, name, code) {
+                    return Binding::Closure { datatype };
+                }
+            }
+            _ => {
+                if let Some(local) = local(node, identifier, name, code) {
+                    return local;
+                }
+            }
+        }
+        scope = node.parent();
+    }
+    Binding::Outer
+}
+
+/// `name` as the receiver, a parameter or a result of `function`.
+fn declared<'a>(function: Node<'a>, name: &str, code: &str) -> Binding<'a> {
+    if let Some((index, datatype)) = parameter(function, name, code) {
+        return match assigned_in(function, name, code)[..] {
+            [] => Binding::Parameter { index, datatype },
+            _ => Binding::Local {
+                value: None,
+                datatype: Some(datatype),
+            },
+        };
+    }
+    let list = |field| function.child_by_field_name(field);
+    if let Some((_, datatype)) = list("receiver").and_then(|l| named(l, name, code)) {
+        return Binding::Receiver { datatype };
+    }
+    match list("result").and_then(|l| named(l, name, code)) {
+        Some(_) => UNKNOWN,
+        None => Binding::Outer,
+    }
+}
+
+fn parameter<'a>(function: Node<'a>, name: &str, code: &str) -> Option<(usize, Node<'a>)> {
+    named(function.child_by_field_name("parameters")?, name, code)
+}
+
+/// Position and type of `name` in a parameter list.
+fn named<'a>(list: Node<'a>, name: &str, code: &str) -> Option<(usize, Node<'a>)> {
+    let names = operands(list).into_iter().flat_map(|declaration| {
+        let datatype = declaration.child_by_field_name("type");
+        let mut names = names(declaration);
+        if names.is_empty() {
+            // `func(string, int)`
+            names.push(declaration);
+        }
+        names.into_iter().map(move |n| (n, datatype))
+    });
+    let mut names = names.enumerate();
+    let (index, (_, datatype)) = names.find(|(_, (n, _))| node_text(*n, code) == name)?;
+    Some((index, datatype?))
+}
+
+/// The names that a declaration or parameter gives.
+pub(super) fn names(declaration: Node<'_>) -> Vec<Node<'_>> {
+    declaration
+        .children_by_field_name("name", &mut declaration.walk())
+        // The field also holds the commas.
+        .filter(Node::is_named)
+        .collect()
+}
+
+/// `name` as a variable that `scope` itself declares before `user`.
+fn local<'a>(scope: Node<'a>, user: Node, name: &str, code: &str) -> Option<Binding<'a>> {
+    let mut declared = false;
+    let mut values = Vec::new();
+    let mut datatype = None;
+    let before = operands(scope).into_iter();
+    for child in before.take_while(|child| child.end_byte() <= user.start_byte()) {
+        match child.kind() {
+            "short_var_declaration" if assigns(child, name, code) => {
+                declared = true;
+                values.push(assigned(child, name, code));
+            }
+            // The items of a loop, or the types of a switch: more than one value.
+            "range_clause" | "receive_statement" if assigns(child, name, code) => {
+                return Some(UNKNOWN);
+            }
+            "for_clause" if operands(child).iter().any(|c| assigns(*c, name, code)) => {
+                return Some(UNKNOWN);
+            }
+            "expression_list" if scope.kind() == "type_switch_statement" => {
+                let mut aliases = operands(child).into_iter();
+                if aliases.any(|alias| node_text(alias, code) == name) {
+                    return Some(UNKNOWN);
+                }
+            }
+            "var_declaration" | "const_declaration" => {
+                let Some(spec) = spec(child, name, code) else {
+                    continue;
+                };
+                declared = true;
+                datatype = spec.child_by_field_name("type");
+                values.extend(
+                    spec.child_by_field_name("value")
+                        .map(|_| value(spec, name, code)),
+                );
+            }
+            _ => {}
+        }
+    }
+    if !declared {
+        return None;
+    }
+    values.extend(assigned_in(scope, name, code));
+    let value = match values[..] {
+        [value] => value,
+        _ => None,
+    };
+    Some(Binding::Local { value, datatype })
+}
+
+/// The values that the assignments in `scope` give to `target`, `None` for an unknown one.
+pub(super) fn assigned_in<'a>(scope: Node<'a>, target: &str, code: &str) -> Vec<Option<Node<'a>>> {
+    let mut values = Vec::new();
+    walk_named(scope, &mut |node| {
+        // With `:=` a loop or a `select` case declares another variable.
+        let is_reused = || node.children(&mut node.walk()).any(|c| c.kind() == "=");
+        let is_assignment = match node.kind() {
+            "assignment_statement" => true,
+            "range_clause" | "receive_statement" => is_reused(),
+            _ => false,
+        };
+        if is_assignment && assigns(node, target, code) {
+            let is_plain = node.kind() == "assignment_statement";
+            values.push(assigned(node, target, code).filter(|_| is_plain));
+        }
+    });
+    values
+}
+
+/// The values that `name.Host = ..` gives in the function, `None` for an unknown one.
+pub(super) fn assigned_hosts<'a>(name: Node<'a>, code: &str) -> Vec<Option<Node<'a>>> {
+    let mut values = Vec::new();
+    let host = format!("{}.Host", node_text(name, code));
+    walk_named(enclosing_declaration(name).unwrap_or(name), &mut |node| {
+        if node.kind() != "assignment_statement" {
+            return;
+        }
+        let found = targets(node).into_iter();
+        let mut found = found.filter(|target| node_text(*target, code) == host);
+        let operand = found.next().and_then(|t| t.child_by_field_name("operand"));
+        if operand.is_some_and(|o| binding(o, code) == binding(name, code)) {
+            values.push(assigned(node, &host, code));
+        }
+    });
+    values
+}
+
+/// Whether a call gets `&name`, and so can change the variable.
+pub(super) fn is_given_away(name: Node, code: &str) -> bool {
+    let mut found = false;
+    let pointer = format!("&{}", node_text(name, code));
+    walk_named(enclosing_declaration(name).unwrap_or(name), &mut |node| {
+        let is_argument = || node.parent().is_some_and(|p| p.kind() == "argument_list");
+        if node.kind() == "unary_expression" && node_text(node, code) == pointer && is_argument() {
+            let operand = node.child_by_field_name("operand");
+            found |= operand.is_some_and(|o| binding(o, code) == binding(name, code));
+        }
+    });
+    found
+}
+
+/// The part of a declaration, single or grouped, that declares `name`.
+pub(super) fn spec<'a>(declaration: Node<'a>, name: &str, code: &str) -> Option<Node<'a>> {
+    let children = operands(declaration).into_iter();
+    let mut specs = children.flat_map(|child| match child.kind() {
+        "var_spec_list" => operands(child),
+        _ => vec![child],
+    });
+    specs.find(|spec| names(*spec).iter().any(|n| node_text(*n, code) == name))
+}
+
+/// The value that `spec` gives to `name`.
+pub(super) fn value<'a>(spec: Node<'a>, name: &str, code: &str) -> Option<Node<'a>> {
+    let at = names(spec)
+        .iter()
+        .position(|n| node_text(*n, code) == name)?;
+    nth(spec.child_by_field_name("value")?, names(spec).len(), at)
+}
+
+fn targets(statement: Node<'_>) -> Vec<Node<'_>> {
+    let left = statement.child_by_field_name("left");
+    left.map(operands).unwrap_or_default()
+}
+
+fn assigns(statement: Node, name: &str, code: &str) -> bool {
+    let targets = targets(statement);
+    targets
+        .iter()
+        .any(|target| node_text(*target, code) == name)
+}
+
+/// The value that an assignment or short declaration gives to `target`, as written.
+pub(super) fn assigned<'a>(statement: Node<'a>, target: &str, code: &str) -> Option<Node<'a>> {
+    let is_plain = statement
+        .child_by_field_name("operator")
+        .is_none_or(|operator| node_text(operator, code) == "=");
+    let targets = targets(statement);
+    let at = targets.iter().position(|t| node_text(*t, code) == target)?;
+    let right = statement
+        .child_by_field_name("right")
+        .filter(|_| is_plain)?;
+    nth(right, targets.len(), at)
+}
+
+/// Value `at` of `count`; a call with several results counts with its first one.
+fn nth(list: Node<'_>, count: usize, at: usize) -> Option<Node<'_>> {
+    let values = operands(list);
+    (values.len() == count || at == 0 && values.len() == 1).then(|| values.get(at).copied())?
+}
+
+/// Every use of the variable that has only `value`.
+pub(super) fn uses<'a>(value: Node<'a>, code: &str) -> Vec<Node<'a>> {
+    let mut uses = Vec::new();
+    let names = variable_of(value, code).zip(enclosing_declaration(value));
+    let Some((name, function)) = names else {
+        return uses;
+    };
+    let value = pointer_to(value);
+    walk_named(function, &mut |node| {
+        if node.kind() == "identifier"
+            && node_text(node, code) == name
+            && matches!(binding(node, code), Binding::Local { value: Some(v), .. } if v == value)
+        {
+            uses.push(node);
+        }
+    });
+    uses
+}
+
+/// `&value`, or `value` itself.
+fn pointer_to(value: Node<'_>) -> Node<'_> {
+    let parent = value.parent();
+    parent
+        .filter(|parent| parent.kind() == "unary_expression")
+        .unwrap_or(value)
+}
+
+/// The variable that is declared with `value`, or a pointer to it, as its value.
+fn variable_of<'c>(value: Node, code: &'c str) -> Option<&'c str> {
+    let value = pointer_to(value);
+    let statement = value.parent()?.parent()?;
+    let names = match statement.kind() {
+        "short_var_declaration" | "assignment_statement" => targets(statement),
+        "var_spec" => names(statement),
+        _ => return None,
+    };
+    let at = operands(value.parent()?).iter().position(|v| *v == value)?;
+    let name = names.get(at).filter(|name| name.kind() == "identifier")?;
+    Some(node_text(*name, code))
+}
