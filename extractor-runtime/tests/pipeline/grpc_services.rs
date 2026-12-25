@@ -222,3 +222,51 @@ fn plain_client_is_no_stub() {
                    func (a *app) run() { a.http.Get(url) }");
     assert!(edges(&[GENERATED, ("a/main.go", &code)]).is_empty());
 }
+
+/// `c := <package>.NewOrdersClient(ch)` and a call of its method, which publishes to RabbitMQ.
+#[test]
+fn own_client_in_a_package_without_module_is_no_stub() {
+    let main = "package main\nimport \"events\"\nfunc main() {\n\tc := events.NewOrdersClient(ch)\n\tc.Publish(\"made\")\n}\n";
+    let events = "package events\ntype OrdersClient struct { ch *amqp.Channel }\n\
+                  func NewOrdersClient(ch *amqp.Channel) *OrdersClient { return &OrdersClient{ch: ch} }\n\
+                  func (o *OrdersClient) Publish(key string) {\n\to.ch.QueueBind(\"q\", key, \"ex\", false, nil)\n\to.ch.Publish(\"ex\", key, false, false, m)\n}\n";
+    let found = edges(&[("a/main.go", main), ("lib/events/e.go", events)]);
+    let sent = |e: &String| e.contains("> ex:made");
+    assert!(found.iter().any(sent), "{found:?}");
+}
+
+#[test]
+fn unrelated_call_does_not_take_the_edge() {
+    let code = go("type app struct { stub pb.OrdersClient }\n\
+                   func (a *app) Fetch(ctx C) { a.stub.List(ctx, r) }");
+    let other = "package main\nfunc main() { db.Fetch(ctx) }\n";
+    let files = [GENERATED, ("a/main.go", &code), ("z/main.go", other)];
+    assert_eq!(edges(&files), ["a/main.go > shop.Orders/List"]);
+}
+
+#[test]
+fn own_handler_function_is_no_gateway() {
+    let own = "package gen\nfunc RegisterOrdersHandler(m *Mux, s Svc, l Log) {}\n";
+    let code = go("func main() { pb.RegisterOrdersHandler(mux, svc, log) }");
+    assert!(edges(&[GENERATED, ("gen/h.go", own), ("a/main.go", &code)]).is_empty());
+}
+
+#[test]
+fn proto_of_another_module_or_a_test_does_not_count() {
+    let name = |import: &str, near: &str| {
+        let code =
+            format!("{import}\n\ndef go(ch, r):\n    orders_pb2_grpc.OrdersStub(ch).List(r)\n");
+        let protos = [
+            ("srv/protos/shop/v1/orders.proto", PROTO),
+            (near, OTHER_PROTO),
+        ];
+        edges(&[protos[0], protos[1], ("a/app.py", &code)]).join(" ")
+    };
+    let shop = "a/app.py > shop.Orders/List";
+    let import = "from gen.shop.v1 import orders_pb2_grpc";
+    assert_eq!(name(import, "a/protos/orders.proto"), shop);
+    assert_eq!(name("import orders_pb2_grpc", "a/tests/orders.proto"), shop);
+    let unknown = "a/app.py > Orders/List";
+    let import = "from gen import orders_pb2_grpc";
+    assert_eq!(name(import, "a/protos/orders.proto"), unknown);
+}

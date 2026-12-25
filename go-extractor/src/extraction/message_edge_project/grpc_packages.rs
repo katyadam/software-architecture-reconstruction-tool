@@ -20,8 +20,8 @@ pub(super) struct GrpcPackages<'a> {
     protos: HashMap<&'a str, Vec<Definition<'a>>>,
     /// Services with a client constructor or a registration in the code.
     used: HashSet<String>,
-    /// Directory and name of the functions and types that the project itself declares.
-    declared: HashSet<(PathBuf, &'a str)>,
+    /// Functions and types that the project itself declares, with their directories.
+    declared: HashMap<&'a str, HashSet<PathBuf>>,
 }
 
 impl<'a> GrpcPackages<'a> {
@@ -44,18 +44,21 @@ impl<'a> GrpcPackages<'a> {
                 protos.entry(path).or_default().push(definition);
             }
         }
-        let declared = go().flat_map(|file| {
+        let mut declared = HashMap::<_, HashSet<PathBuf>>::new();
+        for file in go() {
             let functions = file.callables.iter().map(|c| c.metadata.name.as_str());
             let types = file.declared_types.mentioned.iter().map(String::as_str);
-            let names = functions.chain(types);
-            names.map(|name| (package_path(&file.file_path).into(), name))
-        });
+            for name in functions.chain(types) {
+                let dirs = declared.entry(name).or_default();
+                dirs.insert(package_path(&file.file_path).into());
+            }
+        }
         Self {
             packages: Packages::new(&go().collect::<Vec<_>>(), project, read),
             generated,
             protos,
             used: proven_services(files),
-            declared: declared.collect(),
+            declared,
         }
     }
 
@@ -79,22 +82,27 @@ impl<'a> GrpcPackages<'a> {
                 (Some(import), self.packages.dir_of(import, path))
             }
         };
+        // Without a directory, any package that can be the imported one counts.
+        let last = import.and_then(|import| import.rsplit('/').next());
+        let is_package = |own: &Path| match &dir {
+            Some(dir) => own == dir,
+            None => own.file_name().and_then(|name| name.to_str()) == last,
+        };
+        let constructor = format!("New{service}Client");
+        let mut own = [generated, &constructor]
+            .into_iter()
+            .filter_map(|name| self.declared.get(name));
+        if own.any(|dirs| dirs.iter().any(|dir| is_package(dir))) {
+            return None;
+        }
         let of_directory = dir.as_ref();
         let of_directory = of_directory.and_then(|dir| self.defined_in(dir, service, path));
         let of_import = || {
             let protos = self.protos.get(import?)?;
             full_name(service, path, protos.iter().copied()).map(str::to_string)
         };
-        let constructor = format!("New{service}Client");
-        let is_own = |name| {
-            let dir = dir.clone();
-            dir.is_some_and(|dir| self.declared.contains(&(dir, name)))
-        };
-        let is_generated =
-            || self.used.contains(service) && !is_own(generated) && !is_own(&constructor);
-        of_directory
-            .or_else(of_import)
-            .or_else(|| is_generated().then(|| service.to_string()))
+        let is_used = || self.used.contains(service).then(|| service.to_string());
+        of_directory.or_else(of_import).or_else(is_used)
     }
 
     fn defined_in(&self, dir: &Path, service: &str, path: &str) -> Option<String> {

@@ -191,7 +191,8 @@ fn matches(producer: &AssignedMessageEdge, destination: &AssignedMessageEdge) ->
     match producer.destination_kind {
         MessageDestinationKind::GrpcService => {
             let services = [producer, destination].map(|edge| service_of(&edge.destination));
-            same_service(services[0], services[1]).then_some(true)
+            (producer.protocol == destination.protocol && same_service(services[0], services[1]))
+                .then_some(true)
         }
         MessageDestinationKind::Unknown => None,
         _ => producer.agreement_on_destination(destination),

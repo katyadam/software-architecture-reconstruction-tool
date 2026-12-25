@@ -1,6 +1,9 @@
-# Spec Delta
+# grpc-service-identity Specification
 
-## ADDED Requirements
+## Purpose
+Defines which gRPC service a client call or a registration belongs to, and when two services are the same.
+
+## Requirements
 
 ### Requirement: Gateway registrations are gRPC clients
 In Go, a call of a generated `Register<S>HandlerFromEndpoint`, `Register<S>Handler` or `Register<S>HandlerClient` SHALL be a gRPC producer to `<S>` without a method. `Register<S>HandlerServer` SHALL be none, since it calls the server in the same process. Generated `*.pb.gw.go` files SHALL give no edges.
@@ -28,7 +31,7 @@ A Go call on a known stub SHALL NOT count as a call of a project function with t
 - **THEN** there are the edges `alpha` to `beta` and `beta` to `gamma`, and none from `alpha` to `gamma`
 
 ### Requirement: Services have their proto name if it is known
-The destination of a gRPC edge SHALL hold the full proto name of the service, `<package>.<S>`, if a definition in the project shows it for the generated name in the code. Definitions are `.proto` files and generated code. If several fit, the nearest to the file SHALL count, if they agree. Else the destination SHALL hold the simple name.
+The destination of a gRPC edge SHALL hold the full proto name of the service, `<package>.<S>`, if a definition in the project shows it for the generated name in the code. Definitions are `.proto` files and generated code outside of tests. If several fit, the nearest to the file SHALL count, if they agree. Else the destination SHALL hold the simple name.
 
 #### Scenario: No definition
 - **WHEN** no `.proto` file and no generated code defines `OrdersService`

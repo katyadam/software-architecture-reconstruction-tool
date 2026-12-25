@@ -4,7 +4,7 @@ use std::{
 };
 
 use models::{
-    CallStatement, MessageRole, ParsedCallable,
+    CallStatement, MessageEdge, MessageRole, ParsedCallable,
     assignments::{Assignment, AssignmentKey},
     ir::project::TypedFileRecord,
 };
@@ -18,7 +18,7 @@ mod resolution;
 mod values;
 mod wrapped_literals;
 
-use grpc_stubs::GeneratedCalls;
+use grpc_stubs::{GeneratedCalls, RESOLVED};
 
 use super::{shared::package_path, source_form::source_call};
 
@@ -70,7 +70,7 @@ fn resolve_variants(files: &mut [TypedFileRecord], remote: &HashMap<usize, HashS
                     return declared;
                 }
                 let mut resolved = Vec::new();
-                for invocation in matching_calls(callable, source, &snapshots) {
+                for invocation in matching_calls(edge, callable, source, &snapshots) {
                     for edge in &declared {
                         resolved.extend(resolution::resolve_invocation(
                             edge,
@@ -162,8 +162,10 @@ pub(super) fn snapshot_for<'a>(
     files.iter().find(|file| file.file_path == file_path)
 }
 
-/// Finds calls to a callable from its own package or an importing Go package.
+/// Finds calls to a callable from its own package or an importing Go package. For an edge that
+/// is only guessed, a method name that the project declares once is enough.
 pub(super) fn matching_calls<'a>(
+    edge: &MessageEdge,
     callable: &'a ParsedCallable,
     target_file: &FileSnapshot,
     files: &'a [FileSnapshot],
@@ -178,7 +180,10 @@ pub(super) fn matching_calls<'a>(
                 && invocation.call.arguments.len() == callable.metadata.parameters.len()
         })
         .collect::<Vec<_>>();
-    if !calls.is_empty() || !matches!(callable.metadata.namespace, models::Namespace::Class(_)) {
+    if !calls.is_empty()
+        || edge.destination.starts_with(RESOLVED)
+        || !matches!(callable.metadata.namespace, models::Namespace::Class(_))
+    {
         return calls;
     }
     let matching_definitions = files

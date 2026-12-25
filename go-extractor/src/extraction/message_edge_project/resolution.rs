@@ -43,7 +43,7 @@ pub(super) fn resolve_invocation(
     if !visited.insert(visit_key) {
         return resolved;
     }
-    let parent_calls = matching_calls(parent, invocation.file, files);
+    let parent_calls = matching_calls(edge, parent, invocation.file, files);
     if parent_calls.is_empty() {
         return resolved;
     }

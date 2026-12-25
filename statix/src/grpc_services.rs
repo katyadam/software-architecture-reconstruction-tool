@@ -62,9 +62,11 @@ pub fn definitions_record(services: Vec<GrpcService>, file_path: &str) -> Option
 /// A service and the file that defines it.
 pub type Definition<'a> = (&'a str, &'a GrpcService);
 
+/// All definitions in `files`, without those of tests.
 pub fn definitions(files: &[TypedFileRecord]) -> Vec<Definition<'_>> {
     files
         .iter()
+        .filter(|file| !file.language.is_test_path(&file.file_path))
         .flat_map(|file| {
             let services = file.declared_types.grpc_services.iter();
             services.map(|service| (file.file_path.as_str(), service))

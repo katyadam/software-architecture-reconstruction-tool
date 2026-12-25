@@ -20,7 +20,9 @@ pub(super) struct GrpcModules {
 
 impl GrpcModules {
     pub(super) fn new(files: &[TypedFileRecord]) -> Self {
-        let python = files.iter().filter(|f| f.language == Language::Python);
+        let python = files
+            .iter()
+            .filter(|f| f.language == Language::Python && !f.language.is_test_path(&f.file_path));
         let generated = python.flat_map(|file| {
             let calls = file.call_statements.iter().map(|c| &c.metadata);
             let calls = calls.filter(|c| c.function_name.ends_with(HANDLER_FACTORY));
@@ -70,12 +72,18 @@ impl GrpcModules {
                 .filter(|(_, s)| simple_name(&s.full_name) == service)
                 .collect::<Vec<_>>()
         };
-        let mut candidates = defines(&path);
-        if candidates.is_empty() {
-            // A `.proto` need not lie where its module does.
-            candidates = defines(&path[path.rfind('/')?..]);
-        }
-        full_name(service, &file.file_path, candidates.into_iter()).map(str::to_string)
+        // A `.proto` need not lie where its module does: the longest matching end counts.
+        let mut ends = path.match_indices('/').map(|(at, _)| &path[at..]);
+        let (end, candidates) =
+            ends.find_map(|end| Some((end, defines(end))).filter(|(_, found)| !found.is_empty()))?;
+        // If only the file name matches, the nearest may be another module.
+        let is_guess = end.len() < path.len() && end.rfind('/') == Some(0);
+        let from = if is_guess {
+            ""
+        } else {
+            file.file_path.as_str()
+        };
+        full_name(service, from, candidates.into_iter()).map(str::to_string)
     }
 }
 
