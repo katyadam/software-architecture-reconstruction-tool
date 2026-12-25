@@ -40,6 +40,10 @@ impl IdentificationBackend for PythonBackend {
     fn identify(&self, file: &mut TypedFileRecord) {
         python_extractor::extraction::parse::identify(file);
     }
+
+    fn resolve_project_edges(&self, files: &mut [TypedFileRecord]) {
+        python_extractor::extraction::message_edges::grpc::resolve(files);
+    }
 }
 
 impl IdentificationBackend for GoBackend {

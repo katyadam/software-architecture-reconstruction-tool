@@ -5,6 +5,7 @@
 
 use agentic_models::{Address, ConnectionPoint, Fact, FactId, InteractionKind};
 use agentic_tools::address_key;
+use models::grpc_stubs::service_names::same_service;
 use models::interaction_kind::{InteractionSignals, classify};
 
 use crate::services::Services;
@@ -31,29 +32,6 @@ pub fn candidates<'a>(
         .collect();
     found.sort_by(|a, b| (&a.service, &a.id).cmp(&(&b.service, &b.id)));
     found
-}
-
-/// Whole names when both are package-qualified, else their last segment.
-fn same_service(a: &str, b: &str) -> bool {
-    if a.is_empty() || b.is_empty() {
-        return false;
-    }
-    if a.contains('.') && b.contains('.') {
-        return a == b;
-    }
-    canonical(last_segment(a)) == canonical(last_segment(b))
-}
-
-/// `Rate` of `RateService`: generated Go clients stored in a `rateClient`
-/// field name the service `RateService`, while `RegisterRateServer` names `Rate`.
-fn canonical(name: &str) -> &str {
-    name.strip_suffix("Service")
-        .filter(|n| !n.is_empty())
-        .unwrap_or(name)
-}
-
-fn last_segment(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or(name)
 }
 
 /// `<Service>/<Method>` of `call`, the target named in facts.
@@ -138,7 +116,6 @@ mod tests {
     #[test]
     fn own_service_and_empty_names_skipped() {
         assert!(found("UserService/Verify", &[("gw", "UserService")]).is_empty());
-        assert!(!same_service("", ""));
     }
 
     #[test]
@@ -147,7 +124,6 @@ mod tests {
             found("RateService/GetRates", &[("rate", "Rate")]),
             vec!["rate"]
         );
-        assert!(!same_service("Service", "S"));
     }
 
     #[test]

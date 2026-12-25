@@ -487,6 +487,42 @@ func consume(channel any) {
     );
 }
 
+/// A topic can end in the name of a gRPC service.
+#[test]
+fn grpc_client_does_not_reach_a_topic() {
+    let client = r#"
+package orders
+import "google.golang.org/grpc"
+func run(conn *grpc.ClientConn) {
+    client := pb.NewOrdersClient(conn)
+    client.List(ctx, r)
+}
+"#;
+    let consumer = r#"
+package billing
+func subscribe() {
+    _ = kafka.NewReader(kafka.ReaderConfig{Topic: "events.Orders"})
+}
+"#;
+    let elements = CodeElementsAggregate::from(evaluate(
+        &build_project_ir(vec![
+            go_extract(client, "services/orders/a.go").expect("client should parse"),
+            go_extract(consumer, "services/billing/b.go").expect("consumer should parse"),
+        ]),
+        &HashMap::new(),
+        &HashMap::new(),
+        &PerFileModuleConsts::default(),
+    ));
+    let names: Vec<_> = elements
+        .message_edges
+        .iter()
+        .map(|e| &e.destination)
+        .collect();
+    assert_eq!(names, ["Orders/List", "events.Orders"]);
+    let sdg = direct_sdg_build(&elements, &messaging_configuration(), &[]);
+    assert!(sdg.message_connections.is_empty(), "{sdg:?}");
+}
+
 fn messaging_configuration() -> ConfigurationData {
     ConfigurationData {
         service_descriptions: vec![

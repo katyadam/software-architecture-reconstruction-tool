@@ -2,6 +2,7 @@ mod endpoint_frameworks;
 mod endpoints;
 mod evaluator;
 mod files;
+mod grpc_definitions;
 mod grpc_message_edges;
 mod identify;
 mod imports;
@@ -30,6 +31,7 @@ use models::{
 };
 use tree_sitter::{Parser, Tree};
 
+pub use grpc_definitions::grpc_definitions;
 use package_constants::OuterNames;
 
 pub fn should_extract_file(path: &Path) -> bool {

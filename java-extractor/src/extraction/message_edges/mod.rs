@@ -1,5 +1,6 @@
 pub(crate) mod eventuate_tram;
 pub mod grpc;
+pub(crate) mod grpc_names;
 pub mod kafka;
 pub mod rabbitmq;
 mod variable_types;

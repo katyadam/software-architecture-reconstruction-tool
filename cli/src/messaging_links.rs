@@ -1,3 +1,4 @@
+use models::grpc_stubs::service_names::{same_service, service_of, simple_name};
 use models::{
     CommunicationProtocol, Endpoint, HttpMethod, MessageDestinationKind, MessageEdge, MessageRole,
     RestCall,
@@ -294,8 +295,8 @@ fn rabbitmq_binding_matches_consumer(
 }
 
 fn grpc_service_matches(a: &str, b: &str) -> bool {
-    let sa = a.split('/').next().unwrap_or_default();
-    !sa.is_empty() && sa == b.split('/').next().unwrap_or_default()
+    let (a, b) = (service_of(a), service_of(b));
+    same_service(a, b) && simple_name(a) == simple_name(b)
 }
 
 fn module_for_file<'a>(
@@ -790,6 +791,11 @@ mod tests {
         assert!(
             grpc_service_matches("OrderService/Get", "OrderService/Create"),
             "same service, different methods must match"
+        );
+        assert!(
+            grpc_service_matches("a.OrderService/Get", "OrderService")
+                && !grpc_service_matches("a.OrderService/Get", "b.OrderService"),
+            "a package counts only if both sides have one"
         );
         assert!(
             !grpc_service_matches("", ""),

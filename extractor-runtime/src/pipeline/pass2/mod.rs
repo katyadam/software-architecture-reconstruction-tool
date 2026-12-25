@@ -46,6 +46,8 @@ pub fn build_project_ir(file_records: Vec<FileRecord>) -> ProjectIR {
     resolve_call_argument_types(&mut files);
     resolve_route_prefixes(&mut files, &import_graph);
     identify_edges(&mut files);
+    // Only the identification reads them.
+    files.retain(|file| file.declared_types.grpc_services.is_empty());
     endpoints::post_process_endpoints(&mut files);
     let class_hierarchy = build_class_hierarchy(&files, &import_graph);
 

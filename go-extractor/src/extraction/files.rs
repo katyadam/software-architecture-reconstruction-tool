@@ -1,6 +1,6 @@
 use std::path::Path;
 
-const GENERATED_GO_SUFFIXES: &[&str] = &[".pb.go", "_grpc.pb.go"];
+const GENERATED_GO_SUFFIXES: &[&str] = &[".pb.go", "_grpc.pb.go", ".pb.gw.go"];
 const GENERATED_GO_DIRECTORIES: &[&str] = &["thriftgo"];
 const TEST_GO_DIRECTORIES: &[&str] = &["test", "tests", "testfixture", "testfixtures"];
 const TEST_GO_SUFFIX: &str = "_test.go";

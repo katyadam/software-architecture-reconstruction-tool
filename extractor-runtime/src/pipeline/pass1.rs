@@ -30,7 +30,7 @@ pub fn dispatch_syntactic(
         }
         Language::Go => {
             if !go_extractor::extraction::should_extract_file(path) {
-                return Ok(None);
+                return Ok(go_extractor::extraction::grpc_definitions(text, file_path));
             }
             go_extractor::extraction::extract_syntactic(text, file_path).map(Some)
         }
@@ -39,6 +39,7 @@ pub fn dispatch_syntactic(
             Some("yml") | Some("yaml") | Some("properties") => Ok(
                 java_extractor::extraction::config::extract_syntactic(text, file_path),
             ),
+            Some("proto") => Ok(statix::grpc_services::proto_record(text, file_path)),
             _ => Ok(None),
         },
     }

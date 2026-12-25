@@ -1,4 +1,5 @@
 pub mod grpc;
+mod grpc_modules;
 pub mod kafka;
 pub mod rabbitmq;
 

@@ -190,3 +190,10 @@ A RabbitMQ message sent to a named exchange SHALL also reach every consumer, in 
 #### Scenario: Unknown exchange
 - **WHEN** producer and binding use the exchange `os.Getenv("X")`, without a value
 - **THEN** there is no link
+
+### Requirement: No constants in gRPC names
+The destination of a gRPC message SHALL NOT get constant substitution.
+
+#### Scenario: Constant named like a package segment
+- **WHEN** a constant `orders` exists and a client calls `shop.orders.OrdersService/List`
+- **THEN** the address holds the service `shop.orders.OrdersService`

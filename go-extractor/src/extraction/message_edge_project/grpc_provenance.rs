@@ -4,28 +4,40 @@
 
 use std::collections::HashSet;
 
+use models::grpc_stubs::service_names::{service_of, simple_name, without_suffix};
 use models::ir::language::Language;
 use models::ir::project::TypedFileRecord;
-use models::{CommunicationProtocol, MessageEdge, MessageRole};
+use models::{CommunicationProtocol, MessageRole};
 
+use super::grpc_stubs::RESOLVED;
 use crate::extraction::grpc_message_edges::client_service_name;
 
 /// Removes gRPC producers whose service has no proof in `files`.
 pub(super) fn drop_unproven_producers(files: &mut [TypedFileRecord]) {
     let proven = proven_services(files);
+    let proven: HashSet<&str> = proven.iter().map(|s| without_suffix(s)).collect();
     for file in files.iter_mut().filter(|f| f.language == Language::Go) {
-        file.raw_message_edges
-            .retain(|edge| !is_grpc_producer(edge) || proven.contains(canonical(service_of(edge))));
+        file.raw_message_edges.retain_mut(|edge| {
+            if edge.protocol != CommunicationProtocol::Grpc {
+                return true;
+            }
+            if let Some(found) = edge.destination.strip_prefix(RESOLVED) {
+                edge.destination = found.to_string();
+                return true;
+            }
+            edge.role != MessageRole::Producer
+                || proven.contains(without_suffix(service_of(&edge.destination)))
+        });
     }
 }
 
 /// Services registered as servers or constructed as clients in Go files.
-fn proven_services(files: &[TypedFileRecord]) -> HashSet<String> {
+pub(super) fn proven_services(files: &[TypedFileRecord]) -> HashSet<String> {
     let go = || files.iter().filter(|f| f.language == Language::Go);
     let registered = go()
         .flat_map(|f| &f.raw_message_edges)
         .filter(|e| e.protocol == CommunicationProtocol::Grpc && e.role == MessageRole::Consumer)
-        .map(|e| service_of(e).to_string());
+        .map(|e| simple_name(service_of(e.destination.trim_start_matches(RESOLVED))).to_string());
     let called = go()
         .flat_map(|f| &f.call_statements)
         .filter_map(|c| client_service_name(&format!("{}(", c.metadata.function_name)));
@@ -36,28 +48,7 @@ fn proven_services(files: &[TypedFileRecord]) -> HashSet<String> {
         .chain(called)
         .chain(assigned)
         .filter(|s| !s.is_empty())
-        .map(|s| canonical(&s).to_string())
         .collect()
-}
-
-/// `Rate` of `RateService`: the suffix is optional, as in the synthesizer's
-/// gRPC matching (`searchClient` field vs `RegisterSearchServer`).
-fn canonical(service: &str) -> &str {
-    service
-        .strip_suffix("Service")
-        .filter(|s| !s.is_empty())
-        .unwrap_or(service)
-}
-
-fn is_grpc_producer(edge: &MessageEdge) -> bool {
-    edge.protocol == CommunicationProtocol::Grpc && edge.role == MessageRole::Producer
-}
-
-/// `UserService` of `UserService/Register`.
-fn service_of(edge: &MessageEdge) -> &str {
-    edge.destination
-        .split_once('/')
-        .map_or(edge.destination.as_str(), |(service, _)| service)
 }
 
 #[cfg(test)]

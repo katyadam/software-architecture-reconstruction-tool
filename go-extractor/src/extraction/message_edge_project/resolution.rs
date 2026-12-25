@@ -6,8 +6,8 @@ use models::{
 };
 
 use super::{
-    FileSnapshot, Invocation, list_items::resolve_by_item, matching_calls, snapshot_for,
-    values::values_for,
+    FileSnapshot, Invocation, grpc_stubs::RESOLVED, list_items::resolve_by_item, matching_calls,
+    snapshot_for, values::values_for,
 };
 use crate::extraction::{
     grpc_message_edges::client_service_name,
@@ -43,7 +43,7 @@ pub(super) fn resolve_invocation(
     if !visited.insert(visit_key) {
         return resolved;
     }
-    let parent_calls = matching_calls(parent, invocation.file, files);
+    let parent_calls = matching_calls(edge, parent, invocation.file, files);
     if parent_calls.is_empty() {
         return resolved;
     }
@@ -205,7 +205,7 @@ fn grpc_destinations(
     known_values: &HashMap<String, Vec<String>>,
     files: &[FileSnapshot],
 ) -> Vec<String> {
-    if edge.protocol != CommunicationProtocol::Grpc {
+    if edge.protocol != CommunicationProtocol::Grpc || edge.destination.starts_with(RESOLVED) {
         return vec![edge.destination.clone()];
     }
     let Some((receiver, method)) = edge.destination.split_once('/') else {

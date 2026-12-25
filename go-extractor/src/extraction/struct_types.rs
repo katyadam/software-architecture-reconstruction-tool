@@ -34,6 +34,9 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
                     let name = spec.child_by_field_name("name");
                     let body = spec.child_by_field_name("type");
                     let body = body.filter(|body| body.kind() == "struct_type");
+                    types
+                        .mentioned
+                        .extend(name.map(|n| node_text(n, code).to_string()));
                     if let Some((name, body)) = name.zip(body) {
                         let name = node_text(name, code).to_string();
                         types.constants.insert(name, fields(body, code));

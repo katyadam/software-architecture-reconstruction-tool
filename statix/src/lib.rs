@@ -30,6 +30,7 @@ pub mod env_lookup;
 pub mod error;
 pub mod expr;
 pub mod go;
+pub mod grpc_services;
 pub mod helper_text;
 pub mod identifiers;
 pub mod import_graph;
