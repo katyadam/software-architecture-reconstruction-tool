@@ -1,0 +1,153 @@
+//! `requests.request(method, url)`: the method is an argument of the call (#314).
+
+use super::python_attributes::evaluated;
+
+/// Method and target of each call in `code`, after a line with the import and the host.
+fn found(code: &str) -> Vec<String> {
+    let code = format!("import requests\nHOST = 'http://beta'\nVERB = 'GET'\n{code}\n");
+    let calls = evaluated(&[("svc/m.py", &code)]).restcalls.into_iter();
+    let found = calls.map(|call| format!("{} {}", call.http_method.as_str(), call.target_uri));
+    let mut found: Vec<_> = found.collect();
+    found.sort();
+    found
+}
+
+fn in_function(body: &str) -> Vec<String> {
+    found(&format!("def go(item, flag, options=None):\n    {body}"))
+}
+
+#[test]
+fn forms_of_the_call() {
+    for call in [
+        "requests.request('GET', HOST + '/items')",
+        "requests.request('get', f'{HOST}/items')",
+        "requests.request(method='GET', url=HOST + '/items')",
+        "requests.request(url=HOST + '/items', method='GET')",
+        "requests.request('GET', url='http://beta/items', timeout=3)",
+        "session.request('GET', '{}/items'.format(HOST))",
+        "request('GET', '%s/items' % HOST)",
+        "httpx.stream('GET', HOST + '/items')",
+        "client.request(HOST + '/items', item, method='GET')",
+        "client.request(HOST + '/items', method=VERB)",
+    ] {
+        assert_eq!(in_function(call), ["GET http://beta/items"], "{call}");
+    }
+}
+
+#[test]
+fn forms_of_the_method() {
+    let request = |method: &str| format!("requests.request({method}, HOST + '/items')");
+    for method in [
+        "VERB",
+        "VERB.upper()",
+        "HTTPMethod.GET",
+        "HTTPMethod.GET.value",
+    ] {
+        let got = in_function(&request(method));
+        assert_eq!(got, ["GET http://beta/items"], "{method}");
+    }
+    let local = format!("verb = 'post'\n    {}", request("verb.upper()"));
+    assert_eq!(in_function(&local), ["POST http://beta/items"]);
+    let both = format!(
+        "verb = 'GET'\n    if flag:\n        verb = 'PUT'\n    {}",
+        request("verb")
+    );
+    let expected = ["GET http://beta/items", "PUT http://beta/items"];
+    assert_eq!(in_function(&both), expected);
+}
+
+#[test]
+fn an_unknown_method_needs_a_known_host() {
+    let known = in_function("requests.request(item, HOST + '/items')");
+    assert_eq!(known, ["UNKNOWN http://beta/items"]);
+    let setting = "M = os.getenv('M', 'GET')\ndef go():\n    requests.request(M, HOST + '/items')";
+    assert_eq!(found(setting), known);
+    for call in [
+        "requests.request(item, '/items')",
+        "handler.request(item, flag)",
+        "nc.request(item, b'/items')",
+        "handler.request(options, '/items')",
+        "session.request(item, 'http://' + flag + '/items')",
+    ] {
+        assert_eq!(in_function(call), [""; 0], "{call}");
+    }
+}
+
+#[test]
+fn other_functions_with_this_name() {
+    for call in [
+        "nc.request('help.please', b'/items')",
+        "rpc.request('items/get', 'http://beta/items')",
+        "handler.request(item)",
+        "request.stream()",
+        "requests.request('GET')",
+        "requests.request('GET', headers=item)",
+        "requests.request('GET', **item)",
+        "requests.request(*item)",
+        "rpc.request(HOST, 'http://beta/items')",
+        "config.get('delete', '/items')",
+    ] {
+        assert_eq!(in_function(call), [""; 0], "{call}");
+    }
+}
+
+/// The URL of `urllib.request.Request` stays the first argument.
+#[test]
+fn request_object_with_a_method() {
+    let code = "from urllib.request import Request\ndef go():\n    Request('{}/items'.format(HOST), method='PUT')";
+    assert_eq!(found(code), ["PUT http://beta/items"]);
+}
+
+const CALL: &str = "def call(method, path):\n    return requests.request(method, HOST + path)\n\n";
+
+#[test]
+fn a_wrapper_gets_method_and_path() {
+    let items = |method: &str| format!("{method} http://beta/items");
+    for (callers, expected) in [
+        ("call('GET', '/items')", vec![items("GET")]),
+        (
+            "call(path='/items', method='delete')",
+            vec![items("DELETE")],
+        ),
+        (
+            "call('GET', '/items')\ncall('POST', '/items')",
+            vec![items("GET"), items("POST")],
+        ),
+        (
+            "def get(path):\n    return call('GET', path)\n\nget('/items')",
+            vec![items("GET")],
+        ),
+        (
+            "def go(verb):\n    call(verb, '/items')",
+            vec![items("UNKNOWN")],
+        ),
+    ] {
+        assert_eq!(found(&format!("{CALL}{callers}")), expected, "{callers}");
+    }
+}
+
+#[test]
+fn a_wrapper_gets_method_and_url() {
+    for (wrapper, caller) in [
+        ("method, url", "call('GET', HOST + '/items')"),
+        ("url, method='GET'", "call(HOST + '/items')"),
+    ] {
+        let code = format!(
+            "def call({wrapper}):\n    return requests.request(method.upper(), url)\n\n{caller}"
+        );
+        assert_eq!(found(&code), ["GET http://beta/items"], "{code}");
+    }
+}
+
+/// `self.request(..)` is no second call.
+#[test]
+fn a_client_with_its_own_request() {
+    let client = "class Client:\n    def __init__(self, base):\n        self.base = base\n\n    def request(self, method, path):\n        return requests.request(method, self.base + path)\n\n    def items(self):\n        return self.request('GET', '/items')\n\n    def get(self, path):\n        return self.request('GET', path)\n\n";
+    for call in ["items()", "get('/items')", "request('GET', '/items')"] {
+        let code = format!("{client}def go():\n    c = Client(HOST)\n    c.{call}");
+        let mut got = found(&code);
+        // Without a caller of `get`.
+        got.retain(|call| !call.ends_with("{path}"));
+        assert_eq!(got, ["GET http://beta/items"], "{call}");
+    }
+}

@@ -45,7 +45,7 @@ pub fn bind_helpers<'a>(
         }
     }
     for call in &file.raw_restcalls {
-        if let Some(url) = url_argument(&call.call_arguments).and_then(parse_expression) {
+        if let Some(url) = url_argument(call).and_then(parse_expression) {
             binder.expr(&url, &Scope::of_caller(file, &call.function_hash));
         }
     }

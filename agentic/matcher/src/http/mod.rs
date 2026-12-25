@@ -82,7 +82,7 @@ pub fn candidates<'a>(
 /// Candidate with its tag and endpoint path segments.
 type Found<'a, 's> = (&'a ConnectionPoint, MatchTag, Vec<&'s str>);
 
-/// Same-method endpoints in the services `call` can reach; true when its host limits them.
+/// Endpoints with the method of `call`, if it is known, in the services `call` can reach; true when its host limits them.
 fn scope<'a>(
     call: &ConnectionPoint,
     target: &str,
@@ -95,7 +95,7 @@ fn scope<'a>(
         endpoints
             .iter()
             .copied()
-            .filter(|e| method(e) == method(call))
+            .filter(|e| method(call).is_none() || method(e) == method(call))
             // Unassigned receivers have no service to link to, as for RPC and channels.
             .filter(|e| !e.service.0.is_empty())
     };

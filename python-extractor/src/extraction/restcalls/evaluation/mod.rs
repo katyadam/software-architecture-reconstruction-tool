@@ -4,6 +4,7 @@ mod generated_constructors;
 pub mod helper_calls;
 mod helpers;
 mod made_objects;
+pub mod method_argument;
 pub mod method_call;
 pub(crate) mod methods;
 mod names;

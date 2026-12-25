@@ -108,7 +108,7 @@ pub fn call_operands(
         files,
         reaches: &|object, callee| is_visible(object, &callee.metadata, file, files),
     };
-    url_argument(&call.call_arguments)
+    url_argument(call)
         .filter(|raw| raw.contains(['(', '%']))
         .and_then(parse_expression)
         .map(|url| bind_url(&url, &call.function_hash, file, files))
@@ -205,7 +205,7 @@ fn path_of(uri: &str) -> Option<&str> {
 }
 
 /// Each text that has one value of every part.
-fn combine(parts: Vec<ResolvedPart>) -> Vec<String> {
+pub(super) fn combine(parts: Vec<ResolvedPart>) -> Vec<String> {
     parts.into_iter().fold(vec!["".to_string()], |acc, parts| {
         acc.iter()
             .flat_map(|base| parts.iter().map(move |part| format!("{base}{part}")))
@@ -214,7 +214,7 @@ fn combine(parts: Vec<ResolvedPart>) -> Vec<String> {
     })
 }
 
-fn get_resolved_parts(
+pub(super) fn get_resolved_parts(
     template: &str,
     analysis_result: &AnalysisResult,
     enums_map: &HashMap<String, Vec<String>>,

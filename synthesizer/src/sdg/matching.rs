@@ -70,7 +70,7 @@ const DISSIMILARITY_PERCENT: f32 = 0.3;
 /// Candidate with its tag and endpoint path segments.
 type Found<'a, 's> = (&'a AssignedEndpoint, MatchTag, Vec<&'s str>);
 
-/// Same-method endpoints in the services `call` can reach; true when its host limits them.
+/// Endpoints with the method of `call`, if it is known, in the services `call` can reach; true when its host limits them.
 fn scope<'a>(
     call: &AssignedRestCall,
     endpoints: &'a [AssignedEndpoint],
@@ -82,7 +82,7 @@ fn scope<'a>(
     let same_method = || {
         endpoints
             .iter()
-            .filter(|e| e.data.http_method == call.data.http_method)
+            .filter(|e| call.data.http_method.can_be(e.data.http_method))
     };
     let owns_host = |e: &AssignedEndpoint, host: &str| {
         e.service.name != own.name
@@ -732,5 +732,17 @@ mod tests {
             "http://beta:8080users/v1/{a}",
             "/users/v1/{x}"
         ));
+    }
+
+    #[test]
+    fn unknown_method_reaches_every_endpoint_with_the_path() {
+        let eps = [
+            ep(&svc("beta", 8080), HttpMethod::GET, "/items"),
+            ep(&svc("beta", 8080), HttpMethod::POST, "/items"),
+            ep(&svc("beta", 8080), HttpMethod::GET, "/orders"),
+        ];
+        let c = call(HttpMethod::Unknown, "http://beta:8080/items");
+        let items = ("/items".to_string(), MatchTag::Exact);
+        assert_eq!(run(&c, &eps), vec![items.clone(), items]);
     }
 }

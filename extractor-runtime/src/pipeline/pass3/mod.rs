@@ -4,6 +4,7 @@ mod environment;
 pub(crate) mod language_backend;
 mod llm_enhance;
 mod messages;
+mod request_methods;
 mod restcalls;
 mod route_prefixes;
 mod values;
