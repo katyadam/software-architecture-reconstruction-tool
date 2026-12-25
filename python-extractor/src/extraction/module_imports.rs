@@ -1,6 +1,7 @@
 //! Import edges between Python files: an import leads to the module it loads the name from.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use models::ir::language_rules::ImportEdge;
@@ -46,13 +47,19 @@ type Loaded<'a> = (&'a TypedFileRecord, bool);
 pub(crate) struct Modules<'a> {
     by_path: HashMap<&'a Path, &'a TypedFileRecord>,
     installed: Vec<PathBuf>,
+    /// Of all directories and files, without the ending: most imports are of libraries, and not
+    /// worth a look in every root.
+    names: HashSet<&'a OsStr>,
 }
 
 impl<'a> Modules<'a> {
     pub fn new(files: impl Iterator<Item = &'a TypedFileRecord>, installed: Vec<PathBuf>) -> Self {
         let by_path = files.map(|f| (Path::new(f.file_path.as_str()), f));
+        let by_path: HashMap<&Path, _> = by_path.collect();
+        let paths = by_path.keys();
         Self {
-            by_path: by_path.collect(),
+            names: paths.flat_map(|p| p.iter().chain(p.file_stem())).collect(),
+            by_path,
             installed,
         }
     }
@@ -90,7 +97,9 @@ impl<'a> Modules<'a> {
         let name = import.orig_name.as_str();
         let path = module.trim_start_matches('.').replace('.', "/");
         let in_root = |root: &Path| self.named(&root.join(&path), name, hops);
+        let first = path.split('/').next().unwrap_or(&path);
         match module.len() - module.trim_start_matches('.').len() {
+            0 if !self.names.contains(OsStr::new(first)) => None,
             0 => self.roots_around(importer).find_map(in_root).or_else(|| {
                 let found: Vec<_> = self.installed.iter().filter_map(|r| in_root(r)).collect();
                 (found.len() == 1).then(|| found[0])
