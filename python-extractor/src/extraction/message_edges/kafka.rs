@@ -1,3 +1,9 @@
+//! Kafka in Python: the calls here, what they are made on in modules of their own.
+
+mod library_objects;
+mod parameters;
+pub mod receivers;
+
 use models::{
     Argument, CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge,
     MessageRole,

@@ -43,6 +43,7 @@ impl IdentificationBackend for PythonBackend {
 
     fn resolve_project_edges(&self, files: &mut [TypedFileRecord]) {
         python_extractor::extraction::message_edges::grpc::resolve(files);
+        python_extractor::extraction::message_edges::kafka::receivers::drop_foreign(files);
     }
 }
 
