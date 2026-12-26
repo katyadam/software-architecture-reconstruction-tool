@@ -4,6 +4,7 @@ use go_extractor::extraction::restcalls::evaluation::uri_generator::generate_tar
 use java_extractor::extraction::calls::helper_calls::{
     bind_call as java_bind_call, bind_helpers as java_bind_helpers,
 };
+use java_extractor::extraction::objects::Objects as JavaObjects;
 use java_extractor::extraction::restcalls::evaluation::{
     uri_generator::generate_target_uris as java_generate_target_uris,
     url_sources::call_operands as java_call_operands,
@@ -184,7 +185,7 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     // The generator writes them itself.
     with_holes: str::to_string,
     parsed: statix::java::parser::parse_expression,
-    objects: |_| None,
+    objects: |files| Some(Rc::new(JavaObjects::new(files))),
     env_lookup: |_| None,
     value_source: |_| None,
     env_use: |_| EnvUse::default(),

@@ -9,6 +9,7 @@ use models::{CallStatement, Callable};
 use crate::extraction::calls::targets::{Callers, passed_arguments};
 use crate::extraction::constants::declaration;
 use crate::extraction::type_imports;
+use crate::parsing::calls::split_receiver_and_name;
 
 /// Headers are `Response doPreserve(String url)`: the neutral simple name fits.
 pub struct JavaRules;
@@ -46,6 +47,13 @@ impl LanguageRules for JavaRules {
         call: &CallStatement,
     ) -> Option<Vec<(String, String)>> {
         passed_arguments(callee, call)
+    }
+
+    fn receiver<'c>(&self, call: &'c str) -> Option<&'c str> {
+        match split_receiver_and_name(call)?.0 {
+            "" | "this" | "super" => Some("self"),
+            receiver => Some(receiver),
+        }
     }
 
     /// Any object can have a method of that name, so the types decide.
