@@ -60,8 +60,8 @@ async fn main() -> Result<()> {
         args.project_dir.is_dir(),
         "project directory does not exist"
     );
-    project_root::set(&args.project_dir);
     let config: ConfigurationData = read_json(&args.config_file)?;
+    project_root::set(&args.project_dir, config.base_dirs());
     let constants: Vec<(String, String)> = match &args.constants_file {
         Some(path) => read_json::<Constants>(path)?
             .constants

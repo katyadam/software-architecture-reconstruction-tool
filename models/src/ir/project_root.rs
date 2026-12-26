@@ -4,17 +4,55 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Written once, at the start of a CLI. The services have none: their paths are relative.
-static ROOT: OnceLock<PathBuf> = OnceLock::new();
+use crate::configuration::{is_rooted, match_from};
 
-/// Names the project of this process. Only the first call counts.
-pub fn set(root: &Path) {
-    let _ = ROOT.set(root.to_path_buf());
+struct Root {
+    path: PathBuf,
+    /// See `is_foreign`.
+    foreign: Vec<String>,
+}
+
+/// Written once, at the start of a CLI. The services have none: their paths are relative.
+static ROOT: OnceLock<Root> = OnceLock::new();
+
+/// Names the project of this process and the base directories of its services. Only the first
+/// call counts.
+pub fn set<'b>(root: &Path, bases: impl Iterator<Item = &'b str>) {
+    let _ = ROOT.set(Root {
+        path: root.to_path_buf(),
+        foreign: foreign(root, &bases.collect::<Vec<_>>()),
+    });
+}
+
+/// Does the directory above the project that is called `base` have nothing to do with it?
+pub fn is_foreign(base: &str) -> bool {
+    ROOT.get()
+        .is_some_and(|r| r.foreign.iter().any(|b| b == base))
+}
+
+/// The bases for `is_foreign`: with other services in the project, a directory further up is no
+/// service, nor is the root if the project has a directory of that name (`cart/cart`). Without
+/// others the project is the service itself, and that directory a package (`cart/cart/app.py`).
+fn foreign(root: &Path, bases: &[&str]) -> Vec<String> {
+    // Without a slash or `.` at its end.
+    let path = root.components().collect::<PathBuf>();
+    let path = path.to_string_lossy();
+    let inside = |base: &str| !is_rooted(base, &path) && root.join(base).exists();
+    let is_foreign = |base: &&&str| {
+        let above = match_from(base, &path, || path.len()).filter(|m| m.end > 0);
+        above.is_some_and(|m| !is_rooted(base, &path) && (m.end < path.len() || inside(base)))
+            && bases.iter().any(|other| other != *base && inside(other))
+    };
+    bases
+        .iter()
+        .filter(is_foreign)
+        .map(|b| b.to_string())
+        .collect()
 }
 
 /// The part of `path` below the project, else all of `path`.
 pub fn below(path: &str) -> &str {
-    ROOT.get().map_or(path, |root| below_root(root, path))
+    ROOT.get().map_or(path, |root| below_root(&root.path, path))
 }
 
 fn below_root<'p>(root: &Path, path: &'p str) -> &'p str {

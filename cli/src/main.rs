@@ -106,13 +106,13 @@ async fn main() -> Result<()> {
     if !args.project_dir.is_dir() {
         anyhow::bail!("Project directory does not exist!");
     }
-    project_root::set(&args.project_dir);
 
     let config_raw = fs::read_to_string(&args.config_file)
         .context("Failed to read configuration file from disk")?;
 
     let config: ConfigurationData = serde_json::from_str(&config_raw)
         .context("Failed to parse Configuration JSON - check your schema!")?;
+    project_root::set(&args.project_dir, config.base_dirs());
 
     let java_inputs = if args.wala_adapter_jar.is_some()
         && config.service_descriptions.iter().any(|s| {

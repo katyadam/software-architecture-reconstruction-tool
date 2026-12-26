@@ -4,9 +4,18 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::ir::project_root;
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ConfigurationData {
     pub service_descriptions: Vec<ServiceDescription>,
+}
+
+impl ConfigurationData {
+    pub fn base_dirs(&self) -> impl Iterator<Item = &str> {
+        let services = self.service_descriptions.iter();
+        services.map(|s| s.base_dir_path.as_str())
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema, Default, Clone)]
@@ -30,46 +39,73 @@ pub struct JavaAnalysisSettings {
 /// Where a base directory lies in the path of a file it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BaseMatch {
+    /// Ends below the project root, or is the root itself: `.`.
+    below: bool,
     depth: usize,
+    /// Bytes between the end of the base directory and the project root.
+    distance: usize,
     /// Byte offsets of the base directory in the path.
     pub start: usize,
     pub end: usize,
 }
 
 impl BaseMatch {
-    /// The highest rank owns the file: the deepest base, then the one nearest the path's start.
-    pub fn rank(&self) -> (usize, Reverse<usize>) {
-        (self.depth, Reverse(self.end))
+    /// The highest rank owns the file: a base below the project root, then the deepest base,
+    /// then the one nearest the root.
+    pub fn rank(&self) -> (bool, usize, Reverse<usize>) {
+        (self.below, self.depth, Reverse(self.distance))
     }
 }
 
 /// `base` in `file` by whole path components. The base may be a fragment of the path, unless
 /// both name the same start: `/x`, or `./x` for a file `./..`. `.` and the empty base hold
-/// every file.
+/// every file. A directory above the project may only happen to have the name of a service: one
+/// below it goes first, see also `project_root::is_foreign`.
 pub fn base_match(base: &str, file: &str) -> Option<BaseMatch> {
+    let root = || file.len() - project_root::below(file).len();
+    match_from(base, file, root).filter(|m| m.below || !project_root::is_foreign(base))
+}
+
+/// `base_match` where the first `root` bytes of `file` lead to the project.
+pub(crate) fn match_from(
+    base: &str,
+    file: &str,
+    root: impl FnOnce() -> usize,
+) -> Option<BaseMatch> {
     let wanted = components(base);
     let depth = wanted.len();
     if depth == 0 {
         return Some(BaseMatch {
+            below: true,
             depth,
+            distance: 0,
             start: 0,
             end: 0,
         });
     }
     let dirs = components(file);
-    let same = |w: &[(usize, &str)]| w.iter().zip(&wanted).all(|(d, b)| d.1 == b.1);
-    let from_here = |path: &str| path.split(['/', '\\']).next() == Some(".");
-    let rooted = base.starts_with(['/', '\\']) || (from_here(base) && from_here(file));
-    let at = dirs.windows(depth).position(same)?;
-    if rooted && at > 0 {
-        return None;
-    }
-    let (last, name) = dirs[at + depth - 1];
+    let same = |w: &&[(usize, &str)]| w.iter().zip(&wanted).all(|(d, b)| d.1 == b.1);
+    let end = |w: &[(usize, &str)]| w.last().map_or(0, |(at, name)| at + name.len());
+    let rooted = is_rooted(base, file);
+    // A rooted base starts where the path does.
+    let places = if rooted { 1 } else { dirs.len() };
+    let mut found = dirs.windows(depth).take(places).filter(same).peekable();
+    found.peek()?;
+    let root = root();
+    let dirs = found.clone().find(|w| end(w) > root).or(found.last())?;
     Some(BaseMatch {
+        below: end(dirs) > root,
         depth,
-        start: if rooted { 0 } else { dirs[at].0 },
-        end: last + name.len(),
+        distance: end(dirs).abs_diff(root),
+        start: if rooted { 0 } else { dirs[0].0 },
+        end: end(dirs),
     })
+}
+
+/// Do `base` and `file` name the same start?
+pub(crate) fn is_rooted(base: &str, file: &str) -> bool {
+    let from_here = |path: &str| path.split(['/', '\\']).next() == Some(".");
+    base.starts_with(['/', '\\']) || (from_here(base) && from_here(file))
 }
 
 /// Path components with their byte offsets, without empty ones and `.`.
@@ -234,6 +270,51 @@ mod tests {
         ] {
             assert_eq!(owner(file, &[base]).is_some(), holds, "{base} {file}");
         }
+    }
+
+    /// The base that owns `file` in a project at `root`.
+    fn owner_in<'b>(root: &str, file: &str, bases: &[&'b str]) -> Option<&'b str> {
+        let file = format!("{root}/{file}");
+        let found = |b: &&'b str| Some((match_from(b, &file, || root.len() + 1)?.rank(), *b));
+        let owner = bases.iter().filter_map(found).max_by_key(|(rank, _)| *rank);
+        owner.map(|(_, base)| base)
+    }
+
+    #[test]
+    fn a_base_below_the_project_wins() {
+        for root in ["/w/beta/shop", "/w/beta", "../beta", "beta"] {
+            for bases in [["alpha", "beta"], ["beta", "alpha"]] {
+                assert_eq!(owner_in(root, "alpha/x.py", &bases), Some("alpha"));
+                assert_eq!(owner_in(root, "beta/x.py", &bases), Some("beta"));
+                assert_eq!(owner_in(root, "beta/src/alpha/x.py", &bases), Some("beta"));
+            }
+            let nested = ["beta", "alpha", "alpha/beta"];
+            assert_eq!(
+                owner_in(root, "alpha/beta/x.py", &nested),
+                Some("alpha/beta")
+            );
+            assert_eq!(owner_in(root, "alpha/x.py", &nested), Some("alpha"));
+            assert_eq!(owner_in(root, "x.py", &["beta", "."]), Some("."));
+        }
+    }
+
+    #[test]
+    fn a_base_at_or_above_the_project_still_holds_it() {
+        assert_eq!(owner_in("x/cart", "a.py", &["cart"]), Some("cart"));
+        assert_eq!(
+            owner_in("x/cart", "job/a.py", &["cart", "job"]),
+            Some("job")
+        );
+        assert_eq!(
+            owner_in("/w/shop", "cart/a.py", &["shop/cart"]),
+            Some("shop/cart")
+        );
+        assert_eq!(owner_in("/w/shop", "a.py", &["/w/shop"]), Some("/w/shop"));
+        assert_eq!(
+            owner_in("/shop/cart", "a.py", &["shop", "cart"]),
+            Some("cart")
+        );
+        assert_eq!(owner_in("/w/shop", "w/shop/a.py", &["/shop"]), None);
     }
 
     #[test]
