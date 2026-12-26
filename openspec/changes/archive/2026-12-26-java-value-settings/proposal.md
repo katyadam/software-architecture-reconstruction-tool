@@ -18,7 +18,7 @@ A Java field or parameter with `@Value("${key}")` had no value in URLs (#298), a
 
 ## Secrets
 
-The output, and with it the input of an external model, contains URLs and destinations. So a setting whose key names a secret is never resolved, and URLs lose their user information. The rule goes by the key and also hits harmless settings like `token.service.url`; those stay unresolved.
+The output, and with it the input of an external model, contains URLs and destinations. So a setting whose key names a secret is never resolved, and URLs lose their user information. The rule goes by the key. One that names a channel or an address, like `kafka.topic.password-reset` or `token.service.url`, is no secret. A secret in the path of a URL (`slack.webhook.url`) is not covered.
 
 ## Capabilities
 
@@ -41,5 +41,5 @@ The output, and with it the input of an external model, contains URLs and destin
 | Settings of fields and parameters, and their binding | `java-extractor/src/extraction/spring_values.rs` |
 | Values for libraries | `java-extractor/src/extraction/properties/libraries.rs` (new) |
 | `DeclaredTypes.settings` | `models/src/ir/syntax.rs` |
-| Secrets | `models/src/placeholders.rs` |
+| Secrets | `models/src/placeholders/secrets.rs` (new) |
 | Call of the binding, unresolved placeholders | `extractor-runtime/src/pipeline/placeholders.rs` |

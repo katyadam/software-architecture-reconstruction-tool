@@ -44,7 +44,7 @@ A module without an application configuration SHALL get, for each key that it do
 - **THEN** the edge has the known topic `shop.orders.eu`
 
 ### Requirement: Secrets are no values
-A placeholder whose key names a secret SHALL have no value, neither from a file nor as a default, wherever placeholders are resolved. A key names a secret if it contains, in any case and with any separators, `password`, `passwd`, `pwd`, `secret`, `token`, `credential`, `passphrase`, or `api`, `access`, `private`, `encryption` or `signing` followed by `key`, or if its last part is `pass`. A plain `key` SHALL NOT, and neither SHALL the name of a Spring Cloud Stream binding. The user information of a URL, and the value of each query parameter that names a secret, SHALL be removed from a text with resolved placeholders. Literals in the source code are not covered.
+A placeholder whose key names a secret SHALL have no value, neither from a file nor as a default, wherever placeholders are resolved. A secret word is, in any case and with any separators, `password`, `passwd`, `pwd`, `secret`, `token`, `credential`, `passphrase`, or `api`, `access`, `private`, `encryption` or `signing` followed by `key`, or `pass` as a whole word. A key that ends in a secret word SHALL name a secret, unless the part after the last dot has more words and only an earlier part has a channel word. Any other key with a secret word SHALL name a secret, unless it has a channel word or an address word. Channel words are topic, queue, exchange, routing, binding, destination and channel; address words are url, uri, host, hostname, port, path, address and endpoint. They SHALL be compared as whole words, split at separators and camel case. The user information of a URL, and the value of each query parameter that names a secret, SHALL be removed from a text with resolved placeholders. Literals in the source code, and secrets in the path of a URL like `slack.webhook.url`, are not covered.
 
 #### Scenario: Key in a query
 - **WHEN** `api.key` is set and a class requests `base + "/items?api_key=" + key` with `@Value("${api.key}") String key`
@@ -57,3 +57,11 @@ A placeholder whose key names a secret SHALL have no value, neither from a file 
 #### Scenario: Routing key
 - **WHEN** a message goes to `${routing.key}` and `routing.key` is `orders`
 - **THEN** the edge has the known routing key `orders`
+
+#### Scenario: Channel with a name like a secret
+- **WHEN** a class sends to a setting with the key `kafka.topic.password-reset` and the value `password-resets`
+- **THEN** the edge has the known topic `password-resets`
+
+#### Scenario: Password of a host
+- **WHEN** a setting has the key `rabbitmq.host.password`
+- **THEN** it has no value

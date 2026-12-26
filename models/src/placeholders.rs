@@ -1,31 +1,17 @@
 //! `${key}` and `${key:default}` placeholders, resolved per module scope.
 //! Language-neutral: adapters supply the scopes, nothing here knows a framework.
 
+mod secrets;
+
 use std::collections::BTreeMap;
+
+use secrets::{names_secret, without_secrets};
 
 /// Property key -> value.
 pub type Properties = BTreeMap<String, String>;
 
 /// Start of a placeholder.
 pub const OPEN: &str = "${";
-/// Parts of keys whose values are secret, in lower case and without separators. Not a plain
-/// `key`: `routing.key`.
-const SECRETS: &[&str] = &[
-    "password",
-    "passwd",
-    "pwd",
-    "secret",
-    "token",
-    "credential",
-    "passphrase",
-    "apikey",
-    "accesskey",
-    "privatekey",
-    "encryptionkey",
-    "signingkey",
-];
-/// Keys with names of channels, like `passwordReset-out-0`.
-const BINDINGS: &str = "spring.cloud.stream.bindings.";
 /// Bounds nested and self-referencing placeholders.
 const MAX_DEPTH: usize = 8;
 
@@ -79,40 +65,6 @@ fn normalize(path: &str) -> String {
 /// Replaces each placeholder by its value, else its default, else its bare key.
 pub fn expand(raw: &str, properties: Option<&Properties>) -> String {
     expand_at(raw, properties, 0, &mut Missing::default())
-}
-
-/// Does `text`, like `api.key`, `api-key`, `apiKey` or `API_KEY`, name a secret? Values reach the
-/// output and external models, so a secret never becomes one.
-fn names_secret(text: &str) -> bool {
-    let letters = text.chars().filter(|c| c.is_alphanumeric());
-    let letters = letters.collect::<String>().to_lowercase();
-    let last = text.rsplit(['.', '-', '_']).next().unwrap_or_default();
-    last.eq_ignore_ascii_case("pass") || SECRETS.iter().any(|secret| letters.contains(secret))
-}
-
-/// `http://user:password@host/a?token=x` -> `http://host/a?token=`.
-fn without_secrets(text: &str) -> String {
-    let parts: Vec<&str> = text.split("://").collect();
-    let is_url = parts.len() > 1;
-    let cleaned = parts.iter().enumerate().map(|(i, part)| {
-        let end = part.find(['/', '?', '#']).unwrap_or(part.len());
-        let user = part[..end].rfind('@');
-        let user = user.filter(|at| i > 0 || !is_url && part[..*at].contains(':'));
-        without_secret_parameters(&part[user.map_or(0, |at| at + 1)..])
-    });
-    cleaned.collect::<Vec<_>>().join("://")
-}
-
-/// `text` with no value for each `name=value` whose name is one of a secret.
-fn without_secret_parameters(text: &str) -> String {
-    let pairs = text.split_inclusive(['?', '&']);
-    let cleaned = pairs.map(|pair| match pair.split_once('=') {
-        Some((name, value)) if names_secret(name) => {
-            format!("{name}={}", if value.ends_with('&') { "&" } else { "" })
-        }
-        _ => pair.to_string(),
-    });
-    cleaned.collect()
 }
 
 /// Like `expand`, but a placeholder with neither value nor default stays: `${key}`. What it
@@ -190,7 +142,7 @@ fn lookup(
         keep: missing.keep,
     };
     let key = expand_at(key, properties, depth + 1, &mut unknown_key);
-    let is_secret = names_secret(&key) && !key.starts_with(BINDINGS);
+    let is_secret = names_secret(&key);
     let default = default.filter(|_| !is_secret);
     match properties.and_then(|p| p.get(key.trim())) {
         Some(value) if !is_secret => {
