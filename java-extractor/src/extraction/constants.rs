@@ -65,7 +65,8 @@ pub fn declaration<'a>(
 const MAX_DECLARATIONS: usize = 64;
 
 /// Text of the constant or field `name`, see [`declaration`]; `None` unless all it is built from
-/// is known and nothing can change it; an HTTP method is its own source. `method`: hash of the method the name is written in.
+/// is known and nothing can change it. All of `HttpMethod.GET` is its own source, a part of a text
+/// is not known. `method`: hash of the method the name is written in.
 pub fn text<'a>(
     name: &str,
     class: &str,
@@ -75,7 +76,9 @@ pub fn text<'a>(
     index: &TypeIndex<'a>,
 ) -> Option<String> {
     let scopes = [method, class];
-    text_within(name, &scopes, file, files, index, &mut 0)
+    let text = text_within(name, &scopes, file, files, index, &mut 0)?;
+    let is_text = !text.contains("HttpMethod.") || http_methods::named_in(&text).is_some();
+    is_text.then_some(text)
 }
 
 /// `scopes`: what the name is written in, see [`is_hidden`]; the last one is a type.

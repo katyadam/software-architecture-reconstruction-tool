@@ -48,6 +48,12 @@ fn known_method() {
         ("m", "HttpMethod m = verb();", put, &["PUT"]),
         ("verb()", "", put, &["PUT"]),
         ("Verbs.READ", "", "", &["GET"]),
+        (
+            "same(HttpMethod.PUT)",
+            "",
+            "HttpMethod same(HttpMethod x) { return x; }",
+            &["PUT"],
+        ),
         ("HttpMethod.valueOf(\"PUT\")", "", "", &["PUT"]),
         (
             "M",
@@ -82,6 +88,7 @@ fn known_method() {
 fn unknown_method_gives_no_call_unless_the_source_mentions_one() {
     let choice =
         "HttpMethod verb(int i) { if (i > 0) return HttpMethod.GET; return HttpMethod.POST; }";
+    let text = "String text(int i) { if (i > 0) return \"GET\"; return \"POST\"; }";
     let reset = "private HttpMethod m = HttpMethod.GET; void set(HttpMethod x) { m = x; }";
     check(&[
         ("p", "", "", &[]),
@@ -91,6 +98,13 @@ fn unknown_method_gives_no_call_unless_the_source_mentions_one() {
         ("verb(0)", "", choice, &[]),
         // Constants of a class that the file does not name.
         ("M", "", "", &[]),
+        ("HttpMethod.valueOf(text(1))", "", text, &[]),
+        (
+            "m",
+            "String t = text(1); HttpMethod m = HttpMethod.valueOf(t);",
+            text,
+            &[],
+        ),
         ("HttpMethod.valueOf(TEXT)", "", "", &[]),
         // The passed value decides on the branch.
         (
@@ -112,6 +126,17 @@ fn method_and_url_belong_together() {
         r#"{send} void go() {{ send(HttpMethod.GET, "http://a", "/x"); send(HttpMethod.POST, "http://b", "/y"); }}"#
     ));
     assert_eq!(found, ["GET http://a/x", "POST http://b/y"]);
+    // The guess from the name only counts where the method is not known.
+    let found = calls(
+        r#"void send(HttpMethod targetMethod, String url) { rest.exchange(url, targetMethod, null, X.class); }
+        void go() { send(HttpMethod.POST, "http://a/x"); send(q.read(), "http://b/y"); }"#,
+    );
+    assert_eq!(found, ["GET http://b/y", "POST http://a/x"]);
+    // `m` in the URL is no variable.
+    let found = calls(
+        r#"void go() { HttpMethod m = HttpMethod.PUT; if (x) { m = HttpMethod.GET; } rest.exchange("http://b/m", m, null, X.class); }"#,
+    );
+    assert_eq!(found, ["GET http://b/m", "PUT http://b/m"]);
     let set = r#"HttpMethod m; String u; if (x) { m = HttpMethod.GET; u = "http://a"; } else { m = HttpMethod.POST; u = "http://b"; }"#;
     let own = format!("void go() {{ {set} rest.exchange(u + \"/x\", m, null, X.class); }}");
     let passed = format!("{send} void go() {{ {set} send(m, u, \"/x\"); }}");
@@ -135,4 +160,21 @@ fn helper_of_the_url_is_found_by_the_type_of_the_method() {
         ));
         assert_eq!(found, ["GET http://b/x"], "{argument}");
     }
+}
+
+#[test]
+fn unknown_method_of_a_caller_in_another_file() {
+    let client = "package p; class Client { RestTemplate rest; void load(HttpMethod p) { if (p == null) p = HttpMethod.GET; rest.exchange(\"http://b/x\", p, null, X.class); } }";
+    let user =
+        "package p; class User { Client client; void go() { client.load(HttpMethod.POST); } }";
+    let files = [("svc/Client.java", client), ("svc/User.java", user)];
+    assert!(evaluated(&files).restcalls.is_empty());
+}
+
+#[test]
+fn method_in_the_text_of_a_constant() {
+    let found = calls(
+        r#"static final String P = HttpMethod.GET + "/x"; void go() { rest.getForObject("http://b/" + P, X.class); }"#,
+    );
+    assert_ne!(found, ["GET http://b/HttpMethod.GET/x"]);
 }

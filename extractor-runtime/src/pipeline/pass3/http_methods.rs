@@ -86,7 +86,9 @@ pub(super) fn reads_choice(source: &str, names: &Env) -> bool {
         }
     }
     let in_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.' | '$');
-    let mut read = source.split(|c| !in_name(c)).chain([source]);
+    // Without what is in quotes.
+    let code = source.split('"').step_by(2);
+    let mut read = code.flat_map(|c| c.split(|c| !in_name(c))).chain([source]);
     read.any(|name| names.get(name).is_some_and(|(_, value)| is_choice(value)))
 }
 
@@ -116,17 +118,33 @@ pub(super) fn known_calls(
     {
         return with(only);
     }
-    if let Some(mentioned) = mentioned.map(with) {
-        let has_url = |(call, _): &&Evaluated| {
-            let mut known = results.iter().map(|(known, _)| &known.target_uri);
-            known.any(|uri| *uri == call.target_uri)
+    if let Some(mut mentioned) = mentioned.map(with) {
+        // Per URL: its known methods, unless one of them is not known.
+        let is_sure = |(call, _): &Evaluated| {
+            let mut at = (results.iter()).filter(|(known, _)| known.target_uri == call.target_uri);
+            at.clone().next().is_some() && !at.any(|result| is_unknown(result))
         };
-        if is_open || !calls_of(&mentioned).iter().all(has_url) {
-            return mentioned;
+        if calls_of(&mentioned).into_iter().all(is_sure) && !is_open {
+            return by_value;
         }
+        if mentioned.passed.is_empty() == by_value.passed.is_empty() {
+            for (all, known) in [
+                (&mut mentioned.passed, &by_value.passed),
+                (&mut mentioned.found, &by_value.found),
+            ] {
+                all.retain(|(call, _)| !is_sure(call));
+                all.extend(known.iter().filter(|(call, _)| is_sure(call)).cloned());
+            }
+        }
+        return mentioned;
     }
+    let had_passed = !by_value.passed.is_empty();
     by_value.passed.retain(|(result, _)| !is_unknown(result));
     by_value.found.retain(|(result, _)| !is_unknown(result));
+    // Without the callers these would count.
+    if had_passed && by_value.passed.is_empty() {
+        by_value.found.clear();
+    }
     by_value
 }
 

@@ -42,16 +42,42 @@ pub(in crate::extraction) fn method_text(expr: &Expr, at: &ServiceLookups) -> Op
             Expr::Var(class) => named_in(&format!("{class}.{field}")),
             _ => None,
         },
+        // An argument.
+        Expr::Var(name) => named_in(name),
         _ => None,
     };
     let method = method.or_else(|| named_in(&at.constant(expr)?))?;
     Some(Expr::Literal(method.as_str().to_string()))
 }
 
-/// Does `helper` give a method that its arguments or its object can decide on? Which one a call
-/// gets is not known.
+/// Does `helper` give a method, or its text, that its arguments or its object can decide on? Which
+/// one a call gets is not known.
 pub(super) fn is_choice(helper: &ParsedCallable) -> bool {
+    let statements = &helper.ast.statements;
     let is_branch = |stmt: &Stmt| matches!(stmt, Stmt::If { .. } | Stmt::TryCatch { .. });
-    helper.metadata.return_type.as_deref().is_some_and(is_type)
-        && helper.ast.statements.iter().any(is_branch)
+    statements.iter().any(is_branch)
+        && (helper.metadata.return_type.as_deref().is_some_and(is_type) || has_text(statements))
+}
+
+/// Do `statements` read the text of a method: `return "GET";`?
+fn has_text(statements: &[Stmt]) -> bool {
+    let is_text = |value: &Expr| match value {
+        Expr::Literal(text) => HttpMethod::ALL.iter().any(|method| method.as_str() == text),
+        _ => false,
+    };
+    statements.iter().any(|stmt| match stmt {
+        Stmt::Declaration { value, .. } | Stmt::Assignment { value, .. } | Stmt::Return(value) => {
+            is_text(value)
+        }
+        Stmt::If {
+            then_branch: first,
+            else_branch,
+            ..
+        } => has_text(first) || has_text(else_branch.as_deref().unwrap_or_default()),
+        Stmt::TryCatch {
+            try_branch,
+            catch_branch,
+        } => has_text(try_branch) || has_text(catch_branch),
+        _ => false,
+    })
 }
