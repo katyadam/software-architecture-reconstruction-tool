@@ -13,7 +13,7 @@ use tree_sitter::{Node, Parser};
 use crate::extraction::{
     assignments::map::get_assignments_map,
     callables::extractor::CallablesExtractor,
-    calls::extractor::CallStatementsExtractor,
+    calls::{declared_names, extractor::CallStatementsExtractor},
     endpoints::{
         declaring_type::declared_types,
         file_endpoints,
@@ -109,7 +109,8 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         entities.ok_or_else(|| ExtractionError::Process("Entities extraction failed".into()))?;
     let callables =
         callables.ok_or_else(|| ExtractionError::Process("Callables extraction failed".into()))?;
-    let calls = calls.ok_or_else(|| ExtractionError::Process("Calls extraction failed".into()))?;
+    let mut calls =
+        calls.ok_or_else(|| ExtractionError::Process("Calls extraction failed".into()))?;
 
     let mut declared_types = file_types(tree.root_node(), code);
     declared_types.sent = message_edges::rabbitmq_payloads::sent(&tree, code);
@@ -132,6 +133,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 
     let raw_message_edges = message_edges::identify(&calls, &assignments, code, &tree, file_name);
     let raw_message_edges = spring_values::name_settings(raw_message_edges, &declared_types);
+    declared_names::record(&tree, code, &mut calls);
 
     Ok(FileRecord {
         file_path: file_name.to_string(),

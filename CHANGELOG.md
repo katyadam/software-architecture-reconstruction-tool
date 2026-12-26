@@ -41,6 +41,7 @@
 
 ## Fixes
 
+- Java: REST calls on clients in parameters, lambdas, `var`, `this.x` and fields of records, enums and interfaces; the innermost declaration of a name decides (#219)
 - Python: adjacent string literals in assignments are joined (#86)
 - Python: branch-local variables in if/elif/else (#89)
 - Python: no crash on a lone quote part in a REST call target (#56)
