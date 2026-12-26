@@ -49,7 +49,7 @@ fn attributes_as(name: &str, object: &str, seen: &Object) -> Vec<(String, Vec<St
 }
 
 /// The parameters of `function` in `file` that can be objects for a result made of `sources`: one
-/// of them or a variable names it.
+/// of them, or a variable in them, reads an attribute or is the parameter itself.
 pub(super) fn possible_objects(
     function: &ParsedCallable,
     file: &TypedFileRecord,
@@ -59,20 +59,39 @@ pub(super) fn possible_objects(
     let header = &function.metadata.name;
     let own = |scope: &Scope| matches!(scope, Scope::Function(name) if name.starts_with(header));
     let variables = file.assignments.iter().filter(|(key, _)| own(&key.scope));
-    let variables = variables.map(|(_, variable)| &variable.value);
-    let sources: Vec<_> = sources.iter().chain(variables).collect();
-    let is_read = |name: &str| sources.iter().any(|source| names(source, name));
+    let mut left: Vec<_> = variables
+        .map(|(key, variable)| (&key.variable_name, &variable.value))
+        .collect();
+    let mut read: Vec<&String> = sources.iter().collect();
+    let mut at = 0;
+    while let Some(source) = read.get(at).copied() {
+        let is_read = |(name, _): &(&String, &String)| names(source, name).next().is_some();
+        let (found, others): (Vec<_>, Vec<_>) = left.into_iter().partition(is_read);
+        left = others;
+        read.extend(found.into_iter().map(|(_, value)| value));
+        at += 1;
+    }
+    let is_object = |name: &str| {
+        let has_attribute = |source: &str| names(source, name).any(|rest| rest.starts_with('.'));
+        read.iter()
+            .any(|source| source.trim() == name || has_attribute(source))
+    };
     let parameters = function.metadata.parameters.iter().map(|p| &p.name);
-    let read = parameters.filter(|name| is_read(name));
-    read.filter(|name| count_bindings(&function.ast.statements, name) == 0)
+    let objects = parameters.filter(|name| is_object(name));
+    objects
+        .filter(|name| count_bindings(&function.ast.statements, name) == 0)
         .cloned()
         .collect()
 }
 
-/// Is `name` a whole word in `source`?
-fn names(source: &str, name: &str) -> bool {
+/// What follows each place where `name` is a whole word in `source`.
+fn names<'s>(source: &'s str, name: &'s str) -> impl Iterator<Item = &'s str> {
     let is_part = |c: char| c.is_alphanumeric() || c == '_';
-    source.split(|c| !is_part(c)).any(|word| word == name)
+    source.match_indices(name).filter_map(move |(at, _)| {
+        let rest = &source[at + name.len()..];
+        let is_word = !source[..at].ends_with(is_part) && !rest.starts_with(is_part);
+        is_word.then_some(rest)
+    })
 }
 
 /// Those of `objects` that can be `object`: with the same attributes, else with no other value of
