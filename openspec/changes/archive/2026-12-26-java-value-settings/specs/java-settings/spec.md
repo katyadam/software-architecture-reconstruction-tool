@@ -18,7 +18,7 @@ A Java field, or a parameter of a method or constructor, with `@Value` and a tex
 - **THEN** the edge has the known topic `orders.x`
 
 ### Requirement: A setting without a value stays unresolved
-A setting without a value and default SHALL have no known value, and neither SHALL a Spring expression `#{..}`. A value that names a loopback or public host SHALL count as unknown in expressions, so that a call is still found by its path.
+A setting without a value and default SHALL have no known value, and neither SHALL a Spring expression `#{..}`. A value that names a loopback host, or a public host with a scheme, port or path, SHALL count as unknown in expressions, so that a call is still found by its path. A bare dotted value SHALL be known: it can be a topic.
 
 #### Scenario: Missing key
 - **WHEN** a class sends to a field with `@Value("${app.topic}")`, no file of its module sets `app.topic`, and another service consumes from the topic `app.topic`
@@ -38,3 +38,22 @@ A module without an application configuration SHALL get, for each key that it do
 #### Scenario: Same value
 - **WHEN** both services set the topic to `orders`
 - **THEN** the topic is `orders`
+
+#### Scenario: Dotted topic
+- **WHEN** the setting of `topic` is `shop.orders.eu` and a class calls its method `emit(topic)`, which sends to its parameter
+- **THEN** the edge has the known topic `shop.orders.eu`
+
+### Requirement: Secrets are no values
+A placeholder whose key names a secret SHALL have no value, neither from a file nor as a default, wherever placeholders are resolved. A key names a secret if it contains, in any case and with any separators, `password`, `passwd`, `pwd`, `secret`, `token`, `credential`, `passphrase`, or `api`, `access`, `private`, `encryption` or `signing` followed by `key`, or if its last part is `pass`. A plain `key` SHALL NOT, and neither SHALL the name of a Spring Cloud Stream binding. The user information of a URL, and the value of each query parameter that names a secret, SHALL be removed from a text with resolved placeholders. Literals in the source code are not covered.
+
+#### Scenario: Key in a query
+- **WHEN** `api.key` is set and a class requests `base + "/items?api_key=" + key` with `@Value("${api.key}") String key`
+- **THEN** the call still has the host and path, and no output contains the value of `api.key`
+
+#### Scenario: Password in a URL
+- **WHEN** `base` is `http://user:pw@beta:8080`
+- **THEN** a request to `base + "/items"` has the target `http://beta:8080/items`
+
+#### Scenario: Routing key
+- **WHEN** a message goes to `${routing.key}` and `routing.key` is `orders`
+- **THEN** the edge has the known routing key `orders`

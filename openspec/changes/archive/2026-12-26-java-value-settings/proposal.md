@@ -14,7 +14,11 @@ A Java field or parameter with `@Value("${key}")` had no value in URLs (#298), a
 
 ## A host that tells no service
 
-`http://localhost:8081` and `https://api.example.com` say where a local run or the world finds a service. With them as values a call found by its path today would lose its edge. So such a setting stays unresolved in expressions.
+`http://localhost:8081` and `https://api.example.com` say where a local run or the world finds a service. With them as values a call found by its path today would lose its edge. So such a setting stays unresolved in expressions. A bare name like `shop.orders.eu` can be a topic and is bound.
+
+## Secrets
+
+The output, and with it the input of an external model, contains URLs and destinations. So a setting whose key names a secret is never resolved, and URLs lose their user information. The rule goes by the key and also hits harmless settings like `token.service.url`; those stay unresolved.
 
 ## Capabilities
 
@@ -27,7 +31,7 @@ A Java field or parameter with `@Value("${key}")` had no value in URLs (#298), a
 ## Impact
 
 - Both tools, Java projects with Spring.
-- Not covered: `@ConfigurationProperties`, `Environment.getProperty`, Spring expressions, services without a build file, the inherited field of a class in another file, a field that is assigned more than once, a field as argument of a REST wrapper (also with a literal), keys of the framework (`spring.*`, `server.*`, `management.*`) in libraries, dotted names that look like a public host as part of a text.
+- Not covered: `@ConfigurationProperties`, `Environment.getProperty`, Spring expressions, services without a build file, the inherited field of a class in another file, a field that is assigned more than once, a field as argument of a REST wrapper (also with a literal), keys of the framework (`spring.*`, `server.*`, `management.*`) in libraries, and secrets in literals of the source code.
 - A message destination that is just a field with `@Value` still gets the setting if other code assigns the field, as before.
 
 ## Placement
@@ -37,4 +41,5 @@ A Java field or parameter with `@Value("${key}")` had no value in URLs (#298), a
 | Settings of fields and parameters, and their binding | `java-extractor/src/extraction/spring_values.rs` |
 | Values for libraries | `java-extractor/src/extraction/properties/libraries.rs` (new) |
 | `DeclaredTypes.settings` | `models/src/ir/syntax.rs` |
+| Secrets | `models/src/placeholders.rs` |
 | Call of the binding, unresolved placeholders | `extractor-runtime/src/pipeline/placeholders.rs` |

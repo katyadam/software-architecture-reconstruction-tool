@@ -8,6 +8,24 @@ pub type Properties = BTreeMap<String, String>;
 
 /// Start of a placeholder.
 pub const OPEN: &str = "${";
+/// Parts of keys whose values are secret, in lower case and without separators. Not a plain
+/// `key`: `routing.key`.
+const SECRETS: &[&str] = &[
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "credential",
+    "passphrase",
+    "apikey",
+    "accesskey",
+    "privatekey",
+    "encryptionkey",
+    "signingkey",
+];
+/// Keys with names of channels, like `passwordReset-out-0`.
+const BINDINGS: &str = "spring.cloud.stream.bindings.";
 /// Bounds nested and self-referencing placeholders.
 const MAX_DEPTH: usize = 8;
 
@@ -63,13 +81,51 @@ pub fn expand(raw: &str, properties: Option<&Properties>) -> String {
     expand_at(raw, properties, 0, &mut Missing::default())
 }
 
-/// Like `expand`, but a placeholder with neither value nor default stays: `${key}`.
+/// Does `text`, like `api.key`, `api-key`, `apiKey` or `API_KEY`, name a secret? Values reach the
+/// output and external models, so a secret never becomes one.
+fn names_secret(text: &str) -> bool {
+    let letters = text.chars().filter(|c| c.is_alphanumeric());
+    let letters = letters.collect::<String>().to_lowercase();
+    let last = text.rsplit(['.', '-', '_']).next().unwrap_or_default();
+    last.eq_ignore_ascii_case("pass") || SECRETS.iter().any(|secret| letters.contains(secret))
+}
+
+/// `http://user:password@host/a?token=x` -> `http://host/a?token=`.
+fn without_secrets(text: &str) -> String {
+    let parts: Vec<&str> = text.split("://").collect();
+    let is_url = parts.len() > 1;
+    let cleaned = parts.iter().enumerate().map(|(i, part)| {
+        let end = part.find(['/', '?', '#']).unwrap_or(part.len());
+        let user = part[..end].rfind('@');
+        let user = user.filter(|at| i > 0 || !is_url && part[..*at].contains(':'));
+        without_secret_parameters(&part[user.map_or(0, |at| at + 1)..])
+    });
+    cleaned.collect::<Vec<_>>().join("://")
+}
+
+/// `text` with no value for each `name=value` whose name is one of a secret.
+fn without_secret_parameters(text: &str) -> String {
+    let pairs = text.split_inclusive(['?', '&']);
+    let cleaned = pairs.map(|pair| match pair.split_once('=') {
+        Some((name, value)) if names_secret(name) => {
+            format!("{name}={}", if value.ends_with('&') { "&" } else { "" })
+        }
+        _ => pair.to_string(),
+    });
+    cleaned.collect()
+}
+
+/// Like `expand`, but a placeholder with neither value nor default stays: `${key}`. What it
+/// fills in brings no user information or secret parameter of a URL.
 pub fn expand_known(raw: &str, properties: Option<&Properties>) -> String {
+    if !raw.contains(OPEN) {
+        return raw.to_string();
+    }
     let mut missing = Missing {
         keep: true,
         ..Missing::default()
     };
-    expand_at(raw, properties, 0, &mut missing)
+    without_secrets(&expand_at(raw, properties, 0, &mut missing))
 }
 
 /// Placeholders with neither value nor default.
@@ -134,12 +190,14 @@ fn lookup(
         keep: missing.keep,
     };
     let key = expand_at(key, properties, depth + 1, &mut unknown_key);
+    let is_secret = names_secret(&key) && !key.starts_with(BINDINGS);
+    let default = default.filter(|_| !is_secret);
     match properties.and_then(|p| p.get(key.trim())) {
-        Some(value) => {
+        Some(value) if !is_secret => {
             missing.any |= unknown_key.any;
             expand_at(value, properties, depth + 1, missing)
         }
-        None => match default {
+        _ => match default {
             Some(d) => expand_at(d, properties, depth + 1, missing),
             None => {
                 missing.any = true;
@@ -213,6 +271,49 @@ mod tests {
         let got = |raw: &str| expand_known(raw, Some(&p));
         assert_eq!(got("${url}/x"), "http://${HOST}:80/x");
         assert_eq!(got("${a.${b}}"), "${a.${b}}");
+    }
+
+    #[test]
+    fn secrets_have_no_value() {
+        for key in "api.key api-key apiKey API_KEY app.secret.value db.passwd x.pwd db.pass authToken my.credentials signing-key"
+            .split(' ')
+        {
+            let p = props(&[(key, "S3CRET"), ("b", &format!("x/${{{key}}}"))]);
+            let name = format!("${{{key}}}");
+            assert_eq!(expand_known(&name, Some(&p)), name);
+            assert_eq!(expand_known("${b}", Some(&p)), format!("x/{name}"));
+            assert_eq!(expand_known(&format!("${{{key}:S3CRET}}"), None), name);
+        }
+        let p = props(&[
+            ("routing.key", "a"),
+            ("routing-key", "b"),
+            ("u", "http://me:S3@h:80/x"),
+        ]);
+        let got = |raw: &str| expand_known(raw, Some(&p));
+        assert_eq!(
+            got("${routing.key} ${routing-key} ${u}"),
+            "a b http://h:80/x"
+        );
+        for (raw, expected) in [
+            ("http://me:${pwd}@h", "http://h"),
+            ("http://${routing.key}/a@b", "http://a/a@b"),
+            (
+                "http://${routing.key}:1,http://me:x@b",
+                "http://a:1,http://b",
+            ),
+            ("me:x@${routing.key}", "a"),
+            (
+                "http://a/${routing.key}?token=x&b=token",
+                "http://a/a?token=&b=token",
+            ),
+            ("api_key=x&b=${routing.key}", "api_key=&b=a"),
+            (
+                "${spring.cloud.stream.bindings.token-out-0.destination:t}",
+                "t",
+            ),
+        ] {
+            assert_eq!(got(raw), expected);
+        }
     }
 
     #[test]

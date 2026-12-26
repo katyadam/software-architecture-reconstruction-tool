@@ -8,7 +8,7 @@ use extractor_runtime::pipeline::{
     placeholders::{bind_configuration, resolve_message_edges, scopes_in_memory},
 };
 
-const CONFIG: &str = "app:\n  topic: orders\n  url: http://beta:80\n  host: beta\n  port: 80\n";
+const CONFIG: &str = "app:\n  topic: orders\n  url: http://beta:80\n  host: beta\n  port: 80\n  dotted: shop.orders.eu\n  password: S3CRET\n  login: http://me:S3CRET@beta:80\n  signed: http://beta:80/a?token=S3CRET\n";
 
 /// The URLs and topics that a class with the members `body` uses, a `?` after an unknown topic.
 fn used(body: &str) -> Vec<String> {
@@ -71,7 +71,13 @@ fn urls_from_settings() {
                 + " String page(String base, String h) { base = base + 1; h = base; return h; }",
             known,
         ),
-        // Not sure, or not known.
+        (with_field("${app.login}"), known),
+        // Not sure, not known, or secret.
+        (with_field("${app.password}"), "{base}/items"),
+        (with_field("${app.password:http://beta:80}"), "{base}/items"),
+        (with_field("${app.signed}"), "http://beta:80/a?token=/items"),
+        (with_field("http://me:pa/S3CRET@${app.host}"), "{base}/items"),
+        (with_field("me:S3CRET@${app.host}"), "beta/items"),
         (constructor("if (p > 1) { base = h; }"), "{base}/items"),
         (constructor("base = h.trim();"), "{base}/items"),
         (constructor("h = \"x\"; base = h;"), "{base}/items"),
@@ -119,6 +125,15 @@ fn topics_from_settings() {
         (
             "void go(@Value(\"${app.topic}\") String t, String m) { kafka.send(t, m); }".into(),
             "orders",
+        ),
+        (
+            field.replace("topic}", "dotted}")
+                + "void emit(String x, String m) { kafka.send(x, m); } void go(String m) { emit(topic, m); }",
+            "shop.orders.eu",
+        ),
+        (
+            field.replace("app.topic", "app.password:S3CRET") + &send("topic"),
+            "${app.password}?",
         ),
         // The parameter, not the field.
         (

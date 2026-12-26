@@ -308,6 +308,13 @@ fn known_value(text: &str, properties: Option<&Properties>, file: &str) -> Optio
     };
     let is_source =
         value.contains(['"', '\\', '\n']) || value.contains(OPEN) || value.contains(EXPRESSION);
-    let is_elsewhere = is_reflexive(&url, &[], &[]) || limiting_host(&url, file, &[]).is_some();
-    (!is_source && !is_elsewhere).then_some(value)
+    // Without port or path it can be a topic: `shop.orders.eu`.
+    let is_bare = !value.contains([':', '/']);
+    let is_elsewhere =
+        is_reflexive(&url, &[], &[]) || !is_bare && limiting_host(&url, file, &[]).is_some();
+    // What is left of a password with a `/`: `http://user:pa/ss@host`.
+    let authority = value.rsplit("://").next().and_then(|a| a.split('/').next());
+    let port = authority.and_then(|a| a.rsplit_once(':'));
+    let has_secret = value.contains('@') && port.is_some_and(|(_, p)| p.parse::<u16>().is_err());
+    (!is_source && !is_elsewhere && !has_secret).then_some(value)
 }
