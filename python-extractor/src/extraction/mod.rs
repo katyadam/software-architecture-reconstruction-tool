@@ -1,3 +1,4 @@
+mod adjacent_literals;
 pub mod assignments;
 pub mod callables;
 pub mod calls;

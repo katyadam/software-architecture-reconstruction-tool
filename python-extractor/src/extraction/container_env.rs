@@ -2,11 +2,11 @@
 //! launches: `"env": [{"name": "TOPIC", "value": settings.TOPIC}, ..]`.
 
 use statix::env_lookup::EnvUse;
-use statix::python::{env_lookup::env_lookup, ts_language};
+use statix::python::env_lookup::env_lookup;
 use statix::strings::unquote;
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
-use super::env_readers::with_plain_lookups;
+use super::parse::plain_source;
 
 pub fn env_use(code: &str) -> EnvUse {
     let mut out = EnvUse::default();
@@ -16,17 +16,10 @@ pub fn env_use(code: &str) -> EnvUse {
     {
         return out;
     }
-    let mut parser = Parser::new();
-    let mut tree = match parser.set_language(&ts_language()) {
-        Ok(()) => parser.parse(code, None),
-        Err(_) => None,
+    let Some((code, tree)) = &plain_source(code) else {
+        return out;
     };
-    let plain = (tree.as_ref()).and_then(|tree| with_plain_lookups(code, tree.root_node()));
-    if let Some(plain) = &plain {
-        tree = parser.parse(plain, None);
-    }
-    let code = plain.as_deref().unwrap_or(code);
-    let mut open: Vec<Node> = tree.iter().map(|t| t.root_node()).collect();
+    let mut open = vec![tree.root_node()];
     while let Some(node) = open.pop() {
         if let Some(lookup) = env_lookup(node, code) {
             out.reads.insert(lookup.name);
