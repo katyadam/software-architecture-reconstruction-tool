@@ -25,7 +25,10 @@ use statix::{
     java::matcher::JavaCallableMatcher,
     matcher::CallableMatcher,
     objects::FindObjects,
-    python::{env_lookup::env_lookup_in, matcher::PythonCallableMatcher},
+    python::{
+        env_lookup::{env_lookup_in, mentions_env},
+        matcher::PythonCallableMatcher,
+    },
     symbolic::AnalysisResult,
 };
 
@@ -95,6 +98,8 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn parsed(&self, source: &str) -> Option<Expr>;
     /// Finds the objects in `files`; `None` if the language has no rule for them.
     fn objects<'a>(&self, files: &'a [TypedFileRecord]) -> Option<ObjectFinder<'a>>;
+    /// Can `expression` be an environment lookup? A cheap test before `env_lookup`.
+    fn mentions_env(&self, expression: &str) -> bool;
     /// The environment lookup an expression text stands for.
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup>;
     /// The part of an expression text that gives its value, if not the whole.
@@ -129,6 +134,7 @@ struct EvaluatorStrategy {
     with_holes: fn(&str) -> String,
     parsed: fn(&str) -> Option<Expr>,
     objects: for<'a> fn(&'a [TypedFileRecord]) -> Option<ObjectFinder<'a>>,
+    mentions_env: fn(&str) -> bool,
     env_lookup: fn(&str) -> Option<EnvLookup>,
     value_source: fn(&str) -> Option<String>,
     last_source: fn(&str) -> Option<String>,
@@ -216,6 +222,10 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.objects)(files)
     }
 
+    fn mentions_env(&self, expression: &str) -> bool {
+        (self.mentions_env)(expression)
+    }
+
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup> {
         (self.env_lookup)(expression)
     }
@@ -251,6 +261,7 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     with_holes: str::to_string,
     parsed: statix::java::parser::parse_expression,
     objects: |_| None,
+    mentions_env: |_| false,
     env_lookup: |_| None,
     value_source: |_| None,
     last_source: |_| None,
@@ -272,6 +283,7 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     with_holes: python_uris::with_holes,
     parsed: statix::python::parser::parse_expression,
     objects: |files| Some(Rc::new(PythonObjects::new(files))),
+    mentions_env,
     env_lookup: env_lookup_in,
     value_source: python_extractor::extraction::message_edges::value_source,
     last_source: python_extractor::extraction::message_edges::last_source,
@@ -293,6 +305,7 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     parsed: |_| None,
     objects: |_| None,
     // The extractor already reduces lookups to the bare name.
+    mentions_env: |_| false,
     env_lookup: |_| None,
     value_source: |_| None,
     last_source: |_| None,

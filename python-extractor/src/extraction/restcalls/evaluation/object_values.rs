@@ -23,6 +23,7 @@ use super::{
     made_objects::{insert_values, is_rebound, own_name},
     makings::Making,
     names::{Class, Method, Names},
+    object_index::Setters,
     objects::{arguments_of, calls_in},
 };
 
@@ -48,6 +49,8 @@ pub(super) struct Made {
 pub(super) struct Values<'a, 'e> {
     pub names: &'e Names<'a>,
     pub files: &'a [TypedFileRecord],
+    /// See [`super::object_index::Objects`].
+    pub setters: &'e Setters<'a>,
     pub evaluate: &'e dyn Evaluate,
 }
 

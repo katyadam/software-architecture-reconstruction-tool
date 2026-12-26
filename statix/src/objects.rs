@@ -25,10 +25,12 @@ pub fn argument_name(source: &str, offset: u32) -> String {
 /// Finds the objects that the functions of a project can run on.
 pub trait FindObjects<'a> {
     /// The names that each of `functions`, hashes in `file`, sees of them: once per kind.
+    /// `with_arguments`: also of those that it makes in calls, by [`argument_name`].
     fn objects_of(
         &self,
         file: &'a TypedFileRecord,
         functions: &[&str],
+        with_arguments: bool,
         evaluate: &dyn Evaluate,
     ) -> HashMap<String, Vec<MadeObject>>;
 }

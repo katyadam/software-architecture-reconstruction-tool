@@ -73,12 +73,14 @@ fn with_arguments(
 /// The results of a function that runs on this object, with these defaults of its parameters.
 type Evaluate<'e, T> = &'e dyn Fn(&Object, Option<&ParsedCallable>) -> Vec<T>;
 
+type SeenObjects = Rc<Vec<MadeObject>>;
+
 pub(crate) struct PassedValues<'e, 'a> {
     pub evaluations: &'e Evaluations<'a>,
     callers: Callers<'a>,
     pub enums: &'a HashMap<String, Vec<String>>,
-    /// What each function sees of the objects that it can run on.
-    objects: RefCell<HashMap<FunctionId, Rc<Vec<MadeObject>>>>,
+    /// What each function sees of the objects that it can run on, also of those in its calls?
+    objects: RefCell<HashMap<(FunctionId, bool), SeenObjects>>,
     /// The calls that pass a known value to a request: see [`Site::done_in`].
     ///
     /// [`Site::done_in`]: models::ir::origins::Site::done_in
@@ -254,7 +256,7 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         let own = call.metadata.enclosing_function_hash.clone();
         let hash = own.or_else(|| Some(module()?.metadata.hash.clone()));
         let hash = hash.unwrap_or_default();
-        let objects = self.objects_of(file, &hash);
+        let objects = self.objects_of(file, &hash, !passed.is_empty());
         let Some(texts) = ArgumentTexts::new(self, (file, call), &hash, sources) else {
             return vec![];
         };
@@ -282,13 +284,18 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         found
     }
 
-    fn objects_of(&self, file: &'a TypedFileRecord, hash: &str) -> Rc<Vec<MadeObject>> {
-        let id = (file.file_path.clone(), hash.to_string());
+    fn objects_of(
+        &self,
+        file: &'a TypedFileRecord,
+        hash: &str,
+        with_arguments: bool,
+    ) -> SeenObjects {
+        let id = ((file.file_path.clone(), hash.to_string()), with_arguments);
         if let Some(objects) = self.objects.borrow().get(&id) {
             return objects.clone();
         }
-        let objects = self.evaluations.objects_of(file, &[hash]).remove(hash);
-        let objects = objects.filter(|objects| !objects.is_empty());
+        let mut objects = self.evaluations.objects_of(file, &[hash], with_arguments);
+        let objects = objects.remove(hash).filter(|objects| !objects.is_empty());
         let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
         let objects = Rc::new(objects);
         self.objects.borrow_mut().insert(id, objects.clone());

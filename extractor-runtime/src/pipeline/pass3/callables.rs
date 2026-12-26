@@ -221,6 +221,10 @@ impl<'a> FileEvaluation<'a> {
 
     /// See [`statix::objects::Evaluate::value`].
     pub fn value(&self, expr: &Expr, names: &Env) -> Expr {
+        // Without a hole it needs no names, and a copy of them costs more than all the rest.
+        if matches!(expr, Expr::Literal(text) if !text.contains(['{', '}'])) {
+            return expr.clone();
+        }
         let mut context = self.context(&self.env);
         context.tolerant = true;
         SymbolicEvaluator::eval_expression(expr, &context, names.clone())
@@ -247,6 +251,9 @@ impl<'a> FileEvaluation<'a> {
     /// the module. `variant`: one of those functions with other defaults.
     fn captured_by(&self, hash: &str, env: &Env, variant: Option<&ParsedCallable>) -> Env {
         let around: Vec<_> = functions_around(hash, &self.own).collect();
+        if around.is_empty() {
+            return Env::new();
+        }
         let mut names = env.clone();
         let mut captured = Env::new();
         for (outer, nested) in around.into_iter().rev() {

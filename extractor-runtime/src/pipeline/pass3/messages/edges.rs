@@ -54,6 +54,7 @@ pub(crate) fn evaluate_message_edges(
         with_defaults(
             build_file_env(file, project_ir, &constants_env, attrs, consts),
             file,
+            &constants_env.lookups,
         )
     };
     let callers = Callers::new(project_ir);
@@ -62,7 +63,6 @@ pub(crate) fn evaluate_message_edges(
     let files = MessageFiles {
         project_ir,
         resolver: &resolver,
-        callables: &global_callables,
         env_of: &env_of,
         evaluations: &evaluations,
         calls_of: &|callee, language| callers.calls_of(callee, language),

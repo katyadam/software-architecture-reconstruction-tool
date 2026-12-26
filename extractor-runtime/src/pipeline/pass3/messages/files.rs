@@ -8,7 +8,6 @@ use models::{
     },
 };
 use statix::{
-    callables::IndexedCallables,
     expr::text_default,
     objects::{MadeObject, Object},
     strings::unquote,
@@ -42,7 +41,6 @@ use crate::{
 pub(super) struct MessageFiles<'e, 'a> {
     pub project_ir: &'a ProjectIR,
     pub resolver: &'e Resolver<'a>,
-    pub callables: &'a IndexedCallables<'a>,
     pub env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
     pub evaluations: &'e Evaluations<'a>,
     pub calls_of: &'e CallsOf<'a>,
@@ -66,7 +64,7 @@ impl<'e, 'a> MessageFiles<'e, 'a> {
             .map(|e| e.function_hash.as_str());
         let objects = self
             .evaluations
-            .objects_of(file, &functions.collect::<Vec<_>>());
+            .objects_of(file, &functions.collect::<Vec<_>>(), false);
         let mut edges = file.raw_message_edges.iter();
         let reads = |edge: &Sited<MessageEdge>| {
             let objects = objects.get(&edge.function_hash);
@@ -81,14 +79,10 @@ impl<'e, 'a> MessageFiles<'e, 'a> {
     }
 
     fn open_with(&'e self, file: &'a TypedFileRecord, evaluates: bool) -> MessageFile<'e, 'a> {
-        let env = (self.env_of)(file);
-        let evaluation = evaluates
-            .then(|| {
-                let files = &self.project_ir.files;
-                let env = (env.clone(), self.evaluations.given);
-                FileEvaluation::new(file, self.callables, env, true, files)
-            })
-            .flatten();
+        let opened = evaluates.then(|| self.evaluations.open(file)).flatten();
+        let evaluation = opened.map(|opened| FileEvaluation::clone(&opened));
+        let env = evaluation.as_ref().map(|evaluation| evaluation.env.clone());
+        let env = env.unwrap_or_else(|| (self.env_of)(file));
         MessageFile {
             files: self,
             file,

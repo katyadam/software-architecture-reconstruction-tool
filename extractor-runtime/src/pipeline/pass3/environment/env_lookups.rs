@@ -3,15 +3,19 @@
 //! Values go into the per-file attributes under `statix::env_lookup` keys, where the
 //! symbolic evaluation and the message pass find them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, HashMap},
+};
 
 use env_scraper::ScopedEnv;
 use models::ir::{
     ast::Expr,
+    language::Language,
     project::{ProjectIR, TypedFileRecord},
 };
 use statix::env_lookup::{
-    ENV_READ, ENV_SHARED, EnvUse, field_of_key, hole, is_env_key, key, unknown_key,
+    ENV_READ, ENV_SHARED, EnvLookup, EnvUse, field_of_key, hole, is_env_key, key, unknown_key,
 };
 
 use crate::pipeline::pass3::{
@@ -159,32 +163,52 @@ fn launched(
     out
 }
 
+/// The lookups that constants are declared as. Every file has the constants of the project, so
+/// each text is parsed once.
+#[derive(Default)]
+pub(crate) struct Lookups(RefCell<HashMap<Language, HashMap<String, Option<EnvLookup>>>>);
+
+impl Lookups {
+    fn of(&self, text: &str, language: Language) -> Option<EnvLookup> {
+        let evaluator = evaluation_for(language)?;
+        if !evaluator.mentions_env(text) {
+            return None;
+        }
+        let mut known = self.0.borrow_mut();
+        let known = known.entry(language).or_default();
+        if let Some(lookup) = known.get(text) {
+            return lookup.clone();
+        }
+        let lookup = evaluator.env_lookup(text);
+        known.insert(text.to_string(), lookup.clone());
+        lookup
+    }
+}
+
 /// Binds constants that are declared as a lookup, and fields that are one, to the value `file`
 /// reads.
-pub(super) fn resolve_constants(env: &mut Env, file: &TypedFileRecord) {
+pub(super) fn resolve_constants(env: &mut Env, file: &TypedFileRecord, lookups: &Lookups) {
     bind_deployed(env);
     if env.contains_key(ENV_READ) {
-        bind_lookups(env, file);
+        bind_lookups(env, file, lookups);
     }
 }
 
 /// `env` where constants that are declared as a lookup have the default in the code, if no
 /// deployment was read.
-pub(crate) fn with_defaults(mut env: Env, file: &TypedFileRecord) -> Env {
-    bind_lookups(&mut env, file);
+pub(crate) fn with_defaults(mut env: Env, file: &TypedFileRecord, lookups: &Lookups) -> Env {
+    bind_lookups(&mut env, file, lookups);
     env
 }
 
-fn bind_lookups(env: &mut Env, file: &TypedFileRecord) {
-    let Some(evaluator) = evaluation_for(file.language) else {
-        return;
-    };
+fn bind_lookups(env: &mut Env, file: &TypedFileRecord, lookups: &Lookups) {
     let resolved: Vec<(String, String)> = env
         .iter()
         .filter_map(|(name, (_, expr))| match expr {
-            Expr::Literal(text) => {
-                Some((name.clone(), evaluator.env_lookup(text)?.known_value(env)?))
-            }
+            Expr::Literal(text) => Some((
+                name.clone(),
+                lookups.of(text, file.language)?.known_value(env)?,
+            )),
             _ => None,
         })
         .collect();
@@ -196,12 +220,9 @@ fn bind_lookups(env: &mut Env, file: &TypedFileRecord) {
 /// Constants that are declared as a lookup without a known value become a hole, like the lookup
 /// itself in a URL: `{os.environ["BASE"]}` (#327). Those with a default in the code keep their
 /// text.
-pub(crate) fn mark_unknown(env: &mut Env, file: &TypedFileRecord) {
-    let Some(evaluator) = evaluation_for(file.language) else {
-        return;
-    };
+pub(crate) fn mark_unknown(env: &mut Env, file: &TypedFileRecord, lookups: &Lookups) {
     let is_unknown = |text: &str| {
-        let lookup = evaluator.env_lookup(text);
+        let lookup = lookups.of(text, file.language);
         lookup.is_some_and(|lookup| !lookup.has_default())
     };
     for (_, value) in env.values_mut() {

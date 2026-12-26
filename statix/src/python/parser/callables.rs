@@ -185,6 +185,10 @@ fn make_nested_ref(
 /// The names that `function` declares as `global` or imports.
 fn names_of_modules(function: Node, source: &str) -> HashSet<String> {
     let mut names = HashSet::new();
+    let text = &source[function.byte_range()];
+    if !text.contains("global") && !text.contains("import") {
+        return names;
+    }
     let mut pending = vec![function];
     while let Some(node) = pending.pop() {
         let operands = named_operands(node);

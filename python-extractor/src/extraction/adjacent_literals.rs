@@ -1,25 +1,13 @@
 //! Adjacent literals are one text in Python: `"/a" "/b"` is `"/a/b"`.
 
-use std::sync::OnceLock;
-
-use statix::{python::ts_language, util::named_operands};
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
-
-const ADJACENT: &str =
-    "[(parenthesized_expression (concatenated_string)) (concatenated_string)] @whole";
+use statix::util::named_operands;
+use tree_sitter::Node;
 
 /// `code` with one literal for adjacent ones and no parentheses around it. Spaces fill the rest,
 /// so that offsets stay valid in the file. `None` if there is nothing to join.
 pub(crate) fn with_joined_literals(code: &str, root: Node) -> Option<String> {
-    static QUERY: OnceLock<Option<Query>> = OnceLock::new();
-    let query = QUERY
-        .get_or_init(|| Query::new(&ts_language(), ADJACENT).ok())
-        .as_ref()?;
-    let mut cursor = QueryCursor::new();
-    let mut found = cursor.matches(query, root, code.as_bytes());
     let (mut joined, mut end) = (String::new(), 0);
-    while let Some(found) = found.next() {
-        let whole = found.captures[0].node;
+    for whole in adjacent(root) {
         // Outer nodes come first.
         if whole.start_byte() < end {
             continue;
@@ -37,6 +25,31 @@ pub(crate) fn with_joined_literals(code: &str, root: Node) -> Option<String> {
         joined.extend(std::iter::repeat_n(' ', end - joined.len()));
     }
     (end > 0).then(|| joined + &code[end..])
+}
+
+/// The adjacent literals in `root`, with the parentheses around them.
+fn adjacent(root: Node) -> Vec<Node> {
+    let kind = root
+        .language()
+        .id_for_node_kind("concatenated_string", true);
+    let mut found = Vec::new();
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        if node.kind_id() == kind {
+            let around = node.parent();
+            let around = around.filter(|n| n.kind() == "parenthesized_expression");
+            found.push(around.unwrap_or(node));
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return found;
+            }
+        }
+    }
 }
 
 /// `None` if one literal cannot hold the text without escapes.
