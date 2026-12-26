@@ -98,6 +98,32 @@ fn namesakes_in_two_types() {
     assert_eq!(targets(&open), ["http://b/x", "{BASE}/x"]);
 }
 
+/// A final field that a block sets, and the field of the class above an anonymous one.
+#[test]
+fn other_fields_of_the_name() {
+    let set_later = format!(
+        r#"class A {{ static final String BASE = "http://b"; }}
+        class B {{ static RestTemplate rest = null; static final String BASE;
+        static {{ BASE = System.getenv("B"); }} static X x = {GET_BASE}; }}"#
+    );
+    assert_eq!(targets(&set_later), ["{BASE}/x"]);
+    let inherited = format!(
+        r#"class Job {{ protected String BASE = System.getenv("B"); }}
+        class A {{ static RestTemplate rest = null; static final String BASE = "http://b";
+        Job j = new Job() {{{{ {GET_BASE}; }}}}; }}"#
+    );
+    assert_eq!(targets(&inherited), ["{BASE}/x"]);
+}
+
+#[test]
+fn objects_of_two_blocks_stay_apart() {
+    let code = r#"class C { RestTemplate rest; String base; C(String base) { this.base = base; }
+        X get(String u) { return rest.getForObject(base + u, X.class); } }
+        class A { static { C c = new C("http://b"); c.get("/x"); }
+        static { C c = new C("http://c"); c.get("/y"); } }"#;
+    assert_eq!(targets(code), ["http://b/x", "http://c/y"]);
+}
+
 #[test]
 fn types_of_two_blocks_stay_apart() {
     let code = r#"class C { RestTemplate rest; X get(String u) { return rest.getForObject(u, X.class); } }
@@ -115,7 +141,7 @@ fn only_initializers_with_calls_are_functions() {
     let functions = |ir: &ProjectIR| ir.files[0].callables.len();
     assert_eq!(functions(&project(&code)), 1);
     let names: Vec<_> = evaluated(&code).callables;
-    assert_eq!(names[0].signature, "class:A/<module>()");
+    assert!(names[0].signature.starts_with("class:A/<module>@"));
 }
 
 #[test]

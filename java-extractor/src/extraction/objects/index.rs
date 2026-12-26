@@ -22,7 +22,6 @@ use crate::extraction::{
         Callers, Method, class_of, declared, fits, is_same_type, last_part, paths_of, simple_name,
     },
     constants::supertypes,
-    initializers::INITIALIZER,
     restcalls::evaluation::url_sources::is_in_one_class,
     type_imports::{TypeIndex, by_type, resolve},
 };
@@ -199,12 +198,8 @@ pub(super) fn method_in<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<&'a
     methods.find(|m| m.metadata.hash == hash && is_in_one_class(hash, file))
 }
 
-/// The only class that `method` can stand in. `None` for an initialiser: it runs before the
-/// constructor gives the fields their values.
+/// The only class that `method` can stand in.
 pub(super) fn class_around<'a>((file, method): Method<'a>) -> Option<Class<'a>> {
-    if method.metadata.name == INITIALIZER {
-        return None;
-    }
     let mut paths = paths_of(&method.metadata, file);
     let path = paths.next().filter(|_| paths.next().is_none())?;
     Some((file, path))

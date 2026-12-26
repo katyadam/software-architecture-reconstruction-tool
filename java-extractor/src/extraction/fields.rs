@@ -12,7 +12,7 @@ use crate::extraction::{
         declaring_type::{TYPE_KINDS, enclosing_type, type_path},
     },
     generated_constructors,
-    initializers::{initializer_hash, is_initializer},
+    initializers::{initializer_around, initializer_hash, is_initializer},
     spring_values::{method_around, type_of_parameter},
 };
 
@@ -95,6 +95,13 @@ pub fn record_changes(root: Node, code: &str, types: &mut DeclaredTypes) {
         record_anonymous(*method, hash.clone(), code, types);
         if let Some(names) = outermost_member(*method).and_then(|m| bound.get(&m.id())) {
             types.bound.entry(hash).or_default().extend(names.clone());
+        }
+    }
+    for body in nodes.iter().filter(|n| n.kind() == "class_body") {
+        let around = initializer_around(*body).filter(|_| method_around(*body).is_none());
+        // Its calls can stand in the anonymous class.
+        if let Some((around, member)) = around.zip(body.named_child(0)) {
+            record_anonymous(member, initializer_hash(around, code), code, types);
         }
     }
     for part in nodes.iter().filter(|n| is_initializer(**n)) {

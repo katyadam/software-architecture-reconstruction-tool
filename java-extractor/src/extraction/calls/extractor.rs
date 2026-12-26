@@ -12,7 +12,7 @@ use crate::{
             get_hashed_node_value,
         },
         extractor::Extractor,
-        initializers::{INITIALIZER, initializer_around, initializer_hash},
+        initializers::{initializer_around, initializer_hash, initializer_header},
         queries::CALL_STATEMENTS_QUERY,
     },
     parsing::arguments::parse_call_arguments,
@@ -116,7 +116,7 @@ impl CallStatementsExtractor {
                             }
                             enclosing_function_hash = Some(get_hashed_node_value(n, code));
                         } else if let Some(n) = initializer_around(capture.node) {
-                            enclosing_function_name = Some(INITIALIZER.to_string());
+                            enclosing_function_name = Some(initializer_header(n));
                             enclosing_function_hash = Some(initializer_hash(n, code));
                         }
 

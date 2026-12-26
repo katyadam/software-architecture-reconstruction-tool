@@ -10,7 +10,7 @@ use crate::{
             get_enclosing_class, get_enclosing_node_by_kind, get_field_string_from_node,
         },
         extractor::Extractor,
-        initializers::{INITIALIZER, initializer_around},
+        initializers::{initializer_around, initializer_header},
         queries::ASSINGMENTS_QUERY,
     },
     parsing::parameters::parse_callable_params,
@@ -110,10 +110,9 @@ impl Extractor<(AssignmentKey, Assignment)> for AssignmentsExtractor {
 
 /// The scope of what `declaration`, which is in no method, declares or assigns.
 fn scope_outside_methods(declaration: Node, code: &str) -> Scope {
-    if declaration.kind() == "local_variable_declaration"
-        && initializer_around(declaration).is_some()
-    {
-        return Scope::Function(INITIALIZER.to_string());
+    let is_local = declaration.kind() == "local_variable_declaration";
+    if let Some(around) = initializer_around(declaration).filter(|_| is_local) {
+        return Scope::Function(initializer_header(around));
     }
     let class = get_enclosing_class(declaration);
     let name = class.and_then(|class| get_field_string_from_node(class, "name", code));

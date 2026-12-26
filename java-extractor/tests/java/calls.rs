@@ -21,7 +21,7 @@ fn test_all_call_statements() {
         CallStatement {
             function_name: s!("CallPossibilities()"),
             arguments: vec![],
-            enclosing_function_name: Some(s!("<module>()")),
+            enclosing_function_name: Some(s!("<module>@230()")),
             enclosing_class_name: Some(s!("CallPossibilities")),
             enclosing_function_hash: Some(s!(
                 "bcfbfffddf2e55c309a184fcdc606ab31e1cd060aee65731ef6e3937e14431f8"

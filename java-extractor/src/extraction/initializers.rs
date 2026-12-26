@@ -2,7 +2,7 @@
 //! `{ }` blocks, compact constructors and the arguments of enum constants. Each is a function
 //! without a name.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use models::{
     Callable, Namespace, ParsedCallStatement, ParsedCallable, RestCall,
@@ -25,7 +25,8 @@ use crate::{
     parsing::calls::split_receiver_and_name,
 };
 
-/// The name that the shared code has for code outside of functions.
+/// The name that the shared code has for code outside of functions. Calls and variables have the
+/// [`initializer_header`] instead: two blocks can use the same name for different variables.
 pub(crate) const INITIALIZER: &str = "<module>()";
 
 pub(crate) fn is_initializer(node: Node) -> bool {
@@ -45,6 +46,11 @@ pub(crate) fn is_initializer(node: Node) -> bool {
 pub(crate) fn initializer_around(node: Node) -> Option<Node> {
     let around = std::iter::successors(node.parent(), Node::parent);
     around.filter(|n| is_initializer(*n)).last()
+}
+
+/// Names one initialiser of a file.
+pub(crate) fn initializer_header(node: Node) -> String {
+    format!("<module>@{}()", node.start_byte())
 }
 
 /// Two types can have an initialiser with the same text, but other constants.
@@ -74,7 +80,7 @@ pub(super) fn initializers(
             ast: parse_java_method(&node, code).ok()?,
             metadata: Callable {
                 name: INITIALIZER.to_string(),
-                signature: format!("{}/{INITIALIZER}", namespace.get_signature()),
+                signature: format!("{}/{}", namespace.get_signature(), initializer_header(node)),
                 namespace,
                 parameters: vec![],
                 return_type: None,
@@ -89,19 +95,32 @@ pub(super) fn initializers(
 }
 
 pub(crate) fn is_in_initializer(call: &ParsedCallStatement) -> bool {
-    call.metadata.enclosing_function_name.as_deref() == Some(INITIALIZER)
+    let function = call.metadata.enclosing_function_name.as_deref();
+    function.is_some_and(|name| name.starts_with("<module>"))
 }
 
 /// The fields without a known value that `initializer` sees, so that it does not read a namesake of
 /// another type.
-pub(super) fn unknown_fields(
+pub(super) fn unknown_fields<'a>(
     initializer: &Callable,
-    file: &TypedFileRecord,
+    file: &'a TypedFileRecord,
     lookups: &ServiceLookups,
 ) -> Vec<Stmt> {
-    let types = paths_of(initializer, file).flat_map(enclosing);
-    let fields = types.filter_map(|path| file.declared_types.constants.get(path));
-    let names = fields.flatten().map(|(name, _)| name.clone());
+    let types = &file.declared_types;
+    let mut names = BTreeSet::<&str>::new();
+    for path in paths_of(initializer, file).flat_map(enclosing) {
+        names.extend(
+            types
+                .constants
+                .get(path)
+                .into_iter()
+                .flatten()
+                .map(|(name, _)| name.as_str()),
+        );
+        let own = |field: &'a String| field.strip_prefix(path)?.strip_prefix('.');
+        names.extend(types.assigned.iter().filter_map(own));
+    }
+    let names = names.into_iter().map(str::to_string);
     let unknown = names.filter(|name| lookups.constant(&Expr::Var(name.clone())).is_none());
     unknown
         .map(|name| Stmt::Declaration {

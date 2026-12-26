@@ -1,11 +1,9 @@
 use std::collections::HashMap;
 
-use models::{Assignment, AssignmentKey, Scope};
+use models::{Assignment, AssignmentKey};
 use tree_sitter::Tree;
 
-use crate::extraction::{
-    assignments::extractor::AssignmentsExtractor, extractor::Extractor, initializers::INITIALIZER,
-};
+use crate::extraction::{assignments::extractor::AssignmentsExtractor, extractor::Extractor};
 
 pub fn get_assignments_map(tree: &Tree, code: &str) -> HashMap<AssignmentKey, Assignment> {
     let extractor = AssignmentsExtractor;
@@ -14,7 +12,6 @@ pub fn get_assignments_map(tree: &Tree, code: &str) -> HashMap<AssignmentKey, As
     raw_assignments
         .into_iter()
         .fold(HashMap::new(), |mut acc, (key, incoming)| {
-            let of_initializers = key.scope == Scope::Function(INITIALIZER.to_string());
             acc.entry(key)
                 .and_modify(|existing| {
                     // If there are multiple assignments to the same variable,
@@ -26,9 +23,6 @@ pub fn get_assignments_map(tree: &Tree, code: &str) -> HashMap<AssignmentKey, As
                     }
                     if existing.variable_type == "any" {
                         existing.variable_type = incoming.variable_type.clone();
-                    } else if of_initializers && existing.variable_type != incoming.variable_type {
-                        // Variables of two blocks, which have the same name.
-                        existing.variable_type.clear();
                     }
                 })
                 .or_insert(incoming);
