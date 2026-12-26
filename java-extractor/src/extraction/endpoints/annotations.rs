@@ -1,4 +1,5 @@
 use models::{Endpoint, HttpMethod};
+use statix::util::node_text_without_comments;
 use tree_sitter::Node;
 
 static HTTP_METHOD_PREFIXES: &[(&str, HttpMethod)] = &[
@@ -188,29 +189,6 @@ pub fn is_string_literal(value: &str) -> bool {
     first_string_literal(value).is_some_and(|l| l.len() + 2 == value.len())
 }
 
-/// `value` without `/* */` and `//` comments, trimmed.
-pub fn strip_comments(value: &str) -> String {
-    let (mut out, mut rest) = (String::new(), value);
-    while let Some(at) = rest.find(['"', '/']) {
-        let (before, tail) = rest.split_at(at);
-        out.push_str(before);
-        let end = if let Some(comment) = tail.strip_prefix("/*") {
-            comment.find("*/").map_or(tail.len(), |i| i + 4)
-        } else if tail.starts_with("//") {
-            tail.find('\n').unwrap_or(tail.len())
-        } else {
-            let len = first_string_literal(tail)
-                .filter(|_| tail.starts_with('"'))
-                .map_or(1, |l| l.len() + 2);
-            out.push_str(&tail[..len]);
-            len
-        };
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out.trim().to_string()
-}
-
 /// Splits annotation arguments on commas outside string literals, braces and parens.
 fn split_top_level_args(inside: &str) -> Vec<&str> {
     let (mut args, mut depth, mut in_str, mut escaped, mut last) =
@@ -268,12 +246,14 @@ pub fn get_annotations_from_modifiers(modifiers_node: Node, code: &str) -> Vec<S
     let mut cursor = modifiers_node.walk();
     for child in modifiers_node.children(&mut cursor) {
         if child.kind() == "annotation" || child.kind() == "marker_annotation" {
-            // The last identifier of the name; the rest of the text follows it.
-            let start = child.child_by_field_name("name").map_or(child, |name| {
-                name.child_by_field_name("name").unwrap_or(name)
-            });
-            let text = strip_comments(&code[start.start_byte()..child.end_byte()]);
-            annotations.push(format!("@{text}"));
+            let text = |node: Option<Node>| {
+                node.map_or(String::new(), |n| node_text_without_comments(n, code))
+            };
+            let name = child.child_by_field_name("name");
+            // The last identifier of the name.
+            let name = name.map(|n| n.child_by_field_name("name").unwrap_or(n));
+            let arguments = child.child_by_field_name("arguments");
+            annotations.push(format!("@{}{}", text(name), text(arguments)));
         }
     }
 

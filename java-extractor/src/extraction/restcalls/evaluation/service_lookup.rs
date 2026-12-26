@@ -20,7 +20,6 @@ use statix::{
 use crate::extraction::{
     calls::{http_methods::named_in, type_inference::find_invoked_type},
     constants,
-    endpoints::annotations::strip_comments,
     restcalls::identification::client_types::has_library_type,
     type_imports::{TypeIndex, resolve},
 };
@@ -132,8 +131,7 @@ impl<'a> ServiceLookups<'a> {
 
     /// A URL template with its lookups and constants rewritten; call after `rewrite_statements`.
     pub fn rewrite_template(&self, template: &str) -> String {
-        let template = strip_comments(template);
-        let operands: Vec<String> = split_concat(&template)
+        let operands: Vec<String> = split_concat(template)
             .into_iter()
             .map(|operand| {
                 parse_expression(operand)

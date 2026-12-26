@@ -794,3 +794,24 @@ class A {
         vec![s!("\"http://b/x//y\""), s!("'\"' + \"http://b//x\"")]
     );
 }
+
+#[test]
+fn a_cast_gives_the_type_of_an_argument() {
+    let code = r#"class A { void f(Object o) { send((o), (String) o, ((Long) (Object) o), (int) 'a'); } }"#;
+    let tree = get_tree(code);
+    let mut calls = CallStatementsExtractor.extract(code, &tree, "A.java");
+    evaluate_invocations(&mut calls, &get_assignments_map(&tree, code));
+    let arguments = calls[0].arguments.iter();
+    let arguments: Vec<_> = arguments
+        .map(|a| (a.value.as_str(), a.datatype.as_deref()))
+        .collect();
+    assert_eq!(
+        arguments,
+        [
+            ("o", None),
+            ("o", Some("String")),
+            ("o", Some("Long")),
+            ("(int) 'a'", None),
+        ]
+    );
+}

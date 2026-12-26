@@ -2,11 +2,11 @@ use std::collections::HashSet;
 
 use models::ir::ast::Expr;
 use statix::{
-    expr::CONCAT_CALL, java::parser::parse_expression, strings::split_concat,
+    expr::{CONCAT_CALL, flatten_attr_to_dot_key},
+    java::parser::parse_expression,
+    strings::{is_number, split_concat},
     symbolic::AnalysisResult,
 };
-
-use crate::extraction::endpoints::annotations::strip_comments;
 
 /// Every value one operand can have.
 type ResolvedPart = Vec<String>;
@@ -22,12 +22,12 @@ const MAX_TARGET_URIS: usize = 256;
 /// - Variables resolve to their value; one with several (`Expr::Joined`) expands the
 ///   result set, and an unknown operand inside it becomes a `{hole}`.
 /// - `String.format` is a concatenation of its text and arguments.
+/// - Character literals, parentheses and casts have the value of what is in them.
 ///
 /// The resolved parts are combined via Cartesian product, so a template with two
 /// `Joined` parts of sizes 2 and 3 produces 6 URIs, at most `MAX_TARGET_URIS`.
 pub fn generate_target_uris(template: &str, analysis_result: &AnalysisResult) -> Vec<String> {
-    let template = strip_comments(template);
-    let parts = split_concat(&template);
+    let parts = split_concat(template);
     let mut uris = combine(parts.iter().map(|part| resolve_part(part, analysis_result)));
     drop_unknown_hosts(&mut uris);
     uris
@@ -85,20 +85,36 @@ fn resolve_part(part: &str, analysis: &AnalysisResult) -> ResolvedPart {
     if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
         return vec![part[1..part.len() - 1].to_string()];
     }
-    if part.starts_with("String.format")
-        && !analysis.final_env.contains_key(part)
-        && let Some(format) = parse_expression(part)
-        && matches!(&format, Expr::Call { name, .. } if name == CONCAT_CALL)
+    if !analysis.final_env.contains_key(part)
+        && let Some(expr) = parse_expression(part)
+        && (matches!(expr, Expr::Var(_) | Expr::Attr { .. }) || is_text(&expr, analysis))
     {
-        return resolve_expr(&format, analysis);
+        return resolve_expr(&expr, analysis);
     }
     resolve_name(part, analysis)
+}
+
+/// Is `expr` surely a text? `(id + 1)` can be a sum.
+fn is_text(expr: &Expr, analysis: &AnalysisResult) -> bool {
+    match expr {
+        Expr::Literal(text) => !is_number(text),
+        Expr::Var(name) => {
+            let known = analysis.final_env.get(name);
+            known.is_some_and(|(datatype, _)| datatype.as_deref() == Some("String"))
+        }
+        Expr::Concat(left, right) => is_text(left, analysis) || is_text(right, analysis),
+        Expr::Call { name, .. } => name == CONCAT_CALL,
+        _ => false,
+    }
 }
 
 /// Values of an expression that is not evaluated yet.
 fn resolve_expr(expr: &Expr, analysis: &AnalysisResult) -> ResolvedPart {
     match expr {
         Expr::Var(name) => resolve_name(name, analysis),
+        Expr::Attr { object, field } => {
+            resolve_name(&flatten_attr_to_dot_key(object, field), analysis)
+        }
         Expr::Concat(left, right) => {
             combine([left, right].map(|side| resolve_expr(side, analysis)))
         }

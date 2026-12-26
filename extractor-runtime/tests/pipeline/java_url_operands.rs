@@ -1,0 +1,72 @@
+//! URLs with parentheses, casts, character literals and variables declared together.
+use crate::pipeline::java_service_lookup::targets;
+
+/// Target of `rest.getForObject(<url>, ..)` after the statements `before`.
+fn target(before: &str, url: &str) -> Vec<String> {
+    let client = format!(
+        "package p; class Client {{ RestTemplate rest; String base;
+        Object load(int page, Object id) {{ {before} return rest.getForObject({url}, X.class); }} }}"
+    );
+    targets(&[("svc/Client.java", &client)])
+}
+
+#[test]
+fn parentheses_and_casts_keep_the_value() {
+    let before = r#"Object host = "beta"; String url = (String) "http://beta/items";"#;
+    for url in [
+        r#"("http://beta/items")"#,
+        r#"("http://beta" + "/items")"#,
+        r#""http://" + ("beta") + "/items""#,
+        r#""http://" + (host) + "/items""#,
+        r#""http://" + (String) host + "/items""#,
+        "(url)",
+        "((String) url)",
+        r#"(String) ("http://" + host + "/items")"#,
+    ] {
+        assert_eq!(target(before, url), ["http://beta/items"], "{url}");
+    }
+}
+
+#[test]
+fn what_can_be_another_value_stays_a_hole() {
+    for (operand, hole) in [
+        ("(page + 1)", "{(page + 1)}"),
+        ("(1 + 2)", "{(1 + 2)}"),
+        ("(char) 47", "{(char) 47}"),
+        ("(id)", "{id}"),
+        ("(this.base)", "{this.base}"),
+    ] {
+        let url = format!(r#""http://beta/items/" + {operand}"#);
+        let expected = format!("http://beta/items/{hole}");
+        assert_eq!(target("", &url), [expected], "{operand}");
+    }
+}
+
+#[test]
+fn character_literals_are_text() {
+    for (url, expected) in [
+        (r#""http://beta" + '/' + "items""#, "http://beta/items"),
+        (
+            r#""http://beta/i?q=" + '"' + "x""#,
+            r#"http://beta/i?q=\"x"#,
+        ),
+        (r#""http://beta/i?q=" + '\'' + "x""#, r"http://beta/i?q=\'x"),
+        (r#""http://beta/i?q=" + '(' + "x""#, "http://beta/i?q=(x"),
+        (r#""http://beta/i?q=//x" + "/*""#, "http://beta/i?q=//x/*"),
+    ] {
+        assert_eq!(target("", url), [expected], "{url}");
+    }
+}
+
+#[test]
+fn each_variable_of_a_declaration_has_its_value() {
+    for before in [
+        r#"String a = "x", url = "http://beta/items";"#,
+        r#"String url = "http://beta/items", a = "x";"#,
+        r#"String a, url = "http://beta/items";"#,
+        r#"String a = "beta", url = "http://" + a + "/items";"#,
+        r#"String a = "x", url; url = "http://beta/items";"#,
+    ] {
+        assert_eq!(target(before, "url"), ["http://beta/items"], "{before}");
+    }
+}

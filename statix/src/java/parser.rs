@@ -138,20 +138,17 @@ fn parse_value_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
             stmts.push(Stmt::Assignment { name, value });
         }
         "local_variable_declaration" => {
-            let declarator = node
-                .child_by_field_name("declarator")
-                .or_else(|| node.named_child(0))
-                .ok_or(ParseError::FieldNotFound("variable declarator".to_string()))?;
-
             let datatype = node_field_text(node, "type", source)?;
-            let name = node_field_text(declarator, "name", source)?;
-            let value = declarator.child_by_field_name("value");
-            let value = parse_value(value, source, &mut stmts)?;
-            stmts.push(Stmt::Declaration {
-                name,
-                dtype: Some(datatype),
-                value,
-            });
+            for declarator in node.children_by_field_name("declarator", &mut node.walk()) {
+                let name = node_field_text(declarator, "name", source)?;
+                let value = declarator.child_by_field_name("value");
+                let value = parse_value(value, source, &mut stmts)?;
+                stmts.push(Stmt::Declaration {
+                    name,
+                    dtype: Some(datatype.clone()),
+                    value,
+                });
+            }
         }
 
         _ => {}
@@ -257,8 +254,24 @@ fn first_operand(node: Node) -> Option<Node> {
         .find(|child| !child.is_extra())
 }
 
+/// What is in the parentheses or the cast `node` and has its value. A cast to a primitive type
+/// can change it: `(char) 47`.
+pub fn wrapped_operand(node: Node) -> Option<Node> {
+    let datatype = node.child_by_field_name("type").map(|t| t.kind());
+    match node.kind() {
+        "parenthesized_expression" => first_operand(node),
+        "cast_expression" if !matches!(datatype, Some("integral_type" | "floating_point_type")) => {
+            node.child_by_field_name("value")
+        }
+        _ => None,
+    }
+}
+
 /// A receiver or an argument: `this` and `this.host` keep their name.
 fn parse_operand(node: Node, source: &str) -> Result<Expr, ParseError> {
+    if let Some(inner) = wrapped_operand(node) {
+        return parse_operand(inner, source);
+    }
     match node.kind() {
         "field_access" | "this" => Ok(Expr::Var(node_text(node, source)?)),
         _ => parse_expr(node, source),
@@ -274,16 +287,16 @@ fn parse_field_access(node: Node, source: &str) -> Result<Expr, ParseError> {
 }
 
 fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
+    if let Some(inner) = wrapped_operand(node) {
+        return parse_expr(inner, source);
+    }
     match node.kind() {
         "true" => Ok(Expr::Literal("true".to_string())),
         "false" => Ok(Expr::Literal("false".to_string())),
-        "parenthesized_expression" => {
-            let inner_node = first_operand(node).ok_or(ParseError::FieldNotFound(
-                "parenthesized expression content".to_string(),
-            ))?;
-            parse_expr(inner_node, source)
+        // Escaped like in a string.
+        "character_literal" if node_text(node, source)? == "'\"'" => {
+            Ok(Expr::Literal("\\\"".to_string()))
         }
-
         "string_literal" | "character_literal" => Ok(Expr::Literal(crate::strings::strip_quotes(
             &node_text(node, source)?,
         ))),
