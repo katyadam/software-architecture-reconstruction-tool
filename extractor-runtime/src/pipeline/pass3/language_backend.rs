@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
 use go_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as go_generate_target_uris;
 use java_extractor::extraction::calls::helper_calls::{
@@ -109,7 +109,7 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn env_use(&self, code: &str) -> EnvUse;
 }
 
-pub(crate) type OpenMethod<'c> = (Cow<'c, str>, Option<HttpMethod>);
+pub(crate) type OpenMethod<'c> = (&'c str, Option<HttpMethod>);
 pub(crate) type BoundCall = (Expr, Vec<(String, ParsedCallable)>);
 
 type MatcherFactory = fn() -> Box<dyn CallableMatcher>;

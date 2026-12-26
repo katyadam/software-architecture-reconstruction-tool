@@ -4,7 +4,7 @@ use models::ir::ast::Expr;
 
 use crate::{
     env_lookup::is_hole,
-    symbolic::{SymbolicEvaluator, has_text, leaves, one_of},
+    symbolic::{SymbolicEvaluator, has_text, is_none, leaves, one_of},
     visitor::Visitor,
 };
 
@@ -38,7 +38,7 @@ impl SymbolicEvaluator<'_> {
     /// The values of the first side that are true, and those of the next one if there are others.
     /// Where nothing is known about a side, the next one counts alone, like the default of a
     /// parameter or of an environment lookup. One that a caller passes stays possible, but not
-    /// where only exact values count: there would be none.
+    /// where only exact values count: there would be none. For `keeps_unset` nothing is left out.
     pub(crate) fn visit_or(&mut self, sides: &[Expr], only_none: bool) -> Expr {
         let mut values = Vec::new();
         let mut unknown = None;
@@ -64,6 +64,8 @@ impl SymbolicEvaluator<'_> {
                 let is_passed = matches!(value, Expr::Var(name) if name == PASSED);
                 if is_true || is_passed && !self.ctx.exact {
                     values.push(value.clone());
+                } else if self.ctx.keeps_unset && is_open(value) {
+                    values.push(Expr::Empty);
                 }
             }
             if is_always_true {
@@ -92,6 +94,14 @@ pub fn is_flag(value: &Expr) -> bool {
 
 pub fn is_flag_text(text: &str) -> bool {
     matches!(text.to_lowercase().as_str(), "true" | "false")
+}
+
+/// Is `value` not known, or `None`, which is also the default of a parameter?
+fn is_open(value: &Expr) -> bool {
+    match value {
+        Expr::Literal(text) => is_none(value) || is_hole(text),
+        value => matches!(value, Expr::Empty | Expr::Var(_)),
+    }
 }
 
 /// Is `value` known and true, or for `only_none` at least not `None`?

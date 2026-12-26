@@ -43,6 +43,8 @@ pub struct AnalysisContext<'a> {
     /// Only values that are known: none for calls that no extractor bound and for names that
     /// unread code binds, and for a parameter only its text default.
     pub exact: bool,
+    /// Does `a or b` also have an unknown value if `a` is not known, not only that of `b`?
+    pub keeps_unset: bool,
     /// Of a method without partial values only the last `return` counts: for names that can hold
     /// one value.
     pub last_return: bool,
@@ -65,6 +67,7 @@ impl<'a> AnalysisContext<'a> {
             matcher,
             deployed: None,
             exact: false,
+            keeps_unset: false,
             last_return: false,
             tolerant: false,
             env_defaults: false,

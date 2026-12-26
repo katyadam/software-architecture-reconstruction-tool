@@ -120,7 +120,7 @@ fn evaluate_open_call<'a>(
     let (source, if_unknown) = evaluation.evaluator.open_method(&restcall)?;
     let keeps_unknown = if_unknown == Some(HttpMethod::Unknown);
     let values = if keeps_unknown { passed } else { sure };
-    let argument = (&*source, keeps_unknown);
+    let argument = (source, keeps_unknown);
     let method = MethodArgument::new(argument, &restcall, file, values.evaluations)?;
     let by_value = evaluate_call(file, &restcall, values, (&method.evaluation, Some(&method)));
     if keeps_unknown {

@@ -1,4 +1,4 @@
-use std::{borrow::Cow, str::FromStr};
+use std::str::FromStr;
 
 use models::{Argument, CallStatement, HttpMethod, RestCall};
 
@@ -71,10 +71,10 @@ fn verb_from_second_arg(call_args: &[Argument]) -> Option<HttpMethod> {
 
 /// The source of the HTTP method of `call` if only its value tells it, and the method that it
 /// mentions, for when the value is not known.
-pub fn open_method(call: &RestCall) -> Option<(Cow<'_, str>, Option<HttpMethod>)> {
+pub fn open_method(call: &RestCall) -> Option<(&str, Option<HttpMethod>)> {
     let is_open = call.http_method == HttpMethod::Unknown;
     let arg = call.call_arguments.get(1).filter(|_| is_open)?;
-    Some((Cow::from(&arg.value), mentioned(arg)))
+    Some((&arg.value, mentioned(arg)))
 }
 
 /// The method that the value or type of `arg` mentions.

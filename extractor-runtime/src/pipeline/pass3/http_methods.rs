@@ -10,7 +10,7 @@ use models::{
     ir::{ast::Expr, origins::Element, project::TypedFileRecord},
 };
 use statix::{
-    or_value::OR_CALL,
+    or_value::IF_CALL,
     symbolic::{is_none, leaves},
 };
 
@@ -97,11 +97,7 @@ impl<'a> MethodArgument<'a> {
     /// The values of the argument, only sure ones. Where unknown methods stay, the known texts of a
     /// variable count alone, like those of a URL.
     fn values(&self, names: &Env, enums: &HashMap<String, Vec<String>>) -> Vec<Expr> {
-        let values_of = |expr: &Expr| {
-            let value = self.evaluation.value_in(expr, names, true);
-            leaves(&value).into_iter().cloned().collect::<Vec<_>>()
-        };
-        let mut values = values_of(&self.value);
+        let mut values = self.values_of(&self.value, names);
         if !self.keeps_unknown {
             return values;
         }
@@ -111,18 +107,30 @@ impl<'a> MethodArgument<'a> {
         {
             return variants.iter().cloned().map(Expr::Literal).collect();
         }
-        // `a or b` gives only `b` if nothing is known of `a`.
-        let first = match &self.value {
-            Expr::Call { name, args, .. } if name == OR_CALL => args.first().map(values_of),
-            _ => None,
-        };
+        for value in &mut values {
+            if let Some(method) = member(value) {
+                *value = Expr::Literal(method.as_str().to_string());
+            }
+        }
         let is_name = matches!(self.value, Expr::Var(_) | Expr::Attr { .. });
-        let is_known = values.iter().chain(first.iter().flatten()).all(is_text);
+        let is_known = values.iter().all(is_text);
         values.retain(|value| is_text(value) && (is_name || is_known));
         if values.is_empty() {
             values.push(Expr::Empty);
         }
         values
+    }
+
+    /// The values of `expr`, or itself if nothing is known of it: it can name a member of a type.
+    fn values_of(&self, expr: &Expr, names: &Env) -> Vec<Expr> {
+        if let Expr::Call { name, args, .. } = expr
+            && name == IF_CALL
+        {
+            return (args.iter().flat_map(|side| self.values_of(side, names))).collect();
+        }
+        let value = self.evaluation.sure_value(expr, names);
+        let value = if value == Expr::Empty { expr } else { &value };
+        leaves(value).into_iter().cloned().collect()
     }
 
     /// `call` as it counts if unknown methods stay: `None` with a known text that is no method, or
@@ -133,15 +141,26 @@ impl<'a> MethodArgument<'a> {
             return Some((call, bindings));
         }
         let text = bindings.remove(UNKNOWN_METHOD);
-        let is_open = text.is_none_or(|text| text.starts_with('{'));
+        let is_open = text.is_none_or(|text| text.starts_with('{') && text.ends_with('}'));
         let is_known = call.http_method != HttpMethod::Unknown;
         (is_open && (is_known || has_known_host(&call.target_uri))).then_some((call, bindings))
     }
 }
 
+/// The method that `value` names as a member of a type: `HTTPMethod.GET`.
+fn member(value: &Expr) -> Option<HttpMethod> {
+    let name = match value {
+        Expr::Literal(text) => text.rsplit_once('.')?.1,
+        Expr::Attr { field, .. } => field,
+        _ => return None,
+    };
+    let mut all = HttpMethod::ALL.into_iter();
+    all.find(|method| method.as_str() == name)
+}
+
 /// A known text, not `None` or the source of an expression.
 fn is_text(value: &Expr) -> bool {
-    matches!(value, Expr::Literal(text) if !text.contains(['{', '('])) && !is_none(value)
+    matches!(value, Expr::Literal(text) if !text.contains(['{', '}', '('])) && !is_none(value)
 }
 
 /// Quotes of the source can be left in a URL. Beside a variable, a host has one or a brace.
@@ -149,7 +168,7 @@ fn has_known_host(uri: &str) -> bool {
     const QUOTES: [char; 2] = ['"', '\''];
     let uri = uri.trim_start_matches(QUOTES);
     let host = host_of(uri).trim_end_matches(QUOTES);
-    uri.starts_with("http") && !host.is_empty() && !host.contains(['{', '"', '\''])
+    uri.starts_with("http") && !host.is_empty() && !host.contains(['{', '}', '"', '\''])
 }
 
 /// Does `source` read a name that has one of several values?

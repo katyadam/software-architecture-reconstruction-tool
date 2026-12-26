@@ -56,6 +56,11 @@ fn forms_of_the_method() {
     assert_eq!(in_function(&both), expected);
     let either = request("'GET' if flag else 'PUT'");
     assert_eq!(in_function(&either), expected);
+    let member = "MEMBER = HTTPMethod.GET\ndef go(flag):\n    ";
+    let got = found(&format!("{member}{}", request("MEMBER")));
+    assert_eq!(got, ["GET http://beta/items"]);
+    let members = format!("{member}{}", request("MEMBER if flag else HTTPMethod.PUT"));
+    assert_eq!(found(&members), expected);
     let helper = "def verb():\n    return 'GET'\n\ndef go():\n    ";
     let got = found(&format!("{helper}{}", request("verb()")));
     assert_eq!(got, ["GET http://beta/items"]);
@@ -77,6 +82,8 @@ fn an_unknown_method_needs_a_known_host() {
     let wrapper = "def call(verb, path):\n    requests.request(verb, 'http://beta' + path)\n";
     let got = found(&format!("{wrapper}def go(item):\n    call(item, '/items')"));
     assert_eq!(got, ["UNKNOWN 'http://beta'/items"]);
+    let helper = "def verb(x):\n    return x or 'GET'\ndef go(item):\n    requests.request(verb(item), HOST + '/items')";
+    assert_eq!(found(helper), known);
     let setting = "M = os.getenv('M', 'GET')\ndef go():\n    requests.request(M, HOST + '/items')";
     assert_eq!(found(setting), known);
     for call in [
@@ -106,6 +113,16 @@ fn other_functions_with_this_name() {
     ] {
         assert_eq!(in_function(call), [""; 0], "{call}");
     }
+}
+
+/// The value of a constant counts more than its name.
+#[test]
+fn constant_with_the_name_of_a_method() {
+    let code = "import requests\nimport topics\ndef go():\n    requests.request(topics.DELETE, 'http://beta/items')\n    requests.request(topics.PUT, 'http://beta/items')\n";
+    let topics = "DELETE = 'items.deleted'\nPUT = 'POST'\n";
+    let calls = evaluated(&[("svc/m.py", code), ("svc/topics.py", topics)]).restcalls;
+    let methods: Vec<_> = calls.iter().map(|call| call.http_method.as_str()).collect();
+    assert_eq!(methods, ["POST"]);
 }
 
 /// The URL of `urllib.request.Request` stays the first argument.
