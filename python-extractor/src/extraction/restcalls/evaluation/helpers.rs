@@ -72,6 +72,7 @@ impl<'a> Names<'a> {
         scope: &Scope<'a>,
     ) -> Option<Helper<'a>> {
         let written = match object {
+            None if scope.is_variable(name) => return None,
             None => return self.function(name, scope.file),
             _ if is_self(object) => return self.method(scope.class?, name),
             Some(Expr::Call {

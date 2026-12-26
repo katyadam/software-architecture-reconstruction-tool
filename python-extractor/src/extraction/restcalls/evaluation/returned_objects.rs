@@ -117,27 +117,41 @@ impl<'a> Names<'a> {
             let classes = self.classes_in(object, scope, left).into_iter();
             let methods = classes.flat_map(|class| {
                 let methods = names.iter().map(move |name| self.method(class, name));
-                methods.flatten().next()
+                let mut methods = methods.flatten();
+                // An `__enter__` can be there only to refuse a `with` that is not `async`.
+                match names.len() {
+                    1 => methods.next(),
+                    _ => methods.find(|enter| !self.returned_by(enter).is_empty()),
+                }
             });
             return methods.collect();
         }
         own.into_iter().collect()
     }
 
-    /// `helper` as a class method in `scope` runs it, `cls.make()`: on its own class, that can be a
-    /// subclass of the one that the bound call names.
+    /// `helper` as a class method in `scope` runs it: `cls.make()` and `super().make()` run on its
+    /// own class, that can be a subclass of the one that the bound call names.
     fn for_class(&self, helper: Helper<'a>, scope: &Scope<'a>) -> Helper<'a> {
-        let around = scope.helper.and_then(|f| f.metadata.parameters.first());
-        let own = scope
-            .class
-            .filter(|_| around.is_some_and(|p| p.name == "cls"));
-        let own = own.filter(|own| {
-            let bases = self.lineage(*own);
-            let named = helper.class;
-            named.is_some_and(|class| bases.iter().any(|base| is_same(*base, class)))
-        });
-        let own = own.and_then(|own| self.method(own, simple_name(&helper.callable.metadata)));
-        own.unwrap_or(helper)
+        let (Some(own), Some(named), Some(function)) = (scope.class, helper.class, scope.helper)
+        else {
+            return helper;
+        };
+        let metadata = &function.metadata;
+        let declaring = Scope::of_caller(scope.file, &metadata.hash).class;
+        let is_own = declaring.is_some_and(|class| is_same(class, named));
+        if !is_own || metadata.parameters.first().is_none_or(|p| p.name != "cls") {
+            return helper;
+        }
+        let name = simple_name(&helper.callable.metadata);
+        let is_same_method = |h: &Helper<'a>| std::ptr::eq(h.callable, helper.callable);
+        // `super().make()` runs another method than the class has.
+        match self.method(named, name).filter(is_same_method) {
+            Some(_) => self.method(own, name).unwrap_or(helper),
+            None => Helper {
+                class: Some(own),
+                ..helper
+            },
+        }
     }
 
     /// Does no subclass replace the method `helper`?
@@ -147,23 +161,15 @@ impl<'a> Names<'a> {
         !helper.class.is_some_and(is_replaced)
     }
 
-    /// Is `value`, which `helper` returns, an object of a known class, not only its own result?
-    fn is_object_beside(&self, value: &Expr, helper: &Helper<'a>) -> bool {
-        let own = self.returned.borrow_mut().insert(helper.id(), vec![]);
-        let classes = self.classes_of(value, &Scope::of_helper(helper));
-        let own = own.unwrap_or_default();
-        self.returned.borrow_mut().insert(helper.id(), own);
-        !classes.is_empty()
-    }
-
     /// The classes of the objects that `helper` returns, else the one that it is declared to.
     pub fn returned_by(&self, helper: &Helper<'a>) -> Vec<Class<'a>> {
-        let key = helper.id();
-        if let Some(known) = self.returned.borrow().get(&key) {
-            return known.clone();
-        }
-        // ponytail: nothing for functions that run each other, also for what is found meanwhile.
-        self.returned.borrow_mut().insert(key, vec![]);
+        let find = || self.find_returned_by(helper);
+        self.returned
+            .find(helper.id(), true, find)
+            .unwrap_or_default()
+    }
+
+    fn find_returned_by(&self, helper: &Helper<'a>) -> Vec<Class<'a>> {
         let scope = Scope::of_helper(helper);
         let mut classes: Vec<Class<'a>> = Vec::new();
         for (value, _) in returns(&helper.callable.ast.statements) {
@@ -178,7 +184,6 @@ impl<'a> Names<'a> {
             let name = annotated_class(declared.trim_matches(['"', '\'']));
             classes.extend(name.and_then(|name| self.class(helper.file, name)));
         }
-        self.returned.borrow_mut().insert(key, classes.clone());
         classes
     }
 }
@@ -193,11 +198,15 @@ impl<'a> Values<'a, '_> {
         names: &Env,
         left: usize,
     ) -> Option<Expr> {
-        let left = left.checked_sub(1)?;
+        let results = &self.names.returned_objects;
+        let Some(left) = left.checked_sub(1) else {
+            results.cut();
+            return None;
+        };
         let runs = self.names.runs_of(call, scope);
         let objects = runs.iter().map(|helper| {
             let object = self.returned_from(helper, scope, call, names, left);
-            (object, || true)
+            (object, || !results.is_cut())
         });
         one_object(objects)
     }
@@ -220,16 +229,10 @@ impl<'a> Values<'a, '_> {
         let own = object_of(call).or(this);
         let own = own.and_then(|own| self.object_in(scope, own, names, left));
         let args = self.arguments(scope, arguments_for(helper, call), names, left);
-        let key = (helper.id(), format!("{args:?}{own:?}"), left);
-        if let Some(known) = self.names.returned_objects.borrow().get(&key) {
-            return known.clone();
-        }
-        let object = self.object_returned_by(helper, &args, own, left);
-        if !self.evaluate.is_finding() {
-            let mut known = self.names.returned_objects.borrow_mut();
-            known.insert(key, object.clone());
-        }
-        object
+        let key = (helper.id(), format!("{args:?}{own:?}"));
+        let keep = !self.evaluate.is_finding();
+        let find = || self.object_returned_by(helper, &args, own, left);
+        self.names.returned_objects.find(key, keep, find).flatten()
     }
 
     /// What `helper` returns for `args`, run on the object `own`.
@@ -252,7 +255,12 @@ impl<'a> Values<'a, '_> {
             let offset = at.saturating_sub(function.ast.start);
             let names = (self.evaluate).names_at(file, &function, Some(offset), &known);
             let object = self.object_in(&inner, value, &names, left);
-            (object, || self.names.is_object_beside(value, helper))
+            // ponytail: also one that is not known counts for nothing if the function runs itself.
+            let is_object = || {
+                !self.names.returned_objects.is_cut()
+                    && !self.names.classes_of(value, &inner).is_empty()
+            };
+            (object, is_object)
         });
         one_object(objects)
     }

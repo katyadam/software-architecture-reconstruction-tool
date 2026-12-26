@@ -6,6 +6,7 @@ use models::{
     ir::{
         ast::Expr,
         origins::{Files, add},
+        project::TypedFileRecord,
     },
 };
 use statix::{objects::Env, or_value::PASSED, python::parser::parse_expression, symbolic::leaves};
@@ -107,9 +108,8 @@ impl<'a> Finder<'a, '_> {
     }
 
     /// The attributes of the object that a call runs the function of `scope` on, and the
-    /// parameters, once per call of it. `None` if no call is known
-    /// but its own. `wanted`: only those on
-    /// this class.
+    /// parameters, once per call of it. `None` if no call is known but its
+    /// own. `wanted`: only those on this class.
     fn passed_to(
         &self,
         scope: &Scope<'a>,
@@ -125,37 +125,53 @@ impl<'a> Finder<'a, '_> {
         {
             return None;
         }
-        let has_object = function.metadata.parameters.first();
-        let has_object = has_object.is_some_and(|p| p.name == "self");
         let mut found = Vec::new();
         let mut is_for_others = false;
         for (call, class) in self.objects.callers(scope) {
-            let object = call.1.metadata.function_name.rsplit_once('.');
-            let object = object.map(|(object, _)| object.trim_end());
             // The class around can be a base of `own`.
-            let own = wanted.filter(|_| matches!(object, Some("self" | "cls")));
+            let own = wanted.filter(|_| matches!(receiver(call.1), Some("self" | "cls")));
             if !self.is_on(wanted, class, own.is_some()) {
                 is_for_others = true;
                 continue;
             }
-            let object = object.filter(|_| has_object).and_then(parse_expression);
-            let mut exprs = arguments_of(call.1);
-            let count = exprs.len();
-            exprs.extend(object);
-            let is_own = is_inside(call.1, function);
-            for (mut args, origins) in self.values_at(call, &exprs, own, depth) {
-                let on = args.split_off(count).pop();
-                let on = on.map_or_else(Env::new, |on| attributes_as("self", on));
-                // It passes on what it gets itself.
-                if is_own && args.iter().any(is_open) {
-                    continue;
-                }
-                let args = Some(&args[..]);
-                let parameters = (self.values).parameters(scope.file, function, args, MAX_CHAIN);
-                add(&mut found, (on, parameters), origins);
+            for (passed, origins) in self.passed_by(call, (scope.file, function), own, depth) {
+                add(&mut found, passed, origins);
             }
         }
+        if !found.is_empty() && self.objects.is_handed_on(function) {
+            let parameters = self
+                .values
+                .parameters(scope.file, function, Some(&[]), MAX_CHAIN);
+            let file = Files::from([scope.file.file_path.clone()]);
+            add(&mut found, (Env::new(), parameters), vec![file]);
+        }
         (is_for_others || !found.is_empty()).then_some(found)
+    }
+
+    /// What `call` passes to `function` of `file`. See [`Finder::passed_to`].
+    fn passed_by(
+        &self,
+        call: Maker<'a>,
+        (file, function): (&'a TypedFileRecord, &'a ParsedCallable),
+        own: Option<Class<'a>>,
+        depth: usize,
+    ) -> Passed<(Env, Env)> {
+        let first = function.metadata.parameters.first();
+        let object = receiver(call.1).filter(|_| first.is_some_and(|p| p.name == "self"));
+        let mut exprs = arguments_of(call.1);
+        let count = exprs.len();
+        exprs.extend(object.and_then(parse_expression));
+        let is_own = is_inside(call.1, function);
+        let mut found = self.values_at(call, &exprs, own, depth);
+        // It passes on what it gets itself.
+        found.retain(|(values, _)| !is_own || !values[..count].iter().any(is_open));
+        let found = found.into_iter().map(|(mut args, origins)| {
+            let on = args.split_off(count).pop();
+            let on = on.map_or_else(Env::new, |on| attributes_as("self", on));
+            let parameters = (self.values).parameters(file, function, Some(&args), MAX_CHAIN);
+            ((on, parameters), origins)
+        });
+        found.collect()
     }
 
     /// Is a call on `class` one on `own`? `is_inherited`: it can be on a subclass of `class`.
@@ -177,6 +193,12 @@ fn can_be(known: &Env, other: &Env) -> bool {
             is_open(own) || is_open(other) || leaves(own).iter().all(|value| others.contains(value))
         })
     })
+}
+
+/// The object that `call` runs a method of.
+fn receiver(call: &ParsedCallStatement) -> Option<&str> {
+    let (object, _) = call.metadata.function_name.rsplit_once('.')?;
+    Some(object.trim_end())
 }
 
 fn is_inside(call: &ParsedCallStatement, function: &ParsedCallable) -> bool {

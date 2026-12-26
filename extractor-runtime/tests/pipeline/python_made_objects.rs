@@ -223,6 +223,46 @@ fn functions_that_give_objects_to_each_other() {
             "again().get('/x')\nC('http://b').get('/y')",
             &["http://a/x", "http://b/y"],
         ),
+        // They call each other, and code runs both.
+        (
+            "def f(n):\n    if n:\n        return g(n - 1)\n    return C('http://a')\n\ndef g(n):\n    return f(n)",
+            "c = f(1)\nc.get('/x')\nd = g(1)\nd.get('/y')",
+            &["http://a/x", "http://a/y"],
+        ),
+        (
+            "class D(C):\n    @classmethod\n    def build(cls, b):\n        return super().build(b)",
+            "D.build('http://a').get('/x')",
+            &["http://a/x"],
+        ),
+        (
+            "class D(C):\n    @classmethod\n    def build(cls, b):\n        return C.build(b)",
+            "D.build('http://a').get('/x')",
+            &["http://a/x"],
+        ),
+        // `cls` is a variable.
+        (
+            "class D:\n    def mk(self, b):\n        cls = C\n        return cls(b)",
+            "c = D().mk('http://a')\nc.get('/x')",
+            &["/x"],
+        ),
+        // `Depends` calls it without arguments.
+        (
+            "def mk(b='http://a'):\n    return C(b)\n\ndef other(c: C = Depends(mk)):\n    c.get('/x')",
+            "mk('http://b').get('/y')",
+            &["http://b/y", "{self.base}/x"],
+        ),
+        // One `__enter__` only refuses.
+        (
+            "class G(C):\n    def __enter__(self):\n        raise TypeError('x')\n\n    async def __aenter__(self):\n        return self",
+            "async with G('http://a') as c:\n    c.get('/x')\nasync with G('http://b') as d:\n    d.get('/y')",
+            &["http://a/x", "http://b/y"],
+        ),
+        // The caller can pass any other one.
+        (
+            "def other(make):\n    c = make('http://a')\n    c.get('/x')",
+            "pass",
+            &["/x"],
+        ),
         // Over several lines.
         (
             "",
@@ -232,7 +272,12 @@ fn functions_that_give_objects_to_each_other() {
     ] {
         let found = urls(&format!("{CLIENT}\n{code}\n"), go);
         let found = found.into_iter().filter(|url| !url.ends_with("/load"));
-        assert_eq!(found.collect::<Vec<_>>(), expected, "{code}\n{go}");
+        let found: Vec<_> = found.collect();
+        assert_eq!(
+            found, expected,
+            "{code}
+{go}"
+        );
     }
 }
 

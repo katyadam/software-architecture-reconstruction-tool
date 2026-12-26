@@ -87,12 +87,21 @@ impl<'a> Scope<'a> {
     }
 
     /// Does the helper bind `name`? Its object is that of the caller.
-    fn is_variable(&self, name: &str) -> bool {
+    pub(super) fn is_variable(&self, name: &str) -> bool {
         !matches!(name, "self" | "cls")
             && self.helper.is_some_and(|helper| {
                 helper.metadata.parameters.iter().any(|p| p.name == name)
                     || count_bindings(&helper.ast.statements, name) > 0
             })
+    }
+
+    /// Is `cls` the class of the object, not a variable?
+    pub(super) fn has_class(&self) -> bool {
+        self.helper.is_none_or(|helper| {
+            let first = helper.metadata.parameters.first();
+            first.is_some_and(|p| p.name == "cls")
+                && count_bindings(&helper.ast.statements, "cls") == 0
+        })
     }
 
     /// The text of the constant `name` in the file of the helper.

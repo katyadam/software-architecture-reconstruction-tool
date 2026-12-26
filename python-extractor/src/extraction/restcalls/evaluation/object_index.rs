@@ -2,12 +2,12 @@
 
 use std::{
     cell::{OnceCell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
 };
 
 use models::{
-    CallStatement, ParsedCallStatement,
+    CallStatement, ParsedCallStatement, ParsedCallable,
     ir::{ast::Expr, project::TypedFileRecord},
 };
 use statix::{objects::Object, python::parser::parse_expression};
@@ -40,6 +40,8 @@ pub struct Objects<'a> {
     subclasses: RefCell<HashMap<ClassId<'a>, Rc<Vec<Class<'a>>>>>,
     makers: RefCell<HashMap<ClassId<'a>, Rc<Vec<Maker<'a>>>>>,
     calls: OnceCell<Calls<'a>>,
+    /// The names in arguments and defaults that are not called there.
+    handed_on: OnceCell<HashSet<&'a str>>,
     /// See [`super::objects::Finder::made`].
     pub(super) made: RefCell<MadeBy<'a>>,
     /// `C.x` for each class that a file can name.
@@ -62,6 +64,7 @@ impl<'a> Objects<'a> {
             subclasses: RefCell::default(),
             makers: RefCell::default(),
             calls: OnceCell::new(),
+            handed_on: OnceCell::new(),
             made: RefCell::default(),
             class_variables: RefCell::default(),
         }
@@ -113,6 +116,12 @@ impl<'a> Objects<'a> {
         callers.collect()
     }
 
+    /// Can code run `function` that gets it as a value, `Depends(make)`?
+    pub(super) fn is_handed_on(&self, function: &ParsedCallable) -> bool {
+        let names = self.handed_on.get_or_init(|| names_handed_on(self.files));
+        names.contains(simple_name(&function.metadata))
+    }
+
     /// The functions that `call` in `file` can run.
     fn runs(&self, file: &'a TypedFileRecord, call: &CallStatement) -> Vec<Helper<'a>> {
         let (object, name) = match call.function_name.rsplit_once('.') {
@@ -155,6 +164,26 @@ impl<'a> Objects<'a> {
         });
         calls.collect()
     }
+}
+
+fn names_handed_on(files: &[TypedFileRecord]) -> HashSet<&str> {
+    let calls = files.iter().flat_map(|file| &file.call_statements);
+    let arguments = calls.flat_map(|call| call.metadata.arguments.iter().map(|a| &a.value));
+    let callables = files.iter().flat_map(|file| &file.callables);
+    let parameters = callables.flat_map(|c| &c.metadata.parameters);
+    let defaults = parameters.filter_map(|p| p.initial_value.as_ref());
+    let is_part = |c: char| c.is_alphanumeric() || c == '_';
+    let sources = arguments.chain(defaults);
+    let words = sources.flat_map(|source| {
+        let words = source.match_indices(is_part);
+        words.filter_map(move |(at, _)| {
+            let word = &source[at..];
+            let end = word.find(|c| !is_part(c)).unwrap_or(word.len());
+            let is_word = !source[..at].ends_with(is_part) && !word[end..].starts_with('(');
+            is_word.then_some(&word[..end])
+        })
+    });
+    words.collect()
 }
 
 fn calls_by_name(files: &[TypedFileRecord]) -> Calls<'_> {

@@ -9,10 +9,7 @@ use models::{
         project::TypedFileRecord,
     },
 };
-use statix::{
-    expr::flatten_attr_to_dot_key, objects::Env, or_value::OR_CALL, python::parser::ENTERED,
-    symbolic::is_none,
-};
+use statix::{expr::flatten_attr_to_dot_key, objects::Env, or_value::OR_CALL, symbolic::is_none};
 
 use super::{
     names::{Class, Names},
@@ -79,8 +76,7 @@ impl<'a> Names<'a> {
                 let mut sides = args.iter();
                 sides.any(|side| self.gives_object(scope, side, is_known))
             }
-            Expr::Call { .. } => !self.classes_of(value, scope).is_empty(),
-            Expr::StructLiteral { type_name, .. } if type_name.as_deref() == Some(ENTERED) => {
+            Expr::Call { .. } | Expr::StructLiteral { .. } => {
                 !self.classes_of(value, scope).is_empty()
             }
             Expr::Var(name) => is_known(name),
@@ -97,7 +93,7 @@ impl<'a> Names<'a> {
             return None;
         };
         match receiver.as_deref() {
-            None if name == "cls" => scope.class,
+            None if name == "cls" => scope.class.filter(|_| scope.has_class()),
             None => self.class(scope.file, name),
             Some(module) if is_dotted(module) => {
                 self.class(scope.file, &flatten_attr_to_dot_key(module, name))

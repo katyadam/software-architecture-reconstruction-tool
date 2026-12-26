@@ -12,6 +12,7 @@ use models::{
     ir::{ast::Expr, project::TypedFileRecord, syntax::DeclaredClass},
 };
 
+use super::results::Results;
 use crate::extraction::module_imports::Modules;
 
 /// Longest chain of base classes that is followed.
@@ -31,11 +32,11 @@ pub(super) struct Names<'a> {
     pub(super) subclasses: RefCell<HashMap<ClassId<'a>, Rc<Vec<Class<'a>>>>>,
     /// See [`Names::class_in`]; by class and attribute.
     pub(super) attributes: RefCell<HashMap<(ClassId<'a>, String), Option<Class<'a>>>>,
-    /// See [`super::object_values::Values::returned_object`]; by function, arguments with the
-    /// object, and steps left.
-    pub(super) returned_objects: RefCell<HashMap<(HelperId<'a>, String, usize), Option<Expr>>>,
+    /// See [`super::object_values::Values::returned_object`]; by function, and arguments with
+    /// the object.
+    pub(super) returned_objects: Results<(HelperId<'a>, String), Option<Expr>>,
     /// See [`Names::returned_by`].
-    pub(super) returned: RefCell<HashMap<HelperId<'a>, Vec<Class<'a>>>>,
+    pub(super) returned: Results<HelperId<'a>, Vec<Class<'a>>>,
 }
 
 /// The file, as two can have one path, and the name.
@@ -56,8 +57,8 @@ impl<'a> Names<'a> {
             lineages: OnceCell::new(),
             subclasses: RefCell::default(),
             attributes: RefCell::default(),
-            returned_objects: RefCell::default(),
-            returned: RefCell::default(),
+            returned_objects: Results::default(),
+            returned: Results::default(),
         }
     }
 
