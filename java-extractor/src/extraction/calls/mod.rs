@@ -1,3 +1,4 @@
+pub(in crate::extraction) mod declared_names;
 pub mod evaluator;
 pub mod extractor;
 pub mod helper_calls;
