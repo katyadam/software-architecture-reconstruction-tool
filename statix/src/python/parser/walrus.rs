@@ -49,12 +49,8 @@ pub(crate) fn bound_before(
     source: &str,
     scope_vars: &mut HashSet<String>,
 ) -> Vec<Stmt> {
-    if !source[node.byte_range()].contains(":=") {
-        return vec![];
-    }
-    let mut found = Vec::new();
     let read = node.child_by_field_name("condition").unwrap_or(node);
-    walk(read, When::Always, [true; 2], &mut found);
+    let mut found = walruses(read, source);
     found.retain(|(_, when)| !matches!(when, When::If(_)));
     let bound = found.into_iter().flat_map(|(walrus, when)| {
         let bound = vec![binding(walrus, when == When::InScope, source, scope_vars)];
@@ -75,11 +71,7 @@ pub(crate) fn bound_if(
     source: &str,
     scope_vars: &mut HashSet<String>,
 ) -> Vec<Stmt> {
-    if !source[condition.byte_range()].contains(":=") {
-        return vec![];
-    }
-    let mut found = Vec::new();
-    walk(condition, When::Always, [true; 2], &mut found);
+    let mut found = walruses(condition, source);
     found.retain(|(_, when)| matches!(when, When::If(_)));
     let bound = found.into_iter().flat_map(|(walrus, when)| {
         let bound = vec![binding(walrus, false, source, scope_vars)];
@@ -122,6 +114,16 @@ fn rest(walrus: Node, around: Node) -> Stmt {
         span: SourceSpan::new(walrus.end_byte() as u32, around.end_byte() as u32),
         kind: SiteKind::Statement,
     }
+}
+
+/// Each walrus in the condition or statement `node`, in the order in which they run.
+fn walruses<'t>(node: Node<'t>, source: &str) -> Vec<(Node<'t>, When)> {
+    let mut found = Vec::new();
+    // Few statements have one.
+    if source[node.byte_range()].contains(":=") {
+        walk(node, When::Always, [true; 2], &mut found);
+    }
+    found
 }
 
 /// Adds each walrus in the expression `node` that runs `when`, in the order in which they run.

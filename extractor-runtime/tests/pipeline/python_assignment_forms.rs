@@ -119,6 +119,12 @@ fn parts_that_are_not_known_are_holes() {
             "url = 'http://a/i'\n for x in xs:\n  url += '/' + x\n GET",
             &["http://a/i", "http://a/i/{x}"],
         ),
+        ("n += '/i'\n url = n\n GET", &["{n}/i"]),
+        (
+            "p = 80\n p += 1\n p += n\n url = f'http://a/{p}'\n GET",
+            &["http://a/{p}"],
+        ),
+        ("url = 'http://%(h)s/i'\n url %= {'h': 'a'}\n GET", &[A]),
         ("a = (url, b) = 'http://a/i', 1\n GET", &[A]),
         (
             "while (url := 'http://a/i') and n:\n  url = 1\n  break\n else:\n  GET",
@@ -224,6 +230,7 @@ fn attributes() {
     }
     for init in [
         "self.base = 'b'\n        self.base |= n",
+        "self.base = 1\n        self.base += 1",
         "self.base = 'b'\n        with n() as (self.base, a):\n            pass",
     ] {
         assert_eq!(found(&class(init), &[])[0], [UNKNOWN], "{init}");
@@ -244,5 +251,17 @@ fn variables_of_the_module() {
         assert_eq!(targets("svc/a.py", &code), [A], "{code}");
         let code = format!("{module}\n\ndef load(v):\n    producer.send(URL, v)\n");
         assert_eq!(topics_of(&code), [A], "{code}");
+    }
+}
+
+#[test]
+fn variables_of_a_class() {
+    for (body, expected) in [
+        ("a = base = 'a'", "a/items"),
+        ("base = a = 'a'", "a/items"),
+        ("b = 'a'\n    b = base = b + 'x'", UNKNOWN),
+    ] {
+        let [urls, _] = found(&format!("class C:\n    {body}\n\n<USE>"), &[]);
+        assert_eq!(urls, [expected], "{body}");
     }
 }

@@ -249,15 +249,20 @@ fn parse_binary(node: Node, source: &str) -> Result<Expr, ParseError> {
     let left = Box::new(parse_expr(left_node, source)?);
     Ok(match node_field_text(node, "operator", source)?.as_str() {
         "+" => Expr::Concat(left, Box::new(parse_expr(right_node, source)?)),
-        "%" => Expr::Call {
-            name: format!("{TEXT_CALL}%"),
-            receiver: Some(left),
-            args: vec![match right_node.kind() {
-                "dictionary" => parse_dictionary(right_node, source)?,
-                _ => parse_expr(right_node, source)?,
-            }],
-        },
+        "%" => parse_percent(*left, right_node, source)?,
         _ => Expr::Empty,
+    })
+}
+
+/// `text % values`
+pub(super) fn parse_percent(text: Expr, values: Node, source: &str) -> Result<Expr, ParseError> {
+    Ok(Expr::Call {
+        name: format!("{TEXT_CALL}%"),
+        receiver: Some(Box::new(text)),
+        args: vec![match values.kind() {
+            "dictionary" => parse_dictionary(values, source)?,
+            _ => parse_expr(values, source)?,
+        }],
     })
 }
 

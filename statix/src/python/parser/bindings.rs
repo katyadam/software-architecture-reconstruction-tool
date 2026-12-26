@@ -5,7 +5,10 @@ use std::collections::HashSet;
 use models::ir::ast::{Expr, Stmt};
 use tree_sitter::Node;
 
-use super::{expressions::ENTERED, parse_callable_parameters, parse_expr};
+use super::{
+    expressions::{ENTERED, parse_percent},
+    parse_callable_parameters, parse_expr,
+};
 use crate::{
     env_lookup::has_name_hole,
     error::ParseError,
@@ -95,20 +98,28 @@ pub(super) fn parse_augmented(
     source: &str,
     scope_vars: &mut HashSet<String>,
 ) -> Result<Vec<Stmt>, ParseError> {
-    let right = node.child_by_field_name("right");
-    let right = right.ok_or(ParseError::FieldNotFound("right operand".to_string()))?;
-    // A counter is no text.
-    if matches!(right.kind(), "integer" | "float") {
-        return Ok(unread(node, source));
+    let side = |field: &str| {
+        let side = node.child_by_field_name(field);
+        side.ok_or(ParseError::FieldNotFound(field.to_string()))
+    };
+    let (left, right) = (side("left")?, side("right")?);
+    let is_number = matches!(right.kind(), "integer" | "float");
+    if is_number && left.kind() == "identifier" {
+        return Ok(unread(node, source)); // A counter is no text.
     }
-    let name = node_field_text(node, "left", source)?;
-    let operator = node_field_text(node, "operator", source)?;
-    let value = match operator.trim_end_matches('=') {
-        operator @ ("+" | "%") => Expr::Call {
-            name: format!("{TEXT_CALL}{operator}"),
-            receiver: Some(Box::new(Expr::Var(name.clone()))),
+    let name = node_text(left, source)?;
+    let old = Expr::Var(name.clone());
+    let value = match node_field_text(node, "operator", source)?.as_str() {
+        "+=" if !is_number => Expr::Call {
+            name: format!("{TEXT_CALL}+"),
+            // As a part of a text it is a hole if it is not known.
+            receiver: Some(Box::new(Expr::Concat(
+                Box::new(Expr::Literal(String::new())),
+                Box::new(old),
+            ))),
             args: vec![parse_expr(right, source)?],
         },
+        "%=" => parse_percent(old, right, source)?,
         _ => Expr::Empty,
     };
     Ok(vec![bind(name, value, scope_vars)])

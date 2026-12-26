@@ -12,7 +12,7 @@ pub(super) fn text_method(name: &str) -> Option<TextMethod> {
     Some(match name.strip_prefix(TEXT_CALL).unwrap_or(name) {
         "format" => format,
         "%" => |text, args| Some(percent(text, args).unwrap_or_default()),
-        "+" => |text, args| Some([&[literal(text)], args].concat()),
+        "+" => plus,
         "replace" => replace,
         "join" => join,
         "strip" => |text, args| strip(text, args, |t, c| t.trim_matches(c)),
@@ -24,6 +24,15 @@ pub(super) fn text_method(name: &str) -> Option<TextMethod> {
 
 fn literal(text: impl Into<String>) -> Expr {
     Expr::Literal(text.into())
+}
+
+/// `text + x`. `None` if it is no text but a number, as in `offset += limit`.
+fn plus(text: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+    let is_number = |text: &str| text.parse::<f64>().is_ok();
+    let adds =
+        |arg: &Expr| matches!(arg, Expr::Literal(arg) if is_number(arg) || arg.starts_with('{'));
+    let is_sum = is_number(text) && args.iter().all(adds);
+    (!is_sum).then(|| [&[literal(text)], args].concat())
 }
 
 /// The argument `name=value`, also of a dictionary.

@@ -74,6 +74,7 @@ fn variables_in(statement: Node, code: &str) -> Vec<(String, String)> {
         .collect();
     if let (Some(targets), [value, ..]) = (targets, &value[..])
         && !targets.is_empty()
+        && !(targets.len() > 1 && reads_any(&targets, *value, code))
     {
         let source = node_text_without_comments(*value, code);
         let names = targets
@@ -83,6 +84,13 @@ fn variables_in(statement: Node, code: &str) -> Vec<(String, String)> {
     }
     let names = names_in(statement, code).into_iter();
     names.map(|name| (name, String::new())).collect()
+}
+
+/// Is one of `targets` read in `value`? In a chain the later ones do not get the new one.
+fn reads_any(targets: &[Node], value: Node, code: &str) -> bool {
+    let read = names_in(value, code);
+    let mut targets = targets.iter().map(|target| &code[target.byte_range()]);
+    targets.any(|target| read.iter().any(|name| name == target))
 }
 
 /// The methods and variables that a statement in the body of a class binds.
