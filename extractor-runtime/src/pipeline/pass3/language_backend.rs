@@ -1,4 +1,4 @@
-use std::{collections::HashMap, rc::Rc};
+use std::{borrow::Cow, collections::HashMap, rc::Rc};
 
 use go_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as go_generate_target_uris;
 use java_extractor::extraction::calls::helper_calls::{
@@ -48,13 +48,6 @@ pub(crate) trait LanguageSpecificEvaluator {
         analysis: &AnalysisResult,
         enums: &HashMap<String, Vec<String>>,
     ) -> Vec<String>;
-    /// The texts that the method of `call` can have, if it is an argument that is no literal.
-    fn method_texts(
-        &self,
-        call: &RestCall,
-        analysis: &AnalysisResult,
-        enums: &HashMap<String, Vec<String>>,
-    ) -> Vec<String>;
     /// The parts of the target of `call` that only the evaluator can read, by the text that
     /// `generate_uris` looks up. `file`: that of the call, one of `files`.
     fn call_operands(
@@ -64,10 +57,8 @@ pub(crate) trait LanguageSpecificEvaluator {
         files: &[TypedFileRecord],
     ) -> Vec<(String, Expr)>;
     /// The source of the HTTP method of `call` if only its value tells it, and the method to take
-    /// if that is not known.
+    /// if that is not known: `Unknown` if such a call stays where its host is known.
     fn open_method<'c>(&self, call: &'c RestCall) -> Option<OpenMethod<'c>>;
-    /// Does a call stay whose method is not known, if its host is?
-    fn keeps_unknown_method(&self) -> bool;
     /// Methods of `file` with the calls of helpers bound to what they run, by hash, and those
     /// helpers. The keys in the values of `call_operands` name them too. `exact`: for the
     /// evaluation of values that have to be sure.
@@ -118,7 +109,7 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn env_use(&self, code: &str) -> EnvUse;
 }
 
-pub(crate) type OpenMethod<'c> = (&'c str, Option<HttpMethod>);
+pub(crate) type OpenMethod<'c> = (Cow<'c, str>, Option<HttpMethod>);
 pub(crate) type BoundCall = (Expr, Vec<(String, ParsedCallable)>);
 
 type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
@@ -127,16 +118,13 @@ type BoundHelpers = fn(&TypedFileRecord, &[TypedFileRecord], bool) -> Vec<(Strin
 type BindCall = fn(&str, (&str, &str), &TypedFileRecord, &[TypedFileRecord]) -> Option<BoundCall>;
 type IsComposed = fn(&str, (&str, &str), &TypedFileRecord) -> bool;
 pub(crate) type ObjectFinder<'a> = Rc<dyn FindObjects<'a> + 'a>;
-type MethodTexts = fn(&RestCall, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 type UriGenerator = fn(&str, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 
 struct EvaluatorStrategy {
     matcher_factory: MatcherFactory,
     uri_generator: UriGenerator,
-    method_texts: MethodTexts,
     call_operands: CallOperands,
     open_method: fn(&RestCall) -> Option<OpenMethod<'_>>,
-    keeps_unknown_method: bool,
     bound_helpers: BoundHelpers,
     bound_call: BindCall,
     is_composed: IsComposed,
@@ -166,15 +154,6 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.uri_generator)(template, analysis, enums)
     }
 
-    fn method_texts(
-        &self,
-        call: &RestCall,
-        analysis: &AnalysisResult,
-        enums: &HashMap<String, Vec<String>>,
-    ) -> Vec<String> {
-        (self.method_texts)(call, analysis, enums)
-    }
-
     fn call_operands(
         &self,
         call: &RestCall,
@@ -186,10 +165,6 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
 
     fn open_method<'c>(&self, call: &'c RestCall) -> Option<OpenMethod<'c>> {
         (self.open_method)(call)
-    }
-
-    fn keeps_unknown_method(&self) -> bool {
-        self.keeps_unknown_method
     }
 
     fn bound_helpers(
@@ -265,10 +240,8 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
 static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(JavaCallableMatcher::new()),
     uri_generator: |template, analysis, _enums| java_generate_target_uris(template, analysis),
-    method_texts: |_, _, _| vec![],
     call_operands: java_call_operands,
     open_method: java_open_method,
-    keeps_unknown_method: false,
     // REST calls find their helpers by name and in `call_operands`.
     bound_helpers: |file, files, exact| match exact {
         true => java_bind_helpers(file, files),
@@ -292,10 +265,8 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
 static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(PythonCallableMatcher::new()),
     uri_generator: python_uris::generate_target_uris,
-    method_texts: method_argument::method_texts,
     call_operands: python_uris::call_operands,
-    open_method: |_| None,
-    keeps_unknown_method: true,
+    open_method: method_argument::open_method,
     bound_helpers: python_bind_helpers,
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
     is_composed: python_destinations::is_composed,
@@ -316,11 +287,9 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
 static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(GoCallableMatcher::new()),
     uri_generator: go_generate_target_uris,
-    method_texts: |_, _, _| vec![],
     // The extractor already puts the text of helpers in the target.
     call_operands: |_, _, _| vec![],
     open_method: |_| None,
-    keeps_unknown_method: false,
     bound_helpers: |_, _, _| vec![],
     bound_call: |_, _, _, _| None,
     is_composed: |_, _, _| false,

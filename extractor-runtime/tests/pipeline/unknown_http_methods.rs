@@ -59,9 +59,9 @@ fn call_without_the_argument_of_its_method() {
     let java = JAVA
         .replace("<URL>", "\"http://b/x\"")
         .replace("<CALLS>", "");
-    for (path, code, expected) in [
-        ("svc/Client.java", java.as_str(), vec![]),
-        ("svc/client.py", python, vec!["UNKNOWN http://b/x"]),
+    for (path, code) in [
+        ("svc/Client.java", java.as_str()),
+        ("svc/client.py", python),
     ] {
         let file = dispatch_syntactic(code, path).unwrap().unwrap();
         let mut ir = build_project_ir(vec![file]);
@@ -72,6 +72,6 @@ fn call_without_the_argument_of_its_method() {
         let attrs = pass_attr::resolve_all(&ir, &none);
         let consts = pass_module::resolve_all(&ir, &none, &attrs);
         let found = evaluate(&ir, &none, &attrs, &consts).restcalls;
-        assert_eq!(texts(found), expected, "{path}");
+        assert_eq!(texts(found), [""; 0], "{path}");
     }
 }

@@ -7,7 +7,6 @@ pub(crate) mod language_backend;
 mod llm_enhance;
 mod messages;
 mod operand_bindings;
-mod request_methods;
 mod restcalls;
 mod route_prefixes;
 mod values;

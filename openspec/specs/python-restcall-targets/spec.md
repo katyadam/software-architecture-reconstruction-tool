@@ -134,7 +134,7 @@ In Python `format`, `replace`, `strip`, `lstrip`, `rstrip` and `join` called on 
 - **THEN** its value is unknown
 
 ### Requirement: Method as an argument
-In Python a call of a function named `request` or `stream` SHALL be a REST call if its first argument, or the one named `method`, is an HTTP method in any case, and the next argument, or the one named `url`, can be a URL. The URL SHALL have every form that `requests.get` accepts. The method SHALL be evaluated like the URL, also with the values that callers pass. A known text that is no HTTP method SHALL give no REST call. A method without a known value SHALL be reported as unknown, and only with a known host: many functions that send no HTTP request have these names.
+In Python a call of a function named `request` or `stream` SHALL be a REST call if its first argument, or the one named `method`, is an HTTP method in any case, and the next argument, or the one named `url`, can be a URL. The URL SHALL have every form that `requests.get` accepts. The method SHALL be evaluated like the URL, also in an expression or a helper function, and with the values that callers pass; it SHALL belong to the URL of the same caller. A known text that is no HTTP method SHALL give no REST call. A method without a known value SHALL be reported as unknown, and only with a known host: many functions that send no HTTP request have these names.
 
 #### Scenario: Literal method
 - **WHEN** a function calls `requests.request("get", HOST + "/items")` and `HOST` is `http://beta`
@@ -149,8 +149,12 @@ In Python a call of a function named `request` or `stream` SHALL be a REST call 
 - **THEN** there is one REST call, the one that sends the request
 
 #### Scenario: Two possible methods
-- **WHEN** the variable with the method is `GET` or `PUT`
+- **WHEN** the variable with the method is `GET` or `PUT`, or the argument is `"GET" if x else "PUT"`
 - **THEN** there is a call for each of them
+
+#### Scenario: Two callers
+- **WHEN** one caller passes `POST` and a URL of `beta`, and another one `GET` and a URL of `gamma`
+- **THEN** there is no `GET` to `beta` and no `POST` to `gamma`
 
 #### Scenario: Unknown method
 - **WHEN** a parameter that no caller sets is the method and the URL is `http://beta/items`

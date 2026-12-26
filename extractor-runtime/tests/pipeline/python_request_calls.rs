@@ -54,6 +54,11 @@ fn forms_of_the_method() {
     );
     let expected = ["GET http://beta/items", "PUT http://beta/items"];
     assert_eq!(in_function(&both), expected);
+    let either = request("'GET' if flag else 'PUT'");
+    assert_eq!(in_function(&either), expected);
+    let helper = "def verb():\n    return 'GET'\n\ndef go():\n    ";
+    let got = found(&format!("{helper}{}", request("verb()")));
+    assert_eq!(got, ["GET http://beta/items"]);
 }
 
 #[test]
@@ -61,8 +66,8 @@ fn an_unknown_method_needs_a_known_host() {
     let known = in_function("requests.request(item, HOST + '/items')");
     assert_eq!(known, ["UNKNOWN http://beta/items"]);
     for method in [
-        "'GET' if flag else 'PUT'",
         "item or 'GET'",
+        "'GET' if flag else item",
         "item['m']",
         "item.m()",
     ] {
@@ -149,6 +154,18 @@ fn a_wrapper_gets_method_and_url() {
         );
         assert_eq!(found(&code), ["GET http://beta/items"], "{code}");
     }
+}
+
+/// Two callers, and two objects.
+#[test]
+fn method_and_url_belong_together() {
+    let expected = ["GET http://c/x", "POST http://b/x"];
+    let wrapper = "def call(method, url):\n    requests.request(method, url)\n";
+    let calls = "call('POST', 'http://b/x')\ncall('GET', 'http://c/x')";
+    assert_eq!(found(&format!("{wrapper}{calls}")), expected);
+    let class = "class C:\n    def __init__(self, base):\n        self.base = base\n\n    def send(self, method, path):\n        requests.request(method, self.base + path)\n\n";
+    let calls = "C('http://b').send('POST', '/x')\nC('http://c').send('GET', '/x')";
+    assert_eq!(found(&format!("{class}{calls}")), expected);
 }
 
 /// `self.request(..)` is no second call.

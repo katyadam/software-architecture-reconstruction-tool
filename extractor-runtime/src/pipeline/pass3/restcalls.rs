@@ -26,7 +26,6 @@ use crate::pipeline::pass3::{
     },
     http_methods::{MethodArgument, UNKNOWN_METHOD, known_calls, without_methods},
     operand_bindings::{OperandBindings, operand_bindings},
-    request_methods::{settled, with_methods},
     values::{evaluations::Evaluations, object_origins::origins_of, path_values::PathValues},
 };
 
@@ -99,34 +98,51 @@ fn evaluate_file_restcalls<'a>(
         return vec![];
     };
     let calls = file.raw_restcalls.iter().map(|call| {
-        let mut restcall = Sited {
+        let restcall = Sited {
             item: values.with_target(call),
             offset: call.offset,
         };
-        let open = evaluation.evaluator.open_method(call);
-        let open = open.and_then(|(source, mentioned)| {
-            let method = MethodArgument::new(source, call, file, sure.evaluations)?;
-            Some((method, mentioned))
-        });
-        let Some((method, mentioned)) = open else {
-            let is_open = call.http_method == HttpMethod::Unknown;
-            if is_open && !evaluation.evaluator.keeps_unknown_method() {
-                return element_of(file, vec![], vec![]);
+        match call.http_method {
+            HttpMethod::Unknown => {
+                let calls = evaluate_open_call(file, restcall, &evaluation, (passed, sure));
+                calls.unwrap_or_else(|| element_of(file, vec![], vec![]))
             }
-            return evaluate_call(file, &restcall, passed, (&evaluation, None));
-        };
-        let by_value = (&method.evaluation, Some(&method));
-        let by_value = evaluate_call(file, &restcall, sure, by_value);
-        known_calls(by_value, mentioned, |http_method| {
-            restcall.item.http_method = http_method;
-            evaluate_call(file, &restcall, passed, (&evaluation, None))
-        })
+            _ => evaluate_call(file, &restcall, passed, (&evaluation, None)),
+        }
     });
     calls.collect()
 }
 
+/// The results for `restcall`, which gets its HTTP method from a value; `None` if nothing gives it.
+/// `sure`: the values for a language that keeps no unknown method.
+fn evaluate_open_call<'a>(
+    file: &'a TypedFileRecord,
+    mut restcall: Sited<RestCall>,
+    evaluation: &FileEvaluation<'a>,
+    (passed, sure): (&PassedValues<'_, 'a>, &PassedValues<'_, 'a>),
+) -> Option<Element<Evaluated>> {
+    let (source, if_unknown) = evaluation.evaluator.open_method(&restcall)?;
+    let keeps_unknown = if_unknown == Some(HttpMethod::Unknown);
+    let values = if keeps_unknown { passed } else { sure };
+    let argument = (&*source, keeps_unknown);
+    let method = MethodArgument::new(argument, &restcall, file, values.evaluations)?;
+    let by_value = evaluate_call(file, &restcall, values, (&method.evaluation, Some(&method)));
+    if keeps_unknown {
+        return Some(by_value);
+    }
+    Some(known_calls(by_value, if_unknown, |http_method| {
+        restcall.item.http_method = http_method;
+        evaluate_call(file, &restcall, passed, (evaluation, None))
+    }))
+}
+
 /// How a call is evaluated: in its file, with its open HTTP method.
 type Evaluation<'m, 'a> = (&'m FileEvaluation<'a>, Option<&'m MethodArgument<'a>>);
+
+type Evaluate<'e> = &'e dyn Fn(&Object) -> Vec<Evaluated>;
+/// With the values that a caller passes.
+type EvaluatePassed<'e> = &'e dyn Fn(&Object, &ParsedCallable) -> Vec<Evaluated>;
+type Settle<'e> = &'e dyn Fn(Evaluated) -> Option<Evaluated>;
 
 /// The results for `restcall` in `file`.
 fn evaluate_call<'a>(
@@ -148,24 +164,31 @@ fn evaluate_call<'a>(
         let at = (restcall.offset, object, None);
         evaluate_single_restcall(alone, at, &operands, evaluation, enums)
     };
-    let found = found_on(&objects, &evaluate);
+    let method = evaluation.1;
+    // Which calls with an unknown method stay.
+    let settled = |call: Evaluated| match method {
+        Some(method) => method.settled(call),
+        None => Some(call),
+    };
+    let found = found_on(&objects, &evaluate, &settled);
     let evaluate_passed = |object: &Object, function: &ParsedCallable| {
         let at = (restcall.offset, object, Some(function));
         evaluate_single_restcall(&with_holes, at, &operands, evaluation, enums)
     };
-    let from = ((file, hash), std::slice::from_ref(&restcall.target_uri));
-    let passed = passed_on(from, &objects, passed, &evaluate, &evaluate_passed);
+    let sources = [Some(&restcall.target_uri), method.map(|m| &m.source)];
+    let sources: Vec<_> = sources.into_iter().flatten().cloned().collect();
+    let evaluate = (&evaluate as _, &evaluate_passed as _, &settled as _);
+    let passed = passed_on(((file, hash), &sources), &objects, passed, evaluate);
     element_of(file, passed, found)
 }
 
 /// The results with the values that callers of the function `hash` pass, else with those that callers
-/// of a function around it pass, and without if they are no URL. `target`: the source of the URL.
+/// of a function around it pass, and without if they are no URL. `sources`: those of URL and method.
 fn passed_on<'a>(
-    ((file, hash), target): ((&'a TypedFileRecord, &str), &[String]),
+    ((file, hash), sources): ((&'a TypedFileRecord, &str), &[String]),
     objects: &[MadeObject],
     passed: &PassedValues<'_, 'a>,
-    evaluate: &dyn Fn(&Object) -> Vec<Evaluated>,
-    evaluate_passed: &dyn Fn(&Object, &ParsedCallable) -> Vec<Evaluated>,
+    (evaluate, evaluate_passed, settled): (Evaluate<'_>, EvaluatePassed<'_>, Settle<'_>),
 ) -> Vec<(Evaluated, Vec<Files>)> {
     let evaluate_with = |object: &Object, variant: Option<&ParsedCallable>| {
         let mut calls = variant.map_or_else(Vec::new, |f| evaluate_passed(object, f));
@@ -181,24 +204,23 @@ fn passed_on<'a>(
     };
     let around = functions_around(hash, &file.callables);
     let around = around.map(|(outer, _)| outer.metadata.hash.as_str());
-    let mut results = passed.follow((file, hash), target, objects, &[], &evaluate_with);
+    let mut results = passed.follow((file, hash), sources, objects, &[], &evaluate_with);
     for function in around {
         // ponytail: values of one function only, as those of two need not belong together.
         if results.iter().any(|((_, is_passed), _)| *is_passed) {
             break;
         }
-        let found = passed.follow((file, function), target, objects, &[], &evaluate_with);
+        let found = passed.follow((file, function), sources, objects, &[], &evaluate_with);
         if !found.is_empty() {
             results = found;
         }
     }
     let mut found = Vec::new();
     for ((call, is_passed), routes) in results {
-        let is_open = call.1.contains_key(UNKNOWN_METHOD);
         let Some(call) = settled(call) else {
             continue;
         };
-        if is_passed && !is_open {
+        if is_passed && !call.1.contains_key(UNKNOWN_METHOD) {
             passed.remember(&file.file_path, &routes);
         }
         let files = routes.into_iter().map(|route| route.files).collect();
@@ -210,7 +232,8 @@ fn passed_on<'a>(
 /// The results on each of `objects`, with where they come from.
 fn found_on(
     objects: &[MadeObject],
-    evaluate: &dyn Fn(&Object) -> Vec<Evaluated>,
+    evaluate: Evaluate<'_>,
+    settled: Settle<'_>,
 ) -> Found<Evaluated> {
     let mut found: Found<Evaluated> = Vec::new();
     for made in objects {
@@ -302,12 +325,11 @@ fn evaluate_single_restcall(
         .generate_uris(&restcall.target_uri, &analysis, merged_enums);
     let calls = with_bindings(restcall, uris, &analysis.final_env);
     let Some(method) = method else {
-        let evaluator = evaluation.evaluator;
-        let methods = evaluator.method_texts(restcall, &analysis, merged_enums);
-        return with_methods(calls, &methods);
+        return calls;
     };
     let at = (restcall.target_uri.as_str(), &analysis.final_env);
-    method.with_methods(calls, at, variant.is_some() || !object.is_empty())
+    let is_passed = variant.is_some() || !object.is_empty();
+    method.with_methods(calls, at, is_passed, merged_enums)
 }
 
 fn with_bindings(restcall: &RestCall, uris: Vec<String>, env: &Env) -> Vec<Evaluated> {

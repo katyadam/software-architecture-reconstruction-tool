@@ -221,12 +221,18 @@ impl<'a> FileEvaluation<'a> {
 
     /// See [`statix::objects::Evaluate::value`].
     pub fn value(&self, expr: &Expr, names: &Env) -> Expr {
+        self.value_in(expr, names, self.exact)
+    }
+
+    /// `value`. `exact`: see `AnalysisContext::exact`.
+    pub fn value_in(&self, expr: &Expr, names: &Env, exact: bool) -> Expr {
         // Without a hole it needs no names, and a copy of them costs more than all the rest.
         if matches!(expr, Expr::Literal(text) if !text.contains(['{', '}'])) {
             return expr.clone();
         }
         let mut context = self.context(&self.env);
         context.tolerant = true;
+        context.exact = exact;
         SymbolicEvaluator::eval_expression(expr, &context, names.clone())
     }
 
