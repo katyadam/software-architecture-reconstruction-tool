@@ -133,12 +133,13 @@ fn mark_own(class: &mut DeclaredClass, target: Node, name: String, code: &str) {
         .filter(|pattern| named_operands(*pattern).iter().all(is_target));
     let target = pattern.unwrap_or(target);
     let is_read = target.parent().is_some_and(|assignment| {
-        assignment.kind() == "assignment"
-            && assignment.child_by_field_name("left") == Some(target)
-            && (assignment.child_by_field_name("right")).is_none_or(|r| r.kind() != "assignment")
-            && assignment
-                .parent()
-                .is_some_and(|p| p.kind() == "expression_statement")
+        // `a = self.x = value`: one assignment is the value of the other.
+        let around = std::iter::successors(Some(assignment), Node::parent);
+        let mut around = around.skip_while(|n| n.kind().ends_with("assignment"));
+        assignment.child_by_field_name("left") == Some(target)
+            && around
+                .next()
+                .is_some_and(|n| n.kind() == "expression_statement")
     });
     if !(is_self && is_read && is_in_method(target)) || name == ALL_ATTRIBUTES {
         class.unread.insert(name);

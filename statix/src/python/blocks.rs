@@ -8,7 +8,7 @@ use tree_sitter::Node;
 
 use super::{
     loop_values::loop_targets,
-    parser::{OWN_BREAKS, bind_unknown, bound_names, parse_block},
+    parser::{OWN_BREAKS, Side, bind_unknown, bound_before, bound_if, bound_names, parse_block},
 };
 use crate::{
     blocks::{each_value, has_break, may_repeat, may_run, unsure},
@@ -90,14 +90,18 @@ pub(super) fn keeps_old_value(assignment: Node, value: &Expr, source: &str) -> b
 }
 
 fn reads_itself(assignment: Node, source: &str) -> bool {
-    let text = |node: Node| node_text(node, source).ok();
-    let name = assignment.child_by_field_name("left").and_then(text);
-    let mut pending: Vec<Node> = assignment
-        .child_by_field_name("right")
-        .into_iter()
-        .collect();
+    let side = |field| assignment.child_by_field_name(field);
+    let name = side("left").filter(|left| left.kind() == "identifier");
+    name.zip(side("right"))
+        .is_some_and(|(name, value)| reads(value, &source[name.byte_range()], source))
+}
+
+/// Is the variable or attribute `name` read in `value`?
+pub(super) fn reads(value: Node, name: &str, source: &str) -> bool {
+    let mut pending = vec![value];
     while let Some(node) = pending.pop() {
-        if node.kind() == "identifier" && text(node) == name {
+        let is_name = matches!(node.kind(), "identifier" | "attribute");
+        if is_name && &source[node.byte_range()] == name {
             return true;
         }
         pending.extend(named_operands(node));
@@ -133,6 +137,8 @@ pub(super) fn parse_loop(node: Node, source: &str, scope_vars: &mut HashSet<Stri
     body.extend(targets.iter().cloned());
     if let Some(condition) = node.child_by_field_name("condition") {
         body.push(site(condition, SiteKind::Statement));
+        body.extend(bound_before(condition, source, scope_vars));
+        body.extend(bound_if(condition, Side::True, source, scope_vars));
     }
     let inside = block.map(|block| parse_contained(block, source, scope_vars));
     body.extend(inside.unwrap_or_default());

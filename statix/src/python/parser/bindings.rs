@@ -9,63 +9,133 @@ use super::{expressions::ENTERED, parse_callable_parameters, parse_expr};
 use crate::{
     env_lookup::has_name_hole,
     error::ParseError,
-    python::blocks::keeps_old_value,
+    expr::CONCAT_CALL,
+    python::blocks::{keeps_old_value, reads},
     symbolic::is_own_field,
+    text_calls::TEXT_CALL,
     util::{named_operands, node_field_text, node_text},
 };
 
+/// `a = x` and `a = b = x`, where each target gets the same value, from left to right.
 pub(super) fn parse_assignment(
-    inner: Node,
+    outer: Node,
     source: &str,
     scope_vars: &mut HashSet<String>,
 ) -> Result<Vec<Stmt>, ParseError> {
-    let mut stmts = Vec::new();
-    let name = node_field_text(inner, "left", source)?;
-
+    let chain: Vec<Node> = std::iter::successors(Some(outer), |a| a.child_by_field_name("right"))
+        .take_while(|node| node.kind() == "assignment")
+        .collect();
     // This is really weird Python thing:
     // a = 5
     // a: int
     // This means |a| gets 5 and in the next line gets datatype int, but still remains 5
     // Tree-sitter takes declaration as assignment without RHS
-    if let Some(right_node) = inner.child_by_field_name("right") {
-        let value = parse_expr(right_node, source)?;
-        let targets = unpacked_names(inner, source);
-        // `a = b = x` and `a, o.b = x`: only the whole left side has a value.
-        if right_node.kind() == "assignment" {
-            stmts.extend(unread(right_node, source));
-        } else if targets.is_empty() && left_is_pattern(inner) {
-            stmts.extend(unread(inner, source));
-        }
-        if keeps_old_value(inner, &value, source) {
-            stmts.push(Stmt::Unread(name.clone()));
-            stmts.push(Stmt::Replay {
-                name: name.clone(),
-                value,
-            });
-        } else {
-            stmts.push(bind(name.clone(), value, scope_vars));
-        }
-        for (at, target) in targets.into_iter().enumerate() {
-            let element = Expr::Attr {
-                object: Box::new(Expr::Var(name.clone())),
-                field: at.to_string(),
-            };
-            stmts.push(bind(target, element, scope_vars));
-        }
-    } else {
-        stmts.push(Stmt::Declaration {
-            name,
+    let right = chain.last().and_then(|a| a.child_by_field_name("right"));
+    let Some(right) = right else {
+        return Ok(vec![Stmt::Declaration {
+            name: node_field_text(outer, "left", source)?,
             dtype: None,
             value: Expr::Empty,
-        });
+        }]);
+    };
+    let mut value = parse_expr(right, source)?;
+    if chain.len() > 1 {
+        value = lenient(value, scope_vars);
+    }
+    let mut stmts = Vec::new();
+    for assignment in chain {
+        let name = node_field_text(assignment, "left", source)?;
+        // A value that is made of a target would now be another one.
+        let next = match left_is_pattern(assignment) || reads(right, &name, source) {
+            true => Expr::Var(name.clone()),
+            false => value.clone(),
+        };
+        let value = std::mem::replace(&mut value, next);
+        stmts.extend(assign(assignment, name, value, source, scope_vars));
     }
     Ok(stmts)
 }
 
-/// Is the value known that a statement gives to its names?
-pub(super) fn is_read(stmt: Node) -> bool {
-    stmt.named_child(0)
-        .is_none_or(|inner| inner.kind() != "augmented_assignment")
+/// Gives `value` to `name`, the left side of `assignment`, and to the names in it.
+fn assign(
+    assignment: Node,
+    name: String,
+    value: Expr,
+    source: &str,
+    scope_vars: &mut HashSet<String>,
+) -> Vec<Stmt> {
+    let mut stmts = Vec::new();
+    let targets = unpacked_names(assignment, source);
+    // `a, o.b = x`: only the whole left side has a value.
+    if targets.is_empty() && left_is_pattern(assignment) {
+        stmts.extend(unread(assignment, source));
+    }
+    if keeps_old_value(assignment, &value, source) {
+        stmts.push(Stmt::Unread(name.clone()));
+        stmts.push(Stmt::Replay {
+            name: name.clone(),
+            value,
+        });
+    } else {
+        stmts.push(bind(name.clone(), value, scope_vars));
+    }
+    for (at, target) in targets.into_iter().enumerate() {
+        let element = Expr::Attr {
+            object: Box::new(Expr::Var(name.clone())),
+            field: at.to_string(),
+        };
+        stmts.push(bind(target, element, scope_vars));
+    }
+    stmts
+}
+
+/// `a += x` and `a %= x` make a text of the one in `a`; after others the value is unknown.
+pub(super) fn parse_augmented(
+    node: Node,
+    source: &str,
+    scope_vars: &mut HashSet<String>,
+) -> Result<Vec<Stmt>, ParseError> {
+    let right = node.child_by_field_name("right");
+    let right = right.ok_or(ParseError::FieldNotFound("right operand".to_string()))?;
+    // A counter is no text.
+    if matches!(right.kind(), "integer" | "float") {
+        return Ok(unread(node, source));
+    }
+    let name = node_field_text(node, "left", source)?;
+    let operator = node_field_text(node, "operator", source)?;
+    let value = match operator.trim_end_matches('=') {
+        operator @ ("+" | "%") => Expr::Call {
+            name: format!("{TEXT_CALL}{operator}"),
+            receiver: Some(Box::new(Expr::Var(name.clone()))),
+            args: vec![parse_expr(right, source)?],
+        },
+        _ => Expr::Empty,
+    };
+    Ok(vec![bind(name, value, scope_vars)])
+}
+
+/// `value`, where a name that may not be known does not fail the function.
+pub(super) fn lenient(value: Expr, scope_vars: &HashSet<String>) -> Expr {
+    match value {
+        Expr::Concat(..) => text_part(value),
+        Expr::Var(name) if !scope_vars.contains(&name) => text_part(Expr::Var(name)),
+        value => value,
+    }
+}
+
+/// `part` of a `+`: a name in it stands for a text, or for a hole if it is not known.
+fn text_part(part: Expr) -> Expr {
+    match part {
+        Expr::Concat(left, right) => {
+            Expr::Concat(Box::new(text_part(*left)), Box::new(text_part(*right)))
+        }
+        Expr::Var(_) => Expr::Call {
+            name: CONCAT_CALL.to_string(),
+            receiver: None,
+            args: vec![part],
+        },
+        part => part,
+    }
 }
 
 /// The names that code below `node` binds, without a value.
@@ -90,6 +160,8 @@ pub(crate) fn bound_names(node: Node, is_target: bool, source: &str) -> Vec<Stri
                     "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
                         node.child_by_field_name("left")
                     }
+                    "named_expression" => node.child_by_field_name("name"),
+                    "as_pattern" => node.child_by_field_name("alias"),
                     "lambda" => node.child_by_field_name("parameters"),
                     _ => None,
                 };
@@ -101,7 +173,7 @@ pub(crate) fn bound_names(node: Node, is_target: bool, source: &str) -> Vec<Stri
     names
 }
 
-/// Names bound by `with a() as x, b() as y:`, and their values. Tuple targets are skipped.
+/// Names and attributes bound by `with a() as x, b() as (y, o.z):`, and their values.
 pub(super) fn with_aliases(
     with_stmt: Node,
     source: &str,
@@ -116,14 +188,30 @@ pub(super) fn with_aliases(
                 .filter(|v| v.kind() == "as_pattern");
             let alias = pattern.and_then(|v| v.child_by_field_name("alias"));
             if let (Some(pattern), Some(alias)) = (pattern, alias) {
-                let name = node_text(alias, source)?;
-                if name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                    names.push((name, entered(pattern, source)?));
+                let targets = with_targets(alias);
+                let value = match targets[..] {
+                    [only] if only.byte_range() == alias.byte_range() => entered(pattern, source)?,
+                    _ => Expr::Empty,
+                };
+                for target in targets {
+                    names.push((node_text(target, source)?, value.clone()));
                 }
             }
         }
     }
     Ok(names)
+}
+
+/// The names and attributes in the target `node` of a `with`.
+fn with_targets(node: Node) -> Vec<Node> {
+    match node.kind() {
+        "identifier" | "attribute" => vec![node],
+        "subscript" => vec![],
+        _ => named_operands(node)
+            .into_iter()
+            .flat_map(with_targets)
+            .collect(),
+    }
 }
 
 /// What `x as name` in a `with` gives `name`.

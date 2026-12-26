@@ -12,6 +12,7 @@ pub(super) fn text_method(name: &str) -> Option<TextMethod> {
     Some(match name.strip_prefix(TEXT_CALL).unwrap_or(name) {
         "format" => format,
         "%" => |text, args| Some(percent(text, args).unwrap_or_default()),
+        "+" => |text, args| Some([&[literal(text)], args].concat()),
         "replace" => replace,
         "join" => join,
         "strip" => |text, args| strip(text, args, |t, c| t.trim_matches(c)),
