@@ -75,19 +75,29 @@ fn given(mut parameters: Vec<Parameter>, args: &[Expr]) -> Vec<String> {
         .collect()
 }
 
-/// The attributes that the constructor `init` sets to something made of the parameters `names`.
+/// The attributes that the constructor `init` sets to something made of the parameters `names`,
+/// also through a variable.
 fn set_from(init: &ParsedCallable, file: &TypedFileRecord, names: &[String]) -> Vec<String> {
     let is_part = |c: char| c.is_alphanumeric() || c == '_';
-    let is_made = |source: &str| {
-        let mut words = source.split(|c| !is_part(c));
-        words.any(|word| names.iter().any(|name| name == word))
-    };
     let header = &init.metadata.name;
     let own = |scope: &Scope| matches!(scope, Scope::Function(name) if name.starts_with(header));
-    let set = file.assignments.iter().filter(|(key, _)| own(&key.scope));
-    let set = set.filter(|(_, variable)| is_made(&variable.value));
-    set.filter_map(|(key, _)| Some(key.variable_name.strip_prefix("self.")?.to_string()))
-        .collect()
+    let mut names = names.to_vec();
+    loop {
+        let is_made = |source: &str| {
+            let mut words = source.split(|c| !is_part(c));
+            words.any(|word| names.iter().any(|name| name == word))
+        };
+        let set = file.assignments.iter();
+        let set = set.filter(|(key, value)| own(&key.scope) && is_made(&value.value));
+        let set = set.map(|(key, _)| key.variable_name.clone());
+        let new: Vec<_> = set.filter(|name| !names.contains(name)).collect();
+        if new.is_empty() {
+            break;
+        }
+        names.extend(new);
+    }
+    let fields = names.iter().filter_map(|name| name.strip_prefix("self."));
+    fields.map(str::to_string).collect()
 }
 
 /// The constructor that `class` declares.

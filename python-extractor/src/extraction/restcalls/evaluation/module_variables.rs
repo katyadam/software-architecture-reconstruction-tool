@@ -1,10 +1,15 @@
 //! Variables of a module that are made of the attributes of objects: `URL = conf.base + "/items"`.
 
+use std::collections::HashMap;
+
 use models::{ParsedCallable, Scope, ir::project::TypedFileRecord};
-use statix::objects::Env;
+use statix::{
+    env_lookup::{field_of_key, is_env_key},
+    objects::Env,
+};
 
 use super::object_values::{Values, closed, typed};
-use crate::extraction::entities::attributes::rebound;
+use crate::extraction::{container_env::env_use, entities::attributes::rebound};
 
 impl<'a> Values<'a, '_> {
     /// Those of `file`, whose body is `module`. `objects`: the attributes that it knows.
@@ -26,6 +31,25 @@ impl<'a> Values<'a, '_> {
             .map(|(name, (_, value))| (name, typed(closed(value))))
             .collect()
     }
+
+    /// Have the variables of the module `from` the same values for `user`? Not if they can depend
+    /// on the environment and `user` runs in another one.
+    pub fn is_same_for(&self, from: &'a TypedFileRecord, user: &TypedFileRecord) -> bool {
+        let environment = |file| {
+            let names = self.evaluate.names_of(file).into_iter();
+            let own = names.filter(|(name, _)| is_env_key(name) && field_of_key(name).is_none());
+            own.map(|(name, (_, value))| (name, value))
+                .collect::<HashMap<_, _>>()
+        };
+        let mut sources = self.targets(from).chain([from]);
+        !sources.any(reads_environment) || environment(from) == environment(user)
+    }
+}
+
+fn reads_environment(file: &TypedFileRecord) -> bool {
+    let mut classes = file.declared_types.classes.values();
+    classes.any(|class| !class.environment.is_empty())
+        || variables(file).any(|(_, source)| !env_use(source).reads.is_empty())
 }
 
 /// The variables of `file` whose source names one of `objects`, or another such variable.

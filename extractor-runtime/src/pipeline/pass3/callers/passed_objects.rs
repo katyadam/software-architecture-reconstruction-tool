@@ -3,7 +3,7 @@
 use models::{ParsedCallStatement, ParsedCallable, Scope, ir::project::TypedFileRecord};
 use statix::{
     bindings::count_bindings,
-    objects::{MadeObject, Object},
+    objects::{MadeObject, Object, argument_name},
     symbolic::is_own_field,
 };
 
@@ -17,28 +17,35 @@ pub(super) fn object_of(call: &ParsedCallStatement, seen: &Object) -> Object {
         true => "self",
         false => receiver,
     };
-    attributes_as("self", receiver, seen).collect()
+    attributes_as("self", receiver, seen).into_iter().collect()
 }
 
 /// What a function sees of the objects that it gets: `conf.base` for the parameter `conf`.
-/// `passed`: its parameters with the source of the arguments. `seen`: the names where the call is.
-pub(super) fn passed_objects(passed: &[(String, String)], seen: &Object) -> Object {
+/// `passed`: its parameters in `call` with the source of the arguments. `seen`: the names where
+/// the call is.
+pub(super) fn passed_objects(
+    call: &ParsedCallStatement,
+    passed: &[(String, String)],
+    seen: &Object,
+) -> Object {
     let passed = passed.iter();
     passed
-        .flat_map(|(parameter, source)| attributes_as(parameter, source, seen))
+        .flat_map(|(parameter, source)| {
+            let new = argument_name(source.trim(), call.offset());
+            let new = attributes_as(parameter, &new, seen);
+            new.into_iter()
+                .chain(attributes_as(parameter, source.trim(), seen))
+        })
         .collect()
 }
 
 /// The attributes that `seen` has of `object`, for the name `name`.
-fn attributes_as(
-    name: &str,
-    object: &str,
-    seen: &Object,
-) -> impl Iterator<Item = (String, Vec<String>)> {
-    seen.iter().filter_map(move |(key, values)| {
+fn attributes_as(name: &str, object: &str, seen: &Object) -> Vec<(String, Vec<String>)> {
+    let attributes = seen.iter().filter_map(|(key, values)| {
         let attribute = key.strip_prefix(object)?.strip_prefix('.')?;
         Some((format!("{name}.{attribute}"), values.clone()))
-    })
+    });
+    attributes.collect()
 }
 
 /// The parameters of `function` in `file` that can be objects for a result made of `sources`: one

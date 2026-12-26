@@ -6,7 +6,7 @@ use models::{
 };
 use statix::{
     expr::flatten_attr_to_dot_key,
-    objects::Env,
+    objects::{Env, argument_name},
     or_value::{OR_CALL, PASSED, is_flag},
     python::parser::{KEYWORD, parse_expression},
     symbolic::is_none,
@@ -14,7 +14,7 @@ use statix::{
 
 use super::{
     helpers::passed,
-    object_values::{MAX_CHAIN, Values, closed, either, typed},
+    object_values::{MAX_CHAIN, Values, closed, typed},
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
 
@@ -64,8 +64,8 @@ impl<'a> Values<'a, '_> {
         }
     }
 
-    /// The objects that `function` of `file` makes in the arguments of its calls, by their source:
-    /// `Conf(url).base`. `known`: what it sees from before.
+    /// The objects that `function` of `file` makes in the arguments of its calls, by
+    /// [`argument_name`]. `known`: what it sees from before.
     pub fn objects_in_arguments(
         &self,
         file: &'a TypedFileRecord,
@@ -91,14 +91,8 @@ impl<'a> Values<'a, '_> {
                     .names_at(file, function, Some(call.offset()), known);
                 let expr = parse_expression(source).unwrap_or_default();
                 if let Some(object) = self.object_in(file, &expr, &names, MAX_CHAIN) {
-                    // The same source can have other values in another place.
-                    for (name, (_, value)) in attributes_as(source, object) {
-                        let value = match objects.remove(&name) {
-                            Some((_, other)) => either(other, value),
-                            None => value,
-                        };
-                        objects.insert(name, typed(value));
-                    }
+                    let name = argument_name(source, call.offset());
+                    objects.extend(attributes_as(&name, object));
                 }
             }
         }
@@ -140,12 +134,12 @@ impl<'a> Values<'a, '_> {
         known
     }
 
-    /// The names of the module `file` for `exprs`, with its objects if one of them can be an
-    /// object that has a name.
+    /// The names of the module `file` for `exprs`, with its objects if one of them can name
+    /// one.
     pub fn names_of(&self, file: &'a TypedFileRecord, exprs: &[Expr]) -> Env {
         let mut names = self.evaluate.names_of(file);
-        let is_name = |expr: &Expr| matches!(expr, Expr::Var(_) | Expr::Attr { .. });
-        if exprs.iter().any(is_name) {
+        let is_text = |expr: &Expr| matches!(expr, Expr::Literal(_) | Expr::Empty);
+        if !exprs.iter().all(is_text) {
             names.extend(self.module_objects(file));
         }
         names

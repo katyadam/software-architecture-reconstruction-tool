@@ -254,6 +254,16 @@ fn an_object_that_another_one_replaces() {
     let code = |value: &str| format!("{CONF}\n{}\nC(Conf('a'))\n", class(value));
     is_unknown(&code("conf.for_env()"), &[]);
     is_known(&code("conf or Conf('b')"), &[]);
+    let set = "if conf is None:\n            conf = Conf('b')\n        self.conf = conf";
+    let class = CLIENT.replace("self.conf = conf", set);
+    is_known(&format!("{CONF}\n{class}\nC(Conf('a'))\n"), &[]);
+    let class = CLIENT.replace("class C:\n", "class C:\n    conf = Conf('b')\n\n");
+    let sub = "class D(C):\n    def __init__(self, conf):\n        super().__init__(conf)\n";
+    is_unknown(&format!("{CONF}\n{class}\n{sub}\nD(read())\n"), &[]);
+    let config = format!("{CONF}\nconf = Conf('b')\n");
+    let code = "from config import conf\n\nconf = conf.fresh()\nURL = conf.base\n\ndef go(v):\n    <USE:URL>\n";
+    let [urls, _] = used(code, &[("svc/config.py", config.as_str())]);
+    assert!(!urls.contains(&"b/items".to_string()), "{urls:?}");
     let load = "c = conf or Conf('http://b')\n    requests.get(c.base + '/items')";
     let urls = passed(load, "load(Conf('http://a'))");
     assert!(!urls.contains(&"http://b/items".to_string()), "{urls:?}");
@@ -278,4 +288,17 @@ fn calls_with_the_same_object() {
     let go = "def go():\n    url = 'http://a'\n    load(Conf(url))\n    url = 'http://b'\n    load(Conf(url))";
     assert_eq!(passed(load, go), ["http://a/items", "http://b/items"]);
     assert_eq!(passed(load, "load(Conf('http://a'))"), ["http://a/items"]);
+    let go = go
+        .replacen("(url))", "(url), '/1')", 1)
+        .replacen("(url))", "(url), '/2')", 1);
+    let urls = passed("requests.get(conf.base + path)", &go);
+    assert_eq!(urls, ["http://a/1", "http://b/2"]);
+}
+
+#[test]
+fn an_object_that_a_method_makes_later() {
+    let class = "class C:\n    conf = None\n\n    def setup(self):\n        self.conf = Conf('a')\n\n    def go(self, v):\n        <USE:self.conf.base>\n";
+    is_known(&format!("{CONF}\n{class}"), &[]);
+    let body = "conf = Conf('a')\n\nclass C:\n    url = conf.base\n\n    def go(self, v):\n        <USE:self.url>\n";
+    is_known(&format!("{CONF}\n{body}"), &[]);
 }

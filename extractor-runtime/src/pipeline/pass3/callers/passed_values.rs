@@ -260,7 +260,10 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         };
         let evaluate = |object: &Object, variant: Option<&ParsedCallable>| {
             let values = texts.values(object, variant).into_iter();
-            let (on, passed) = (object_of(call, object), passed_objects(passed, object));
+            let (on, passed) = (
+                object_of(call, object),
+                passed_objects(call, passed, object),
+            );
             values
                 .map(|values| (values, on.clone(), passed.clone()))
                 .collect()

@@ -31,7 +31,7 @@ use crate::extraction::entities::attributes::ALL_ATTRIBUTES;
 pub(super) const INIT: &str = "__init__";
 
 /// What a generated constructor runs at its end.
-const POST_INIT: &str = "__post_init__";
+pub(super) const POST_INIT: &str = "__post_init__";
 
 /// Longest chain of constructors that call each other.
 pub(super) const MAX_CHAIN: usize = 16;
@@ -136,8 +136,15 @@ impl<'a> Values<'a, '_> {
                     self.forget_constructed(bases, args, &mut made.attributes);
                 }
             }
+            // An object that the base class replaces has other attributes.
+            let is_lost = |name: &String| own_name(name) != name && is_own_field(name);
+            let lost = known.keys().filter(|name| is_lost(name));
+            let mut set: Env = lost
+                .map(|name| (name.clone(), typed(Expr::Empty)))
+                .collect();
+            set.extend(made.attributes.clone());
             let at = function.ast.start + offset;
-            insert_values(&mut function.ast.statements, at, &made.attributes);
+            insert_values(&mut function.ast.statements, at, &set);
         }
         made.attributes = own_fields(&self.evaluate.names_at(file, &function, None, &known));
     }
@@ -283,7 +290,7 @@ pub(super) fn definitions<'a>(
 }
 
 /// One of both values.
-pub(super) fn either(left: Expr, right: Expr) -> Expr {
+fn either(left: Expr, right: Expr) -> Expr {
     let both = Expr::Joined {
         vals: vec![left, right],
     };

@@ -1,5 +1,7 @@
 //! The attributes that the objects with a name have where code makes them.
 
+use std::cell::LazyCell;
+
 use models::{
     Import, ParsedCallable,
     ir::{
@@ -7,7 +9,12 @@ use models::{
         project::TypedFileRecord,
     },
 };
-use statix::{bindings::bound_names, objects::Env, or_value::OR_CALL, symbolic::is_own_field};
+use statix::{
+    bindings::bound_names,
+    objects::Env,
+    or_value::{OR_CALL, UNSET_CALL},
+    symbolic::is_own_field,
+};
 
 use super::{
     helpers::{is_module, simple_name},
@@ -15,7 +22,7 @@ use super::{
     module_variables::is_read,
     names::Class,
     object_arguments::attributes_as,
-    object_values::{INIT, MAX_CHAIN, Values, definitions, field},
+    object_values::{INIT, MAX_CHAIN, POST_INIT, Values, definitions, field},
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
 
@@ -76,12 +83,15 @@ impl<'a> Values<'a, '_> {
             // Few modules hand on what they import, and it costs a look at the others.
             let is_used = |name: &str| makes || is_read(file, name);
             let mut known = self.imported_objects(file, &is_used);
-            let module = Some(module).filter(|_| makes || !known.is_empty());
+            known.retain(|name, _| !is_bound_in(module, name));
+            let module = (makes || !known.is_empty()).then_some(module);
             let module = module.and_then(|m| self.evaluate.function(file, &m.metadata.hash));
             let Some(module) = module else {
                 return Env::new();
             };
-            let mut own = self.objects_in(file, module.clone(), &known);
+            // A value that the user gives for an attribute counts for the variables too.
+            let made = || self.objects_in(file, module.clone(), &known);
+            let mut own = self.evaluate.once((&file.file_path, "made"), &made);
             known.extend(own.clone());
             own.extend(self.variables_of(file, &module, &known));
             // Other modules can bind the variable like an attribute.
@@ -120,7 +130,12 @@ impl<'a> Values<'a, '_> {
                 true => String::new(),
                 false => format!("{}.", import.orig_name),
             };
+            let is_same = LazyCell::new(|| self.is_same_for(module, file));
             for (name, value) in self.own_objects(module) {
+                let is_variable = !name.contains('.');
+                if is_variable && !*is_same {
+                    continue;
+                }
                 if name == import.orig_name && !is_module(module, import) {
                     objects.insert(import.codeword.clone(), value);
                 } else if let Some(rest) = name.strip_prefix(&prefix) {
@@ -149,12 +164,13 @@ impl<'a> Values<'a, '_> {
         for (_, method) in definitions(&lineage) {
             let mut set = Vec::new();
             collect_bindings(&method.ast.statements, 0, &mut set);
-            let is_constructor = simple_name(&method.metadata) == INIT;
+            let is_constructor = [INIT, POST_INIT].contains(&simple_name(&method.metadata));
             bound.extend(set.into_iter().map(|(name, ..)| (name, is_constructor)));
         }
         let is_in_body = |own: &str| {
             let mut classes = lineage.iter().map(|(f, c)| &f.declared_types.classes[*c]);
-            classes.any(|class| class.variables.iter().any(|(name, _)| field(name) == own))
+            let is_own = |(name, value): &(String, String)| field(name) == own && value != "None";
+            classes.any(|class| class.variables.iter().any(is_own))
         };
         attributes.retain(|name, _| {
             let own = own_name(name);
@@ -199,7 +215,7 @@ impl<'a> Values<'a, '_> {
     }
 
     /// The files that `from` imports.
-    fn targets<'s>(
+    pub fn targets<'s>(
         &'s self,
         from: &'a TypedFileRecord,
     ) -> impl Iterator<Item = &'a TypedFileRecord> + 's {
@@ -237,17 +253,34 @@ pub(super) fn is_bound_in(function: &ParsedCallable, name: &str) -> bool {
     parameters.any(|p| p.name == root) || bound_names(&function.ast.statements).contains(&root)
 }
 
-/// Does `function` give the object of the attribute `name` another value than `conf or ..`?
+/// Does `function` replace the object of the attribute `name`, also if it has one?
 pub(super) fn is_rebound(function: &ParsedCallable, name: &str) -> bool {
-    let root = root(name);
-    let mut bound = Vec::new();
-    collect_bindings(&function.ast.statements, 0, &mut bound);
-    let keeps = |value: Option<&Expr>| {
-        matches!(value, Some(Expr::Call { name, args, .. })
-            if name == OR_CALL && matches!(args.first(), Some(Expr::Var(first)) if first == root))
-    };
-    let mut bound = bound.into_iter();
-    bound.any(|(name, value, _)| name == root && !keeps(value))
+    replaces(&function.ast.statements, root(name))
+}
+
+fn replaces(stmts: &[Stmt], object: &str) -> bool {
+    let is_first = |args: &[Expr]| matches!(args, [Expr::Var(name), ..] if name == object);
+    // `object or ..`, `if object is None: ..`
+    let asks = |expr: &Expr, call: &str| matches!(expr, Expr::Call { name, args, .. } if name == call && is_first(args));
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value } => {
+            name == object && !asks(value, OR_CALL)
+        }
+        Stmt::Unread(name) => name == object,
+        Stmt::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            !asks(condition, UNSET_CALL) && replaces(then_branch, object)
+                || replaces(else_branch.as_deref().unwrap_or_default(), object)
+        }
+        Stmt::TryCatch {
+            try_branch,
+            catch_branch,
+        } => replaces(try_branch, object) || replaces(catch_branch, object),
+        _ => false,
+    })
 }
 
 /// Sets the attributes right before the innermost statement at byte `at`, if it is in `stmts`.

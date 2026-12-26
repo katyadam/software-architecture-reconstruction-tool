@@ -24,7 +24,7 @@ The attribute of an object has a value only where the object is made and used in
 
 - Code: `python-extractor` (objects), `statix` (Python parser, environment lookups), Pass 3 of `extractor-runtime` (objects that a caller passes).
 - Output: same fields. Fewer false HTTP edges, more message edges, both tools.
-- Not covered: topics made of an object that a function gets as a parameter, objects that a function returns (#309), methods on a new object (#316), `cls.conf`.
+- Not covered: values of settings that several services share, `Conf(..).validate()`, topics made of an object that a function gets as a parameter, objects that a function returns (#309), methods on a new object (#316), `cls.conf`.
 
 ## Placement
 

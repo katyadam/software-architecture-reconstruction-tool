@@ -17,6 +17,11 @@ pub type Object = BTreeMap<String, Vec<String>>;
 /// An object, and each set of files that makes it.
 pub type MadeObject = (Object, Vec<Files>);
 
+/// Name for the object that the argument `source` of the call at `offset` makes: `load(Conf(url))`.
+pub fn argument_name(source: &str, offset: u32) -> String {
+    format!("{source}@{offset}")
+}
+
 /// Finds the objects that the functions of a project can run on.
 pub trait FindObjects<'a> {
     /// The names that each of `functions`, hashes in `file`, sees of them: once per kind.
