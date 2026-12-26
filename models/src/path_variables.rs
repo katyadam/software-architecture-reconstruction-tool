@@ -9,8 +9,11 @@ pub fn fits_unknown_better(call: &[&str], a: &[&str], b: &[&str]) -> bool {
     let mut pairs = a.iter().rev().zip(b.iter().rev());
     a.len() == b.len()
         && pairs.all(|(x, y)| {
-            let unknown = values.next().is_some_and(|v| hole(v).is_some());
-            let is_fixed = !y.contains('{') && !y.starts_with([':', '*']);
+            let unknown = values
+                .next()
+                .and_then(|v| hole(v))
+                .is_some_and(|v| !is_constant(v));
+            let is_fixed = !y.contains(['{', '}']) && !y.starts_with([':', '*']);
             let wins = unknown && is_variable(x) && is_fixed;
             better |= wins;
             wins || x == y || is_variable(x) && is_variable(y)
@@ -18,8 +21,15 @@ pub fn fits_unknown_better(call: &[&str], a: &[&str], b: &[&str]) -> bool {
         && better
 }
 
+/// True for `Paths.CANCEL`: a fixed text, only not known here.
+fn is_constant(name: &str) -> bool {
+    let last = name.rsplit('.').next().unwrap_or(name);
+    last.starts_with(char::is_uppercase) && !last.contains(char::is_lowercase)
+}
+
 /// True for an endpoint segment that takes any one value: `{id}`, `{id:[0-9]+}` or `:id`, but not
-/// `{id}.json`, nor a rest of the path like `**`, `{path:.*}`, `{path:path}`, `{rest...}`.
+/// `{id}.json`, a list `{kind:a|b}`, nor a rest of the path like `**`, `{path:.*}`, `{path:path}`,
+/// `{rest...}`.
 fn is_variable(seg: &str) -> bool {
     let Some(inner) = seg.strip_prefix(':').or_else(|| hole(seg)) else {
         return false;
@@ -29,7 +39,7 @@ fn is_variable(seg: &str) -> bool {
     !name.is_empty()
         && name.chars().all(is_word)
         && rule != "path"
-        && ![".*", ".+"].iter().any(|any| rule.contains(any))
+        && ![".*", ".+", "|"].iter().any(|part| rule.contains(part))
 }
 
 /// Text inside a hole that is the whole segment: `{id}`, but not `{a}-{b}`.
@@ -57,6 +67,7 @@ mod tests {
         for (call, a, b) in [
             ("order/{x}", "order/{id}", "order/admin"),
             ("order/{o.getId()}", "order/{id}", "order/admin"),
+            ("order/{Order.id}", "order/{id}", "order/admin"),
             ("order/{x}", "order/:id", "order/admin"),
             ("order/{x}", "order/{id:[0-9]{3}}", "order/admin"),
             ("order/{x}", "order/{id:int}", "order/v1.0"),
@@ -81,6 +92,8 @@ mod tests {
             ("v{n}/order", "{version}/order", "v1/order"),
             ("{a}.json", "{file}", "all.json"),
             ("{a}-{b}", "{id}", "one-two"),
+            ("order/{Paths.CANCEL}", "order/{id}", "order/cancel"),
+            ("order/{ORDER_PATH_2}", "order/{id}", "order/cancel"),
             // Better in one segment, other in the next.
             ("{x}/{y}", "{a}/two", "one/{b}"),
             ("{x}/{y}", "{a}/two", "one/three"),
@@ -89,6 +102,7 @@ mod tests {
             ("order/{x}", "order/*", "order/admin"),
             ("order/{x}", "order/{path:.*}", "order/admin"),
             ("order/{x}", "order/{path:path}", "order/admin"),
+            ("order/{x}", "order/{kind:card|cash}", "order/admin"),
             ("order/{x}", "order/{rest...}", "order/admin"),
             ("order/{x}", "order/{*rest}", "order/admin"),
             ("order/{x}", "order/{id}.json", "order/admin"),

@@ -88,7 +88,7 @@
 - A REST call to an unknown host needs more than an equal version segment (`v1`, `v1.0`) to be linked: `http://vault:8200/v1/{engine}/{key}` no longer links every service with a `/v1/...` endpoint (#313)
 - Python: URL parts glued without a slash, `f"{BASE}{path}"` (#322)
 - A word before a hole, `/users{query}`, is evidence for an endpoint (#318)
-- A path value that a call does not know links to the endpoint with a variable there, not to each fixed text of the same service: `/order/{id}` no longer links `/order/admin` beside `/order/{orderId}`; without a variable endpoint all links stay (#203)
+- A path value that a call does not know links to the endpoint with a variable there, not to each fixed text of the same service: `/order/{id}` no longer links `/order/admin` beside `/order/{orderId}`; without a variable endpoint all links stay. Python: `<path:rest>` is `{rest:path}` in endpoint paths (#203)
 - Python: a constant from an environment variable without a known value is an unknown base, so its calls match by path (#327)
 - Go: third-party modules that `go mod vendor` copied into `vendor` are not analysed; own modules there still are
 

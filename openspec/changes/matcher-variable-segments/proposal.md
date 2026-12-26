@@ -9,6 +9,7 @@
 - For an unknown value, an endpoint with a variable there replaces endpoints of the same service with a fixed text there, if all other segments are the same.
 - Without such an endpoint all links stay: the value may be one of the texts.
 - Service edges stay the same: each service that had a candidate keeps one.
+- Python: `<path:rest>` of Flask and Django is `{rest:path}` in endpoint paths, not `{rest}`, so it is known to take several segments.
 
 ## Capabilities
 

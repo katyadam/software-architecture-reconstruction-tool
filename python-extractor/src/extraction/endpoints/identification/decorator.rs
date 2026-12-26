@@ -75,6 +75,7 @@ pub(crate) fn clean_python_string(raw: &str) -> String {
     statix::strings::clean_python_string(raw)
 }
 
+/// `<int:id>` -> `{id}`; `<path:rest>` -> `{rest:path}` as in FastAPI: it takes several segments.
 pub(crate) fn normalize_python_route(route: &str) -> String {
     let mut normalized = String::new();
     let mut chars = route.chars().peekable();
@@ -94,7 +95,26 @@ pub(crate) fn normalize_python_route(route: &str) -> String {
         let name = param.rsplit(':').next().unwrap_or(param.as_str()).trim();
         normalized.push('{');
         normalized.push_str(name);
+        if param.trim_start().starts_with("path:") {
+            normalized.push_str(":path");
+        }
         normalized.push('}');
     }
     normalized
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_python_route;
+
+    #[test]
+    fn converters_become_holes() {
+        for (route, uri) in [
+            ("/a/<id>", "/a/{id}"),
+            ("/a/<int:id>/b", "/a/{id}/b"),
+            ("/a/<path:rest>", "/a/{rest:path}"),
+        ] {
+            assert_eq!(normalize_python_route(route), uri);
+        }
+    }
 }
