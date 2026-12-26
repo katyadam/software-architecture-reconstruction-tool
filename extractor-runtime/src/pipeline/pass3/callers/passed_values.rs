@@ -8,7 +8,7 @@ use std::{
 };
 
 use models::{
-    Argument, ParsedCallStatement, ParsedCallable, RestCall,
+    Argument, ParsedCallable, RestCall,
     ir::{
         language_rules::CallIn,
         origins::{Files, add},
@@ -18,12 +18,12 @@ use models::{
 use statix::{
     expr::text_default,
     objects::{MadeObject, Object},
-    symbolic::is_own_field,
 };
 
 use super::{
     argument_texts::{ArgumentTexts, is_known, is_unknown},
     call_sites::Callers,
+    passed_objects::{fitting, object_of, passed_objects, possible_objects},
     wrappers::{FunctionId, inside, with_argument, without_value},
 };
 use crate::language_rules::rules;
@@ -44,6 +44,30 @@ pub(crate) struct Route {
     pub files: Files,
     /// The calls that pass on a known value.
     calls: BTreeSet<CallId>,
+}
+
+/// The values of the arguments, the object that the call runs its function on, and the attributes of
+/// those that it passes.
+type Arguments = (Vec<String>, Object, Object);
+
+/// `function` where each parameter in `names` has the value of its argument.
+fn with_arguments(
+    function: &ParsedCallable,
+    names: &[String],
+    values: &[String],
+    sources: &[String],
+) -> ParsedCallable {
+    let arguments = names.iter().zip(values).zip(sources);
+    arguments.fold(
+        function.clone(),
+        |function, ((name, value), source)| match source.trim() {
+            "None" => without_value(function, name),
+            _ => {
+                let value = Some(value).filter(|value| !is_unknown(value));
+                with_argument(function, name, value.map(String::as_str))
+            }
+        },
+    )
 }
 
 /// The results of a function that runs on this object, with these defaults of its parameters.
@@ -77,6 +101,8 @@ struct Given {
     routes: Vec<Route>,
     /// The attributes of the object that the call runs it on, if they are known.
     object: Object,
+    /// Those of the objects that it passes, by the names of the parameters.
+    passed: Object,
 }
 
 impl<'e, 'a> PassedValues<'e, 'a> {
@@ -124,10 +150,12 @@ impl<'e, 'a> PassedValues<'e, 'a> {
 
     /// What `evaluate` gives for each call of the function `hash` of `file`, which can run on
     /// `objects`. Nothing if no caller passes a known value that matters. A caller without one
-    /// gives what the function gives alone. `around`: the functions whose calls are followed.
+    /// gives what the function gives alone. `sources`: what the result is made of. `around`: the
+    /// functions whose calls are followed.
     pub fn follow<T: PartialEq>(
         &self,
         (file, hash): (&'a TypedFileRecord, &str),
+        sources: &[String],
         objects: &[MadeObject],
         around: &[FunctionId],
         evaluate: Evaluate<T>,
@@ -137,20 +165,18 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         let (Some(function), Some(around)) = (function, around) else {
             return vec![];
         };
-        if function.metadata.parameters.is_empty() {
-            return vec![];
-        }
         let calls = self.callers.calls_of(&function.metadata, file.language);
-        if calls.is_empty() {
+        if function.metadata.parameters.is_empty() || calls.is_empty() {
             return vec![];
         }
         let matters = parameters_that_matter(&function, objects, evaluate);
-        if matters.is_empty() {
+        let possible = possible_objects(&function, file, sources);
+        if matters.is_empty() && possible.is_empty() {
             return vec![];
         }
-        let calls = calls.into_iter();
-        let given = calls.flat_map(|(file, call)| {
-            let mut given = self.given(&function, &matters, (file, call), &around);
+        let given = calls.into_iter().flat_map(|(file, call)| {
+            let wanted = (&matters[..], &possible[..]);
+            let mut given = self.given(&function, wanted, (file, call), &around);
             if is_inside(&around, (file, call)) {
                 // It passes on what it gets itself.
                 given.retain(|given| given.function.is_some());
@@ -161,10 +187,13 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         if given.iter().all(|given| given.function.is_none()) {
             return vec![];
         }
-        let mut found = results_for(given, objects, evaluate);
         // A default is a possible value, also if every known caller passes another one.
+        let has_objects = given.iter().any(|given| !given.passed.is_empty());
+        let mut found = results_for(given, objects, evaluate);
         let mut parameters = function.metadata.parameters.iter();
-        if parameters.all(|p| !matters.contains(&p.name) || text_default(p).is_some()) {
+        if !has_objects
+            && parameters.all(|p| !matters.contains(&p.name) || text_default(p).is_some())
+        {
             for (on, made_by) in objects {
                 for item in evaluate(on, None) {
                     add(&mut found, item, made_in(made_by));
@@ -174,20 +203,22 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         found
     }
 
-    /// What `call` passes to `function` for the parameters that matter: once for each
-    /// combination of values that belong together.
+    /// What `call` passes to `function` for the parameters that matter, and for the `possible`
+    /// objects: once for each combination of values that belong together.
     fn given(
         &self,
         function: &ParsedCallable,
-        matters: &[String],
+        (matters, possible): (&[String], &[String]),
         (file, call): CallIn<'a>,
         around: &[FunctionId],
     ) -> Vec<Given> {
         let passed = rules(file.language).passed_arguments(&function.metadata, &call.metadata);
         let mut passed = passed.unwrap_or_default();
+        let mut objects = passed.clone();
+        objects.retain(|(parameter, _)| possible.contains(parameter));
         passed.retain(|(parameter, _)| matters.contains(parameter));
         let (names, sources): (Vec<_>, Vec<_>) = passed.into_iter().unzip();
-        let arguments = self.arguments((file, call), &sources, around).into_iter();
+        let arguments = self.arguments((file, call), &sources, &objects, around);
         let own = call.metadata.enclosing_function_hash.as_deref();
         let id = call_id(
             &file.file_path,
@@ -195,43 +226,33 @@ impl<'e, 'a> PassedValues<'e, 'a> {
             call.offset(),
             &call.metadata.arguments,
         );
-        let given = arguments.map(|((values, object), mut routes)| {
-            let is_any_known = values.iter().any(|text| is_known(text));
+        let arguments = arguments.into_iter();
+        let given = arguments.map(|((values, object, passed), mut routes)| {
+            let is_any_known = values.iter().any(|text| is_known(text)) || !passed.is_empty();
             if is_any_known {
                 for route in &mut routes {
                     route.calls.insert(id.clone());
                 }
             }
-            let with_values = || {
-                let arguments = names.iter().zip(&values).zip(&sources);
-                arguments.fold(
-                    function.clone(),
-                    |function, ((name, value), source)| match source.trim() {
-                        "None" => without_value(function, name),
-                        _ => {
-                            let value = Some(value).filter(|value| !is_unknown(value));
-                            with_argument(function, name, value.map(String::as_str))
-                        }
-                    },
-                )
-            };
             Given {
-                function: is_any_known.then(with_values),
+                function: is_any_known.then(|| with_arguments(function, &names, &values, &sources)),
                 routes,
                 object,
+                passed,
             }
         });
         given.collect()
     }
 
-    /// The values that `sources`, arguments of `call`, have together, and the object that it runs
-    /// its function on.
+    /// The values that `sources`, arguments of `call`, have together. `passed`: the arguments that
+    /// can be objects, with their parameters.
     fn arguments(
         &self,
         (file, call): CallIn<'a>,
         sources: &[String],
+        passed: &[(String, String)],
         around: &[FunctionId],
-    ) -> Passed<(Vec<String>, Object)> {
+    ) -> Passed<Arguments> {
         let mut callables = file.callables.iter();
         let mut module = || callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
         let own = call.metadata.enclosing_function_hash.clone();
@@ -243,10 +264,16 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         };
         let evaluate = |object: &Object, variant: Option<&ParsedCallable>| {
             let values = texts.values(object, variant).into_iter();
-            let on = object_of(call, object);
-            values.map(|values| (values, on.clone())).collect()
+            let (on, passed) = (object_of(call, object), passed_objects(passed, object));
+            values
+                .map(|values| (values, on.clone(), passed.clone()))
+                .collect()
         };
-        let mut found = self.follow((file, &hash), &objects, around, &evaluate);
+        let sources = sources
+            .iter()
+            .chain(passed.iter().map(|(_, source)| source));
+        let sources: Vec<_> = sources.cloned().collect();
+        let mut found = self.follow((file, &hash), &sources, &objects, around, &evaluate);
         if found.is_empty() {
             for (object, made_by) in objects.iter() {
                 for item in evaluate(object, None) {
@@ -303,7 +330,9 @@ fn results_for<T: PartialEq>(
                 true => pairs(&call.routes, made_by),
                 false => call.routes.clone(),
             };
-            for item in evaluate(on, call.function.as_ref()) {
+            let mut on = on.clone();
+            on.extend(call.passed.clone());
+            for item in evaluate(&on, call.function.as_ref()) {
                 add(&mut found, item, routes.clone());
             }
         }
@@ -345,45 +374,6 @@ fn parameters_that_matter<T: PartialEq>(
                 || results(&with(&given, name, OTHER_PROBE)) != together)
     });
     matters.map(|name| name.to_string()).collect()
-}
-
-/// What `call` tells of the object that it runs a method on: `client.base` is `self.base` there.
-/// `seen`: the names where the call is.
-fn object_of(call: &ParsedCallStatement, seen: &Object) -> Object {
-    let Some((receiver, _)) = call.metadata.function_name.rsplit_once('.') else {
-        return Object::new();
-    };
-    let receiver = match receiver == "super" || receiver.starts_with("super(") {
-        true => "self",
-        false => receiver,
-    };
-    let own = seen.iter().filter_map(|(name, values)| {
-        let attribute = name.strip_prefix(receiver)?.strip_prefix('.')?;
-        Some((format!("self.{attribute}"), values.clone()))
-    });
-    own.collect()
-}
-
-/// Those of `objects` that can be `object`: with the same attributes, else with no other value of
-/// one.
-fn fitting<'o>(objects: &'o [MadeObject], object: &Object) -> Vec<&'o MadeObject> {
-    let is_same = |made: &MadeObject| fields(made).eq(object);
-    let can_be = |made: &MadeObject| {
-        let mut fields = fields(made);
-        fields.all(|(name, values)| object.get(name).is_none_or(|known| known == values))
-    };
-    let those = |fits: &dyn Fn(&MadeObject) -> bool| {
-        let fitting = objects.iter().filter(|made| fits(made));
-        Some(fitting.collect::<Vec<_>>()).filter(|fitting| !fitting.is_empty())
-    };
-    those(&is_same)
-        .or_else(|| those(&can_be))
-        .unwrap_or_default()
-}
-
-/// The attributes of an object, without other names that its function sees.
-fn fields((object, _): &MadeObject) -> impl Iterator<Item = (&String, &Vec<String>)> {
-    object.iter().filter(|(name, _)| is_own_field(name))
 }
 
 /// Each of `routes` with each of `objects`, the files that make an object.

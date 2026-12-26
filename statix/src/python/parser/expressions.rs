@@ -3,6 +3,7 @@
 use models::ir::ast::Expr;
 use tree_sitter::Node;
 
+use super::choices::parse_choice;
 use crate::{
     error::ParseError,
     or_value::OR_CALL,
@@ -63,6 +64,7 @@ pub(crate) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         "false" => Ok(Expr::Literal("False".to_string())),
         "none" => Ok(Expr::Literal("None".to_string())),
         "boolean_operator" => parse_or(node, source),
+        "conditional_expression" => parse_choice(node, source, parse_expr),
         "identifier" => Ok(Expr::Var(node_text(node, source)?)),
         "await" => parse_await(node, source),
         "attribute" => parse_attribute(node, source),
@@ -73,7 +75,14 @@ pub(crate) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
 }
 
 fn parse_env_lookup(node: Node, source: &str) -> Option<Box<Expr>> {
-    env_lookup(node, source).map(|lookup| Box::new(lookup.into_expr()))
+    let lookup = env_lookup(node, source)?;
+    let open = lookup.open_default.clone();
+    let open = open.filter(|_| lookup.default.is_none());
+    let mut lookup = Box::new(lookup.into_expr());
+    if let (Expr::Call { args, .. }, Some(open)) = (&mut *lookup, open) {
+        args.push(parse_expression(&open).unwrap_or_default());
+    }
+    Some(lookup)
 }
 
 /// `f"a" "b"`: Python joins adjacent literals. Comments between them are skipped.

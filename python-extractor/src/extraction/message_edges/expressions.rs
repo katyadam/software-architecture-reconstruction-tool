@@ -82,7 +82,7 @@ pub(super) fn has_operands(source: &str) -> bool {
     if source.chars().all(is_part) || unquote(source).is_some() {
         return false;
     }
-    if env_lookup_in(source).is_some_and(|lookup| !lookup.has_open_default) {
+    if env_lookup_in(source).is_some_and(|lookup| lookup.open_default.is_none()) {
         return false;
     }
     let Some((code, tree)) = parse(source) else {

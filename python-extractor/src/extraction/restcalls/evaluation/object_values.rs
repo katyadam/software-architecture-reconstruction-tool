@@ -14,16 +14,14 @@ use statix::{
     matcher::CallableMatcher,
     objects::{Env, Evaluate},
     or_value::PASSED,
-    python::{
-        matcher::PythonCallableMatcher,
-        parser::{KEYWORD, parse_expression},
-    },
+    python::{matcher::PythonCallableMatcher, parser::KEYWORD},
     symbolic::{is_own_field, leaves},
 };
 
 use super::{
-    helpers::{passed, simple_name},
-    made_objects::{Making, insert_values, own_name},
+    helpers::simple_name,
+    made_objects::{insert_values, own_name},
+    makings::Making,
     names::{Class, Method, Names},
     objects::{arguments_of, calls_in},
 };
@@ -55,7 +53,7 @@ pub(super) struct Values<'a, 'e> {
 
 /// What a constructor does to its object, in that order.
 enum Step<'a> {
-    Make(Making<'a>),
+    Make(Making),
     /// It runs this constructor, if it is known, and whether on the object itself.
     Base(&'a ParsedCallStatement, Option<Method<'a>>, bool),
 }
@@ -77,7 +75,7 @@ impl<'a> Values<'a, '_> {
             return Made::default();
         }
         let mut made = Made {
-            attributes: self.class_body(class),
+            attributes: self.class_body(class, left),
             arguments: vec![],
         };
         match self.names.method_of(class, INIT) {
@@ -106,12 +104,16 @@ impl<'a> Values<'a, '_> {
         let Some(mut function) = self.evaluate.function(file, hash) else {
             return;
         };
-        let arguments = self.parameters(file, callable, args);
+        let arguments = self.parameters(file, callable, args, left);
+        // An object from before is another one.
+        let set = fields_set(&function.ast.statements);
+        let is_same = |name: &String| own_name(name) == name || !set.contains(own_name(name));
+        made.attributes.retain(|name, _| is_same(name));
         made.arguments.push((hash.clone(), arguments.clone()));
         let mut known = self.objects_around(file, &function);
         known.extend(std::mem::take(&mut made.attributes));
         known.extend(arguments);
-        for (_, step) in self.steps((file, class), &function) {
+        for (_, step) in self.steps((file, class), &function, &known) {
             let (call, next, is_bound) = match step {
                 Step::Make(making) => {
                     self.make(file, &mut function, &making, &known, left);
@@ -122,7 +124,7 @@ impl<'a> Values<'a, '_> {
             let offset = call.offset();
             let names = (self.evaluate).names_at(file, &function, Some(offset), &known);
             made.attributes = own_fields(&names);
-            let args = self.arguments(file, arguments_of(call), &names);
+            let args = self.arguments(file, arguments_of(call), &names, left);
             // `Base.__init__(self, x)` passes the object itself.
             let args = &args[usize::from(!is_bound).min(args.len())..];
             match (next, left.checked_sub(1)) {
@@ -139,8 +141,13 @@ impl<'a> Values<'a, '_> {
     }
 
     /// The steps of the constructor `function` of `class`, with a byte of their statement.
-    fn steps(&self, (file, class): Class<'a>, function: &ParsedCallable) -> Vec<(u32, Step<'a>)> {
-        let made = self.names.makings(file, function).into_iter();
+    fn steps(
+        &self,
+        (file, class): Class<'a>,
+        function: &ParsedCallable,
+        known: &Env,
+    ) -> Vec<(u32, Step<'a>)> {
+        let made = self.names.makings(file, function, known).into_iter();
         let mut steps: Vec<_> = made.map(|m| (m.at, Step::Make(m))).collect();
         steps.extend(calls_in(file, &function.metadata.hash).filter_map(|call| {
             let (next, is_bound) = self.base_constructor((file, class), call)?;
@@ -193,58 +200,6 @@ impl<'a> Values<'a, '_> {
         ))
     }
 
-    /// The value of each parameter of `callable`.
-    fn parameters(
-        &self,
-        file: &'a TypedFileRecord,
-        callable: &ParsedCallable,
-        args: Option<&[Expr]>,
-    ) -> Env {
-        let parameters = &callable.metadata.parameters;
-        let default = |source: &Option<String>| {
-            let expr = source.as_deref().and_then(parse_expression);
-            let names = self.evaluate.names_of(file);
-            expr.map_or(Expr::Empty, |expr| {
-                closed(self.evaluate.value(file, &expr, &names))
-            })
-        };
-        let values = match args {
-            None => Some(vec![Expr::Empty; parameters.len()]),
-            Some(args) => passed(parameters, args),
-        };
-        let unknown = || vec![Expr::Var(PASSED.to_string()); parameters.len()];
-        let values = values.unwrap_or_else(unknown).into_iter();
-        let values = values.zip(parameters).filter(|(_, p)| p.name != "self");
-        values
-            .map(|(value, parameter)| {
-                let value = match value {
-                    Expr::Empty => default(&parameter.initial_value),
-                    value => value,
-                };
-                (parameter.name.clone(), typed(value))
-            })
-            .collect()
-    }
-
-    /// The values of `args`, those of a call in `file`, where the names have those in `names`.
-    pub fn arguments(&self, file: &'a TypedFileRecord, args: Vec<Expr>, names: &Env) -> Vec<Expr> {
-        let value = |expr: &Expr| match closed(self.evaluate.value(file, expr, names)) {
-            Expr::Empty => Expr::Var(PASSED.to_string()),
-            value => value,
-        };
-        let arguments = args.into_iter().map(|argument| match argument {
-            Expr::StructLiteral { type_name, fields } if type_name.as_deref() == Some(KEYWORD) => {
-                let fields = fields.into_iter().map(|(name, v)| (name, value(&v)));
-                Expr::StructLiteral {
-                    type_name,
-                    fields: fields.collect(),
-                }
-            }
-            argument => value(&argument),
-        });
-        arguments.collect()
-    }
-
     /// Can `method`, which `class` inherits, run on an object of `class`?
     pub fn runs(&self, class: Class<'a>, method: &ParsedCallable) -> bool {
         let name = simple_name(&method.metadata);
@@ -278,7 +233,7 @@ impl<'a> Values<'a, '_> {
             known.extend(before.clone());
             let unknown = |name: &String| (name.clone(), typed(Expr::Var(PASSED.to_string())));
             known.extend(set_by_others.chain(parameters).map(unknown));
-            for making in self.names.makings(file, &function) {
+            for making in self.names.makings(file, &function, &known) {
                 self.make(file, &mut function, &making, &known, left);
             }
             let after = own_fields(&self.evaluate.names_at(file, &function, None, &known));

@@ -5,12 +5,12 @@ use std::collections::HashSet;
 use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
-use super::{parse_block, parse_expr};
+use super::{choices::keep_known, parse_block, parse_expr};
 use crate::{
     blocks::may_run,
     call_site::{either, never_passed},
     error::ParseError,
-    or_value::OR_CALL,
+    or_value::{IF_CALL, OR_CALL},
     python::blocks::{parse_contained, parse_finally},
     symbolic::has_effect,
     util::site,
@@ -41,7 +41,7 @@ fn parse_conditional(
         .ok_or(ParseError::FieldNotFound("if condition".to_string()))?;
     let condition = match parse_expr(condition_node, source)? {
         // Which side is true does not tell which branch runs.
-        Expr::Call { name, .. } if name == OR_CALL => Expr::Empty,
+        Expr::Call { name, .. } if name == OR_CALL || name == IF_CALL => Expr::Empty,
         condition => condition,
     };
 
@@ -51,7 +51,8 @@ fn parse_conditional(
     // Like `parse_try`: the evaluator runs each branch in its own scope, so a
     // variable first bound in the then branch is a Declaration in the else branch too.
     let mut else_scope = scope_vars.clone();
-    let then_branch = parse_block(consequence_node, source, scope_vars)?;
+    let mut then_branch = parse_block(consequence_node, source, scope_vars)?;
+    keep_known(condition_node, source, &mut then_branch);
 
     let else_branch = match rest.split_first() {
         None => None,

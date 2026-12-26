@@ -18,11 +18,17 @@ pub const IF_CALL: &str = "$if";
 pub const PASSED: &str = "?";
 
 impl SymbolicEvaluator<'_> {
-    /// Each of `sides`: which one counts is not known.
+    /// Each of `sides`: which one counts is not known. With an unknown one all are, as another
+    /// place can know it; where only exact values count, the unknown one stays beside the others.
     pub(crate) fn visit_either(&mut self, sides: &[Expr]) -> Expr {
         let values = sides.iter().map(|side| self.visit_expr(side));
         let values = values.map(|value| value.map_or(Expr::Empty, |(_, value)| value));
-        one_of(values.collect()).unwrap_or_default()
+        let value = one_of(values.collect()).unwrap_or_default();
+        let is_known = |value: &Expr| matches!(value, Expr::Literal(_));
+        match self.ctx.exact || leaves(&value).into_iter().all(is_known) {
+            true => value,
+            false => Expr::Empty,
+        }
     }
 
     /// The values of the first side that are true, and those of the next one if there are others.

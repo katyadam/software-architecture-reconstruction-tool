@@ -18,11 +18,14 @@ use models::{
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use crate::pipeline::pass3::environment::{
-    constants::SettingValues,
-    env_lookups,
-    settings_fields::{emit, fields_of},
-    settings_parameters::settings_parameters,
+use crate::{
+    language_rules::rules,
+    pipeline::pass3::environment::{
+        constants::SettingValues,
+        env_lookups,
+        settings_fields::{emit, fields_of},
+        settings_parameters::settings_parameters,
+    },
 };
 
 /// Dotted attribute key (`"settings.cds_url"`) -> stripped literal default.
@@ -98,11 +101,12 @@ pub fn resolve_all_scoped(
     let file_at: FileAt = &|path| file_index.get(path).copied();
 
     let mut result = PerFileAttrMap::new();
-    for (file, name, entity, fields) in objects(project_ir, file_at) {
+    for object in objects(project_ir, file_at) {
+        let (file, name) = (object.file, object.name);
         let bucket = result.entry(file.to_string()).or_default();
         let settings = SettingValues::of(file, external_constants, scraped);
-        emit_field_defaults(name, entity, bucket, &settings);
-        emit(name, &fields, external_constants, bucket);
+        emit_field_defaults(&object, bucket, &settings);
+        emit(name, &object.environment, external_constants, bucket);
     }
 
     for file in &project_ir.files {
@@ -119,12 +123,19 @@ pub fn resolve_all_scoped(
     result
 }
 
-/// Stages 1 and 2: the names that stand for an object of a known class, by file, and the fields
-/// that it reads from the environment.
-fn objects<'a>(
-    project_ir: &'a ProjectIR,
-    file_at: FileAt<'_, 'a>,
-) -> Vec<(&'a str, &'a str, &'a Entity, Vec<EnvField>)> {
+/// A name that stands for an object of a known class.
+struct Object<'a> {
+    file: &'a str,
+    name: &'a str,
+    entity: &'a Entity,
+    /// The fields that it reads from the environment.
+    environment: Vec<EnvField>,
+    /// The fields that do not have their default.
+    passed: Vec<String>,
+}
+
+/// Stages 1 and 2.
+fn objects<'a>(project_ir: &'a ProjectIR, file_at: FileAt<'_, 'a>) -> Vec<Object<'a>> {
     let environment_fields = |entity: &Entity, made_by: (&str, &str)| {
         let file = file_at(&entity.file_path);
         file.map_or(vec![], |file| fields_of(entity, file, made_by))
@@ -136,18 +147,34 @@ fn objects<'a>(
         let Some(entity) = resolve_entity(file, class, project_ir, file_at) else {
             continue;
         };
-        let fields = environment_fields(entity, (class, binding.source));
-        if !binding.by_method || !fields.is_empty() {
+        let environment = environment_fields(entity, (class, binding.source));
+        if !binding.by_method || !environment.is_empty() {
+            let declaring = file_at(&entity.file_path);
+            let passed = declaring.map_or(vec![], |declaring| {
+                let made_by = (class.as_str(), binding.source);
+                rules(declaring.language).passed_fields(entity, declaring, made_by)
+            });
             variables.insert((file, binding.var_name));
-            found.push((file, binding.var_name, entity, fields));
+            found.push(Object {
+                file,
+                name: binding.var_name,
+                entity,
+                environment,
+                passed,
+            });
         }
     }
     for file in &project_ir.files {
         for (name, entity) in settings_parameters(file, project_ir, file_at) {
             // What makes the variable of that name is known better.
             if !variables.contains(&(file.file_path.as_str(), name)) {
-                let fields = environment_fields(entity, (&entity.name, ""));
-                found.push((file.file_path.as_str(), name, entity, fields));
+                found.push(Object {
+                    file: &file.file_path,
+                    name,
+                    entity,
+                    environment: environment_fields(entity, (&entity.name, "")),
+                    passed: vec![],
+                });
             }
         }
     }
@@ -244,14 +271,11 @@ pub(super) fn resolve_entity<'a>(
 /// Stage 3 — emit `"var_name.field_name" -> stripped_value` into `bucket`.
 ///
 /// Skips fields with no `initial_value` and fields whose value is empty after
-/// stripping surrounding single or double quotes.
-fn emit_field_defaults(
-    var_name: &str,
-    entity: &Entity,
-    bucket: &mut AttrMap,
-    settings: &SettingValues<'_>,
-) {
-    for field in &entity.fields {
+/// stripping surrounding single or double quotes, and those that the object got another value for.
+fn emit_field_defaults(object: &Object<'_>, bucket: &mut AttrMap, settings: &SettingValues<'_>) {
+    let var_name = object.name;
+    let fields = object.entity.fields.iter();
+    for field in fields.filter(|field| !object.passed.contains(&field.name)) {
         let Some(raw_value) = &field.initial_value else {
             continue;
         };

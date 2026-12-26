@@ -6,12 +6,14 @@ use statix::{env_lookup::deployed, objects::Env, python::parser::parse_expressio
 
 use super::{
     names::Class,
+    object_arguments::bind,
     object_values::{INIT, Values, closed, field, typed},
 };
 
 impl<'a> Values<'a, '_> {
-    /// The variables of the body of `class` and its bases, as attributes.
-    pub fn class_body(&self, class: Class<'a>) -> Env {
+    /// The variables of the body of `class` and its bases, as attributes. `left`: see
+    /// [`Values::object`].
+    pub fn class_body(&self, class: Class<'a>, left: usize) -> Env {
         let mut attributes = Env::new();
         for (file, class) in self.names.lineage(class).into_iter().rev() {
             let declared = &file.declared_types.classes[class];
@@ -19,12 +21,16 @@ impl<'a> Values<'a, '_> {
             if declared.variables.is_empty() && read.is_empty() {
                 continue;
             }
-            let mut names = self.evaluate.names_of(file);
-            for (name, source) in &declared.variables {
-                let expr = parse_expression(source).unwrap_or_default();
-                let value = typed(closed(self.evaluate.value(file, &expr, &names)));
-                names.insert(name.clone(), value.clone());
-                attributes.insert(field(name), value);
+            let sources = declared.variables.iter().map(|(_, source)| source);
+            let values = sources.map(|source| parse_expression(source).unwrap_or_default());
+            let values: Vec<_> = values.collect();
+            let mut names = self.names_of(file, &values);
+            for ((name, _), expr) in declared.variables.iter().zip(&values) {
+                let object = self.object_in(file, expr, &names, left);
+                let text = || closed(self.evaluate.value(file, expr, &names));
+                let value = object.unwrap_or_else(text);
+                bind(&mut names, name, value.clone());
+                bind(&mut attributes, &field(name), value);
             }
             for EnvField {
                 name, variables, ..

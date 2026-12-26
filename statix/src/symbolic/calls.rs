@@ -21,13 +21,7 @@ impl<'a> SymbolicEvaluator<'a> {
         args: &[Expr],
     ) -> Result<Option<(VarType, Expr)>, EvalError> {
         if name == ENV_LOOKUP {
-            let deployed = self.ctx.deployed.filter(|env| env.contains_key(ENV_READ));
-            let value = EnvLookup::from_args(args).and_then(|lookup| match deployed {
-                None if self.has_env_defaults() => lookup.default_in_code(),
-                deployed => lookup.value(deployed?),
-            });
-            // Any text is true as a condition, "false" too: `join` must not decide on it.
-            let value = value.filter(|v| !is_flag_text(v));
+            let value = self.visit_lookup(args);
             return Ok(Some((None, value.map_or(Expr::Empty, Expr::Literal))));
         }
         if name == OR_CALL {
@@ -51,10 +45,23 @@ impl<'a> SymbolicEvaluator<'a> {
         Ok(None)
     }
 
-    /// See [`super::AnalysisContext::env_defaults`].
-    fn has_env_defaults(&self) -> bool {
+    fn visit_lookup(&mut self, args: &[Expr]) -> Option<String> {
+        let mut lookup = EnvLookup::from_args(args)?;
+        // A default that is no literal has its value only here; the source of others tells it.
+        let open = args.get(1).filter(|_| lookup.default.is_none());
+        if let Some((_, Expr::Literal(text))) = open.and_then(|open| self.visit_expr(open).ok()) {
+            lookup.default = Some(text).filter(|text| text != "None");
+        }
         let deployed = self.ctx.deployed;
-        self.ctx.env_defaults && deployed.is_none_or(|env| !env.contains_key(ENV_SHARED))
+        let is_shared = deployed.is_some_and(|env| env.contains_key(ENV_SHARED));
+        let value = match deployed.filter(|env| env.contains_key(ENV_READ)) {
+            None if (self.ctx.env_defaults || open.is_some()) && !is_shared => {
+                lookup.default_in_code()
+            }
+            deployed => lookup.value(deployed?),
+        };
+        // Any text is true as a condition, "false" too: `join` must not decide on it.
+        value.filter(|v| !is_flag_text(v))
     }
 
     /// Values and types of the arguments of a call; those that can't be evaluated are unknown.

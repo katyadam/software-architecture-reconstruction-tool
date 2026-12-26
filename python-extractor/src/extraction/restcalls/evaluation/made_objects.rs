@@ -1,96 +1,19 @@
-//! The objects that code makes and gives a name, and the attributes that they have there:
-//! `conf = Conf(..)` and `self.conf = Conf(..)`.
+//! The attributes that the objects with a name have where code makes them.
 
 use models::{
     Import, ParsedCallable,
-    ir::{
-        ast::{Expr, Stmt},
-        project::TypedFileRecord,
-    },
+    ir::{ast::Stmt, project::TypedFileRecord},
 };
-use statix::{
-    bindings::bound_names,
-    expr::flatten_attr_to_dot_key,
-    objects::Env,
-    or_value::is_flag,
-    symbolic::{is_none, is_own_field},
-};
+use statix::{bindings::bound_names, objects::Env, symbolic::is_own_field};
 
 use super::{
-    helpers::is_module,
-    names::{Class, Names},
-    object_values::{MAX_CHAIN, Values, definitions, field},
+    helpers::{is_module, simple_name},
+    makings::{Making, collect_bindings},
+    names::Class,
+    object_arguments::attributes_as,
+    object_values::{INIT, MAX_CHAIN, Values, definitions, field},
 };
-use crate::extraction::{entities::attributes::rebound, module::MODULE_CALLABLE_NAME};
-
-/// `name = C(..)`.
-pub(super) struct Making<'a> {
-    name: String,
-    class: Class<'a>,
-    args: Vec<Expr>,
-    /// A byte of the statement.
-    pub at: u32,
-}
-
-impl<'a> Names<'a> {
-    /// The objects that `function` of `file` gives a name that has no other value there but
-    /// `None`.
-    pub fn makings(&self, file: &'a TypedFileRecord, function: &ParsedCallable) -> Vec<Making<'a>> {
-        let mut bound = Vec::new();
-        collect_bindings(&function.ast.statements, 0, &mut bound);
-        let is_only = |name: &str| {
-            let mut parameters = function.metadata.parameters.iter();
-            bound.iter().filter(|(other, ..)| *other == name).count() == 1
-                && !parameters.any(|p| p.name == name)
-                && !file.imports.iter().any(|import| import.codeword == name)
-                && !file.declared_types.assigned.contains(&rebound(name))
-        };
-        let makings = bound.iter().filter_map(|(name, value, at)| {
-            let Expr::Call {
-                name: called,
-                receiver,
-                args,
-            } = (*value)?
-            else {
-                return None;
-            };
-            let written = match receiver.as_deref() {
-                None => called.clone(),
-                Some(module) if is_dotted(module) => flatten_attr_to_dot_key(module, called),
-                Some(_) => return None,
-            };
-            let class = self.class(file, &written)?;
-            is_only(name).then(|| Making {
-                name: name.to_string(),
-                class,
-                args: args.clone(),
-                at: *at,
-            })
-        });
-        makings.collect()
-    }
-
-    /// The class of the object in `attribute`, `self.x`, of an object of `class`, if no method
-    /// gives it another value, also none of a subclass.
-    pub fn class_in(
-        &self,
-        class: Class<'a>,
-        attribute: &str,
-        files: &'a [TypedFileRecord],
-    ) -> Option<Class<'a>> {
-        let lineage = [&self.lineage(class)[..], &self.subclasses(class, files)].concat();
-        let mut bound = Vec::new();
-        for (_, method) in definitions(&lineage) {
-            collect_bindings(&method.ast.statements, 0, &mut bound);
-        }
-        if bound.iter().filter(|(name, ..)| *name == attribute).count() != 1 {
-            return None;
-        }
-        let makings = definitions(&lineage).flat_map(|(file, m)| self.makings(file, m));
-        let mut made = makings.filter(|making| making.name == attribute);
-        made.next().map(|making| making.class)
-    }
-}
+use crate::extraction::module::MODULE_CALLABLE_NAME;
 
 impl<'a> Values<'a, '_> {
     /// Gives `function` of `file` the attributes of the object of `making`, where it makes it.
@@ -99,24 +22,14 @@ impl<'a> Values<'a, '_> {
         &self,
         file: &'a TypedFileRecord,
         function: &mut ParsedCallable,
-        making: &Making<'a>,
+        making: &Making,
         known: &Env,
         left: usize,
     ) -> Env {
         let offset = making.at.saturating_sub(function.ast.start);
         let names = (self.evaluate).names_at(file, function, Some(offset), known);
-        let args = self.arguments(file, making.args.clone(), &names);
-        // Objects in objects: fewer each time, as one can make several.
-        let mut attributes = self.object(making.class, Some(&args), left / 4).attributes;
-        let mut related = self.names.lineage(making.class);
-        related.push((file, ""));
-        self.forget_assigned(&mut attributes, &related);
-        // A flag is often only the default of a setting: it must not decide on a branch.
-        attributes.retain(|_, (_, value)| !is_flag(value));
-        let attributes = attributes.into_iter();
-        let attributes = attributes
-            .map(|(name, value)| (name.replacen("self", &making.name, 1), value))
-            .collect();
+        let object = self.object_in(file, &making.value, &names, left);
+        let attributes = object.map_or_else(Env::new, |o| attributes_as(&making.name, o));
         insert_values(&mut function.ast.statements, making.at, &attributes);
         attributes
     }
@@ -129,7 +42,7 @@ impl<'a> Values<'a, '_> {
         known: &Env,
     ) -> Env {
         let mut objects = Env::new();
-        for making in self.names.makings(file, &function) {
+        for making in self.names.makings(file, &function, known) {
             if !is_own_field(&making.name) {
                 objects.extend(self.make(file, &mut function, &making, known, MAX_CHAIN));
             }
@@ -149,17 +62,23 @@ impl<'a> Values<'a, '_> {
         })
     }
 
-    /// Those that the module `file` makes itself.
+    /// Those that the module `file` makes itself, and its variables that are made of objects.
     fn own_objects(&self, file: &'a TypedFileRecord) -> Env {
         self.evaluate.once((&file.file_path, "own"), &|| {
-            let module = module_of(file).filter(|m| !self.names.makings(file, m).is_empty());
+            let mut known = self.imported_objects(file);
+            let has_objects = |module: &&ParsedCallable| {
+                !known.is_empty() || !self.names.makings(file, module, &known).is_empty()
+            };
+            let module = module_of(file).filter(has_objects);
             let module = module.and_then(|m| self.evaluate.function(file, &m.metadata.hash));
             let Some(module) = module else {
                 return Env::new();
             };
-            let imported = self.imported_objects(file);
+            let mut own = self.objects_in(file, module.clone(), &known);
+            known.extend(own.clone());
+            own.extend(self.variables_of(file, &module, &known));
             // Other modules can bind the variable like an attribute.
-            let own = self.objects_in(file, module, &imported).into_iter();
+            let own = own.into_iter();
             let mut own = own.map(|(name, value)| (field(&name), value)).collect();
             if self.setters(&own).next().is_some() {
                 // One that imports it can pass it to a function of another one.
@@ -195,7 +114,9 @@ impl<'a> Values<'a, '_> {
                 false => format!("{}.", import.orig_name),
             };
             for (name, value) in self.own_objects(module) {
-                if let Some(rest) = name.strip_prefix(&prefix) {
+                if name == import.orig_name {
+                    objects.insert(import.codeword.clone(), value);
+                } else if let Some(rest) = name.strip_prefix(&prefix) {
                     objects.insert(format!("{}.{rest}", import.codeword), value);
                 }
             }
@@ -216,13 +137,27 @@ impl<'a> Values<'a, '_> {
         if attributes.keys().all(|name| own_name(name) == name) {
             return;
         }
+        let lineage = self.names.lineage(class);
         let mut bound = Vec::new();
-        for (_, method) in definitions(&self.names.lineage(class)) {
-            collect_bindings(&method.ast.statements, 0, &mut bound);
+        for (_, method) in definitions(&lineage) {
+            let mut set = Vec::new();
+            collect_bindings(&method.ast.statements, 0, &mut set);
+            let is_constructor = simple_name(&method.metadata) == INIT;
+            bound.extend(set.into_iter().map(|(name, ..)| (name, is_constructor)));
         }
+        let is_in_body = |own: &str| {
+            let mut classes = lineage.iter().map(|(f, c)| &f.declared_types.classes[*c]);
+            classes.any(|class| class.variables.iter().any(|(name, _)| field(name) == own))
+        };
         attributes.retain(|name, _| {
             let own = own_name(name);
-            own == name || bound.iter().filter(|(other, ..)| *other == own).count() == 1
+            let mut set = bound.iter().filter(|(other, _)| *other == own);
+            own == name
+                || match (set.next(), set.next()) {
+                    (None, _) => true,
+                    (Some((_, is_constructor)), None) => *is_constructor || !is_in_body(own),
+                    _ => false,
+                }
         });
     }
 
@@ -271,14 +206,6 @@ fn sets(file: &TypedFileRecord, attribute: &str) -> bool {
     let assigned = &file.declared_types.assigned;
     let mut parts = attribute.split('.').skip(1);
     !assigned.is_empty() && parts.any(|part| assigned.contains(part))
-}
-
-/// `a.b.c`.
-fn is_dotted(expr: &Expr) -> bool {
-    match expr {
-        Expr::Attr { object, .. } => is_dotted(object),
-        expr => matches!(expr, Expr::Var(_)),
-    }
 }
 
 fn module_of(file: &TypedFileRecord) -> Option<&ParsedCallable> {
@@ -336,40 +263,4 @@ pub(super) fn insert_values(stmts: &mut Vec<Stmt>, at: u32, attributes: &Env) ->
     let values: Vec<_> = values.collect();
     stmts.splice(marker + 1..marker + 1, values);
     true
-}
-
-/// Each binding in `stmts` to something else than `None`: the name, the value if it is read, and
-/// a byte of its statement. `at`: one of the statement around them.
-fn collect_bindings<'s>(
-    stmts: &'s [Stmt],
-    mut at: u32,
-    bound: &mut Vec<(&'s str, Option<&'s Expr>, u32)>,
-) {
-    for stmt in stmts {
-        match stmt {
-            Stmt::Site { span, .. } => at = span.start_byte,
-            Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value }
-                if !is_none(value) =>
-            {
-                bound.push((name, Some(value), at));
-            }
-            Stmt::Unread(name) => bound.push((name, None, at)),
-            Stmt::If {
-                then_branch: first,
-                else_branch: second,
-                ..
-            } => {
-                collect_bindings(first, at, bound);
-                collect_bindings(second.as_deref().unwrap_or_default(), at, bound);
-            }
-            Stmt::TryCatch {
-                try_branch: first,
-                catch_branch: second,
-            } => {
-                collect_bindings(first, at, bound);
-                collect_bindings(second, at, bound);
-            }
-            _ => {}
-        }
-    }
 }

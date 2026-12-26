@@ -28,6 +28,7 @@ mod python_attribute_forms;
 mod python_attributes;
 mod python_module_wrappers;
 mod python_nested_blocks;
+mod python_object_values;
 mod python_rabbitmq;
 mod python_request_calls;
 mod python_text_formatting;

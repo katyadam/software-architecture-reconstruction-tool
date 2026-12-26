@@ -67,7 +67,9 @@ fn subscript_lookup(node: Node, code: &str) -> Option<EnvLookup> {
 fn with_default(mut lookup: EnvLookup, value: Node, code: &str) -> EnvLookup {
     if lookup.default.is_none() {
         lookup.default = string(value, code);
-        lookup.has_open_default |= lookup.default.is_none() && value.kind() != "none";
+        let is_open = lookup.default.is_none() && value.kind() != "none";
+        let open = || is_open.then(|| text(value, code).to_string());
+        lookup.open_default = lookup.open_default.or_else(open);
     }
     lookup
 }

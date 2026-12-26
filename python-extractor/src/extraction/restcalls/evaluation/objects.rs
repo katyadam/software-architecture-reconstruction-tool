@@ -114,8 +114,8 @@ impl<'a> Finder<'a, '_> {
         let around: Vec<_> = around.collect();
         for function in around.into_iter().rev() {
             named.retain(|name, _| !is_bound_in(function, name));
-            let hash = &function.metadata.hash;
-            let Some(function) = self.values.evaluate.function(file, hash) else {
+            let of = &function.metadata.hash;
+            let Some(function) = self.values.evaluate.function(file, of) else {
                 continue;
             };
             let mut known = named.clone();
@@ -123,7 +123,13 @@ impl<'a> Finder<'a, '_> {
             for parameter in &function.metadata.parameters {
                 known.entry(parameter.name.clone()).or_default();
             }
-            named.extend(self.values.objects_in(file, function, &known));
+            let objects = self.values.objects_in(file, function.clone(), &known);
+            named.extend(objects.clone());
+            if function.metadata.hash == hash {
+                known.extend(objects);
+                let passed = self.values.objects_in_arguments(file, &function, &known);
+                named.extend(passed);
+            }
         }
         own.extend(named);
         own
@@ -215,7 +221,9 @@ impl<'a> Finder<'a, '_> {
         let function = hash.and_then(|hash| evaluate.function(file, hash));
         let Some(function) = function else {
             let names = evaluate.names_of(file);
-            let arguments = self.values.arguments(file, arguments_of(call), &names);
+            let arguments = self
+                .values
+                .arguments(file, arguments_of(call), &names, MAX_CHAIN);
             return vec![(arguments, vec![[file.file_path.clone()].into()])];
         };
         // Nobody has to make an object to run a static method or a class method.
@@ -241,7 +249,9 @@ impl<'a> Finder<'a, '_> {
                 known.entry(name.clone()).or_insert_with(passed);
             }
             let names = evaluate.names_at(file, &function, Some(call.offset()), &known);
-            let arguments = self.values.arguments(file, arguments_of(call), &names);
+            let arguments = self
+                .values
+                .arguments(file, arguments_of(call), &names, MAX_CHAIN);
             (arguments, origins)
         });
         arguments.collect()
@@ -256,7 +266,7 @@ impl<'a> Finder<'a, '_> {
             let Some(class) = self.values.names.class(file, name) else {
                 continue;
             };
-            let mut variables = self.values.class_body(class);
+            let mut variables = self.values.class_body(class, MAX_CHAIN);
             self.values.forget_unsure(class, &mut variables);
             let related = self.values.names.lineage(class);
             self.values.forget_assigned(&mut variables, &related);

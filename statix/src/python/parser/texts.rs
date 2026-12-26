@@ -4,7 +4,7 @@
 use models::ir::ast::Expr;
 use tree_sitter::Node;
 
-use super::{expressions::parse_with, parse_expr};
+use super::{choices::parse_choice, expressions::parse_with, parse_expr};
 use crate::{
     error::ParseError,
     helper_text::JOIN_CALL,
@@ -20,16 +20,14 @@ pub fn parse_text(text: &str) -> Option<Expr> {
 
 fn text_of(node: Node, source: &str) -> Result<Expr, ParseError> {
     // The default of `lookup or DEFAULT` is only the name of one.
-    let is_lookup = env_lookup(node, source).is_some_and(|lookup| !lookup.has_open_default);
+    let is_lookup = env_lookup(node, source).is_some_and(|lookup| lookup.open_default.is_none());
     let operands = named_operands(node);
     let is_operator =
         |operator| node_field_text(node, "operator", source).is_ok_and(|text| text == operator);
     match (node.kind(), &operands[..]) {
         _ if is_lookup => parse_expr(node, source),
         ("parenthesized_expression", [inner]) => text_of(*inner, source),
-        ("conditional_expression", [value, _, other]) => {
-            call_of(IF_CALL, &[*value, *other], source)
-        }
+        ("conditional_expression", _) => parse_choice(node, source, text_of),
         ("boolean_operator", sides) if is_operator("or") => call_of(OR_CALL, sides, source),
         // If the left side counts, it is false, so no text.
         ("boolean_operator", [_, right]) => {
