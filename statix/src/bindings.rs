@@ -24,6 +24,20 @@ pub fn is_made_of(stmts: &[Stmt], name: &str, other: &str) -> bool {
     })
 }
 
+/// Each value that `stmts` give `name`; `None` for one that is not read.
+pub fn values_of<'a>(stmts: &'a [Stmt], name: &str) -> Vec<Option<&'a Expr>> {
+    let mut bound = Vec::new();
+    collect_bound(stmts, &mut bound);
+    let values = bound.into_iter().filter_map(|stmt| match stmt {
+        Stmt::Declaration { name: n, value, .. } | Stmt::Assignment { name: n, value } => {
+            (n == name).then_some(Some(value))
+        }
+        Stmt::Unread(n) => (n == name).then_some(None),
+        _ => None,
+    });
+    values.collect()
+}
+
 /// How often `stmts` bind `name` to something else than `None`, for the code after them: not in
 /// scopes of their own, like that of a comprehension, which are branches that never run.
 pub fn count_values(stmts: &[Stmt], name: &str) -> usize {

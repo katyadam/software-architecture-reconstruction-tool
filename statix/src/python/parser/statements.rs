@@ -6,8 +6,7 @@ use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
 use super::{
-    bind_unknown,
-    bindings::{is_read, parse_assignment, set_by_nested, unread, with_aliases},
+    bindings::{bind, is_read, parse_assignment, set_by_nested, unread, with_aliases},
     branches::{parse_if, parse_try},
     parse_expr,
 };
@@ -129,8 +128,8 @@ fn parse_with(
         .child_by_field_name("body")
         .ok_or(ParseError::FieldNotFound("with body".to_string()))?;
     let mut stmts = Vec::new();
-    for name in with_aliases(node, source)? {
-        stmts.push(bind_unknown(name, scope_vars));
+    for (name, value) in with_aliases(node, source)? {
+        stmts.push(bind(name, value, scope_vars));
     }
     let body = parse_block(body, source, scope_vars)?;
     match suppresses(node, source) {

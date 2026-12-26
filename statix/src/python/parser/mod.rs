@@ -9,7 +9,7 @@ mod texts;
 
 pub use callables::parse_python_module_body;
 pub(crate) use callables::{find_function_nodes, parse_callable_parameters, parse_python_function};
-pub use expressions::{AWAIT_CALL, KEYWORD, parse_expression};
+pub use expressions::{AWAIT_CALL, ENTERED, KEYWORD, parse_expression};
 pub use texts::parse_text;
 
 pub(super) use bindings::{bind, bind_unknown, bound_names};

@@ -18,6 +18,10 @@ pub const KEYWORD: &str = "$keyword";
 /// Callee name of `await x`: unknown, unless the reader of the call knows what `x` runs.
 pub const AWAIT_CALL: &str = "$await";
 
+/// Type name of what `with x as name` gives `name`, a struct literal with `x` in its one field:
+/// unknown, unless the reader knows what `x` is.
+pub const ENTERED: &str = "$entered";
+
 /// Parses the text of a single Python expression.
 pub fn parse_expression(text: &str) -> Option<Expr> {
     parse_with(text, parse_expr)

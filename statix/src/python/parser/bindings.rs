@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use models::ir::ast::{Expr, Stmt};
 use tree_sitter::Node;
 
-use super::{parse_callable_parameters, parse_expr};
+use super::{expressions::ENTERED, parse_callable_parameters, parse_expr};
 use crate::{
     env_lookup::has_name_hole,
     error::ParseError,
@@ -101,26 +101,40 @@ pub(crate) fn bound_names(node: Node, is_target: bool, source: &str) -> Vec<Stri
     names
 }
 
-/// Names bound by `with a() as x, b() as y:`. Tuple targets are skipped.
-pub(super) fn with_aliases(with_stmt: Node, source: &str) -> Result<Vec<String>, ParseError> {
+/// Names bound by `with a() as x, b() as y:`, and their values. Tuple targets are skipped.
+pub(super) fn with_aliases(
+    with_stmt: Node,
+    source: &str,
+) -> Result<Vec<(String, Expr)>, ParseError> {
     let mut names = Vec::new();
     let mut cursor = with_stmt.walk();
     for clause in with_stmt.named_children(&mut cursor) {
         let mut items = clause.walk();
         for item in clause.named_children(&mut items) {
-            let alias = item
+            let pattern = item
                 .child_by_field_name("value")
-                .filter(|v| v.kind() == "as_pattern")
-                .and_then(|v| v.child_by_field_name("alias"));
-            if let Some(alias) = alias {
+                .filter(|v| v.kind() == "as_pattern");
+            let alias = pattern.and_then(|v| v.child_by_field_name("alias"));
+            if let (Some(pattern), Some(alias)) = (pattern, alias) {
                 let name = node_text(alias, source)?;
                 if name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                    names.push(name);
+                    names.push((name, entered(pattern, source)?));
                 }
             }
         }
     }
     Ok(names)
+}
+
+/// What `x as name` in a `with` gives `name`.
+fn entered(pattern: Node, source: &str) -> Result<Expr, ParseError> {
+    let manager = named_operands(pattern)
+        .first()
+        .map_or(Ok(Expr::Empty), |manager| parse_expr(*manager, source))?;
+    Ok(Expr::StructLiteral {
+        type_name: Some(ENTERED.to_string()),
+        fields: vec![(String::new(), manager)],
+    })
 }
 
 /// What the functions in `definition`, one or a class, set the variables of the function around it to

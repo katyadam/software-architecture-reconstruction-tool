@@ -96,19 +96,24 @@ impl<'a> Modules<'a> {
         let name = import.orig_name.as_str();
         let path = module.trim_start_matches('.').replace('.', "/");
         let in_root = |root: &Path| self.named(&root.join(&path), name, hops);
-        let names = || {
-            let paths = self.by_path.keys();
-            paths.flat_map(|p| p.iter().chain(p.file_stem())).collect()
-        };
-        let first = path.split('/').next().unwrap_or(&path);
         match module.len() - module.trim_start_matches('.').len() {
-            0 if !self.names.get_or_init(names).contains(OsStr::new(first)) => None,
+            0 if self.is_library(module) => None,
             0 => self.roots_around(importer).find_map(in_root).or_else(|| {
                 let found: Vec<_> = self.installed.iter().filter_map(|r| in_root(r)).collect();
                 (found.len() == 1).then(|| found[0])
             }),
             dots => in_root(dir.ancestors().nth(dots - 1)?),
         }
+    }
+
+    /// Is the module `name` of an import surely none of these files?
+    pub fn is_library(&self, name: &str) -> bool {
+        let names = || {
+            let paths = self.by_path.keys();
+            paths.flat_map(|p| p.iter().chain(p.file_stem())).collect()
+        };
+        let first = name.split('.').next().unwrap_or(name);
+        !first.is_empty() && !self.names.get_or_init(names).contains(OsStr::new(first))
     }
 
     /// The directories above the package of `file`, nearest first.
