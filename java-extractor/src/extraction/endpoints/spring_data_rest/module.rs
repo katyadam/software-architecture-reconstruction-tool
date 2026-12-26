@@ -94,7 +94,7 @@ fn modules(records: &[FileRecord]) -> HashMap<String, Module> {
 }
 
 /// The directory above `src/main`, else above `src`, else that of the file.
-fn root(path: &str) -> &str {
+pub(crate) fn root(path: &str) -> &str {
     let is_directory = |at: &usize| *at == 0 || path[..*at].ends_with('/');
     let mut sources = path.rmatch_indices(SOURCES).map(|(at, _)| at);
     let end = sources

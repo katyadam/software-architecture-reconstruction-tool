@@ -8,6 +8,7 @@ use models::configuration::{Attribution, ServiceDescription, assign_service, bas
 use models::ir::language::Language;
 use models::ir::language_rules::ProjectFiles;
 use models::ir::project::{ProjectIR, TypedFileRecord};
+use models::ir::project_root;
 
 use crate::language_rules::{LANGUAGES, rules};
 
@@ -58,8 +59,10 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
 /// A test file of `sd`: what only tests import is no part of the service.
 fn is_test(file: &str, sd: &ServiceDescription) -> bool {
     let file = file.replace('\\', "/");
-    let own = base_match(&sd.base_dir_path, &file).map_or(file.as_str(), |m| &file[m.end..]);
-    Language::from_path(&file).is_test_path(own)
+    // The base directory may also be the project, or lie above it.
+    let start = base_match(&sd.base_dir_path, &file).map_or(0, |base| base.end);
+    let start = start.max(file.len() - project_root::below(&file).len());
+    Language::from_path(&file).is_test_below(&file[start..])
 }
 
 /// Importer -> imported files, from every language's rules.

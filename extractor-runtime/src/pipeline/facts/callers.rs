@@ -39,7 +39,7 @@ pub(super) fn callers_lines(ctx: &FactCtx) -> Vec<String> {
                 m.enclosing_function_name.as_deref().unwrap_or("<module>"),
                 render_args(&m.arguments)
             );
-            let is_test = f.language.is_test_path(&format!("/{rel}"));
+            let is_test = f.language.is_test_below(&format!("/{rel}"));
             sites.push((is_test, head, f.file_path.as_str(), c));
         }
     }

@@ -132,7 +132,7 @@ fn functional_beans_have_their_bindings() {
             &["< t", "> u"],
         ),
         ("List<Consumer<A>>", "f=t", &[]),
-        ("Consumer<A>", "f-in-0=${NOPE}", &["< NOPE?"]),
+        ("Consumer<A>", "f-in-0=${NOPE}", &["< ${NOPE}?"]),
         ("Consumer<A>", "f-in-0=${NOPE:t}", &["< t"]),
     ] {
         let code = beans(&bean(result, "f"));

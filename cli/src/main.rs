@@ -5,7 +5,7 @@ use cli::{enrich_with_wala_inputs, get_all_code_elements, save_json};
 use clients::typesafe::{SystemOneRequest, TypeSafeClient};
 use env_scraper::ScopedEnv;
 use extractor_runtime::pipeline::pass3::{DdfaMode, Resolver};
-use models::ConfigurationData;
+use models::{ConfigurationData, ir::project_root};
 use sage::resolver::client::SageClient;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -112,6 +112,7 @@ async fn main() -> Result<()> {
 
     let config: ConfigurationData = serde_json::from_str(&config_raw)
         .context("Failed to parse Configuration JSON - check your schema!")?;
+    project_root::set(&args.project_dir, config.base_dirs());
 
     let java_inputs = if args.wala_adapter_jar.is_some()
         && config.service_descriptions.iter().any(|s| {

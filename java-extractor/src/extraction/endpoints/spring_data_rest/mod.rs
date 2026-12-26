@@ -11,6 +11,7 @@ mod repositories;
 use models::ir::language::Language;
 
 pub use module::bind;
+pub(crate) use module::root as module_root;
 pub(crate) use repositories::repository_endpoints;
 
 /// Directory of the main code of a module.

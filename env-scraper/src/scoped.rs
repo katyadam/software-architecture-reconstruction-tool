@@ -222,7 +222,7 @@ impl ScopedEnv {
         let name = source.rsplit('/').next()?;
         // Also `.env.test` and `integration-test/`.
         let words = format!("{}/{name}", below.join("/")).replace(['.', '-', '_'], "/");
-        if Language::Unknown.is_test_path(&words)
+        if Language::Unknown.is_test_below(&words)
             || self.deployment.service_dir(parent(&source)) != Some(service)
         {
             return None;

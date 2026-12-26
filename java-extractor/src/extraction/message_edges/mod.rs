@@ -2,7 +2,10 @@ pub(crate) mod eventuate_tram;
 pub mod grpc;
 pub(crate) mod grpc_names;
 pub mod kafka;
+mod kafka_records;
 pub mod rabbitmq;
+pub(crate) mod rabbitmq_events;
+pub(crate) mod rabbitmq_payloads;
 pub mod stream_bindings;
 mod stream_functions;
 mod variable_types;
@@ -37,6 +40,7 @@ pub(crate) fn identify(
     ));
     let kafka = KafkaIdentificationStrategy::new();
     edges.extend(kafka.identify_from_calls(calls, code, file_name));
+    edges.extend(kafka_records::identify(calls, tree, code, file_name));
     edges.extend(unplaced(kafka.identify_stream_chain_outputs(
         &plain_calls,
         code,

@@ -101,7 +101,11 @@ impl<'a> GrpcPackages<'a> {
             let protos = self.protos.get(import?)?;
             full_name(service, path, protos.iter().copied()).map(str::to_string)
         };
-        let is_used = || self.used.contains(service).then(|| service.to_string());
+        // The generated files of a vendored package are known, so it needs no guess.
+        let is_vendored = dir.is_some()
+            && dir == import.and_then(|import| self.packages.vendored_dir(import, path));
+        let is_used = !is_vendored && self.used.contains(service);
+        let is_used = || is_used.then(|| service.to_string());
         of_directory.or_else(of_import).or_else(is_used)
     }
 

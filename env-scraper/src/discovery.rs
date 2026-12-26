@@ -44,7 +44,8 @@ pub fn files(root: &Path, max_depth: usize) -> impl Iterator<Item = PathBuf> {
         // Ties go to the first file found, so the order must not come from the filesystem.
         .sort_by_file_name()
         .into_iter()
-        .filter_entry(|e| !is_ignored(e.path()))
+        // The root itself may lie below a directory of such a name.
+        .filter_entry(move |e| !e.path().strip_prefix(root).is_ok_and(is_ignored))
         .filter_map(|e| {
             e.inspect_err(|e| warn!("walkdir error: {e}"))
                 .ok()
@@ -321,6 +322,19 @@ mod tests {
             !paths.iter().any(|p| p.contains("target")),
             "files inside target/ must not be discovered"
         );
+    }
+
+    #[test]
+    fn names_above_the_root_do_not_hide_its_files() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let root = tmp.path().join("target/shop");
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::write(root.join(".env"), "K=v").unwrap();
+        std::fs::write(root.join("target/.env"), "K=w").unwrap();
+
+        let found = discover(&root, &[], DEFAULT_MAX_DEPTH);
+        let paths: Vec<_> = found.into_iter().map(|f| f.path).collect();
+        assert_eq!(paths, [root.join(".env")]);
     }
 
     #[test]

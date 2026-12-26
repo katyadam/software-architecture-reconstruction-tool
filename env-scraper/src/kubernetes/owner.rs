@@ -46,7 +46,7 @@ impl ServiceKeys {
     }
 
     /// Rank of the service directory if `file` lies below it, see `BaseMatch::rank`.
-    pub fn rank_of(&self, file: &str) -> Option<(usize, Reverse<usize>)> {
+    pub fn rank_of(&self, file: &str) -> Option<(bool, usize, Reverse<usize>)> {
         let (dir, _) = file.rsplit_once(['/', '\\'])?;
         base_match(&self.base, dir).map(|m| m.rank())
     }
@@ -59,8 +59,8 @@ impl ServiceKeys {
     /// below the project root counts, whose path is the first `root` bytes of `dir`.
     pub fn end_below(&self, dir: &str, root: usize) -> Option<(usize, Reverse<usize>)> {
         let rank_from = |from: usize| {
-            let (depth, Reverse(end)) = base_match(&self.base, &dir[from..])?.rank();
-            Some((depth, Reverse(from + end)))
+            let found = base_match(&self.base, &dir[from..])?;
+            Some((found.rank().1, Reverse(from + found.end)))
         };
         let found = rank_from(0)?;
         if found.1.0 > root {
