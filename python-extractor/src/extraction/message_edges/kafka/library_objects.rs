@@ -1,19 +1,17 @@
 //! Which objects are surely made by a library that has nothing to do with Kafka.
 
 use models::{
-    Import, Namespace, ParsedCallStatement, ParsedCallable,
-    ir::{ast::Expr, project::TypedFileRecord},
+    Import, ParsedCallable,
+    ir::{ast::Expr, project::TypedFileRecord, syntax::DeclaredClass},
 };
 use statix::{
-    bindings::values_of,
     or_value::OR_CALL,
-    python::parser::{AWAIT_CALL, ENTERED, KEYWORD, parse_expression},
-    symbolic::is_none,
+    python::parser::{AWAIT_CALL, ENTERED, KEYWORD},
 };
 
+use super::place::{Place, around, is_bound, known_values, module_of, scopes};
 use crate::extraction::{
     entities::attributes::{ALL_ATTRIBUTES, rebound},
-    module::MODULE_CALLABLE_NAME,
     module_imports::Modules,
 };
 
@@ -23,25 +21,22 @@ pub(super) const MAX_STEPS: usize = 8;
 /// In the names of Kafka clients and of what makes them.
 const KAFKA_WORDS: [&str; 2] = ["kafka", "producer"];
 /// How the modules of libraries start that reach topics under another name.
-const KAFKA_MODULES: [&str; 4] = ["dapr", "faststream", "faust", "quix"];
-/// Methods that hand out what others put into the object.
-const HANDS_OUT: [&str; 7] = [
+const KAFKA_MODULES: [&str; 5] = ["dapr", "faststream", "faust", "kstreams", "quix"];
+/// Library calls that hand out what the project put in, as those that start with `get`.
+const HANDS_OUT: [&str; 9] = [
     "acquire",
-    "get",
-    "get_nowait",
+    "import_module",
+    "lookup",
     "pop",
     "popleft",
+    "provide",
+    "resolve",
     "result",
     "run_until_complete",
 ];
 
-/// Code of this function, for an object of this class.
-#[derive(Clone, Copy)]
-pub(super) struct Place<'a> {
-    pub file: &'a TypedFileRecord,
-    pub function: &'a ParsedCallable,
-    pub class: Option<&'a str>,
-}
+/// Methods, and the values that each gives an attribute; `None` for one that is not read.
+type SetByMethods<'a> = Vec<(&'a ParsedCallable, Vec<Option<&'a Expr>>)>;
 
 /// In all methods, `true` means that it is sure. Each value that a name can have counts.
 pub(super) struct LibraryObjects<'a> {
@@ -82,52 +77,81 @@ impl<'a> LibraryObjects<'a> {
                 };
                 is_made_there
                     && !is_kafka(name)
+                    && !name.starts_with("get")
                     && !HANDS_OUT.contains(&name.as_str())
-                    && !args.iter().any(|arg| self.passes_own(arg, place))
+                    && !args.iter().any(|arg| self.passes_own(arg, place, steps))
             }
             _ => false,
         }
     }
 
     /// Can a library give back what `argument` is, or what it makes? `Depends(get_producer)`.
-    fn passes_own(&self, argument: &Expr, place: Place<'a>) -> bool {
-        let is_own = |name: &str| {
-            let is_constant = name.chars().all(|c| !c.is_lowercase());
-            let mut imports = place.file.imports.iter().filter(|i| i.codeword == name);
-            is_kafka(name)
-                || is_declared(place.file, name)
-                || !is_constant && imports.any(|i| !self.modules.is_library(&i.orig_module))
+    // ponytail: a parameter does not count, or no `connect(url)` would be foreign.
+    fn passes_own(&self, argument: &Expr, place: Place<'a>, steps: usize) -> bool {
+        let Some(steps) = steps.checked_sub(1) else {
+            return true;
         };
+        let passes = |value: &Expr| self.passes_own(value, place, steps);
         match argument {
             Expr::Empty => true,
-            Expr::Var(name) => name == "self" || is_own(name),
+            Expr::Var(name) => name == "self" || self.is_own(name, place, steps),
             Expr::Literal(text) => is_kafka(text),
             // `settings.url` is a value more often than an object.
-            Expr::Attr { object, field } => {
-                is_kafka(field)
-                    || matches!(**object, Expr::Call { .. }) && self.passes_own(object, place)
-            }
+            Expr::Attr { object, field } => match &**object {
+                _ if is_kafka(field) || is_declared(place.file, field) => true,
+                Expr::Var(name) if name == "self" => {
+                    let class = place.class.unwrap_or_default();
+                    let set = self.set_by_methods(place.file, class, field);
+                    let mut values = set.into_iter().flatten().flat_map(|(_, values)| values);
+                    values.any(|value| value.is_some_and(passes))
+                }
+                Expr::Var(module) => imports_of(place.file, module)
+                    .filter_map(|i| self.modules.target_of(i, place.file))
+                    .any(|module| is_declared(module, field)),
+                object => matches!(object, Expr::Call { .. }) && passes(object),
+            },
             Expr::Call {
                 name,
                 receiver,
                 args,
             } => {
-                receiver.is_none() && is_own(name)
+                receiver.is_none() && self.is_own(name, place, steps)
                     || is_kafka(name)
-                    || receiver.iter().any(|r| self.passes_own(r, place))
-                    || args.iter().any(|arg| self.passes_own(arg, place))
+                    || receiver.iter().any(|r| passes(r))
+                    || args.iter().any(passes)
             }
             Expr::StructLiteral { type_name, fields } => {
                 // `timeout=0.5` and `header={..}` are not read either.
                 let is_option = type_name.as_deref() == Some(KEYWORD);
                 let mut values = fields.iter().map(|(_, value)| value);
-                values.any(|v| !(is_option && *v == Expr::Empty) && self.passes_own(v, place))
+                values.any(|v| !(is_option && *v == Expr::Empty) && passes(v))
             }
-            Expr::Concat(left, right) => {
-                self.passes_own(left, place) || self.passes_own(right, place)
-            }
-            Expr::Joined { vals } => vals.iter().any(|v| self.passes_own(v, place)),
+            Expr::Concat(left, right) => passes(left) || passes(right),
+            Expr::Joined { vals } => vals.iter().any(passes),
         }
+    }
+
+    /// Is `name` a function, a class or an object of the project?
+    fn is_own(&self, name: &str, place: Place<'a>, steps: usize) -> bool {
+        let Some(steps) = steps.checked_sub(1) else {
+            return true;
+        };
+        let file = place.file;
+        let is_own_value = |function: &'a ParsedCallable| {
+            let place = Place { function, ..place };
+            let mut values = known_values(function, name).into_iter();
+            values.any(|v| v.is_none_or(|v| self.passes_own(v, place, steps)))
+        };
+        let is_own_import = |import: &Import| {
+            let target = self.modules.target_of(import, file).and_then(module_of);
+            !self.modules.is_library(&import.orig_module)
+                && target.is_none_or(|module| self.is_own(&import.orig_name, module, steps))
+        };
+        is_kafka(name)
+            || is_declared(file, name)
+            || is_typed_kafka(file, name)
+            || scopes(place).into_iter().any(is_own_value)
+            || imports_of(file, name).any(is_own_import)
     }
 
     fn variable(&self, name: &str, place: Place<'a>, steps: usize) -> bool {
@@ -136,12 +160,11 @@ impl<'a> LibraryObjects<'a> {
         let mut parameters = function.metadata.parameters.iter();
         let parameter = parameters.find(|p| p.name == name);
         if values.is_empty() && parameter.is_none() {
-            let is_around = |c: &&ParsedCallable| {
-                let mut nested = c.ast.nested.iter();
-                nested.any(|n| n.hash == function.metadata.hash)
-            };
-            return match file.callables.iter().find(is_around) {
-                Some(function) => self.variable(name, Place { function, ..place }, steps),
+            let mut around = around(place).peekable();
+            return match around.peek() {
+                Some(_) => {
+                    around.all(|function| self.variable(name, Place { function, ..place }, steps))
+                }
                 None => self.module_variable(name, file, steps),
             };
         }
@@ -191,45 +214,65 @@ impl<'a> LibraryObjects<'a> {
         };
         let root = object.split('.').next().unwrap_or(&object);
         let is_library = |i: &Import| {
-            self.modules.is_library(&i.orig_module) && self.import(i, place.file, MAX_STEPS)
+            // The settings of Django and others are those of the project.
+            i.orig_name != "settings"
+                && self.modules.is_library(&i.orig_module)
+                && self.import(i, place.file, MAX_STEPS)
         };
         let mut imports = imports_of(place.file, &object).peekable();
         !is_kafka(name)
             && !self.is_set_outside(name)
-            && !is_bound_in(place.function, root)
-            && module_of(place.file).is_some_and(|m| !is_bound_in(m.function, root))
+            && !is_bound(root, place)
             && imports.peek().is_some()
             && imports.all(is_library)
     }
 
     /// `self.name` in an object of the class.
     fn attribute(&self, name: &str, place: Place<'a>, steps: usize) -> bool {
-        let Place { file, .. } = place;
-        let Some((class, declared)) = place
-            .class
-            .and_then(|class| file.declared_types.classes.get_key_value(class))
-        else {
+        let Some(class) = place.class else {
             return false;
         };
+        let values = self.set_by_methods(place.file, class, name);
+        values.is_some_and(|set| {
+            !set.is_empty()
+                && set.into_iter().all(|(function, values)| {
+                    self.are_foreign(&values, Place { function, ..place }, steps)
+                })
+        })
+    }
+
+    /// The values that the methods of `class` give `self.name`; `None` if it can have others.
+    pub(super) fn set_by_methods(
+        &self,
+        file: &'a TypedFileRecord,
+        class: &str,
+        name: &str,
+    ) -> Option<SetByMethods<'a>> {
         let own = format!("self.{name}");
-        let methods = file
-            .callables
-            .iter()
-            .filter(|c| matches!(&c.metadata.namespace, Namespace::Class(other) if other == class));
-        let set = methods.map(|m| (m, known_values(m, &own)));
-        let set: Vec<_> = set.filter(|(_, values)| !values.is_empty()).collect();
-        let in_class = declared.variables.iter().filter(|(n, _)| n == name);
-        let in_class: Vec<_> = in_class.map(|(_, v)| parse_expression(v)).collect();
-        let in_class = in_class.iter().filter(|v| !v.as_ref().is_some_and(is_none));
-        let in_class: Vec<_> = in_class.map(Option::as_ref).collect();
-        (!in_class.is_empty() || !set.is_empty())
-            && !(declared.unread.contains(name) || declared.unread.contains(ALL_ATTRIBUTES))
+        let set = |file: &'a TypedFileRecord, class: &DeclaredClass| {
+            let methods = file.callables.iter();
+            let methods = methods.filter(|c| class.has_method(&c.metadata.hash));
+            let set = methods.map(|m| (m, known_values(m, &own)));
+            let set: SetByMethods = set.filter(|(_, values)| !values.is_empty()).collect();
+            set
+        };
+        let is_replaced = |file: &'a TypedFileRecord| {
+            let mut classes = file.declared_types.classes.values();
+            classes.any(|other| {
+                let mut bases = other.bases.iter();
+                bases.any(|base| base.rsplit('.').next() == Some(class))
+                    && (has_variable(other, name) || !set(file, other).is_empty())
+            })
+        };
+        let declared = file.declared_types.classes.get(class)?;
+        let is_sure = !declared.unread.contains(name)
+            && !declared.unread.contains(ALL_ATTRIBUTES)
+            && !has_variable(declared, name)
+            && !is_typed_kafka(file, name)
             && !is_typed_kafka(file, &own)
             && !self.is_set_outside(name)
-            && module_of(file).is_some_and(|m| self.are_foreign(&in_class, m, steps))
-            && set.into_iter().all(|(function, values)| {
-                self.are_foreign(&values, Place { function, ..place }, steps)
-            })
+            && !self.files.iter().any(is_replaced);
+        is_sure.then(|| set(file, declared))
     }
 
     /// Does code set the attribute `name` of an object that is not its own?
@@ -239,43 +282,10 @@ impl<'a> LibraryObjects<'a> {
     }
 }
 
-pub(super) fn place_of<'a>(
-    file: &'a TypedFileRecord,
-    call: &'a ParsedCallStatement,
-) -> Option<Place<'a>> {
-    let class = call.metadata.enclosing_class_name.as_deref();
-    let Some(hash) = &call.metadata.enclosing_function_hash else {
-        return module_of(file);
-    };
-    let mut callables = file.callables.iter();
-    let function = callables.find(|c| c.metadata.hash == *hash)?;
-    Some(Place {
-        file,
-        function,
-        class,
-    })
-}
-
-pub(super) fn module_of(file: &TypedFileRecord) -> Option<Place<'_>> {
-    let mut callables = file.callables.iter();
-    let function = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)?;
-    Some(Place {
-        file,
-        function,
-        class: None,
-    })
-}
-
-/// The values other than `None` that `function` gives `name`.
-fn known_values<'a>(function: &'a ParsedCallable, name: &str) -> Vec<Option<&'a Expr>> {
-    let values = values_of(&function.ast.statements, name).into_iter();
-    values.filter(|v| !v.is_some_and(is_none)).collect()
-}
-
-/// Does `function` have its own `name`?
-pub(super) fn is_bound_in(function: &ParsedCallable, name: &str) -> bool {
-    let mut parameters = function.metadata.parameters.iter();
-    !known_values(function, name).is_empty() || parameters.any(|p| p.name == name)
+/// Does the body of `class` give `name` a value other than `None`? It can be a `field(..)`.
+fn has_variable(class: &DeclaredClass, name: &str) -> bool {
+    let mut variables = class.variables.iter();
+    variables.any(|(other, value)| other == name && value != "None")
 }
 
 /// The imports that bind `name`, which can have dots.
@@ -298,7 +308,7 @@ fn is_declared(file: &TypedFileRecord, name: &str) -> bool {
 }
 
 /// Can `name` have a value that the statements of its function do not show?
-fn is_changed_unseen(file: &TypedFileRecord, name: &str) -> bool {
+pub(super) fn is_changed_unseen(file: &TypedFileRecord, name: &str) -> bool {
     file.declared_types.assigned.contains(&rebound(name)) || is_typed_kafka(file, name)
 }
 
@@ -308,7 +318,7 @@ fn is_typed_kafka(file: &TypedFileRecord, name: &str) -> bool {
     assignments.any(|a| a.variable_name == name && is_kafka(&a.variable_type))
 }
 
-fn is_kafka(name: &str) -> bool {
+pub(super) fn is_kafka(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     KAFKA_WORDS.iter().any(|word| name.contains(word))
 }

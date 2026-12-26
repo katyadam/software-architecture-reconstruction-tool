@@ -29,4 +29,5 @@ In Python each call of a method `send`, `produce`, `subscribe` or the like count
 | Which edges go, by the object of the call | `python-extractor/src/extraction/message_edges/kafka/receivers.rs` |
 | Which objects are from another library | `python-extractor/src/extraction/message_edges/kafka/library_objects.rs` |
 | Annotations and callers | `python-extractor/src/extraction/message_edges/kafka/parameters.rs` |
+| Which functions a place in the code sees | `python-extractor/src/extraction/message_edges/kafka/place.rs` |
 | The value of `x` in `with x as name` | `statix/src/python/parser/bindings.rs` |

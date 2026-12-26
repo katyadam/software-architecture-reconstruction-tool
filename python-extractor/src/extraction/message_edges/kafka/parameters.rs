@@ -6,7 +6,10 @@ use models::{
 };
 use statix::python::parser::parse_expression;
 
-use super::library_objects::{LibraryObjects, Place, imports_of, module_of, place_of};
+use super::{
+    library_objects::{LibraryObjects, imports_of},
+    place::{Place, module_of, place_of},
+};
 
 /// Their types say nothing about an object.
 const GENERAL_MODULES: [&str; 5] = ["abc", "collections", "types", "typing", "typing_extensions"];
@@ -52,10 +55,24 @@ impl<'a> LibraryObjects<'a> {
         let files = self.files.iter().filter(|file| {
             file.language == Language::Python && !file.language.is_test_path(&file.file_path)
         });
-        let calls = files.flat_map(|file| file.call_statements.iter().map(move |c| (file, c)));
-        let calls =
-            calls.filter(|(_, call)| call.metadata.function_name.rsplit('.').next() == Some(name));
-        let calls: Vec<_> = calls.collect();
+        let last = |path: &'a str| path.rsplit('.').next().unwrap_or(path);
+        let mut calls = Vec::new();
+        for file in files {
+            // By another name, or by who gets it: `Thread(target=go)`.
+            let mut imports = file.imports.iter();
+            let mut passed = file
+                .call_statements
+                .iter()
+                .flat_map(|c| &c.metadata.arguments);
+            if imports.any(|i| i.orig_name == name && i.codeword != name)
+                || passed.any(|argument| last(&argument.value) == name)
+            {
+                return false;
+            }
+            let own = file.call_statements.iter();
+            let own = own.filter(|call| last(&call.metadata.function_name) == name);
+            calls.extend(own.map(|call| (file, call)));
+        }
         let passes = |(file, call): (&'a TypedFileRecord, &'a ParsedCallStatement)| {
             let passed = passed(&call.metadata.arguments, &parameter.name, index);
             let value = passed.and_then(|a| parse_expression(&a.value));

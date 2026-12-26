@@ -2,6 +2,7 @@
 
 mod library_objects;
 mod parameters;
+mod place;
 pub mod receivers;
 
 use models::{

@@ -11,8 +11,9 @@ use models::{
 };
 use statix::python::parser::parse_expression;
 
-use super::library_objects::{
-    LibraryObjects, MAX_STEPS, Place, imports_of, is_bound_in, module_of, place_of,
+use super::{
+    library_objects::{LibraryObjects, MAX_STEPS, imports_of, is_changed_unseen, is_kafka},
+    place::{Place, is_bound, module_of, place_of},
 };
 use crate::extraction::module_imports::Modules;
 
@@ -84,23 +85,36 @@ impl<'a> LibraryObjects<'a> {
         let Expr::Var(name) = object else {
             return false;
         };
-        if is_bound_in(place.function, name) {
-            return false;
-        }
         let mut imports = imports_of(place.file, name);
-        let (file, name) = match imports.next() {
-            None => (place.file, name),
+        let (module, own_name) = match imports.next() {
+            None => (module_of(place.file), name),
             Some(import) => match self.modules.target_of(import, place.file) {
-                Some(module) if imports.next().is_none() => (module, &import.orig_name),
+                Some(module) if imports.next().is_none() => (module_of(module), &import.orig_name),
                 _ => return false,
             },
         };
-        let is_it = |c: &ParsedCallable| {
-            matches!(c.metadata.namespace, Namespace::Module(_))
-                && c.metadata.name.split('(').next() == Some(name)
+        let is_sure = |module: &Place| {
+            !is_bound(name, place)
+                && !is_bound(own_name, *module)
+                && !is_changed_unseen(module.file, own_name)
         };
-        module_of(file).is_some_and(|module| !is_bound_in(module.function, name))
-            && file.callables.iter().any(is_it)
+        let Some(Place { file, .. }) = module.filter(is_sure) else {
+            return false;
+        };
+        let named = file.callables.iter().filter(|c| {
+            matches!(c.metadata.namespace, Namespace::Module(_))
+                && c.metadata.name.split('(').next() == Some(own_name)
+        });
+        // `@LocalProxy` gives what the function returns.
+        let makes_client = |function: &ParsedCallable| {
+            let hash = Some(&function.metadata.hash);
+            file.call_statements.iter().any(|call| {
+                let call = &call.metadata;
+                call.enclosing_function_hash.as_ref() == hash && is_kafka(&call.function_name)
+            })
+        };
+        let mut named = named.peekable();
+        named.peek().is_some() && !named.any(makes_client)
     }
 
     /// Does `class` have `method` from a class of another library?
@@ -115,7 +129,9 @@ impl<'a> LibraryObjects<'a> {
             true => self.inherits(file, base, method, steps),
             false => self.annotation(base, file, steps),
         };
+        let set = self.set_by_methods(file, class, method);
         !declared.methods.contains_key(method)
+            && set.is_some_and(|set| set.is_empty())
             && bases.clone().next().is_some()
             && bases.all(is_foreign)
     }
