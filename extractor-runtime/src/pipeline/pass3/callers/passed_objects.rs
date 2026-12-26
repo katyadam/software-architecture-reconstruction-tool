@@ -7,17 +7,25 @@ use statix::{
     symbolic::is_own_field,
 };
 
+/// Does `call` run a method on an object that has no name: `Client(url).load()`?
+pub(in crate::pipeline::pass3) fn is_on_result(call: &ParsedCallStatement) -> bool {
+    let object = call.metadata.function_name.rsplit_once('.');
+    object.is_some_and(|(object, _)| object.ends_with(')') && object != "super()")
+}
+
 /// What `call` tells of the object that it runs a method on: `client.base` is `self.base` there.
 /// `seen`: the names where the call is.
 pub(super) fn object_of(call: &ParsedCallStatement, seen: &Object) -> Object {
     let Some((receiver, _)) = call.metadata.function_name.rsplit_once('.') else {
         return Object::new();
     };
+    let new = argument_name(receiver, call.offset());
     let receiver = match receiver == "super" || receiver.starts_with("super(") {
         true => "self",
         false => receiver,
     };
-    attributes_as("self", receiver, seen).into_iter().collect()
+    let named = attributes_as("self", receiver, seen).into_iter();
+    named.chain(attributes_as("self", &new, seen)).collect()
 }
 
 /// What a function sees of the objects that it gets: `conf.base` for the parameter `conf`.
@@ -95,20 +103,30 @@ fn names<'s>(source: &'s str, name: &'s str) -> impl Iterator<Item = &'s str> {
 }
 
 /// Those of `objects` that can be `object`: with the same attributes, else with no other value of
-/// one.
+/// one. `object` can be one of several, with the values of all.
 pub(super) fn fitting<'o>(objects: &'o [MadeObject], object: &Object) -> Vec<&'o MadeObject> {
-    let is_same = |made: &MadeObject| fields(made).eq(object);
-    let can_be = |made: &MadeObject| {
-        let mut fields = fields(made);
-        fields.all(|(name, values)| object.get(name).is_none_or(|known| known == values))
+    let has_no_other = |made: &MadeObject| {
+        fields(made).all(|(name, values)| {
+            let known = object.get(name);
+            known.is_none_or(|known| values.iter().all(|value| known.contains(value)))
+        })
     };
-    let those = |fits: &dyn Fn(&MadeObject) -> bool| {
-        let fitting = objects.iter().filter(|made| fits(made));
-        Some(fitting.collect::<Vec<_>>()).filter(|fitting| !fitting.is_empty())
-    };
-    those(&is_same)
-        .or_else(|| those(&can_be))
-        .unwrap_or_default()
+    let is_same = |made: &MadeObject| fields(made).map(|(name, _)| name).eq(object.keys());
+    let fits = objects.iter().filter(|made| has_no_other(made));
+    let (same, others): (Vec<_>, Vec<_>) = fits.partition(|made| is_same(made));
+    if same.is_empty() { others } else { same }
+}
+
+/// Can `call` run its function on `object`? `seen`: the names where the call is, for each object
+/// that it can stand in.
+pub(in crate::pipeline::pass3) fn can_run_on(
+    call: &ParsedCallStatement,
+    seen: &[MadeObject],
+    object: &Object,
+) -> bool {
+    let made = [(object.clone(), vec![])];
+    let mut on = seen.iter().map(|(seen, _)| object_of(call, seen));
+    on.any(|on| on.is_empty() || !fitting(&made, &on).is_empty())
 }
 
 /// The attributes of an object, without other names that its function sees.

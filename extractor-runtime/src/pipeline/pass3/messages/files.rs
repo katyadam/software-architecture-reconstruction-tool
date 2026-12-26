@@ -41,6 +41,9 @@ pub(super) struct MessageFiles<'e, 'a> {
     pub calls_of: &'e CallsOf<'a>,
 }
 
+/// An edge with the values that callers pass, and the files that make the objects they come from.
+pub(super) type Sent = (MessageEdge, Files);
+
 /// One file with the values of its names.
 pub(super) struct MessageFile<'e, 'a> {
     pub(super) files: &'e MessageFiles<'e, 'a>,
@@ -103,13 +106,18 @@ impl MessageFile<'_, '_> {
             let found = self.with_object(edge, &made.0, &[]);
             let evaluate = |object: &Object| self.with_object(edge, object, &[]);
             let origins = origins_of(&found, made, &objects, evaluate);
-            for edge in found {
-                add(&mut edges, edge, origins.clone());
+            for (edge, passed) in found {
+                let origins = origins.iter().map(|origin| Origin {
+                    files: &origin.files | &passed,
+                    is_known: origin.is_known,
+                });
+                add(&mut edges, edge, origins.collect());
             }
         }
         // The default of a parameter is a possible value, also if each object got another one.
         if reads_objects(edge, &objects) {
             let defaults = self.with_object(edge, &Object::new(), &[]).into_iter();
+            let defaults = defaults.map(|(edge, _)| edge);
             let is_open = |e: &_| has_locals(e, self.file) || reads_objects(e, &objects);
             for edge in defaults
                 .filter(|e| !is_open(e))
@@ -147,8 +155,9 @@ impl MessageFile<'_, '_> {
         edge: &Sited<MessageEdge>,
         object: &Object,
         around: &[FunctionId],
-    ) -> Vec<MessageEdge> {
-        let edges = self.with_values_in(edge, None, object);
+    ) -> Vec<Sent> {
+        let edges = self.with_values_in(edge, None, object).into_iter();
+        let edges = edges.map(|edge| (edge, Files::new())).collect();
         let outer = functions_around(&edge.function_hash, &self.file.callables);
         let outer = outer.map(|(outer, _)| outer.metadata.hash.as_str());
         let functions = std::iter::once(edge.function_hash.as_str()).chain(outer);
@@ -160,18 +169,18 @@ impl MessageFile<'_, '_> {
     /// `edges`, those of `edge` so far, with the arguments of each call of the function `hash`.
     fn with_arguments(
         &mut self,
-        mut edges: Vec<MessageEdge>,
+        mut edges: Vec<Sent>,
         (edge, hash): (&Sited<MessageEdge>, &str),
         object: &Object,
         around: &[FunctionId],
-    ) -> Vec<MessageEdge> {
+    ) -> Vec<Sent> {
         // With its helper calls bound.
         let evaluation = self.evaluation.as_ref();
         let Some(function) = evaluation.and_then(|e| e.function(hash)) else {
             return edges;
         };
         let parameters = &function.metadata.parameters;
-        let is_changed = edges != [edge.item.clone()];
+        let is_changed = edges != [(edge.item.clone(), Files::new())];
         let is_wrapper = parameters
             .iter()
             .any(|p| self.is_origin(&p.name, edge) || is_changed && text_default(p).is_some());
@@ -183,12 +192,12 @@ impl MessageFile<'_, '_> {
             has_locals(edge, file) || parameters.iter().any(|p| is_read(&p.name, edge, self.file))
         };
         let mut called = Vec::new();
-        for (variant, origin) in self.called_variants(&function, edge, &around) {
+        for (variant, (origin, files)) in self.called_variants(&function, edge, object, &around) {
             let known = self
                 .with_values_in(edge, Some(&variant), object)
                 .into_iter();
             for edge in known.filter(|edge| !is_open(edge, self.file)) {
-                let edge = sent_from(edge, &origin);
+                let edge = (sent_from(edge, &origin), files.clone());
                 if !called.contains(&edge) {
                     called.push(edge);
                 }
@@ -196,7 +205,7 @@ impl MessageFile<'_, '_> {
         }
         // The name of a parameter is no destination if a caller tells its value.
         if !called.is_empty() {
-            edges.retain(|edge| !is_open(edge, self.file) && !called.contains(edge));
+            edges.retain(|sent| !is_open(&sent.0, self.file) && !called.contains(sent));
         }
         edges.extend(called);
         edges

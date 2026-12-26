@@ -1,5 +1,7 @@
 //! Where code makes an object and gives it a name: `conf = Conf(..)` and `self.conf = Conf(..)`.
 
+use std::cell::LazyCell;
+
 use models::{
     ParsedCallable,
     ir::{
@@ -7,11 +9,15 @@ use models::{
         project::TypedFileRecord,
     },
 };
-use statix::{expr::flatten_attr_to_dot_key, objects::Env, or_value::OR_CALL, symbolic::is_none};
+use statix::{
+    expr::flatten_attr_to_dot_key, objects::Env, or_value::OR_CALL, python::parser::ENTERED,
+    symbolic::is_none,
+};
 
 use super::{
     names::{Class, Names},
     object_values::definitions,
+    scope::Scope,
 };
 use crate::extraction::entities::attributes::rebound;
 
@@ -41,6 +47,7 @@ impl<'a> Names<'a> {
                 && !file.imports.iter().any(|import| import.codeword == name)
                 && !file.declared_types.assigned.contains(&rebound(name))
         };
+        let scope = LazyCell::new(|| Scope::inside(file, &function.metadata.hash));
         let mut makings: Vec<Making> = Vec::new();
         for (name, value, at) in &bound {
             let is_known = |object: &str| {
@@ -48,7 +55,7 @@ impl<'a> Names<'a> {
                 known.keys().any(|name| starts_with(name, object))
                     || makings.iter().any(|made| is_part(&made.name))
             };
-            let value = value.filter(|value| self.gives_object(file, value, &is_known));
+            let value = value.filter(|value| self.gives_object(&scope, value, &is_known));
             if let Some(value) = value.filter(|_| is_only(name)) {
                 makings.push(Making {
                     name: name.to_string(),
@@ -63,16 +70,19 @@ impl<'a> Names<'a> {
     /// Can `value` be an object? `is_known`: is the name one of an object?
     fn gives_object(
         &self,
-        file: &'a TypedFileRecord,
+        scope: &LazyCell<Scope<'a>, impl FnOnce() -> Scope<'a>>,
         value: &Expr,
         is_known: &dyn Fn(&str) -> bool,
     ) -> bool {
         match value {
             Expr::Call { name, args, .. } if name == OR_CALL => {
                 let mut sides = args.iter();
-                sides.any(|side| self.gives_object(file, side, is_known))
+                sides.any(|side| self.gives_object(scope, side, is_known))
             }
-            Expr::Call { .. } => self.class_made_by(file, value).is_some(),
+            Expr::Call { .. } => !self.classes_of(value, scope).is_empty(),
+            Expr::StructLiteral { type_name, .. } if type_name.as_deref() == Some(ENTERED) => {
+                !self.classes_of(value, scope).is_empty()
+            }
             Expr::Var(name) => is_known(name),
             Expr::Attr { object, field } => {
                 is_dotted(object) && is_known(&flatten_attr_to_dot_key(object, field))
@@ -81,15 +91,16 @@ impl<'a> Names<'a> {
         }
     }
 
-    /// The class of the new object that `call` in `file` gives.
-    pub fn class_made_by(&self, file: &'a TypedFileRecord, call: &Expr) -> Option<Class<'a>> {
+    /// The class of the new object that `call` in `scope` gives.
+    pub fn class_made_by(&self, scope: &Scope<'a>, call: &Expr) -> Option<Class<'a>> {
         let Expr::Call { name, receiver, .. } = call else {
             return None;
         };
         match receiver.as_deref() {
-            None => self.class(file, name),
+            None if name == "cls" => scope.class,
+            None => self.class(scope.file, name),
             Some(module) if is_dotted(module) => {
-                self.class(file, &flatten_attr_to_dot_key(module, name))
+                self.class(scope.file, &flatten_attr_to_dot_key(module, name))
             }
             Some(_) => None,
         }
@@ -98,6 +109,26 @@ impl<'a> Names<'a> {
     /// The class of the object in `attribute`, `self.x`, of an object of `class`, if no method
     /// gives it another value, also none of a subclass.
     pub fn class_in(
+        &self,
+        class: Class<'a>,
+        attribute: &str,
+        files: &'a [TypedFileRecord],
+    ) -> Option<Class<'a>> {
+        let key = (
+            (std::ptr::from_ref(class.0), class.1),
+            attribute.to_string(),
+        );
+        if let Some(known) = self.attributes.borrow().get(&key) {
+            return *known;
+        }
+        // Nothing for one that is made of itself, `self.x = self.x.copy()`.
+        self.attributes.borrow_mut().insert(key.clone(), None);
+        let found = self.find_class_in(class, attribute, files);
+        self.attributes.borrow_mut().insert(key, found);
+        found
+    }
+
+    fn find_class_in(
         &self,
         class: Class<'a>,
         attribute: &str,
@@ -114,7 +145,11 @@ impl<'a> Names<'a> {
         definitions(&lineage).find_map(|(file, method)| {
             let makings = self.makings(file, method, &Env::new()).into_iter();
             let mut made = makings.filter(|making| making.name == attribute);
-            self.class_made_by(file, &made.next()?.value)
+            let scope = Scope::inside(file, &method.metadata.hash);
+            match self.classes_of(&made.next()?.value, &scope)[..] {
+                [class] => Some(class),
+                _ => None,
+            }
         })
     }
 }

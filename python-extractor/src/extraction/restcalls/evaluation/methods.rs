@@ -5,7 +5,9 @@ use models::{
     ir::{language_rules::FindMethods, project::TypedFileRecord},
 };
 
-use super::names::Names;
+use statix::python::parser::parse_expression;
+
+use super::{names::Names, scope::Scope};
 use crate::extraction::module_imports::installed_roots;
 
 pub struct Methods<'a>(Names<'a>, &'a [TypedFileRecord]);
@@ -48,6 +50,22 @@ impl<'a> FindMethods<'a> for Methods<'a> {
             _ => None,
         };
         found.map(|(_, method)| method)
+    }
+
+    fn methods_on_result(
+        &self,
+        object: &str,
+        name: &str,
+        (file, call): (&'a TypedFileRecord, &CallStatement),
+    ) -> Vec<&'a ParsedCallable> {
+        let Some(object) = parse_expression(object) else {
+            return vec![];
+        };
+        let hash = call.enclosing_function_hash.as_deref();
+        let scope = Scope::inside(file, hash.unwrap_or_default());
+        let classes = self.0.classes_of(&object, &scope).into_iter();
+        let methods = classes.filter_map(|class| self.0.method_of(class, name));
+        methods.map(|(_, method)| method).collect()
     }
 
     fn module_of(&self, name: &str, file: &TypedFileRecord) -> Option<&'a TypedFileRecord> {

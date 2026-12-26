@@ -29,6 +29,7 @@ mod paths_that_end;
 mod python_assignment_forms;
 mod python_attribute_forms;
 mod python_attributes;
+mod python_made_objects;
 mod python_module_wrappers;
 mod python_nested_blocks;
 mod python_object_values;

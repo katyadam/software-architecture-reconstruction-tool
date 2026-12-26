@@ -1,7 +1,7 @@
 //! Which objects a method runs on, and what their attributes are: `self.x` gets its value in the
 //! constructor, in the body of the class or in another method.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
 use models::{
     ParsedCallStatement, ParsedCallable,
@@ -13,16 +13,16 @@ use models::{
 };
 use statix::{
     objects::{Env, Evaluate, FindObjects, MadeObject, Object},
-    or_value::PASSED,
     python::parser::{KEYWORD, parse_expression},
     symbolic::{has_text, is_none, leaves},
 };
 
 use super::{
     made_objects::is_bound_in,
+    maker_arguments::Passed,
     names::Class,
     object_index::Objects,
-    object_values::{MAX_CHAIN, Made, Values, typed},
+    object_values::{MAX_CHAIN, Made, Values},
     scope::Scope,
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
@@ -89,20 +89,15 @@ fn known(names: Env) -> Object {
         .collect()
 }
 
-struct Finder<'a, 'e> {
-    values: Values<'a, 'e>,
-    objects: &'e Objects<'a>,
+pub(super) struct Finder<'a, 'e> {
+    pub values: Values<'a, 'e>,
+    pub objects: &'e Objects<'a>,
 }
 
 impl<'a> Finder<'a, '_> {
     /// What the function `hash` of `file` sees of each object that it can run on, and of the
     /// others that have a name there. With the files that make the first one.
-    fn seen_by(
-        &self,
-        file: &'a TypedFileRecord,
-        hash: &str,
-        depth: usize,
-    ) -> Vec<(Env, Vec<Files>)> {
+    pub fn seen_by(&self, file: &'a TypedFileRecord, hash: &str, depth: usize) -> Passed<Env> {
         let own = self.own_seen_by(file, hash, depth).into_iter();
         own.map(|(own, origins)| (self.with_named(file, hash, own), origins))
             .collect()
@@ -133,8 +128,7 @@ impl<'a> Finder<'a, '_> {
         own
     }
 
-    /// Adds the objects that the function `hash` makes in the arguments of its calls to `names`,
-    /// what it sees.
+    /// Adds the objects that the function `hash` makes in its calls to `names`, what it sees.
     fn add_arguments(&self, file: &'a TypedFileRecord, hash: &str, names: &mut Env) {
         let Some(function) = self.values.evaluate.function(file, hash) else {
             return;
@@ -143,17 +137,12 @@ impl<'a> Finder<'a, '_> {
         for parameter in &function.metadata.parameters {
             known.entry(parameter.name.clone()).or_default();
         }
-        names.extend((self.values).objects_in_arguments(file, &function, &known));
+        names.extend((self.values).objects_in_calls(file, &function, &known));
     }
 
     /// The attributes of each object that the function `hash` of `file` can run on, in a
     /// constructor also its parameters. One without names if it is in no class.
-    fn own_seen_by(
-        &self,
-        file: &'a TypedFileRecord,
-        hash: &str,
-        depth: usize,
-    ) -> Vec<(Env, Vec<Files>)> {
+    fn own_seen_by(&self, file: &'a TypedFileRecord, hash: &str, depth: usize) -> Passed<Env> {
         let method = method_around(file, hash);
         let class = method.and_then(|method| {
             let scope = Scope::of_caller(file, &method.metadata.hash);
@@ -175,8 +164,12 @@ impl<'a> Finder<'a, '_> {
         if classes.is_empty() {
             classes.push(class);
         }
-        let made = classes.into_iter().flat_map(|c| self.made(c, depth));
-        let made = made.map(|(made, origins)| {
+        let made: Vec<_> = classes.into_iter().map(|c| self.made(c, depth)).collect();
+        let made: Vec<_> = made.iter().flat_map(|made| made.iter().cloned()).collect();
+        if made.is_empty() {
+            return vec![(Env::new(), vec![Files::new()])];
+        }
+        let made = made.into_iter().map(|(made, origins)| {
             let mut names = made.attributes;
             let mut arguments = made.arguments.into_iter();
             if let Some((_, own)) = arguments.find(|(of, _)| of == hash) {
@@ -188,13 +181,24 @@ impl<'a> Finder<'a, '_> {
     }
 
     /// The objects of exactly `class`. If no call is known to make one, it has the defaults.
-    fn made(&self, class: Class<'a>, depth: usize) -> Vec<(Made, Vec<Files>)> {
+    fn made(&self, class: Class<'a>, depth: usize) -> Rc<Passed<Made>> {
+        let key = ((std::ptr::from_ref(class.0), class.1), depth);
+        if let Some(made) = self.objects.made.borrow().get(&key) {
+            return made.clone();
+        }
+        let made = Rc::new(self.find_made(class, depth));
+        self.objects.made.borrow_mut().insert(key, made.clone());
+        made
+    }
+
+    fn find_made(&self, class: Class<'a>, depth: usize) -> Passed<Made> {
         let makers = self.objects.makers(class);
         let mut made = Vec::new();
         for (file, call) in makers.iter() {
-            for (args, mut origins) in self.arguments(file, call, depth - 1) {
-                // The class method can be one that `class` inherits.
-                if call.metadata.function_name == "cls" {
+            // The class method can be one that `class` inherits.
+            let own = (call.metadata.function_name == "cls").then_some(class);
+            for (args, mut origins) in self.arguments((file, call), own, depth - 1) {
+                if own.is_some() {
                     for files in &mut origins {
                         files.insert(class.0.file_path.clone());
                     }
@@ -214,58 +218,6 @@ impl<'a> Finder<'a, '_> {
                 .forget_assigned(&mut object.attributes, &related);
         }
         made
-    }
-
-    /// The arguments of `call`, once per object that its function can run on. With the files that
-    /// make that one, and the file of the call.
-    fn arguments(
-        &self,
-        file: &'a TypedFileRecord,
-        call: &ParsedCallStatement,
-        depth: usize,
-    ) -> Vec<(Vec<Expr>, Vec<Files>)> {
-        let evaluate = self.values.evaluate;
-        let mut callables = file.callables.iter();
-        let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
-        let hash = call.metadata.enclosing_function_hash.as_deref();
-        let hash = hash.or(module.map(|module| module.metadata.hash.as_str()));
-        let function = hash.and_then(|hash| evaluate.function(file, hash));
-        let Some(function) = function else {
-            let names = evaluate.names_of(file);
-            let arguments = self
-                .values
-                .arguments(file, arguments_of(call), &names, MAX_CHAIN);
-            return vec![(arguments, vec![[file.file_path.clone()].into()])];
-        };
-        // Nobody has to make an object to run a static method or a class method.
-        let method = method_around(file, &function.metadata.hash);
-        let has_object = method.is_some_and(|method| {
-            let first = method.metadata.parameters.first();
-            first.is_some_and(|p| p.name == "self")
-        });
-        let objects = self
-            .seen_by(file, &function.metadata.hash, depth)
-            .into_iter();
-        let arguments = objects.map(|(mut known, mut origins)| {
-            if !has_object {
-                origins = vec![Files::new()];
-            }
-            for files in &mut origins {
-                files.insert(file.file_path.clone());
-            }
-            // Its callers can pass anything, not only the defaults.
-            let parameters = function.metadata.parameters.iter().map(|p| &p.name);
-            for name in parameters.chain(passed_from_outside(file, &function)) {
-                let passed = || typed(Expr::Var(PASSED.to_string()));
-                known.entry(name.clone()).or_insert_with(passed);
-            }
-            let names = evaluate.names_at(file, &function, Some(call.offset()), &known);
-            let arguments = self
-                .values
-                .arguments(file, arguments_of(call), &names, MAX_CHAIN);
-            (arguments, origins)
-        });
-        arguments.collect()
     }
 
     /// `C.x` for each class that `file` can name.
@@ -292,7 +244,10 @@ impl<'a> Finder<'a, '_> {
 }
 
 /// The function `hash`, or the outermost one around it.
-fn method_around<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<&'a ParsedCallable> {
+pub(super) fn method_around<'a>(
+    file: &'a TypedFileRecord,
+    hash: &str,
+) -> Option<&'a ParsedCallable> {
     let mut callables = file.callables.iter();
     let function = callables.find(|c| c.metadata.hash == hash)?;
     // Equal texts can contain each other's hash only by a longer text.
@@ -303,7 +258,7 @@ fn method_around<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<&'a Parsed
 }
 
 /// The function around `inner`, and the variables that `inner` reads there.
-fn function_around<'a>(
+pub(super) fn function_around<'a>(
     file: &'a TypedFileRecord,
     inner: &ParsedCallable,
 ) -> Option<(&'a ParsedCallable, &'a [String])> {
@@ -315,7 +270,10 @@ fn function_around<'a>(
 }
 
 /// The variables that `function` reads from the functions around it, if those have parameters.
-fn passed_from_outside<'a>(file: &'a TypedFileRecord, function: &ParsedCallable) -> &'a [String] {
+pub(super) fn passed_from_outside<'a>(
+    file: &'a TypedFileRecord,
+    function: &ParsedCallable,
+) -> &'a [String] {
     let Some((outer, captured)) = function_around(file, function) else {
         return &[];
     };

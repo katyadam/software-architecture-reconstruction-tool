@@ -8,25 +8,26 @@ use statix::{
     expr::flatten_attr_to_dot_key,
     objects::{Env, argument_name},
     or_value::{OR_CALL, PASSED, is_flag},
-    python::parser::{KEYWORD, parse_expression},
+    python::parser::{AWAIT_CALL, ENTERED, KEYWORD, parse_expression},
     symbolic::is_none,
 };
 
 use super::{
     helpers::passed,
     object_values::{MAX_CHAIN, Values, closed, typed},
+    scope::Scope,
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
 
 /// Type name of a known object, a struct literal with its attributes: `base` or `api.base`.
-const OBJECT: &str = "$object";
+pub(super) const OBJECT: &str = "$object";
 
 impl<'a> Values<'a, '_> {
-    /// The object that `expr` in `file` gives, where the names have the values in `names`. `None`
+    /// The object that `expr` in `scope` gives, where the names have the values in `names`. `None`
     /// if nothing is known about its attributes. `left`: see [`Values::object`].
     pub fn object_in(
         &self,
-        file: &'a TypedFileRecord,
+        scope: &Scope<'a>,
         expr: &Expr,
         names: &Env,
         left: usize,
@@ -34,27 +35,35 @@ impl<'a> Values<'a, '_> {
         match expr {
             Expr::Call { name, args, .. } if name == OR_CALL => {
                 for side in args {
-                    let object = self.object_in(file, side, names, left);
+                    let object = self.object_in(scope, side, names, left);
                     // Only a known `None` leads to the next one.
-                    let is_false = || is_none(&self.evaluate.value(file, side, names));
+                    let is_false = || is_none(&self.evaluate.value(scope.file, side, names));
                     if object.is_some() || !is_false() {
                         return object;
                     }
                 }
                 None
             }
+            Expr::Call { name, args, .. } if name == AWAIT_CALL => {
+                self.object_in(scope, args.first()?, names, left)
+            }
             Expr::Call { args, .. } => {
-                let class = self.names.class_made_by(file, expr)?;
+                let Some(class) = self.names.class_made_by(scope, expr) else {
+                    return self.returned_object(scope, expr, names, left);
+                };
                 // Objects in objects: fewer each time, as one can make several.
                 let left = left / 4;
-                let args = self.arguments(file, args.clone(), names, left);
+                let args = self.arguments(scope, args.clone(), names, left);
                 let mut attributes = self.object(class, Some(&args), left).attributes;
                 let mut related = self.names.lineage(class);
-                related.push((file, ""));
+                related.push((scope.file, ""));
                 self.forget_assigned(&mut attributes, &related);
                 // A flag is often only the default of a setting: it must not decide on a branch.
                 attributes.retain(|_, (_, value)| !is_flag(value));
                 attributes_of("self", &attributes)
+            }
+            Expr::StructLiteral { type_name, .. } if type_name.as_deref() == Some(ENTERED) => {
+                self.returned_object(scope, expr, names, left)
             }
             Expr::Var(name) => attributes_of(name, names),
             Expr::Attr { object, field } => {
@@ -64,9 +73,9 @@ impl<'a> Values<'a, '_> {
         }
     }
 
-    /// The objects that `function` of `file` makes in the arguments of its calls, by
-    /// [`argument_name`]. `known`: what it sees from before.
-    pub fn objects_in_arguments(
+    /// The objects that `function` of `file` makes in the arguments of its calls, and those that
+    /// it calls a method of right away, by [`argument_name`]. `known`: what it sees from before.
+    pub fn objects_in_calls(
         &self,
         file: &'a TypedFileRecord,
         function: &ParsedCallable,
@@ -79,18 +88,22 @@ impl<'a> Values<'a, '_> {
             let around = call.metadata.enclosing_function_hash.as_ref();
             around.map_or(is_module, |around| around == own)
         });
+        let scope = Scope::inside(file, own);
         for call in calls {
-            for argument in &call.metadata.arguments {
-                let source = argument.value.trim();
-                let class = source.split('(').next().unwrap_or_default();
-                if !source.ends_with(')') || self.names.class(file, class).is_none() {
+            let arguments = call.metadata.arguments.iter().map(|a| a.value.trim());
+            let receiver = call.metadata.function_name.rsplit_once('.');
+            for source in arguments.chain(receiver.map(|(object, _)| object)) {
+                if !source.ends_with(')') {
+                    continue;
+                }
+                let expr = parse_expression(source).unwrap_or_default();
+                if self.names.classes_of(&expr, &scope).is_empty() {
                     continue;
                 }
                 let names = self
                     .evaluate
                     .names_at(file, function, Some(call.offset()), known);
-                let expr = parse_expression(source).unwrap_or_default();
-                if let Some(object) = self.object_in(file, &expr, &names, MAX_CHAIN) {
+                if let Some(object) = self.object_in(&scope, &expr, &names, MAX_CHAIN) {
                     let name = argument_name(source, call.offset());
                     objects.extend(attributes_as(&name, object));
                 }
@@ -112,7 +125,7 @@ impl<'a> Values<'a, '_> {
             let expr = source.as_deref().and_then(parse_expression);
             expr.map_or(Expr::Empty, |expr| {
                 let names = self.names_of(file, std::slice::from_ref(&expr));
-                let object = self.object_in(file, &expr, &names, left);
+                let object = self.object_in(&Scope::of_module(file), &expr, &names, left);
                 object.unwrap_or_else(|| closed(self.evaluate.value(file, &expr, &names)))
             })
         };
@@ -145,21 +158,21 @@ impl<'a> Values<'a, '_> {
         names
     }
 
-    /// The values of `args`, those of a call in `file`, where the names have those in `names`.
+    /// The values of `args`, those of a call in `scope`, where the names have those in `names`.
     /// `left`: see [`Values::object`].
     pub fn arguments(
         &self,
-        file: &'a TypedFileRecord,
+        scope: &Scope<'a>,
         args: Vec<Expr>,
         names: &Env,
         left: usize,
     ) -> Vec<Expr> {
-        let text = |expr: &Expr| match closed(self.evaluate.value(file, expr, names)) {
+        let text = |expr: &Expr| match closed(self.evaluate.value(scope.file, expr, names)) {
             Expr::Empty => Expr::Var(PASSED.to_string()),
             value => value,
         };
         let value = |expr: &Expr| {
-            let object = self.object_in(file, expr, names, left);
+            let object = self.object_in(scope, expr, names, left);
             object.unwrap_or_else(|| text(expr))
         };
         let arguments = args.into_iter().map(|argument| match argument {

@@ -4,7 +4,6 @@
 use std::{
     cell::RefCell,
     collections::{BTreeSet, HashMap},
-    rc::Rc,
 };
 
 use models::{
@@ -23,7 +22,7 @@ use statix::{
 use super::{
     argument_texts::{ArgumentTexts, is_known, is_unknown},
     call_sites::Callers,
-    passed_objects::{fitting, object_of, passed_objects, possible_objects},
+    passed_objects::{fitting, is_on_result, object_of, passed_objects, possible_objects},
     wrappers::{FunctionId, inside, with_argument, without_value},
 };
 use crate::language_rules::rules;
@@ -73,14 +72,10 @@ fn with_arguments(
 /// The results of a function that runs on this object, with these defaults of its parameters.
 type Evaluate<'e, T> = &'e dyn Fn(&Object, Option<&ParsedCallable>) -> Vec<T>;
 
-type SeenObjects = Rc<Vec<MadeObject>>;
-
 pub(crate) struct PassedValues<'e, 'a> {
     pub evaluations: &'e Evaluations<'a>,
     callers: Callers<'a>,
     pub enums: &'a HashMap<String, Vec<String>>,
-    /// What each function sees of the objects that it can run on, also of those in its calls?
-    objects: RefCell<HashMap<(FunctionId, bool), SeenObjects>>,
     /// The calls that pass a known value to a request: see [`Site::done_in`].
     ///
     /// [`Site::done_in`]: models::ir::origins::Site::done_in
@@ -117,7 +112,6 @@ impl<'e, 'a> PassedValues<'e, 'a> {
             evaluations,
             callers,
             enums,
-            objects: RefCell::default(),
             followed: RefCell::default(),
         }
     }
@@ -256,7 +250,8 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         let own = call.metadata.enclosing_function_hash.clone();
         let hash = own.or_else(|| Some(module()?.metadata.hash.clone()));
         let hash = hash.unwrap_or_default();
-        let objects = self.objects_of(file, &hash, !passed.is_empty());
+        let with_calls = !passed.is_empty() || is_on_result(call);
+        let objects = self.evaluations.seen_by(file, &hash, with_calls);
         let Some(texts) = ArgumentTexts::new(self, (file, call), &hash, sources) else {
             return vec![];
         };
@@ -282,24 +277,6 @@ impl<'e, 'a> PassedValues<'e, 'a> {
             route.files.insert(file.file_path.clone());
         }
         found
-    }
-
-    fn objects_of(
-        &self,
-        file: &'a TypedFileRecord,
-        hash: &str,
-        with_arguments: bool,
-    ) -> SeenObjects {
-        let id = ((file.file_path.clone(), hash.to_string()), with_arguments);
-        if let Some(objects) = self.objects.borrow().get(&id) {
-            return objects.clone();
-        }
-        let mut objects = self.evaluations.objects_of(file, &[hash], with_arguments);
-        let objects = objects.remove(hash).filter(|objects| !objects.is_empty());
-        let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
-        let objects = Rc::new(objects);
-        self.objects.borrow_mut().insert(id, objects.clone());
-        objects
     }
 }
 

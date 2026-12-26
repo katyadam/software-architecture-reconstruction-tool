@@ -8,11 +8,11 @@ use std::{
 
 use models::{
     ParsedCallable,
-    ir::{ast::Expr, language::Language, project::TypedFileRecord},
+    ir::{ast::Expr, language::Language, origins::Files, project::TypedFileRecord},
 };
 use statix::{
     callables::IndexedCallables,
-    objects::{Env, Evaluate, MadeObject},
+    objects::{Env, Evaluate, MadeObject, Object},
 };
 
 use crate::pipeline::pass3::{
@@ -23,6 +23,9 @@ use crate::pipeline::pass3::{
 /// How often `once` looks for something while it looks for one key: in a cycle of imports little
 /// is kept on the way.
 const MAX_FOUND: usize = 64;
+
+/// What a function sees of each object that it can run on.
+type Seen = Rc<Vec<MadeObject>>;
 
 pub(crate) struct Evaluations<'a> {
     pub files: &'a [TypedFileRecord],
@@ -35,6 +38,8 @@ pub(crate) struct Evaluations<'a> {
     found: RefCell<HashMap<(String, &'static str), Env>>,
     /// Each looks up the classes and calls of all files once.
     finders: RefCell<HashMap<Language, Option<ObjectFinder<'a>>>>,
+    /// See `seen_by`; by file, function and whether those in its calls count.
+    seen: RefCell<HashMap<(String, String, bool), Seen>>,
     /// The keys that are being found, the outermost first.
     pending: RefCell<Vec<(String, &'static str)>>,
     /// The outermost of them that something was missing from.
@@ -60,6 +65,7 @@ impl<'a> Evaluations<'a> {
             opened: RefCell::default(),
             found: RefCell::default(),
             finders: RefCell::default(),
+            seen: RefCell::default(),
             pending: RefCell::default(),
             missing: Cell::new(usize::MAX),
             left: Cell::default(),
@@ -96,6 +102,21 @@ impl<'a> Evaluations<'a> {
         finder.map_or_else(HashMap::new, |f| {
             f.objects_of(file, functions, with_arguments, self)
         })
+    }
+
+    /// What the function `hash` of `file` sees of each object that it can run on, at least one that
+    /// is not known. `with_calls`: also of those that it makes in its calls.
+    pub fn seen_by(&self, file: &'a TypedFileRecord, hash: &str, with_calls: bool) -> Seen {
+        let id = (file.file_path.clone(), hash.to_string(), with_calls);
+        if let Some(objects) = self.seen.borrow().get(&id) {
+            return objects.clone();
+        }
+        let mut objects = self.objects_of(file, &[hash], with_calls);
+        let objects = objects.remove(hash).filter(|objects| !objects.is_empty());
+        let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
+        let objects = Rc::new(objects);
+        self.seen.borrow_mut().insert(id, objects.clone());
+        objects
     }
 }
 

@@ -5,12 +5,13 @@ use std::collections::HashMap;
 use models::{
     DestinationField, MessageEdge, ParsedCallStatement, ParsedCallable, ir::project::Sited,
 };
-use statix::{expr::text_default, objects::Object, strings::unquote};
+use statix::{expr::text_default, objects::Object, strings::unquote, symbolic::is_own_field};
 
 use crate::{
     language_rules::rules,
     pipeline::pass3::{
         callers::{
+            passed_objects::{can_run_on, is_on_result},
             shadowing::bindings_at,
             wrappers::{FunctionId, with_argument},
         },
@@ -19,7 +20,7 @@ use crate::{
             destination_fields::{fields_of, with_fields},
             edges::{env_lookup_in, resolve_fields},
             expressions::{is_bound_once, is_composed},
-            files::MessageFile,
+            files::{MessageFile, Sent},
             local_values::is_call,
         },
         values::definitions::declares,
@@ -28,13 +29,14 @@ use crate::{
 
 impl MessageFile<'_, '_> {
     /// `function` once for each call of it, with the passed values as defaults, and an edge of
-    /// the function that names them.
+    /// the function that names them. `object`: the one that the function runs on.
     pub(super) fn called_variants(
         &self,
         function: &ParsedCallable,
         edge: &MessageEdge,
+        object: &Object,
         around: &[FunctionId],
-    ) -> Vec<(ParsedCallable, MessageEdge)> {
+    ) -> Vec<(ParsedCallable, Sent)> {
         let language = self.file.language;
         let rules = rules(language);
         let mut callers: HashMap<&str, MessageFile> = HashMap::new();
@@ -51,6 +53,15 @@ impl MessageFile<'_, '_> {
                 continue;
             };
             passed.retain(|(parameter, _)| matters(parameter));
+            if object.keys().any(|name| is_own_field(name)) {
+                let own = call.metadata.enclosing_function_hash.as_deref();
+                let own = own.unwrap_or_default();
+                let evaluations = self.files.evaluations;
+                let seen = evaluations.seen_by(file, own, is_on_result(call));
+                if !can_run_on(call, &seen, object) {
+                    continue;
+                }
+            }
             let caller = callers.entry(file.file_path.as_str());
             let caller = caller.or_insert_with(|| self.files.open_with(file, true));
             variants.extend(caller.variants_of(function, edge, (call, &passed), around));
@@ -66,7 +77,7 @@ impl MessageFile<'_, '_> {
         edge: &MessageEdge,
         (call, passed): (&ParsedCallStatement, &[(String, String)]),
         around: &[FunctionId],
-    ) -> Vec<(ParsedCallable, MessageEdge)> {
+    ) -> Vec<(ParsedCallable, Sent)> {
         let is_field = |name: &str| fields_of(edge).any(|field| field == name);
         // Without the value of a field there is no edge; another one can be left out.
         let (fields, others): (Vec<_>, Vec<_>) = passed.iter().partition(|(p, _)| is_field(p));
@@ -81,7 +92,7 @@ impl MessageFile<'_, '_> {
             .collect();
         let sources: Vec<_> = slots.iter().map(|(at, (_, s))| (*at, s.clone())).collect();
         let mut variants = Vec::new();
-        for values in self.argument_values(&sources, call, edge, around) {
+        for (values, files) in self.argument_values(&sources, call, edge, around) {
             let mut called = function.clone();
             for (parameter, _) in passed {
                 called = with_argument(called, parameter, None);
@@ -89,7 +100,7 @@ impl MessageFile<'_, '_> {
             for (slot, (parameter, _)) in &slots {
                 called = with_argument(called, parameter, values.field(*slot));
             }
-            variants.push((called, values));
+            variants.push((called, (values, files)));
         }
         variants
     }
@@ -111,7 +122,7 @@ impl MessageFile<'_, '_> {
         call: &ParsedCallStatement,
         edge: &MessageEdge,
         around: &[FunctionId],
-    ) -> Vec<MessageEdge> {
+    ) -> Vec<Sent> {
         let resolver = self.files.resolver;
         let passed = MessageEdge {
             file_path: self.file.file_path.clone(),
@@ -131,7 +142,27 @@ impl MessageFile<'_, '_> {
         if !fields.iter().all(|(_, source)| is_readable(source)) {
             return vec![];
         }
-        let edges = self.with_object(&passed, &Object::new(), around);
+        let alone = self.with_object(&passed, &Object::new(), around);
+        let alone = self.known_among(alone, call);
+        if !alone.is_empty() {
+            return alone;
+        }
+        let evaluations = self.files.evaluations;
+        let seen = evaluations.seen_by(self.file, &passed.function_hash, false);
+        let mut found = Vec::new();
+        for (object, made_by) in seen.iter().filter(|(object, _)| !object.is_empty()) {
+            let edges = self.with_object(&passed, object, around);
+            for (edge, files) in self.known_among(edges, call) {
+                let made_by = made_by.iter().map(|made| &files | made);
+                found.extend(made_by.map(|files| (edge.clone(), files)));
+            }
+        }
+        found
+    }
+
+    /// Those of `edges`, made of arguments of `call`, whose values are all known, resolved.
+    fn known_among(&self, edges: Vec<Sent>, call: &ParsedCallStatement) -> Vec<Sent> {
+        let resolver = self.files.resolver;
         // A name that the caller binds has no known value if it is still there.
         let is_known = |source: &str| {
             let root = source.split('.').next().unwrap_or(source);
@@ -144,11 +175,15 @@ impl MessageFile<'_, '_> {
                         || resolver.values.eval_own(source, self.file).is_some())
                 || self.is_setting(source, root)
         };
-        edges
+        let known = edges
             .into_iter()
-            .filter(|edge| fields_of(edge).all(is_known))
-            .map(|edge| resolve_fields(&edge, self.file, &self.env, resolver))
-            .filter(|edge| edge.unresolved.is_empty())
+            .filter(|(edge, _)| fields_of(edge).all(is_known));
+        known
+            .map(|(edge, files)| {
+                let edge = resolve_fields(&edge, self.file, &self.env, resolver);
+                (edge, files)
+            })
+            .filter(|(edge, _)| edge.unresolved.is_empty())
             .collect()
     }
 }

@@ -23,8 +23,8 @@ use super::{
     names::Class,
     object_arguments::attributes_as,
     object_values::{INIT, MAX_CHAIN, POST_INIT, Values, definitions, field},
+    scope::{Scope, module_of},
 };
-use crate::extraction::module::MODULE_CALLABLE_NAME;
 
 impl<'a> Values<'a, '_> {
     /// Gives `function` of `file` the attributes of the object of `making`, where it makes it.
@@ -39,7 +39,8 @@ impl<'a> Values<'a, '_> {
     ) -> Env {
         let offset = making.at.saturating_sub(function.ast.start);
         let names = (self.evaluate).names_at(file, function, Some(offset), known);
-        let object = self.object_in(file, &making.value, &names, left);
+        let scope = Scope::inside(file, &function.metadata.hash);
+        let object = self.object_in(&scope, &making.value, &names, left);
         let attributes = object.map_or_else(Env::new, |o| attributes_as(&making.name, o));
         insert_values(&mut function.ast.statements, making.at, &attributes);
         attributes
@@ -234,11 +235,6 @@ fn sets(file: &TypedFileRecord, attribute: &str) -> bool {
 /// `conf` and `base` of `self.conf.base`.
 fn attributes_in(name: &str) -> impl Iterator<Item = &str> {
     name.split('.').skip(1)
-}
-
-fn module_of(file: &TypedFileRecord) -> Option<&ParsedCallable> {
-    let mut callables = file.callables.iter();
-    callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)
 }
 
 /// `self.conf` of `self.conf.base`.

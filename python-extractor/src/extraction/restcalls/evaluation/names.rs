@@ -9,7 +9,7 @@ use std::{
 
 use models::{
     Import, ParsedCallable,
-    ir::{project::TypedFileRecord, syntax::DeclaredClass},
+    ir::{ast::Expr, project::TypedFileRecord, syntax::DeclaredClass},
 };
 
 use crate::extraction::module_imports::Modules;
@@ -23,15 +23,26 @@ pub(super) type Class<'a> = (&'a TypedFileRecord, &'a str);
 pub(super) type Method<'a> = (Class<'a>, &'a ParsedCallable);
 
 pub(super) struct Names<'a> {
+    pub(super) files: &'a [TypedFileRecord],
     modules: Modules<'a>,
     /// The lineage of each class with a base.
     lineages: OnceCell<Vec<Vec<Class<'a>>>>,
     /// See [`Names::subclasses`].
     pub(super) subclasses: RefCell<HashMap<ClassId<'a>, Rc<Vec<Class<'a>>>>>,
+    /// See [`Names::class_in`]; by class and attribute.
+    pub(super) attributes: RefCell<HashMap<(ClassId<'a>, String), Option<Class<'a>>>>,
+    /// See [`super::object_values::Values::returned_object`]; by function, arguments with the
+    /// object, and steps left.
+    pub(super) returned_objects: RefCell<HashMap<(HelperId<'a>, String, usize), Option<Expr>>>,
+    /// See [`Names::returned_by`].
+    pub(super) returned: RefCell<HashMap<HelperId<'a>, Vec<Class<'a>>>>,
 }
 
 /// The file, as two can have one path, and the name.
 pub(super) type ClassId<'a> = (*const TypedFileRecord, &'a str);
+
+/// A function, and the class of the object that it runs on.
+pub(super) type HelperId<'a> = (*const ParsedCallable, Option<ClassId<'a>>);
 
 /// Not sure which method it is, or if there is one.
 struct Unsure;
@@ -40,9 +51,13 @@ impl<'a> Names<'a> {
     /// `installed`: the import roots of installable packages, if they count.
     pub fn new(files: &'a [TypedFileRecord], installed: Vec<PathBuf>) -> Self {
         Self {
+            files,
             modules: Modules::new(files.iter(), installed),
             lineages: OnceCell::new(),
             subclasses: RefCell::default(),
+            attributes: RefCell::default(),
+            returned_objects: RefCell::default(),
+            returned: RefCell::default(),
         }
     }
 

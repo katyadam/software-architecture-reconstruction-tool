@@ -157,7 +157,7 @@ fn unknown_values_stay_holes() {
         CLASS.to_string(),
         format!("{CLASS}\nC(*args)\n"),
         format!("{CLASS}\nC(read())\n"),
-        format!("{CLASS}\ndef make(base='b'):\n    return C(base)\n\nmake('a')\n"),
+        format!("{CLASS}\ndef make(base='b'):\n    return C(base)\n\nmake(read())\n"),
         format!("class A:\n    base = 'b'\n\n{CLASS}"),
         "class C(Library):\n    base = 'b'\n\n<USE>\nC('a')\n".to_string(),
         "class C:\n    @property\n    def base(self):\n        return 'a'\n\n<USE>".to_string(),
