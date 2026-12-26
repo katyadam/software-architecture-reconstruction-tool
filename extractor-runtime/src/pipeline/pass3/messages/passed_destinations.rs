@@ -1,0 +1,154 @@
+//! The values that the callers of a function pass for the destinations of its messages.
+
+use std::collections::HashMap;
+
+use models::{
+    DestinationField, MessageEdge, ParsedCallStatement, ParsedCallable, ir::project::Sited,
+};
+use statix::{expr::text_default, objects::Object, strings::unquote};
+
+use crate::{
+    language_rules::rules,
+    pipeline::pass3::{
+        callers::{
+            shadowing::bindings_at,
+            wrappers::{FunctionId, with_argument},
+        },
+        environment::settings_parameters::settings_parameters,
+        messages::{
+            destination_fields::{fields_of, with_fields},
+            edges::{env_lookup_in, resolve_fields},
+            expressions::{is_bound_once, is_composed},
+            files::MessageFile,
+            local_values::is_call,
+        },
+        values::definitions::declares,
+    },
+};
+
+impl MessageFile<'_, '_> {
+    /// `function` once for each call of it, with the passed values as defaults, and an edge of
+    /// the function that names them.
+    pub(super) fn called_variants(
+        &self,
+        function: &ParsedCallable,
+        edge: &MessageEdge,
+        around: &[FunctionId],
+    ) -> Vec<(ParsedCallable, MessageEdge)> {
+        let language = self.file.language;
+        let rules = rules(language);
+        let mut callers: HashMap<&str, MessageFile> = HashMap::new();
+        let mut variants = Vec::new();
+        // Not the payload.
+        let matters = |name: &str| {
+            let mut parameters = function.metadata.parameters.iter();
+            parameters.any(|p| p.name == name && text_default(p).is_some())
+                || self.is_origin(name, edge)
+        };
+        for (file, call) in (self.files.calls_of)(&function.metadata, language) {
+            let Some(mut passed) = rules.passed_arguments(&function.metadata, &call.metadata)
+            else {
+                continue;
+            };
+            passed.retain(|(parameter, _)| matters(parameter));
+            let caller = callers.entry(file.file_path.as_str());
+            let caller = caller.or_insert_with(|| self.files.open_with(file, true));
+            variants.extend(caller.variants_of(function, edge, (call, &passed), around));
+        }
+        variants
+    }
+
+    /// `function` with the values that `passed`, the arguments of a call in this file, can have.
+    /// Those of one call belong together, like exchange and routing key.
+    fn variants_of(
+        &mut self,
+        function: &ParsedCallable,
+        edge: &MessageEdge,
+        (call, passed): (&ParsedCallStatement, &[(String, String)]),
+        around: &[FunctionId],
+    ) -> Vec<(ParsedCallable, MessageEdge)> {
+        let is_field = |name: &str| fields_of(edge).any(|field| field == name);
+        // Without the value of a field there is no edge; another one can be left out.
+        let (fields, others): (Vec<_>, Vec<_>) = passed.iter().partition(|(p, _)| is_field(p));
+        let known = others.into_iter().filter(|(_, source)| {
+            let alone = [(DestinationField::Topic, source.clone())];
+            !self.argument_values(&alone, call, edge, around).is_empty()
+        });
+        // One edge can carry as many values as it has fields.
+        let slots: Vec<_> = DestinationField::ALL
+            .into_iter()
+            .zip(fields.into_iter().chain(known))
+            .collect();
+        let sources: Vec<_> = slots.iter().map(|(at, (_, s))| (*at, s.clone())).collect();
+        let mut variants = Vec::new();
+        for values in self.argument_values(&sources, call, edge, around) {
+            let mut called = function.clone();
+            for (parameter, _) in passed {
+                called = with_argument(called, parameter, None);
+            }
+            for (slot, (parameter, _)) in &slots {
+                called = with_argument(called, parameter, values.field(*slot));
+            }
+            variants.push((called, values));
+        }
+        variants
+    }
+
+    /// Is `source` a known field of `root`, a parameter with settings?
+    fn is_setting(&self, source: &str, root: &str) -> bool {
+        let project_ir = self.files.project_ir;
+        let file_at = |path: &str| project_ir.files.iter().find(|f| f.file_path == path);
+        self.env.contains_key(source)
+            && settings_parameters(self.file, project_ir, &file_at).contains_key(root)
+    }
+
+    /// The known values that `fields`, arguments of `call` in this file, have together: an edge
+    /// for each. None if one of them is an expression that is no name, lookup or call: the
+    /// resolver would take a part of it for the whole.
+    fn argument_values(
+        &mut self,
+        fields: &[(DestinationField, String)],
+        call: &ParsedCallStatement,
+        edge: &MessageEdge,
+        around: &[FunctionId],
+    ) -> Vec<MessageEdge> {
+        let resolver = self.files.resolver;
+        let passed = MessageEdge {
+            file_path: self.file.file_path.clone(),
+            ..edge.clone()
+        };
+        let passed = Sited::at(call, with_fields(passed, fields, &call.metadata));
+        let is_constant = |source: &str| resolver.values.eval_own(source, self.file).is_some();
+        let in_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+        let is_readable = |source: &str| {
+            unquote(source).is_some()
+                || source.chars().all(in_name)
+                || is_call(source)
+                || is_composed(source, &passed, self.file)
+                || env_lookup_in(source, self.file).is_some()
+                || is_constant(source)
+        };
+        if !fields.iter().all(|(_, source)| is_readable(source)) {
+            return vec![];
+        }
+        let edges = self.with_object(&passed, &Object::new(), around);
+        // A name that the caller binds has no known value if it is still there.
+        let is_known = |source: &str| {
+            let root = source.split('.').next().unwrap_or(source);
+            source.is_empty()
+                || unquote(source).is_some()
+                || env_lookup_in(source, self.file).is_some()
+                || bindings_at(root, &call.metadata, self.file) == 0
+                    && (declares(root, self.file)
+                        || is_bound_once(source, self.file)
+                        || resolver.values.eval_own(source, self.file).is_some())
+                || self.is_setting(source, root)
+        };
+        edges
+            .into_iter()
+            .filter(|edge| fields_of(edge).all(is_known))
+            .map(|edge| resolve_fields(&edge, self.file, &self.env, resolver))
+            .filter(|edge| edge.unresolved.is_empty())
+            .collect()
+    }
+}
