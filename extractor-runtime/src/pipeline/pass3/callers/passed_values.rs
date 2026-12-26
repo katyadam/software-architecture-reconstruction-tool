@@ -74,7 +74,7 @@ type Evaluate<'e, T> = &'e dyn Fn(&Object, Option<&ParsedCallable>) -> Vec<T>;
 
 pub(crate) struct PassedValues<'e, 'a> {
     pub evaluations: &'e Evaluations<'a>,
-    callers: Callers<'a>,
+    callers: &'e Callers<'a>,
     pub enums: &'a HashMap<String, Vec<String>>,
     /// The calls that pass a known value to a request: see [`Site::done_in`].
     ///
@@ -105,7 +105,7 @@ struct Given {
 impl<'e, 'a> PassedValues<'e, 'a> {
     pub fn new(
         evaluations: &'e Evaluations<'a>,
-        callers: Callers<'a>,
+        callers: &'e Callers<'a>,
         enums: &'a HashMap<String, Vec<String>>,
     ) -> Self {
         Self {
@@ -254,7 +254,7 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         let evaluate = |object: &Object, variant: Option<&ParsedCallable>| {
             let values = texts.values(object, variant).into_iter();
             let (on, passed) = (
-                object_of(call, object),
+                object_of((file, call), object),
                 passed_objects(call, passed, object),
             );
             values

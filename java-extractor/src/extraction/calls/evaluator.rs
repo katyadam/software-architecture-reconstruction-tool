@@ -5,13 +5,16 @@ use crate::{
 use models::{Assignment, AssignmentKey, CallStatement};
 use std::collections::HashMap;
 
-/// Evaluates invocations and determines on what type each function is called.
+/// Evaluates invocations and determines on what type each function is called, if its declaration
+/// did not tell.
 pub fn evaluate_invocations<'a>(
     calls: impl IntoIterator<Item = &'a mut CallStatement>,
     assignments_map: &HashMap<AssignmentKey, Assignment>,
 ) {
     for call in calls {
-        if let Some(invoked_object) = extract_invoked_object(&call.function_name) {
+        if call.invoked_on.is_none()
+            && let Some(invoked_object) = extract_invoked_object(&call.function_name)
+        {
             call.invoked_on = find_invoked_type(
                 invoked_object,
                 &call.enclosing_function_name,

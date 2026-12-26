@@ -33,7 +33,7 @@ A call to `getForObject`, `getForEntity`, `postForObject`, `postForEntity`, `pos
 - **THEN** no REST call is reported
 
 ### Requirement: exchange detection is unchanged
-A call to `exchange` or `execute` on a REST client receiver SHALL be reported when the 2nd argument's value or type names an HTTP method, with the 1st argument as the URL template. Any other method that is not verb-named SHALL NOT be reported.
+A call to `exchange` or `execute` on a REST client receiver SHALL be reported when the value of the 2nd argument is a known HTTP method, or else when its source text or type names one, with the 1st argument as the URL template. Any other method that is not verb-named SHALL NOT be reported.
 
 #### Scenario: exchange with HttpMethod
 - **WHEN** a method contains `restTemplate.exchange("http://ts-order-service:12031/api/v1/orders", HttpMethod.POST, entity, String.class)`
@@ -128,3 +128,49 @@ A target whose host is one of the caller's configured hosts and whose port is mi
 #### Scenario: Service looks itself up
 - **WHEN** service `shop` with URL `http://shop:8080` calls `http://SHOP:{port}/c`
 - **THEN** no other service that serves `/c` gets an edge
+
+### Requirement: The declaration gives the type of a receiver
+The receiver of a REST call SHALL have the type of the innermost declaration of its name that Java sees at the call: a parameter of a method, constructor or lambda, a local variable, the variable of a loop or resource, or a field of the class or of a class around it, also a static one and one of a record, enum or interface. `var` SHALL have the type of a new object or variable that it is set to. If the declaration tells no type, or a superclass may declare the name, the receiver SHALL be judged by the assignments of the file as before.
+
+#### Scenario: Method parameter
+- **WHEN** a method `load(RestTemplate rest)` calls `rest.getForObject(url, X.class)`
+- **THEN** one GET REST call is reported
+
+#### Scenario: Parameter hides a field
+- **WHEN** a class has a `RestTemplate rest` field and `load(Cache rest)` calls `rest.getForObject(url, X.class)`
+- **THEN** no REST call is reported
+
+#### Scenario: Static field of a record
+- **WHEN** a record declares `static RestTemplate rest` and a method of it calls `rest.getForObject(url, X.class)`
+- **THEN** one GET REST call is reported
+
+#### Scenario: Lambda parameter without a type
+- **WHEN** a class has a `RestTemplate rest` field and a method contains `Optional.of(rest).map(rest -> rest.getForObject(url, X.class))`
+- **THEN** one GET REST call is reported
+
+#### Scenario: Call on a response
+- **WHEN** a method `load(RestTemplate rest)` contains `rest.getForObject(url, Map.class).put("/y", "v")`
+- **THEN** one GET REST call and no PUT call is reported
+
+### Requirement: The HTTP method is a value
+The HTTP method of `exchange` and `execute` SHALL be evaluated through local variables, constants, fields, constructor arguments, helper methods, `HttpMethod.valueOf(..)` and the arguments of callers. A call SHALL have only methods and URLs that can occur together; where that is not known, the method SHALL be unknown. A call whose method is unknown and not named in the source SHALL NOT be reported.
+
+#### Scenario: Local variable
+- **WHEN** a method contains `HttpMethod m = HttpMethod.GET; rest.exchange("http://a/b", m, null, X.class);`
+- **THEN** one GET REST call to `http://a/b` is reported
+
+#### Scenario: Two callers
+- **WHEN** `call(HttpMethod m, String url)` contains `rest.exchange(url, m, null, X.class)`, and callers pass GET with `http://a/x` and POST with `http://b/x`
+- **THEN** a GET call to `http://a/x` and a POST call to `http://b/x` are reported, and no other
+
+#### Scenario: Branches that set both
+- **WHEN** one branch sets the URL to `http://a/x` and the method to POST, and the other sets `http://b/x` and GET
+- **THEN** no GET call to `http://a/x` and no POST call to `http://b/x` is reported
+
+#### Scenario: Constant of an unrelated class
+- **WHEN** the method is a constant `M` of a library, and a class of the project that the file does not name declares `M` as GET
+- **THEN** no REST call is reported
+
+#### Scenario: Name with a verb in it
+- **WHEN** a method contains `HttpMethod targetMethod = HttpMethod.POST; rest.exchange(url, targetMethod, null, X.class);`
+- **THEN** the reported method is POST

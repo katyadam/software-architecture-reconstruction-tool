@@ -2,6 +2,7 @@ mod assignments;
 mod call_receivers;
 mod callables;
 mod calls;
+mod declared_names;
 mod endpoints;
 mod entities;
 mod grpc_edges;

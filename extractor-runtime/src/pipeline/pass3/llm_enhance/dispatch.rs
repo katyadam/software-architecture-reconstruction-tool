@@ -20,7 +20,7 @@ use crate::pipeline::pass3::llm_enhance::{
     signals,
     variables::microservice_for_file,
 };
-use crate::pipeline::pass3::restcalls::OperandBindings;
+use crate::pipeline::pass3::operand_bindings::OperandBindings;
 
 const MAX_CONCURRENT_LLM_QUERIES: usize = 4;
 

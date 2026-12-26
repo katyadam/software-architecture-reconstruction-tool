@@ -1,11 +1,14 @@
 use std::str::FromStr;
 
-use models::{Argument, CallStatement, HttpMethod};
+use models::{Argument, CallStatement, HttpMethod, RestCall};
 
 use crate::{
-    extraction::restcalls::identification::{
-        HTTP_METHODS,
-        client_types::{ProjectTypes, is_rest_client},
+    extraction::{
+        calls::http_methods::{is_type, named_in},
+        restcalls::identification::{
+            HTTP_METHODS,
+            client_types::{ProjectTypes, is_rest_client},
+        },
     },
     parsing::calls::split_receiver_and_name,
 };
@@ -21,6 +24,9 @@ const VERB_METHODS: &[(&str, HttpMethod)] = &[
     ("delete", HttpMethod::DELETE),
     ("patchForObject", HttpMethod::PATCH),
 ];
+
+/// Least arguments of `exchange` and `execute` with a method: URL, method, body, result.
+const MIN_WITH_METHOD: usize = 4;
 
 /// Calls on `RestTemplate` and its relatives. Verb-named methods (`getForObject(url, ...)`)
 /// take the verb from the name; `exchange` and `execute` take it from the
@@ -48,10 +54,31 @@ fn verb_from_name(name: &str) -> Option<HttpMethod> {
         .map(|(_, verb)| *verb)
 }
 
-/// The 2nd argument's value or type names the method (`HttpMethod.POST`).
+/// The 2nd argument is the method (`HttpMethod.POST`), or can give it: `Unknown` until that is
+/// evaluated. Or its value or type mentions one.
 fn verb_from_second_arg(call_args: &[Argument]) -> Option<HttpMethod> {
     let arg = call_args.get(1)?;
+    // `any` and `var` say nothing.
+    let is_method = |written: &str| is_type(written) || matches!(written, "any" | "var");
+    let is_open = call_args.len() >= MIN_WITH_METHOD
+        && arg.datatype.as_deref().is_none_or(is_method)
+        && named_in(&arg.value).is_none();
+    match is_open {
+        true => Some(HttpMethod::Unknown),
+        false => mentioned(arg),
+    }
+}
 
+/// The source of the HTTP method of `call` if only its value tells it, and the method that it
+/// mentions, for when the value is not known.
+pub fn open_method(call: &RestCall) -> Option<(&str, Option<HttpMethod>)> {
+    let is_open = call.http_method == HttpMethod::Unknown;
+    let arg = call.call_arguments.get(1).filter(|_| is_open)?;
+    Some((&arg.value, mentioned(arg)))
+}
+
+/// The method that the value or type of `arg` mentions.
+fn mentioned(arg: &Argument) -> Option<HttpMethod> {
     HTTP_METHODS
         .iter()
         .find(|m| {

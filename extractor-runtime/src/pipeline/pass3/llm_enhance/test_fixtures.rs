@@ -6,7 +6,7 @@ use clients::typesafe::state::{Enclosing, Receiver, ResidualCallState};
 use models::{RestCall, source_code::SourceSpan};
 
 use crate::pipeline::facts::test_fixtures::{ORIGIN, SNIPPET, World, world};
-use crate::pipeline::pass3::restcalls::OperandBindings;
+use crate::pipeline::pass3::operand_bindings::OperandBindings;
 
 pub struct DdfaWorld {
     pub facts: World,

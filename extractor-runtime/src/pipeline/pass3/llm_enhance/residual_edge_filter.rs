@@ -24,7 +24,8 @@ use crate::pipeline::facts::{
     symbols,
 };
 use crate::pipeline::pass3::llm_enhance::signals::render_import;
-use crate::pipeline::pass3::restcalls::{EvalState, OperandBindings, is_restcall_evaluated_enough};
+use crate::pipeline::pass3::operand_bindings::OperandBindings;
+use crate::pipeline::pass3::restcalls::{EvalState, is_restcall_evaluated_enough};
 
 /// Minimum `is_http` for an edge candidate; `JEV_THRESHOLD` env overrides.
 /// Mid of the V5 gap on empaia: HTTP >= 0.96, non-HTTP <= 0.72

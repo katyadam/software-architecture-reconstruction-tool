@@ -38,9 +38,12 @@
 - Python: objects passed to constructors and functions, in class bodies and under other names keep their attributes; module variables made of them (`URL = conf.base + ..`), `a if a else b`, and defaults of lookups that are no literal (`os.getenv(..) or DEFAULT`) (#303, #304)
 - Java: REST calls on `RestOperations`, its variants and project types that extend a REST client; URLs built with `String.format` or in local variables (#169)
 - Java: URL hosts from `LoadBalancerClient.choose` and `DiscoveryClient.getInstances`, URLs from helper methods of the same class (#170)
+- Java: fields that a constructor sets have the values that `new` passes, in URLs and in topics, queues and exchanges: through `this(..)`, `super(..)`, other objects, factory and `@Bean` methods, Lombok constructors and records, once per object and service (#308)
+- Java: the HTTP method of `exchange` and `execute` from variables, constants, fields, helpers and the arguments of callers, each with its own URL (#315)
 
 ## Fixes
 
+- Java: REST calls on clients in parameters, lambdas, `var`, `this.x` and fields of records, enums and interfaces; the innermost declaration of a name decides (#219)
 - Python: adjacent string literals in assignments are joined (#86)
 - Python: branch-local variables in if/elif/else (#89)
 - Python: no crash on a lone quote part in a REST call target (#56)
@@ -87,6 +90,7 @@
 - Python: wrappers called through an imported module, `from app import http; http.fetch(url)` (#323)
 - Python: URL parts glued without a slash, `f"{BASE}{path}"` (#322)
 - A word before a hole, `/users{query}`, is evidence for an endpoint (#318)
+- A path value that a call does not know links to the endpoint with a variable there, not to each fixed text of the same service: `/order/{id}` no longer links `/order/admin` beside `/order/{orderId}`; without a variable endpoint all links stay. Python: `<path:rest>` is `{rest:path}` in endpoint paths (#203)
 - Python: a constant from an environment variable without a known value is an unknown base, so its calls match by path (#327)
 - Python: fields of pydantic `BaseSettings` (with prefix and aliases), reads of `environs` and `django-environ`, and objects that a class method makes from them have the deployed value, also instead of a default (#199)
 - Python: message destinations that are expressions: lookups with a default, `topic or "orders"`, conditionals, f-strings, `+` and `format`, also as module constants and as arguments of a wrapper; loops over literal lists give each value, in URLs too; an expression with an unknown part no longer links by a name in it (#299, #305, #266, #210)

@@ -1,6 +1,6 @@
 pub mod client_types;
 pub mod feign;
-mod rest_template;
+pub mod rest_template;
 pub mod spring;
 pub mod strategy;
 mod web_client;

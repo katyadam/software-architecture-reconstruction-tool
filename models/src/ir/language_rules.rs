@@ -129,6 +129,14 @@ pub trait LanguageRules: Sync {
         None
     }
 
+    /// The object that `call`, as written, runs a method on: `self` for the one of the code around
+    /// it. Default: what stands before the last dot.
+    fn receiver<'c>(&self, call: &'c str) -> Option<&'c str> {
+        let (receiver, _) = call.rsplit_once('.')?;
+        let is_own = receiver == "super" || receiver.starts_with("super(");
+        Some(if is_own { "self" } else { receiver })
+    }
+
     /// The class of a parameter with this annotation. Default: no rule.
     fn annotated_class<'n>(&self, _annotation: &'n str) -> Option<&'n str> {
         None

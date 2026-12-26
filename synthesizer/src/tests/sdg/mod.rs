@@ -53,7 +53,7 @@ mod tests {
     #[test]
     fn ambiguous_call_yields_one_request_per_candidate() {
         let builder = SdgBuilderImpl::new();
-        let endpoints = ["/users/me", "/users/{id}"]
+        let endpoints = ["/users/me", "/users/all"]
             .map(|uri| Endpoint {
                 function_name: "get".to_string(),
                 http_method: HttpMethod::GET,
@@ -80,7 +80,7 @@ mod tests {
         assert!(requests.iter().all(|r| r.restcall == restcalls[0]));
         let mut uris: Vec<&str> = requests.iter().map(|r| r.endpoint.uri.as_str()).collect();
         uris.sort();
-        assert_eq!(uris, vec!["/users/me", "/users/{id}"]);
+        assert_eq!(uris, vec!["/users/all", "/users/me"]);
     }
 
     #[test]

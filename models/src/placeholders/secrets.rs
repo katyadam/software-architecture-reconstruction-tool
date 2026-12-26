@@ -33,7 +33,7 @@ const ADDRESSES: &[&str] = &[
 
 /// Does `key`, like `api.key`, `api-key`, `apiKey` or `API_KEY`, name a secret? Values reach the
 /// output and external models, so a secret never becomes one.
-pub(super) fn names_secret(key: &str) -> bool {
+pub fn names_secret(key: &str) -> bool {
     let is_secret = |text: &str| SECRETS.iter().any(|secret| text.contains(secret));
     let (before, last) = key.rsplit_once('.').unwrap_or(("", key));
     let (before, last) = (words(before), words(last));
@@ -81,7 +81,7 @@ fn words(key: &str) -> Vec<String> {
 }
 
 /// `http://user:password@host/a?token=x` -> `http://host/a?token=`.
-pub(super) fn without_secrets(text: &str) -> String {
+pub fn without_secrets(text: &str) -> String {
     let parts: Vec<&str> = text.split("://").collect();
     let is_url = parts.len() > 1;
     let cleaned = parts.iter().enumerate().map(|(i, part)| {

@@ -1,13 +1,18 @@
 //! Objects in calls: the one that a method runs on, and those that a function gets.
 
-use models::{Namespace, ParsedCallStatement, ParsedCallable, Scope, ir::project::TypedFileRecord};
+use models::{
+    Namespace, ParsedCallStatement, ParsedCallable, Scope,
+    ir::{language_rules::CallIn, project::TypedFileRecord},
+};
 use statix::{
     bindings::count_bindings,
     objects::{MadeObject, Object, argument_name},
     symbolic::is_own_field,
 };
 
-use crate::pipeline::pass3::environment::pass_module::MODULE_CALLABLE_NAME;
+use crate::{
+    language_rules::rules, pipeline::pass3::environment::pass_module::MODULE_CALLABLE_NAME,
+};
 
 /// Does `call` run a method on an object that has no name: `Client(url).load()`?
 pub(in crate::pipeline::pass3) fn is_on_result(call: &ParsedCallStatement) -> bool {
@@ -17,16 +22,12 @@ pub(in crate::pipeline::pass3) fn is_on_result(call: &ParsedCallStatement) -> bo
 
 /// What `call` tells of the object that it runs a method on: `client.base` is `self.base` there.
 /// `seen`: the names where the call is.
-pub(super) fn object_of(call: &ParsedCallStatement, seen: &Object) -> Object {
-    let Some((receiver, _)) = call.metadata.function_name.rsplit_once('.') else {
+pub(super) fn object_of((file, call): CallIn, seen: &Object) -> Object {
+    let Some(receiver) = rules(file.language).receiver(&call.metadata.function_name) else {
         return Object::new();
     };
     let receiver = receiver.trim_end();
     let new = argument_name(receiver, call.offset());
-    let receiver = match receiver == "super" || receiver.starts_with("super(") {
-        true => "self",
-        false => receiver,
-    };
     let named = attributes_as("self", receiver, seen).into_iter();
     named.chain(attributes_as("self", &new, seen)).collect()
 }
@@ -134,7 +135,7 @@ pub(in crate::pipeline::pass3) fn hash_around<'f>(
 /// Can `call` run `function` on `object`? `seen`: the names where the call is, for each object
 /// that it can stand in.
 pub(in crate::pipeline::pass3) fn can_run_on(
-    call: &ParsedCallStatement,
+    (file, call): CallIn,
     function: &ParsedCallable,
     seen: &[MadeObject],
     object: &Object,
@@ -146,7 +147,7 @@ pub(in crate::pipeline::pass3) fn can_run_on(
         return true;
     }
     let made = [(object.clone(), vec![])];
-    let mut on = seen.iter().map(|(seen, _)| object_of(call, seen));
+    let mut on = seen.iter().map(|(seen, _)| object_of((file, call), seen));
     on.any(|on| on.is_empty() || !fitting(&made, &on).is_empty())
 }
 

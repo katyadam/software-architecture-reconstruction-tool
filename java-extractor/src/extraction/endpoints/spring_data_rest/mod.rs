@@ -5,7 +5,7 @@
 //! served at all, stand in other files of the module (`module.rs`).
 
 mod default_path;
-mod module;
+pub(crate) mod module;
 mod repositories;
 
 use models::ir::language::Language;

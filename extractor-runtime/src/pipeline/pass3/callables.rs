@@ -73,7 +73,7 @@ pub(super) struct FileEvaluation<'a> {
     /// By hash of the nested function: the variables of the functions around it, empty if unknown.
     captured: HashMap<String, Env>,
     /// Only values that are sure, see `AnalysisContext::exact`.
-    exact: bool,
+    pub exact: bool,
 }
 
 impl<'a> FileEvaluation<'a> {
@@ -221,11 +221,22 @@ impl<'a> FileEvaluation<'a> {
 
     /// See [`statix::objects::Evaluate::value`].
     pub fn value(&self, expr: &Expr, names: &Env) -> Expr {
+        self.value_in(self.context(&self.env), expr, names)
+    }
+
+    /// `value`, only a sure one: `a or b` keeps an unknown `a`.
+    pub fn sure_value(&self, expr: &Expr, names: &Env) -> Expr {
+        let mut context = self.context(&self.env);
+        context.exact = true;
+        context.keeps_unset = true;
+        self.value_in(context, expr, names)
+    }
+
+    fn value_in(&self, mut context: AnalysisContext, expr: &Expr, names: &Env) -> Expr {
         // Without a hole it needs no names, and a copy of them costs more than all the rest.
         if matches!(expr, Expr::Literal(text) if !text.contains(['{', '}'])) {
             return expr.clone();
         }
-        let mut context = self.context(&self.env);
         context.tolerant = true;
         SymbolicEvaluator::eval_expression(expr, &context, names.clone())
     }

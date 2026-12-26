@@ -143,23 +143,58 @@ fn literal_dominates_template() {
     );
 }
 
+/// `(service, uri)` of the endpoints that a GET of `target` reaches.
+fn served(target: &str, endpoints: &[(&str, &str)]) -> Vec<String> {
+    let eps: Vec<_> = endpoints
+        .iter()
+        .map(|(name, uri)| ep(&svc(name, 8080), HttpMethod::GET, uri))
+        .collect();
+    found(&call(HttpMethod::GET, target), &eps)
+        .into_iter()
+        .map(|(e, _)| format!("{}{}", e.service.0, path(e)))
+        .collect()
+}
+
 #[test]
-fn hole_keeps_both_literal_and_template() {
-    let o = order();
+fn unknown_value_prefers_a_variable() {
     let eps = [
-        ep(&o, HttpMethod::GET, "/api/v1/orderservice/order/tickets"),
-        ep(&o, HttpMethod::GET, "/api/v1/orderservice/order/{id}"),
+        ("beta", "/order/{orderId}"),
+        ("beta", "/order/admin"),
+        ("beta", "/order/query"),
     ];
-    let c = call(HttpMethod::GET, &format!("{ORDER}/{{x}}"));
+    for target in ["http://beta:8080/order/{id}", "{url}/order/{id}"] {
+        assert_eq!(served(target, &eps), ["beta/order/{orderId}"], "{target}");
+    }
     assert_eq!(
-        run(&c, &eps),
-        vec![
-            (
-                "/api/v1/orderservice/order/tickets".into(),
-                MatchTag::Template
-            ),
-            ("/api/v1/orderservice/order/{id}".into(), MatchTag::Template),
-        ]
+        served("http://beta:8080/order/{id}", &eps[1..]),
+        ["beta/order/admin", "beta/order/query"]
+    );
+}
+
+/// Each service keeps an endpoint: a variable of one says nothing about the others.
+#[test]
+fn variable_removes_no_other_service() {
+    let eps = [
+        ("beta", "/order/{id}"),
+        ("beta", "/order/admin"),
+        ("gamma", "/order/admin"),
+        ("old", "/order/admin"),
+        ("old", "/order/{id}"),
+    ];
+    assert_eq!(
+        served("http://alias:8080/order/{x}", &eps),
+        ["beta/order/{id}", "gamma/order/admin", "old/order/{id}"]
+    );
+}
+
+/// `{url}` stands for the base url, not for one value.
+#[test]
+fn base_url_is_no_unknown_value() {
+    let eps = [("beta", "/api/orders"), ("beta", "/{tenant}/orders")];
+    assert_eq!(served("{url}/orders", &eps).len(), 2);
+    assert_eq!(
+        served("http://beta:8080/{x}/orders", &eps),
+        ["beta/{tenant}/orders"]
     );
 }
 
@@ -281,7 +316,7 @@ fn output_independent_of_endpoint_order() {
     let forward = named(&eps);
     eps.reverse();
     assert_eq!(forward, named(&eps));
-    assert_eq!(forward.len(), 3);
+    assert_eq!(forward.len(), 2);
 }
 #[test]
 fn pure_hole_call_has_no_candidates() {

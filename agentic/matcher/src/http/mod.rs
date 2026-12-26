@@ -12,6 +12,7 @@ use models::HttpMethod;
 use models::interaction_kind::{
     InteractionSignals, classify, host_of, is_reflexive, limiting_host,
 };
+use models::path_variables::fits_unknown_better;
 
 use crate::services::Services;
 pub use pattern::covers;
@@ -74,7 +75,9 @@ pub fn candidates<'a>(
     let any_sure = found.iter().any(|(_, _, s)| is_sure(s));
     found.retain(|(_, _, s)| is_sure(s) || !any_sure && has_word_evidence(&c, s));
 
-    let mut kept = drop_dominated(&c, drop_suffix_if_full(found));
+    // A leading hole stands for the base url, not for an unknown value.
+    let values = &c[usize::from(leading_hole)..];
+    let mut kept = drop_dominated(values, drop_suffix_if_full(found));
     kept.sort_by(|(a, _), (b, _)| sort_key(a).cmp(&sort_key(b)));
     kept
 }
@@ -127,7 +130,8 @@ fn drop_suffix_if_full<'a, 's>(mut found: Vec<Found<'a, 's>>) -> Vec<Found<'a, '
     found
 }
 
-/// Drops candidates whose literal matches are a strict subset of another's.
+/// Drops candidates whose literal matches are a strict subset of another's, and those that fit the
+/// unknown values of the call worse than another endpoint of their service.
 fn drop_dominated<'a>(
     c: &[&str],
     found: Vec<Found<'a, '_>>,
@@ -138,6 +142,10 @@ fn drop_dominated<'a>(
         .iter()
         .zip(&lits)
         .filter(|(_, b)| !lits.iter().any(|a| a.is_superset(b) && a != *b))
+        .filter(|((e, _, s), _)| {
+            let mut own = found.iter().filter(|(o, _, _)| o.service == e.service);
+            !own.any(|(_, _, o)| fits_unknown_better(c, o, s))
+        })
         .map(|((e, t, _), _)| (*e, *t))
         .collect()
 }
