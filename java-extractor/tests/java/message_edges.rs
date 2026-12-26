@@ -1,5 +1,6 @@
 use java_extractor::extraction::{
     calls::extractor::CallStatementsExtractor,
+    extract_syntactic,
     message_edges::{kafka::KafkaIdentificationStrategy, rabbitmq::RabbitMqIdentificationStrategy},
 };
 use models::{CommunicationProtocol, MessageDestinationKind, MessageRole};
@@ -76,7 +77,8 @@ class EventMapper {
     assert!(edges.iter().any(|edge| {
         edge.role == MessageRole::Consumer && edge.queue.as_deref() == Some("\"FlightUpdated\"")
     }));
-    assert!(edges.iter().any(|edge| {
+    // Creating an object sends nothing.
+    assert!(!edges.iter().any(|edge| {
         edge.role == MessageRole::Producer && edge.queue.as_deref() == Some("\"FlightUpdated\"")
     }));
 }
@@ -122,16 +124,8 @@ class Messaging {
     }
 }
 "##;
-    let tree = get_tree(code);
-    let calls = CallStatementsExtractor.extract_parsed(code, &tree);
-    let strategy = KafkaIdentificationStrategy::new();
-    let mut edges = strategy.identify_from_calls(&calls, code, "Messaging.java");
-    edges.extend(
-        strategy
-            .identify_from_annotations(code, &tree, "Messaging.java")
-            .into_iter()
-            .map(Into::into),
-    );
+    let record = extract_syntactic(code, "Messaging.java").unwrap();
+    let edges = record.raw_message_edges;
 
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
@@ -176,6 +170,7 @@ class Streams {
     }
 }
 "#;
+    let strategy = KafkaIdentificationStrategy::new();
     let fallback_edges = strategy.identify_stream_chain_outputs(&[], fluent_only, "Streams.java");
     assert!(fallback_edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
@@ -243,8 +238,7 @@ public class KafkaProducer {
         vec!["\"payment-orders\""]
     );
 
-    // Apache client, typed or `var`, through a wildcard import; a
-    // `ProducerRecord` is still a producer edge on its own.
+    // An Apache client takes no topic: its records tell it (`kafka_records.rs`).
     let apache = r#"
 import org.apache.kafka.clients.producer.*;
 
@@ -252,12 +246,9 @@ class Audit {
     void publish(Producer<String, String> producer) {
         producer.send(auditRecord);
         var client = new KafkaProducer<String, String>(props);
-        client.send(billingRecord);
-        Object record = new ProducerRecord("audit", "event");
+        client.send(billingRecord, callback);
     }
 }
 "#;
-    let mut topics = producers(apache, "Audit.java");
-    topics.sort();
-    assert_eq!(topics, vec!["\"audit\"", "auditRecord", "billingRecord"]);
+    assert!(producers(apache, "Audit.java").is_empty());
 }

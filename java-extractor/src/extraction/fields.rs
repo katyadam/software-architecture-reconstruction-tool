@@ -122,7 +122,7 @@ fn record_field(field: Node, code: &str, types: &mut DeclaredTypes) -> Vec<(Stri
 }
 
 /// `String base` of `record Client(String base)`: a field without a known value.
-fn is_record_component(node: Node) -> bool {
+pub(super) fn is_record_component(node: Node) -> bool {
     let list = node.parent().filter(|_| node.kind() == "formal_parameter");
     list.and_then(|l| l.parent())
         .is_some_and(|p| p.kind() == "record_declaration")
@@ -173,7 +173,7 @@ fn record_assignment(
 }
 
 /// `x` of `x = ..`, `x += ..` and `x++`.
-fn assigned_target(node: Node) -> Option<Node> {
+pub(super) fn assigned_target(node: Node) -> Option<Node> {
     match node.kind() {
         "assignment_expression" => node.child_by_field_name("left"),
         "update_expression" => node.named_child(0),
@@ -249,7 +249,7 @@ fn record_anonymous(node: Node, key: String, code: &str, types: &mut DeclaredTyp
     }
 }
 
-fn descendants(root: Node) -> Vec<Node> {
+pub(super) fn descendants(root: Node) -> Vec<Node> {
     let mut nodes = vec![root];
     let mut next = 0;
     while let Some(node) = nodes.get(next).copied() {
@@ -259,7 +259,7 @@ fn descendants(root: Node) -> Vec<Node> {
     nodes
 }
 
-fn modifiers(declaration: Node) -> Option<Node> {
+pub(super) fn modifiers(declaration: Node) -> Option<Node> {
     declaration
         .children(&mut declaration.walk())
         .find(|c| c.kind() == "modifiers")
@@ -274,7 +274,7 @@ fn has_annotation(declaration: Node, code: &str, is_wanted: impl Fn(&str) -> boo
     written.unwrap_or_default().iter().any(|a| is_wanted(a))
 }
 
-fn field_text<'c>(node: Node, field: &str, code: &'c str) -> &'c str {
+pub(super) fn field_text<'c>(node: Node, field: &str, code: &'c str) -> &'c str {
     node.child_by_field_name(field)
         .map_or("", |n| &code[n.byte_range()])
 }

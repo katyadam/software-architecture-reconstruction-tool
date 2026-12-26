@@ -2,7 +2,7 @@
 //! URIs. Language-neutral; the language adapter names the property keys.
 
 use models::ir::evaluted::EvaluatedIR;
-use models::placeholders::{PropertyScopes, expand};
+use models::placeholders::{OPEN, PropertyScopes, expand_known};
 
 /// Prepends each endpoint's module context path, placeholders resolved.
 pub fn apply_context_paths(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
@@ -13,9 +13,8 @@ pub fn apply_context_paths(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
         let Some(raw) = java_extractor::extraction::properties::context_path(props) else {
             continue;
         };
-        // An unresolved placeholder expands to its bare key, never to a path.
-        let prefix = expand(raw, Some(props));
-        if prefix.starts_with('/') {
+        let prefix = expand_known(raw, Some(props));
+        if prefix.starts_with('/') && !prefix.contains(OPEN) {
             e.uri = join(&prefix, &e.uri);
         }
     }

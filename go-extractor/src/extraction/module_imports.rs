@@ -1,6 +1,6 @@
 //! Go imports resolved to project files through the nearest `go.mod`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use models::ir::language_rules::{ImportEdge, ProjectFiles};
@@ -37,6 +37,8 @@ pub(crate) struct Packages<'a> {
     /// The module each file lies in.
     own: HashMap<&'a str, Module>,
     all: BTreeSet<Module>,
+    /// The packages that `vendor/modules.txt` lists, by module root.
+    vendored: HashMap<PathBuf, HashSet<String>>,
 }
 
 impl<'a> Packages<'a> {
@@ -56,13 +58,40 @@ impl<'a> Packages<'a> {
                 Some((path, modules.nearest(Path::new(path).parent()?)?))
             })
             .collect();
-        let all = own.values().cloned().collect();
-        Self { project, own, all }
+        let all: BTreeSet<Module> = own.values().cloned().collect();
+        let vendored = all.iter().filter_map(|(root, _)| {
+            let list = (modules.read)(&root.join("vendor/modules.txt"))?;
+            let packages = list.lines().filter(|line| !line.starts_with('#'));
+            Some((root.clone(), packages.map(str::to_string).collect()))
+        });
+        Self {
+            vendored: vendored.collect(),
+            project,
+            own,
+            all,
+        }
+    }
+
+    /// Whether `import` is the path of the package that `file` lies in; `None` if no `go.mod`
+    /// tells its path.
+    pub(crate) fn is_path_of(&self, import: &str, file: &str) -> Option<bool> {
+        let (root, module) = self.own.get(file)?;
+        let dir = package_dir(import, root, module);
+        Some(dir.as_deref() == Path::new(file).parent())
     }
 
     /// Directory of the package that `import`, written in `file`, names in the project.
     pub(crate) fn dir_of(&self, import: &str, file: &str) -> Option<PathBuf> {
         resolve(import, self.own.get(file)?, &self.all, self.project)
+            .or_else(|| self.vendored_dir(import, file))
+    }
+
+    /// Directory of the package `import`, written in `file`, if `vendor` has it by its list. A
+    /// third-party package is there, but its files are not in the project.
+    pub(crate) fn vendored_dir(&self, import: &str, file: &str) -> Option<PathBuf> {
+        let (root, _) = self.own.get(file)?;
+        let is_listed = self.vendored.get(root)?.contains(import);
+        is_listed.then(|| root.join("vendor").join(import))
     }
 }
 
@@ -98,7 +127,7 @@ fn package_dir(import: &str, root: &Path, module: &str) -> Option<PathBuf> {
 }
 
 /// The `module` directive of a `go.mod` text.
-fn module_path(go_mod: &str) -> Option<String> {
+pub(super) fn module_path(go_mod: &str) -> Option<String> {
     go_mod.lines().find_map(|line| {
         let rest = line.trim().strip_prefix("module")?;
         if !rest.starts_with([' ', '\t', '"']) {
@@ -242,6 +271,25 @@ mod tests {
         );
         assert_eq!(got("x.y/dup/p"), None);
         assert_eq!(got("fmt"), None);
+    }
+
+    #[test]
+    fn vendored_package_is_the_listed_one() {
+        let files = [
+            go_file("p/main.go", &["acme.io/kit/bus", "acme.io/kit/other"]),
+            go_file("p/vendor/acme.io/kit/bus/b.go", &[]),
+            go_file("p/vendor/acme.io/kit/other/o.go", &[]),
+        ];
+        let list = "# acme.io/kit v1.0.0\n## explicit\nacme.io/kit/bus\n";
+        let found = edges(
+            &files,
+            &[
+                ("p/go.mod", "module acme.io/shop\n"),
+                ("p/vendor/modules.txt", list),
+            ],
+        );
+        let to = "p/vendor/acme.io/kit/bus/b.go".to_string();
+        assert_eq!(found, [("p/main.go".to_string(), to)]);
     }
 
     #[test]

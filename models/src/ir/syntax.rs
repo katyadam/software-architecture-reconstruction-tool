@@ -67,12 +67,37 @@ pub struct DeclaredTypes {
     pub anonymous: BTreeMap<String, Vec<String>>,
     /// Method hash -> names in the method that are no fields of its class. Java only.
     pub bound: BTreeMap<String, BTreeSet<String>>,
+    /// Dotted type path or method hash -> field or parameter that gets the value of a setting.
+    /// Java only, until the settings are bound.
+    pub settings: BTreeMap<String, BTreeMap<String, Setting>>,
+    /// The objects that the file sends with a RabbitMQ client. Java only.
+    pub sent: Vec<SentObject>,
     /// Python only.
     pub classes: BTreeMap<String, DeclaredClass>,
     /// Text of the file, until it is extracted again with the constants of its package. Go only.
     pub source: String,
     /// gRPC services that a `.proto` file, or generated code that is not extracted, defines.
     pub grpc_services: Vec<GrpcService>,
+}
+
+/// A variable that the framework fills from the configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setting {
+    /// With its placeholders: `http://${host}:${port:80}`.
+    pub text: String,
+    /// Is it a text or a number that nothing else sets?
+    pub is_fixed: bool,
+}
+
+/// An object that a function gives to a messaging client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentObject {
+    /// Its type as written.
+    pub class: String,
+    /// Hash of the function and index of its parameter, if only the callers know the type.
+    pub parameter: Option<(String, usize)>,
+    /// Does the function ask for the class of an object, as for a queue named after it?
+    pub reads_class: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

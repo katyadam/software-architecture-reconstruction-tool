@@ -58,6 +58,7 @@
 - Code outside every configured service no longer gives SDG connections with an empty `source_id` or `target_id`; `run_metadata.json` counts it under `results.unassigned` (#132)
 - Message edges list destination fields without a known value in `unresolved`; `agentic` and `cli --scrape` no longer link services on equal source text, `cli` marks such a link with `unresolved: true` (#173)
 - Go package constants and Java class constants are resolved in message destinations (#173)
+- Go: a message edge of a function goes only to services that import its package, resolved through `go.mod`; services with the same inner folders (`src/kafka`) no longer count as callers of each other's functions (#130)
 - A string literal inside a Python conditional, parentheses or an f-string without holes, or in a Go call that returns its argument (`strPtr("orders")`, `aws.String`, `fmt.Sprintf`), stays a literal as message destination; a constant with a literal value is known also if another file declares the name differently (#189)
 - Java and Go: a comment before or inside a call argument, an initialiser, a returned value or parentheses is no longer read as a value (#177)
 - Python: a backslash line continuation, in an expression or inside a string literal, no longer changes URLs, routes, topics, default parameters or returned values (#178)
@@ -93,6 +94,7 @@
 - Python: `send`, `subscribe` and the like are no Kafka calls on an object that surely comes from another library, like a socket, a websocket, an MQTT or Redis client or a signal (#261)
 - Python: adjacent string literals (`"/items" "/list"`) are one text everywhere, also in routes, router prefixes and defaults of parameters, and with parentheses around them (#222)
 - Python: a variable of the function or of one around it hides the module constant with its name, in topics and URLs
+- Go: third-party modules that `go mod vendor` copied into `vendor` are not analysed; own modules there still are
 
 # 0.6.0
 
