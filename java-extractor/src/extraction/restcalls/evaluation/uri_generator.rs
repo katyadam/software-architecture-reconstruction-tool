@@ -2,9 +2,9 @@ use std::collections::HashSet;
 
 use models::ir::ast::Expr;
 use statix::{
-    expr::{CONCAT_CALL, flatten_attr_to_dot_key},
-    java::parser::parse_expression,
-    strings::{is_number, split_concat},
+    expr::CONCAT_CALL,
+    java::parser::{parse_expression, without_wrappers},
+    strings::split_concat,
     symbolic::AnalysisResult,
 };
 
@@ -85,36 +85,43 @@ fn resolve_part(part: &str, analysis: &AnalysisResult) -> ResolvedPart {
     if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
         return vec![part[1..part.len() - 1].to_string()];
     }
-    if !analysis.final_env.contains_key(part)
-        && let Some(expr) = parse_expression(part)
-        && (matches!(expr, Expr::Var(_) | Expr::Attr { .. }) || is_text(&expr, analysis))
-    {
-        return resolve_expr(&expr, analysis);
+    if analysis.final_env.contains_key(part) {
+        return resolve_name(part, analysis);
+    }
+    if let Some(inner) = without_wrappers(part) {
+        let operands = split_concat(&inner);
+        // Else it can be a sum: `(id + 1)`.
+        if operands.len() == 1 || operands.iter().take(2).any(|o| is_text(o, analysis)) {
+            return combine(operands.iter().map(|o| resolve_part(o, analysis)));
+        }
+    } else if part.starts_with("String.format") || part.starts_with('\'') {
+        match parse_expression(part) {
+            Some(Expr::Literal(character)) => return vec![character],
+            Some(format) if matches!(&format, Expr::Call { name, .. } if name == CONCAT_CALL) => {
+                return resolve_expr(&format, analysis);
+            }
+            _ => {}
+        }
     }
     resolve_name(part, analysis)
 }
 
-/// Is `expr` surely a text? `(id + 1)` can be a sum.
-fn is_text(expr: &Expr, analysis: &AnalysisResult) -> bool {
-    match expr {
-        Expr::Literal(text) => !is_number(text),
-        Expr::Var(name) => {
-            let known = analysis.final_env.get(name);
-            known.is_some_and(|(datatype, _)| datatype.as_deref() == Some("String"))
-        }
-        Expr::Concat(left, right) => is_text(left, analysis) || is_text(right, analysis),
-        Expr::Call { name, .. } => name == CONCAT_CALL,
-        _ => false,
-    }
+/// Is `operand` surely a `String`?
+fn is_text(operand: &str, analysis: &AnalysisResult) -> bool {
+    let known = analysis.final_env.get(operand);
+    operand.starts_with('"')
+        || operand.starts_with("String.format")
+        || known.is_some_and(|(datatype, _)| datatype.as_deref() == Some("String"))
+        || without_wrappers(operand).is_some_and(|inner| {
+            let mut operands = split_concat(&inner).into_iter().take(2);
+            operands.any(|o| is_text(o, analysis))
+        })
 }
 
 /// Values of an expression that is not evaluated yet.
 fn resolve_expr(expr: &Expr, analysis: &AnalysisResult) -> ResolvedPart {
     match expr {
         Expr::Var(name) => resolve_name(name, analysis),
-        Expr::Attr { object, field } => {
-            resolve_name(&flatten_attr_to_dot_key(object, field), analysis)
-        }
         Expr::Concat(left, right) => {
             combine([left, right].map(|side| resolve_expr(side, analysis)))
         }

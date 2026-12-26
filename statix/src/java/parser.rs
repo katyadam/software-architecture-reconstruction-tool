@@ -67,6 +67,22 @@ pub(crate) fn parse_callable_parameters(node: Node, source: &str) -> Vec<Paramet
 
 /// Parses the text of a single Java expression.
 pub fn parse_expression(text: &str) -> Option<Expr> {
+    with_expression(text, |node, code| parse_expr(node, code).ok())
+}
+
+/// The expression in the parentheses and casts of `text`, if it has any.
+pub fn without_wrappers(text: &str) -> Option<String> {
+    // Spares the others the parser.
+    if !text.starts_with('(') {
+        return None;
+    }
+    with_expression(text, |node, code| {
+        let inner = std::iter::successors(wrapped_operand(node), |n| wrapped_operand(*n));
+        node_text(inner.last()?, code).ok()
+    })
+}
+
+fn with_expression<T>(text: &str, read: impl FnOnce(Node, &str) -> Option<T>) -> Option<T> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&super::ts_language()).ok()?;
     let code = format!("class C {{ Object o = {text}; }}");
@@ -77,7 +93,7 @@ pub fn parse_expression(text: &str) -> Option<Expr> {
     let class = tree.root_node().named_child(0)?;
     let field = class.child_by_field_name("body")?.named_child(0)?;
     let declarator = field.child_by_field_name("declarator")?;
-    parse_expr(declarator.child_by_field_name("value")?, &code).ok()
+    read(declarator.child_by_field_name("value")?, &code)
 }
 
 /// Statements of a block, or of another node with statements in it. What stands after a
@@ -255,16 +271,17 @@ fn first_operand(node: Node) -> Option<Node> {
 }
 
 /// What is in the parentheses or the cast `node` and has its value. A cast to a primitive type
-/// can change it: `(char) 47`.
+/// can change it: `(char) 47`. Without its parentheses a choice would not read as one operand.
 pub fn wrapped_operand(node: Node) -> Option<Node> {
     let datatype = node.child_by_field_name("type").map(|t| t.kind());
-    match node.kind() {
+    let inner = match node.kind() {
         "parenthesized_expression" => first_operand(node),
         "cast_expression" if !matches!(datatype, Some("integral_type" | "floating_point_type")) => {
             node.child_by_field_name("value")
         }
         _ => None,
-    }
+    };
+    inner.filter(|n| !matches!(n.kind(), "ternary_expression" | "switch_expression"))
 }
 
 /// A receiver or an argument: `this` and `this.host` keep their name.

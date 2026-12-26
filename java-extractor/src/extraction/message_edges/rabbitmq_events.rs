@@ -237,6 +237,9 @@ fn passed<'a>(
             let Some(argument) = argument else {
                 continue;
             };
+            // `(StockReserved) event`
+            let cast = argument.datatype.iter().cloned();
+            found.extend(cast.map(|class| (file, class)));
             for word in values(&argument.value, call, file) {
                 let own = around.and_then(|m| {
                     let position = m.metadata.parameters.iter().position(|p| p.name == word)?;

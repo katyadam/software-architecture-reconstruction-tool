@@ -32,6 +32,14 @@ fn what_can_be_another_value_stays_a_hole() {
     for (operand, hole) in [
         ("(page + 1)", "{(page + 1)}"),
         ("(1 + 2)", "{(1 + 2)}"),
+        ("(1L + page)", "{(1L + page)}"),
+        ("('a' + 1)", "{('a' + 1)}"),
+        (r#"("x/" + (page + 1))"#, "x/{(page + 1)}"),
+        (r#"(1 + 2 + "/x")"#, "{$value}/x"),
+        (
+            r#"("x".equals(id) ? "a" + "b" : "c")"#,
+            r#"{("x".equals(id) ? "a" + "b" : "c")}"#,
+        ),
         ("(char) 47", "{(char) 47}"),
         ("(id)", "{id}"),
         ("(this.base)", "{this.base}"),
@@ -46,6 +54,8 @@ fn what_can_be_another_value_stays_a_hole() {
 fn character_literals_are_text() {
     for (url, expected) in [
         (r#""http://beta" + '/' + "items""#, "http://beta/items"),
+        (r#""http://beta/v" + '1' + "/i""#, "http://beta/v1/i"),
+        (r#""http://beta/v" + ("2") + "/i""#, "http://beta/v2/i"),
         (
             r#""http://beta/i?q=" + '"' + "x""#,
             r#"http://beta/i?q=\"x"#,

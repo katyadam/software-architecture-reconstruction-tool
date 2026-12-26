@@ -17,6 +17,8 @@ pub fn split_receiver_and_name(call: &str) -> Option<(&str, &str)> {
     }
 }
 
+const TEXT_BLOCK: &str = "\"\"\"";
+
 /// Byte index of the `(` matching the trailing `)` of `call`.
 fn final_args_open_paren(call: &str) -> Option<usize> {
     let call = call.trim_end();
@@ -26,8 +28,13 @@ fn final_args_open_paren(call: &str) -> Option<usize> {
     let bytes = call.as_bytes();
     let mut depth = 0usize;
     let mut quote = None;
-    for i in (0..bytes.len()).rev() {
+    let mut end = bytes.len();
+    while let Some(i) = end.checked_sub(1) {
+        end = i;
         match (quote, bytes[i]) {
+            (None, _) if call[..=i].ends_with(TEXT_BLOCK) => {
+                end = call[..i - 2].rfind(TEXT_BLOCK)?;
+            }
             // Backwards, the first quote without a `\` is the opening one.
             (Some(open), byte) => {
                 if byte == open && (i == 0 || bytes[i - 1] != b'\\') {
@@ -100,6 +107,7 @@ mod tests {
             "'('",
             r"')' + '\\'",
             r#""it's (" + '\''"#,
+            r#""""{"a": "it's ("}""", "", ')'"#,
             r#""a\"(" + "b\\""#,
         ] {
             assert_eq!(split(&format!("t.get({argument})")), Some(("t", "get")));
