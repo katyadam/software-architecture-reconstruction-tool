@@ -1,7 +1,8 @@
 //! Kafka in Python: the calls here, what they are made on in modules of their own.
 
+mod annotations;
+mod attributes;
 mod library_objects;
-mod parameters;
 mod place;
 pub mod receivers;
 

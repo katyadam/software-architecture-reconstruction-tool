@@ -37,7 +37,6 @@ fn objects_of_other_libraries_reach_no_topic() {
         "from channels.generic.websocket import WebsocketConsumer\nclass C(WebsocketConsumer):\n    def go(self):\n        self.send('t')\n        super().send('t')\n",
         "from redis import Redis\ndef go(r: 'Redis | None' = None):\n    r.subscribe('t')\n",
         "from typing import Optional\nimport redis\nclass C:\n    def __init__(self, r: Optional[redis.Redis]):\n        self.r = r\n    def go(self):\n        self.r.subscribe('t')\n",
-        "import socket\ndef go(s, v):\n    s.send('t', v)\ndef run():\n    s = socket.socket()\n    go(s, 1)\n",
         "import socket\ndef go():\n    s = None\n    try:\n        s = socket.socket()\n    except OSError:\n        s = None\n    s.send('t')\n",
         "import socket\ndef go():\n    s = socket.socket()\n    def inner():\n        s.send('t')\n    inner()\n",
         "from .net import s\ns.send('t')\n",
@@ -101,6 +100,16 @@ fn clients_and_unknown_objects_reach_it() {
         "import socket\ndef a():\n    c = socket.socket()\n    def on(m):\n        c.send('t', m)\ndef b(x):\n    c = x\n    def on(m):\n        c.send('t', m)\n",
         "import redis\nclass A:\n    def up(self):\n        self.c = x\nclass B:\n    def __init__(self):\n        self.c = redis.Redis()\n    def up(self):\n        self.c = x\n    def go(self):\n        self.c.send('t')\n",
         "from threading import Thread\nclass W(Thread):\n    def __init__(self, p):\n        self.send = p.send\n    def run(self):\n        self.send('t')\n",
+        "from .kaf import Base\nimport socket\nclass B(Base):\n    def fall(self):\n        self.c = socket.socket()\n    def go(self):\n        self.c.send('t')\n",
+        "import socket\nclass A:\n    def __init__(self):\n        self.c = socket.socket()\n    def go(self):\n        self.c.send('t')\nclass B(A):\n    pass\nclass C(B):\n    def __init__(self):\n        self.c = x\n",
+        "from werkzeug.local import LocalProxy\n@LocalProxy\ndef bus():\n    return make()\nbus.send('t')\n",
+        "from django.utils.module_loading import import_string\nb = import_string('app.bus')\nb.send('t')\n",
+        "from contextlib import closing\ndef go(p):\n    with closing(p) as q:\n        q.send('t')\n",
+        "from lazy import Proxy\nfrom .pkg import make\np = Proxy(make)\np.send('t')\n",
+        "import messaging\nmessaging.KafkaConsumer('t')\n",
+        "from typing import TypeVar\nT = TypeVar('T')\ndef go(p: T):\n    p.send('t')\n",
+        "from lagom import Container\nfrom .kaf import Bus\nb: Bus = Container().build('bus')\nb.send('t')\n",
+        "from . import kaf\nimport socket\nclass Base(kaf.Base):\n    def fall(self):\n        self.c = socket.socket()\n    def go(self):\n        self.c.send('t')\n",
         // More than one value.
         "import socket\nfrom kafka import KafkaProducer\ndef go(x):\n    p = socket.socket()\n    if x:\n        p = KafkaProducer()\n    p.send('t')\n",
         "import socket\np = socket.socket()\ndef set(x):\n    global p\n    p = x\ndef go():\n    p.send('t')\n",
@@ -112,8 +121,9 @@ fn clients_and_unknown_objects_reach_it() {
     let files = [
         (
             "r/a/kaf.py",
-            "from kafka import KafkaProducer\np = KafkaProducer()\ndef make():\n    return p\nclass Bus:\n    pass\nBUSES = [p]\n",
+            "from kafka import KafkaProducer\np = KafkaProducer()\ndef make():\n    return p\nclass Bus:\n    pass\nBUSES = [p]\nclass Base:\n    def __init__(self):\n        self.c = p\n",
         ),
+        ("r/a/pkg/__init__.py", "from ..kaf import *\n"),
         ("r/a/flask_app.py", "app.bus = 1\n"),
     ];
     for code in cases {

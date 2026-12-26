@@ -2,17 +2,17 @@
 //! `subscribe` of an MQTT client, does not reach a topic.
 
 use models::{
-    CommunicationProtocol, MessageEdge, Namespace, ParsedCallStatement, ParsedCallable,
+    CommunicationProtocol, MessageEdge, Namespace, ParsedCallStatement,
     ir::{
-        ast::Expr,
+        ast::{Expr, Stmt},
         language::Language,
         project::{Sited, TypedFileRecord},
     },
 };
-use statix::python::parser::parse_expression;
+use statix::{python::parser::parse_expression, symbolic::is_none};
 
 use super::{
-    library_objects::{LibraryObjects, MAX_STEPS, imports_of, is_changed_unseen, is_kafka},
+    library_objects::{LibraryObjects, MAX_STEPS, imports_of, is_kafka, is_rebound},
     place::{Place, is_bound, module_of, place_of},
 };
 use crate::extraction::module_imports::Modules;
@@ -69,6 +69,9 @@ impl<'a> LibraryObjects<'a> {
         let Expr::Attr { object, field } = callee else {
             return self.value(&callee, place, MAX_STEPS);
         };
+        if is_kafka(&field) {
+            return false;
+        }
         let is_own = match &*object {
             Expr::Var(name) => name == "self",
             Expr::Call { name, receiver, .. } => name == "super" && receiver.is_none(),
@@ -96,7 +99,7 @@ impl<'a> LibraryObjects<'a> {
         let is_sure = |module: &Place| {
             !is_bound(name, place)
                 && !is_bound(own_name, *module)
-                && !is_changed_unseen(module.file, own_name)
+                && !is_rebound(module.file, own_name)
         };
         let Some(Place { file, .. }) = module.filter(is_sure) else {
             return false;
@@ -106,15 +109,8 @@ impl<'a> LibraryObjects<'a> {
                 && c.metadata.name.split('(').next() == Some(own_name)
         });
         // `@LocalProxy` gives what the function returns.
-        let makes_client = |function: &ParsedCallable| {
-            let hash = Some(&function.metadata.hash);
-            file.call_statements.iter().any(|call| {
-                let call = &call.metadata;
-                call.enclosing_function_hash.as_ref() == hash && is_kafka(&call.function_name)
-            })
-        };
         let mut named = named.peekable();
-        named.peek().is_some() && !named.any(makes_client)
+        named.peek().is_some() && !named.any(|c| returns_value(&c.ast.statements))
     }
 
     /// Does `class` have `method` from a class of another library?
@@ -129,10 +125,27 @@ impl<'a> LibraryObjects<'a> {
             true => self.inherits(file, base, method, steps),
             false => self.annotation(base, file, steps),
         };
-        let set = self.set_by_methods(file, class, method);
+        let set = self.set_by_methods(file, class, method, steps);
         !declared.methods.contains_key(method)
             && set.is_some_and(|set| set.is_empty())
             && bases.clone().next().is_some()
             && bases.all(is_foreign)
     }
+}
+
+/// Does a statement return something else than `None`?
+fn returns_value(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Return(value) => !is_none(value),
+        Stmt::If {
+            then_branch: first,
+            else_branch: second,
+            ..
+        } => returns_value(first) || returns_value(second.as_deref().unwrap_or_default()),
+        Stmt::TryCatch {
+            try_branch: first,
+            catch_branch: second,
+        } => returns_value(first) || returns_value(second),
+        _ => false,
+    })
 }
