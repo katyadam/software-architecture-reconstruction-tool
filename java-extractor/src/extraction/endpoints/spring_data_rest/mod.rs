@@ -8,7 +8,7 @@ mod default_path;
 mod module;
 mod repositories;
 
-use models::ir::{language::Language, project_root};
+use models::ir::language::Language;
 
 pub use module::bind;
 pub(crate) use module::root as module_root;
@@ -20,7 +20,7 @@ const SOURCES: &str = "src/main/";
 /// Test code serves and configures nothing. The name of a package or a directory above does not
 /// make main code a test.
 fn is_test(path: &str) -> bool {
-    !project_root::below(path).contains(SOURCES) && Language::Java.is_test_path(path)
+    !path.contains(SOURCES) && Language::Java.is_test_path(path)
 }
 
 /// `Endpoint::router_variable` until `bind`: the annotation says that the repository is served.

@@ -23,7 +23,10 @@ pub(super) fn is_generated(path: &Path) -> bool {
     }
 
     let path = path.to_string_lossy();
-    let mut directories = project_root::below(&path).split('/');
-    directories
-        .any(|name| GENERATED_GO_DIRECTORIES.contains(&name) || TEST_GO_DIRECTORIES.contains(&name))
+    let path = Path::new(project_root::below(&path));
+    path.components().any(|component| {
+        component.as_os_str().to_str().is_some_and(|value| {
+            GENERATED_GO_DIRECTORIES.contains(&value) || TEST_GO_DIRECTORIES.contains(&value)
+        })
+    })
 }
