@@ -24,11 +24,11 @@ const KAFKA_LISTENER_QUERY: &str = r#"
 const KAFKA_TEMPLATE_MARKER: &str = "KafkaTemplate";
 const KAFKA_PRODUCER_MARKER: &str = "KafkaProducer";
 const KAFKA_CONSUMER_MARKER: &str = "KafkaConsumer";
-const PRODUCER_RECORD_MARKER: &str = "ProducerRecord";
+pub(super) const PRODUCER_RECORD_MARKER: &str = "ProducerRecord";
 const STREAMS_BUILDER_MARKER: &str = "StreamsBuilder";
 const KSTREAM_MARKER: &str = "KStream";
-const SPRING_KAFKA_PACKAGE_MARKER: &str = "org.springframework.kafka";
-const APACHE_KAFKA_PACKAGE_MARKER: &str = "org.apache.kafka";
+pub(super) const SPRING_KAFKA_PACKAGE_MARKER: &str = "org.springframework.kafka";
+pub(super) const APACHE_KAFKA_PACKAGE_MARKER: &str = "org.apache.kafka";
 
 const KAFKA_FILE_MARKERS: &[&str] = &[
     KAFKA_TEMPLATE_MARKER,
@@ -43,14 +43,12 @@ const KAFKA_FILE_MARKERS: &[&str] = &[
 
 const KAFKA_STREAM_MARKERS: &[&str] = &[STREAMS_BUILDER_MARKER, KSTREAM_MARKER];
 
-/// Receiver types whose `send` publishes to Kafka, with the package their
-/// import must come from. A project class that merely shares the name (a
-/// `KafkaProducer` wrapper, say) has a different import and is rejected.
+/// Receiver types whose `send` can take a topic, with the package their import
+/// must come from: a project class that merely shares the name is rejected. The
+/// clients of Apache only take a `ProducerRecord`, see `kafka_records`.
 const KAFKA_SENDER_TYPES: &[(&str, &str)] = &[
     ("KafkaTemplate", SPRING_KAFKA_PACKAGE_MARKER),
     ("ReplyingKafkaTemplate", SPRING_KAFKA_PACKAGE_MARKER),
-    ("KafkaProducer", APACHE_KAFKA_PACKAGE_MARKER),
-    ("Producer", APACHE_KAFKA_PACKAGE_MARKER),
 ];
 const KAFKA_LISTENER_ANNOTATION: &str = "@KafkaListener";
 const STREAM_OUTPUT_PATTERN: &str = r"\.to\s*\(\s*([A-Za-z_][A-Za-z0-9_\.]*)\s*\)";
@@ -248,11 +246,10 @@ impl KafkaIdentificationStrategy {
         } = *ctx;
         let method = method_name(&call.function_name);
         match method.as_str() {
-            METHOD_SEND if kafka_file && ctx.is_kafka_sender(call) => {
-                self.identify_send(call, file_path, placeholders)
-            }
-            PRODUCER_RECORD_MARKER if kafka_file => {
-                self.identify_producer_record(call, file_path, placeholders)
+            // The only argument is a record or a message.
+            METHOD_SEND if call.arguments.len() > 1 && kafka_file && ctx.is_kafka_sender(call) => {
+                let topic = &call.arguments.first()?.value;
+                Some(topic_producer(topic, placeholders, call, file_path))
             }
             METHOD_SUBSCRIBE if kafka_file => {
                 self.identify_subscribe(call, file_path, placeholders)
@@ -274,46 +271,6 @@ impl KafkaIdentificationStrategy {
             }
             _ => None,
         }
-    }
-
-    fn identify_send(
-        &self,
-        call: &CallStatement,
-        file_path: &str,
-        placeholders: &HashMap<String, String>,
-    ) -> Option<MessageEdge> {
-        let topic = resolve_placeholder_alias(
-            &clean_java_value(&call.arguments.first()?.value),
-            placeholders,
-        );
-        Some(edge(
-            MessageRole::Producer,
-            topic.clone(),
-            Some(topic),
-            None,
-            call,
-            file_path,
-        ))
-    }
-
-    fn identify_producer_record(
-        &self,
-        call: &CallStatement,
-        file_path: &str,
-        placeholders: &HashMap<String, String>,
-    ) -> Option<MessageEdge> {
-        let topic = resolve_placeholder_alias(
-            &clean_java_value(&call.arguments.first()?.value),
-            placeholders,
-        );
-        Some(edge(
-            MessageRole::Producer,
-            topic.clone(),
-            Some(topic),
-            None,
-            call,
-            file_path,
-        ))
     }
 
     fn identify_subscribe(
@@ -449,7 +406,7 @@ struct CallContext<'a> {
 
 impl CallContext<'_> {
     /// True when `send` is called on a Spring `KafkaTemplate` /
-    /// `ReplyingKafkaTemplate` or an Apache `KafkaProducer` / `Producer`.
+    /// `ReplyingKafkaTemplate`.
     ///
     /// Uses the receiver type Pass 2 resolved when there is one, else the
     /// type the receiver is declared with in this file. Either way the type
@@ -478,6 +435,18 @@ fn kafka_listener_query() -> &'static Query {
         Query::new(&tree_sitter_java::LANGUAGE.into(), KAFKA_LISTENER_QUERY)
             .expect("Failed to compile Java KafkaListener query")
     })
+}
+
+/// The producer that `call` is for the topic with the source text `raw`.
+pub(super) fn topic_producer(
+    raw: &str,
+    placeholders: &HashMap<String, String>,
+    call: &CallStatement,
+    file_path: &str,
+) -> MessageEdge {
+    let topic = resolve_placeholder_alias(raw, placeholders);
+    let role = MessageRole::Producer;
+    edge(role, topic.clone(), Some(topic), None, call, file_path)
 }
 
 fn edge(
