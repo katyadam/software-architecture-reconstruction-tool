@@ -69,17 +69,20 @@ pub fn candidates<'a>(
     let mut found: Vec<Found> = scope
         .iter()
         .filter_map(|e| {
-            let tag = |s: &[&str]| match_tag(&c, s, leading_hole, host_known);
-            let full = segments(path(e));
-            if let Some(t) = tag(&full) {
-                return Some((*e, t, full));
-            }
-            let bare = bare_segments(e)?;
-            let t = tag(&bare)?;
+            let (full, bare) = ((Some(segments(path(e))), false), (bare_segments(e), true));
+            // A leading hole can hold the application path.
+            let forms = if leading_hole {
+                [bare, full]
+            } else {
+                [full, bare]
+            };
+            let (tag, s, is_bare) = forms.into_iter().find_map(|(s, is_bare)| {
+                let s = s?;
+                Some((match_tag(&c, &s, leading_hole, host_known)?, s, is_bare))
+            })?;
             let handler = (&e.service, e.element.file(), e.element.function_name());
-            bare_seen
-                .insert((handler, bare.clone()))
-                .then_some((*e, t, bare))
+            let is_new = !is_bare || bare_seen.insert((handler, s.clone()));
+            is_new.then_some((*e, tag, s))
         })
         .collect();
     let is_sure = |s: &[&str]| has_evidence(&c, s, host_known);

@@ -600,4 +600,29 @@ fn applications_that_serve_one_handler_are_one_candidate() {
     let count = |target: &str| found(&call(HttpMethod::GET, target), &eps).len();
     assert_eq!(count("http://proxy/orders"), 1);
     assert_eq!(count("http://proxy/v2/orders"), 1);
+    assert_eq!(count("{base}/orders"), 1);
+}
+
+#[test]
+fn hole_for_the_application_path_is_no_better_match() {
+    let (order, stock) = (
+        svc("ts-order-service", 12031),
+        svc("ts-stock-service", 12032),
+    );
+    let e = Endpoint {
+        uri: "/rest/orders/items/{id}".into(),
+        bare_uri: Some("/orders/items/{id}".into()),
+        ..Default::default()
+    };
+    let eps = [
+        (endpoint(e, ServiceId(order.name.clone())), order),
+        ep(&stock, HttpMethod::GET, "/orders/items/{id}"),
+    ];
+    for target in ["{base}/orders/items/{id}", "{url}/items/{id}"] {
+        assert_eq!(
+            found(&call(HttpMethod::GET, target), &eps).len(),
+            2,
+            "{target}"
+        );
+    }
 }

@@ -51,6 +51,7 @@ fn application(path: String, body: Node, code: &str) -> Application {
         has_class_literal |= node.kind() == "class_literal";
         if matches!(node.kind(), "type_identifier" | "scoped_type_identifier") {
             mentioned.insert(code[node.byte_range()].to_string());
+            continue;
         }
         stack.extend(node.named_children(&mut node.walk()));
     }
@@ -170,18 +171,12 @@ fn applications<'a>(files: &'a [TypedFileRecord], roots: &RootResources<'a>) -> 
     let mut found = Vec::new();
     for file in files.iter().filter(|f| !is_test(&f.file_path)) {
         for (class, application) in &file.declared_types.applications {
-            // `@Path` can stand on the interface of a named class.
-            let named = application.mentioned.iter().filter_map(|name| {
-                let (declaring, path) = resolve(name, file, &index)?;
-                let supertypes = constants::supertypes(&path, declaring, &index);
-                let is_named = |(file, class): &TypeAt| {
-                    let is =
-                        |f: &TypedFileRecord, path: &str| f.file_path == *file && path == *class;
-                    is(declaring, &path) || supertypes.iter().any(|(f, path)| is(f, path))
-                };
-                roots.iter().map(|(_, r)| *r).find(is_named)
-            });
-            let named: BTreeSet<_> = named.collect();
+            let named: BTreeSet<TypeAt> = application
+                .mentioned
+                .iter()
+                .filter_map(|name| resolve(name, file, &index))
+                .flat_map(|(file, path)| resources_of(file, &path, roots, &index))
+                .collect();
             found.push(Served {
                 file: &file.file_path,
                 path: path_text(&application.path, class, file, files, &index),
@@ -191,6 +186,24 @@ fn applications<'a>(files: &'a [TypedFileRecord], roots: &RootResources<'a>) -> 
         }
     }
     found
+}
+
+/// The root resource that the type `path` is, else those that it implements or extends.
+fn resources_of<'a>(
+    file: &'a TypedFileRecord,
+    path: &str,
+    roots: &RootResources<'a>,
+    index: &TypeIndex<'a>,
+) -> Vec<TypeAt<'a>> {
+    let root = |file: &TypedFileRecord, path: &str| {
+        let mut resources = roots.iter().map(|(_, resource)| *resource);
+        resources.find(|r| *r == (file.file_path.as_str(), path))
+    };
+    if let Some(own) = root(file, path) {
+        return vec![own];
+    }
+    let supertypes = constants::supertypes(path, file, index).into_iter();
+    supertypes.filter_map(|(f, path)| root(f, path)).collect()
 }
 
 /// `Paths.REST + "/*"` -> `rest`.
@@ -225,7 +238,7 @@ fn serving<'a>(
     let is_in_module = |a: &Served| module_root(a.file) == module;
     let reachable: Vec<&Served> = applications
         .iter()
-        .filter(|a| is_in_module(a) || own.is_some() && service(a.file) == own)
+        .filter(|a| service(a.file) == own && (own.is_some() || is_in_module(a)))
         .collect();
     let has_own = reachable.iter().any(|a| is_in_module(a));
     let is_near = |a: &Served| !has_own || is_in_module(a);

@@ -118,6 +118,29 @@ fn implementations_other_modules_and_namesakes() {
         ("beta/api/src/main/java/com/x/Orders.java", ORDERS),
     ]);
     assert_eq!(got, ["/a/items", "/b/orders"]);
+    // A named class counts itself, else with every interface; a qualified name is no other class.
+    let (a, b) = (
+        app("A", "\"/v1\"", &class("com.x.old.Items")),
+        app("B", "\"/v2\"", &class("Both")),
+    );
+    let got = uris(&[
+        ("beta/src/main/java/com/x/A.java", &a),
+        ("beta/src/main/java/com/x/B.java", &b),
+        ("beta/src/main/java/com/x/Items.java", api),
+        (
+            "beta/src/main/java/com/x/Orders.java",
+            &ORDERS.replace("class", "interface"),
+        ),
+        (
+            "beta/src/main/java/com/x/Both.java",
+            "class Both implements Items, Orders {}",
+        ),
+        (
+            "beta/src/main/java/com/x/old/Items.java",
+            &format!("package com.x.old;\n{ITEMS}"),
+        ),
+    ]);
+    assert_eq!(got, ["/v1/items", "/v2/items", "/v2/orders"]);
     let (a, b) = (
         app("A", "\"/v1\"", &class("V1.Items")),
         app("B", "\"/v2\"", &class("V2.Items")),
