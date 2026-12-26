@@ -1,4 +1,5 @@
-//! The constructors of records and those that Lombok adds, which only set fields.
+//! The constructors of records and those that Lombok adds, which only set fields, and the classes
+//! whose constructor the framework calls.
 
 use models::ir::syntax::DeclaredTypes;
 use tree_sitter::Node;
@@ -11,6 +12,17 @@ use crate::extraction::{
 const ALL_FIELDS: &[&str] = &["@AllArgsConstructor", "@Value"];
 const REQUIRED_FIELDS: &[&str] = &["@RequiredArgsConstructor", "@Data", "@Value"];
 
+const MANAGED: &[&str] = &[
+    "@Component",
+    "@Service",
+    "@Repository",
+    "@Controller",
+    "@RestController",
+    "@Configuration",
+    "@Named",
+    "@Singleton",
+];
+
 /// Records the fields that each generated constructor sets, in the order of its parameters.
 pub fn record(nodes: &[Node], code: &str, types: &mut DeclaredTypes) {
     for node in nodes {
@@ -19,6 +31,9 @@ pub fn record(nodes: &[Node], code: &str, types: &mut DeclaredTypes) {
             "class_declaration" => of_class(*node, code),
             _ => continue,
         };
+        if has_annotation(*node, code, |a| MANAGED.iter().any(|m| is_named(a, m))) {
+            types.managed.insert(type_path(*node, code));
+        }
         if !found.is_empty() {
             let path = type_path(*node, code);
             types.generated_constructors.insert(path, found);

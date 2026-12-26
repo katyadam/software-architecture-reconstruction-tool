@@ -131,7 +131,7 @@ fn is_hidden<'a>(
 
 /// Whether a supertype of `path`, or of an anonymous class around it, other than `owner` has a
 /// field `name` that `path` inherits.
-fn inherits<'a>(
+pub(super) fn inherits<'a>(
     path: &str,
     name: &str,
     owner: (&str, &str),

@@ -1,6 +1,6 @@
 //! What the constructors of a class and those that they call do to the fields.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use models::{
     ParsedCallStatement, ParsedCallable,
@@ -8,8 +8,9 @@ use models::{
         ast::{Expr, Stmt},
         project::TypedFileRecord,
     },
+    placeholders::names_secret,
 };
-use statix::{objects::Env, strings::is_number};
+use statix::{java::parser::parse_expression, objects::Env, strings::is_number};
 
 use super::{
     Class, Finder, Names,
@@ -52,6 +53,9 @@ impl<'a> Finder<'a, '_> {
             Constructor::Unsure => {}
             Constructor::Generated(fields) => {
                 self.run_parents(class, made, left);
+                if arguments.is_some() {
+                    self.set_declared(class, made);
+                }
                 let texts = arguments.map_or(&[][..], |a| &a.texts).iter();
                 let set = fields.iter().zip(texts);
                 self.set_fields(class, set.map(|(f, t)| (f.clone(), t.clone())), made);
@@ -126,18 +130,33 @@ impl<'a> Finder<'a, '_> {
     ) {
         let file = class.0;
         match other_constructor(file, &constructor.metadata.hash) {
-            None => self.run_parents(class, made, left),
+            None => {
+                self.run_parents(class, made, left);
+                self.set_declared(class, made);
+            }
             Some(call) => {
                 let arguments = self.texts((file, call), Some(constructor), passed);
-                let classes = match call.metadata.function_name.starts_with("this") {
-                    true => vec![class],
-                    false => self.objects.parents(class),
-                };
-                for class in classes {
-                    self.run(class, Some(&arguments), made, left);
+                if call.metadata.function_name.starts_with("this") {
+                    return self.run(class, Some(&arguments), made, left);
                 }
+                for parent in self.objects.parents(class) {
+                    self.run(parent, Some(&arguments), made, left);
+                }
+                self.set_declared(class, made);
             }
         }
+    }
+
+    /// Gives the fields of `class` the values that they are declared with.
+    fn set_declared(&self, class: Class<'a>, made: &mut Made) {
+        let declared = class.0.declared_types.constants.get(class.1);
+        let set = fields_of(class).map(|field| {
+            let source = declared.and_then(|values| parse_expression(values.get(field)?));
+            let value = source.map(|source| self.evaluate.value(class.0, &source, &Env::new()));
+            let text = value.as_ref().and_then(text_of);
+            (field.to_string(), text.filter(|text| !is_number(text)))
+        });
+        self.set_fields(class, set, made);
     }
 
     fn set_fields(
@@ -149,7 +168,8 @@ impl<'a> Finder<'a, '_> {
         let key = (class.0.file_path.clone(), class.1.to_string());
         let own = made.fields.entry(key).or_default();
         for (field, text) in fields {
-            match text.filter(|_| !self.objects.is_reset(class, &field)) {
+            let is_sure = !names_secret(&field) && !self.objects.is_reset(class, &field);
+            match text.filter(|_| is_sure) {
                 Some(text) => own.insert(field, text),
                 None => own.remove(&field),
             };
@@ -160,6 +180,7 @@ impl<'a> Finder<'a, '_> {
     /// that only the classes above it can.
     pub fn fields_seen(&self, class: Class<'a>, made: &Made, hidden: bool) -> Names {
         let mut seen = Names::new();
+        let mut hiding = BTreeSet::new();
         let mut above = vec![class];
         let mut left = MAX_CHAIN;
         while let (Some((file, path)), Some(next)) = (above.pop(), left.checked_sub(1)) {
@@ -170,10 +191,14 @@ impl<'a> Finder<'a, '_> {
             };
             let key = (file.file_path.clone(), path.to_string());
             for (field, text) in made.fields.get(&key).into_iter().flatten() {
-                if is_seen(field) {
+                if is_seen(field) && !hiding.contains(field.as_str()) {
                     seen.entry(field.clone()).or_insert_with(|| text.clone());
                 }
             }
+            // Also one without a known value hides that of a class above.
+            hiding.extend(fields_of((file, path)));
+            let constants = file.declared_types.constants.get(path).into_iter();
+            hiding.extend(constants.flatten().map(|(field, _)| field.as_str()));
             above.extend(self.objects.parents((file, path)));
         }
         seen

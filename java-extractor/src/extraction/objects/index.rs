@@ -19,7 +19,7 @@ use models::{
 use super::{Class, constructors::Made};
 use crate::extraction::{
     calls::targets::{
-        Callers, Method, class_of, declared, is_same_type, last_part, paths_of, simple_name,
+        Callers, Method, class_of, declared, fits, is_same_type, last_part, paths_of, simple_name,
     },
     constants::supertypes,
     restcalls::evaluation::url_sources::is_in_one_class,
@@ -140,15 +140,24 @@ impl<'a> Objects<'a> {
             return true;
         }
         let name = simple_name(&method.metadata.name);
-        let is_own = |m: &&ParsedCallable| {
-            class_of(&m.metadata) == last_part(made.1)
-                && simple_name(&m.metadata.name) == name
-                && m.metadata.parameters.len() == method.metadata.parameters.len()
-        };
+        let types = method.metadata.parameters.iter();
+        let types: Vec<_> = types.map(|p| p.datatype.as_deref()).collect();
         let calls_it = format!("super.{name}(");
-        let mut calls = made.0.call_statements.iter();
-        made.0.callables.iter().find(is_own).is_none()
-            || calls.any(|call| call.metadata.function_name.starts_with(&calls_it))
+        let overrides = |(file, path): Class<'a>| {
+            let is_own = |m: &ParsedCallable| {
+                class_of(&m.metadata) == last_part(path)
+                    && simple_name(&m.metadata.name) == name
+                    && fits(&m.metadata.parameters, &types)
+            };
+            let mut calls = file.call_statements.iter();
+            file.callables.iter().any(is_own)
+                && !calls.any(|call| call.metadata.function_name.starts_with(&calls_it))
+        };
+        let mut below = self.subclasses(class).into_iter().filter(|other| {
+            is_same_type(*other, made)
+                || (self.subclasses(*other).iter()).any(|c| is_same_type(*c, made))
+        });
+        !below.any(overrides)
     }
 
     /// Can something else than its constructors set the field `name` of `class`?

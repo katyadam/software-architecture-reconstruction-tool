@@ -7,9 +7,12 @@ mod named;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use models::ir::{
-    origins::{Files, add},
-    project::TypedFileRecord,
+use models::{
+    ir::{
+        origins::{Files, add},
+        project::TypedFileRecord,
+    },
+    placeholders::without_secrets,
 };
 use statix::objects::{Evaluate, FindObjects, MadeObject, Object};
 
@@ -69,7 +72,8 @@ impl<'a> Finder<'a, '_> {
                 let field = name.rsplit('.').next().unwrap_or(name);
                 is_usable(field, text, &method.0.file_path)
             });
-            let object = names.into_iter().map(|(name, text)| (name, vec![text]));
+            let names = names.into_iter();
+            let object = names.map(|(name, text)| (name, vec![without_secrets(&text)]));
             add(&mut found, object.collect(), origins.clone());
         }
         drop_unknown(&mut found);
@@ -81,7 +85,10 @@ impl<'a> Finder<'a, '_> {
 /// Drops the objects of which nothing is known if the same module makes a known one, like a URL
 /// with an unknown host beside one with a known host.
 fn drop_unknown(found: &mut Vec<MadeObject>) {
-    let module = |path: &String| path.split("/src/").next().map(str::to_string);
+    let module = |path: &String| match format!("/{path}").split_once("/src/") {
+        Some((module, _)) => Some(module.to_string()),
+        None => path.rsplit_once('/').map(|(folder, _)| folder.to_string()),
+    };
     let modules = |files: &Files| files.iter().filter_map(module).collect::<BTreeSet<_>>();
     let is_known = |object: &Object| !object.is_empty();
     let known = found.iter().filter(|(object, _)| is_known(object));

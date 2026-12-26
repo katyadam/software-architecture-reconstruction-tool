@@ -200,3 +200,76 @@ fn argument_and_object_of_one_call() {
     urls.sort();
     assert_eq!(urls, ["http://a/x", "http://b/y"]);
 }
+
+#[test]
+fn values_that_do_not_belong_to_the_field() {
+    let twice =
+        "class S { <F> private String base = \"a\"; S() { } S(String b) { base = b; } <USE> }";
+    let parent = "class P { protected String base; P(String b) { base = b; } }";
+    let hiding = "class S extends P { <F> String base; S() { super(\"p\"); } <USE> }";
+    let load = "class S { <F> String base; S(String b) { base = b; } <USE> }";
+    for (code, values) in [
+        (
+            format!("{twice} class M {{ S a = new S(); S b = new S(\"b\"); }}"),
+            &["a", "b"][..],
+        ),
+        (
+            format!("{parent} {hiding} class M {{ S s = new S(); }}"),
+            &["{base}"],
+        ),
+        // Runs on neither, but on the object of the subclass that does not override it.
+        (
+            format!(
+                "{load} class T extends S {{ T(String b) {{ super(b); }} void load() {{ }} }} class U extends T {{ U(String b) {{ super(b); }} }} class M {{ S s = new U(\"u\"); S t = new S(\"s\"); }}"
+            ),
+            &["s"],
+        ),
+        (
+            format!(
+                "{load} class T extends S {{ T(String b) {{ super(b); }} void load(int n) {{ }} }} class M {{ S s = new T(\"t\"); }}"
+            ),
+            &["t"],
+        ),
+        // The framework makes one too.
+        (
+            format!("@Component {load} class T extends S {{ T(String b) {{ super(b); }} }}"),
+            &["{base}"],
+        ),
+        // Which `of` runs on which object is not known.
+        (
+            format!(
+                "{load} class F {{ String h; F(String h) {{ this.h = h; }} S of(String p) {{ return new S(h + p); }} }} class M {{ void go() {{ new F(\"a\").of(\"x\"); new F(\"b\").of(\"y\"); }} }}"
+            ),
+            &["{base}"],
+        ),
+    ] {
+        check(&code, values);
+    }
+}
+
+#[test]
+fn secrets_stay_out() {
+    for (constructor, call, expected) in [
+        (
+            "S(String b, String token) { base = b + \"/a?k=\" + token; }",
+            "new S(\"http://beta:80\", \"S3CRET\")",
+            "http://beta:80/a?k={value}/items",
+        ),
+        (
+            "S(String b) { base = b; }",
+            "new S(\"http://me:S3CRET@beta:80\")",
+            "http://beta:80/items",
+        ),
+    ] {
+        let code = format!(
+            "class S {{ <F> String base; {constructor} <USE> }} class M {{ S s = {call}; }}"
+        );
+        assert_eq!(found(&code, &[])[0], [expected], "{code}");
+    }
+}
+
+#[test]
+fn field_of_an_anonymous_class_hides_the_one_around_it() {
+    let code = "class Job { protected String base; } class S { <F> String base; S(String b) { base = b; } Job job() { return new Job() { <USE> }; } } class M { S s = new S(\"o\"); }";
+    check(code, &["{base}"]);
+}

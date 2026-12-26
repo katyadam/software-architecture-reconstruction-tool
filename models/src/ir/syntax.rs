@@ -65,6 +65,8 @@ pub struct DeclaredTypes {
     /// Dotted type path -> the fields that each constructor sets that the code does not show, in
     /// the order of its parameters. Java only.
     pub generated_constructors: BTreeMap<String, Vec<Vec<String>>>,
+    /// Dotted paths of the types that the framework makes an object of. Java only.
+    pub managed: BTreeSet<String>,
     /// Fields declared here (`Outer.field`) that not every subclass inherits: `true` for private
     /// ones, `false` for those only the package sees. Java only.
     pub uninherited: BTreeMap<String, bool>,

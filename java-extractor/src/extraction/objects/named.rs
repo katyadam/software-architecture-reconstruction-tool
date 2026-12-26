@@ -1,10 +1,16 @@
 //! The objects that a method calls by a name or where it makes them, for calls that also pass a
 //! value: `new Client("http://beta").load("/items")`.
 
-use models::{AssignmentKey, ParsedCallStatement, Scope, ir::project::TypedFileRecord};
+use models::{
+    AssignmentKey, ParsedCallStatement, ParsedCallable, Scope, ir::project::TypedFileRecord,
+};
 use statix::call_site::count_bindings;
 
-use super::{Class, Finder, Names, constructors::Made, index::method_in};
+use super::{
+    Class, Finder, Names,
+    constructors::Made,
+    index::{class_around, method_in},
+};
 use crate::{
     extraction::calls::targets::{Method, last_part},
     parsing::calls::split_receiver_and_name,
@@ -101,7 +107,10 @@ fn maker_of_field<'a>(name: &str, (file, path): Class<'a>) -> Option<&'a ParsedC
         .iter()
         .filter(|(key, a)| is_set(key) && !a.value.is_empty());
     let (_, only) = set.next().filter(|_| set.next().is_none())?;
-    let makers = file.callables.iter().filter(|c| c.metadata.is_constructor);
+    let is_own = |c: &&ParsedCallable| {
+        c.metadata.is_constructor && class_around((file, c)).is_some_and(|(_, own)| own == path)
+    };
+    let makers = file.callables.iter().filter(is_own);
     let mut makers = makers.filter_map(|c| creation(&only.value, file, Some(&c.metadata.hash)));
     makers.next()
 }

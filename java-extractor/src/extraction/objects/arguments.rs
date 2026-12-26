@@ -9,6 +9,7 @@ use models::{
         language_rules::CallIn,
         origins::{Files, add},
     },
+    placeholders::names_secret,
 };
 use statix::{
     java::parser::parse_expression,
@@ -22,7 +23,8 @@ use super::{
     index::{MadeBy, class_around, method_in},
 };
 use crate::extraction::{
-    calls::targets::Method, restcalls::evaluation::service_lookup::ServiceLookups,
+    calls::targets::Method, constants::inherits,
+    restcalls::evaluation::service_lookup::ServiceLookups,
 };
 
 /// The arguments of one call, with the text of each that is known and its type.
@@ -43,15 +45,16 @@ impl<'a> Finder<'a, '_> {
             return made.clone();
         }
         let mut classes = self.objects.subclasses(class);
-        // An abstract class: nobody makes it, but its subclasses.
-        if classes.is_empty() || !self.objects.makers(class).is_empty() {
+        // Else nobody makes it, but its subclasses.
+        let is_managed = class.0.declared_types.managed.contains(class.1);
+        if classes.is_empty() || is_managed || !self.objects.makers(class).is_empty() {
             classes.push(class);
         }
         let mut found = Vec::new();
         for class in classes {
             let makers = self.objects.makers(class);
             let mut made = Vec::new();
-            if makers.is_empty() {
+            if makers.is_empty() || class.0.declared_types.managed.contains(class.1) {
                 let own = Files::from([class.0.file_path.clone()]);
                 made.push((self.construct(class, None), vec![own]));
             }
@@ -121,6 +124,11 @@ impl<'a> Finder<'a, '_> {
         if objects.iter().all(|(names, _)| names.is_empty()) {
             return passed;
         }
+        // Which call runs on which object is not known: each alone.
+        if objects.len() > 1 && passed.len() > 1 {
+            objects.extend(passed);
+            return objects;
+        }
         let mut both = Vec::new();
         for (names, files) in &objects {
             for (arguments, others) in &passed {
@@ -144,7 +152,10 @@ impl<'a> Finder<'a, '_> {
             if !types.anonymous.contains_key(hash) {
                 names.insert(format!("this.{field}"), text.clone());
             }
-            if !is_bound(&field) {
+            let (file, index) = (method.0, &self.objects.index);
+            let is_hidden =
+                types.anonymous.contains_key(hash) && inherits(hash, &field, ("", ""), file, index);
+            if !is_bound(&field) && !is_hidden {
                 names.insert(field, text);
             }
         }
@@ -187,6 +198,7 @@ impl<'a> Finder<'a, '_> {
 /// The known ones of `arguments` by the parameters of `method`.
 pub(super) fn by_name(method: &Callable, arguments: &Arguments) -> Names {
     let named = method.parameters.iter().zip(&arguments.texts);
+    let named = named.filter(|(p, _)| !names_secret(&p.name));
     let known = named.filter_map(|(p, text)| Some((p.name.clone(), text.clone()?)));
     known.collect()
 }
