@@ -6,7 +6,8 @@ pub fn extract_invoked_object(call: &str) -> Option<&str> {
 
 /// Splits `receiver.name(args)` into `(receiver, name)`, matching the final
 /// argument list's parens so chained receivers (`a.get().uri(x)`) stay whole.
-/// Receiver is `""` for an unqualified call. Parens in string literals are skipped.
+/// Receiver is `""` for an unqualified call. Parens in string and character literals
+/// are skipped.
 pub fn split_receiver_and_name(call: &str) -> Option<(&str, &str)> {
     let open = final_args_open_paren(call)?;
     let callee = call[..open].trim_end();
@@ -16,6 +17,8 @@ pub fn split_receiver_and_name(call: &str) -> Option<(&str, &str)> {
     }
 }
 
+const TEXT_BLOCK: &str = "\"\"\"";
+
 /// Byte index of the `(` matching the trailing `)` of `call`.
 fn final_args_open_paren(call: &str) -> Option<usize> {
     let call = call.trim_end();
@@ -24,12 +27,24 @@ fn final_args_open_paren(call: &str) -> Option<usize> {
     }
     let bytes = call.as_bytes();
     let mut depth = 0usize;
-    let mut in_string = false;
-    for i in (0..bytes.len()).rev() {
-        match bytes[i] {
-            b'"' if i == 0 || bytes[i - 1] != b'\\' => in_string = !in_string,
-            b')' if !in_string => depth += 1,
-            b'(' if !in_string => {
+    let mut quote = None;
+    let mut end = bytes.len();
+    while let Some(i) = end.checked_sub(1) {
+        end = i;
+        match (quote, bytes[i]) {
+            (None, _) if bytes[..=i].ends_with(TEXT_BLOCK.as_bytes()) => {
+                let mut before = call[..i - 2].rmatch_indices(TEXT_BLOCK);
+                end = before.find(|(at, _)| !call[..*at].ends_with('\\'))?.0;
+            }
+            // Backwards, the first quote without a `\` is the opening one.
+            (Some(open), byte) => {
+                if byte == open && (i == 0 || bytes[i - 1] != b'\\') {
+                    quote = None;
+                }
+            }
+            (None, byte @ (b'"' | b'\'')) => quote = Some(byte),
+            (None, b')') => depth += 1,
+            (None, b'(') => {
                 depth = depth.checked_sub(1)?;
                 if depth == 0 {
                     return Some(i);
@@ -84,6 +99,22 @@ mod tests {
             split("t.getForObject(\"http://x/(y\" + f(a, g(b)), X.class)"),
             Some(("t", "getForObject"))
         );
+    }
+
+    #[test]
+    fn quotes_in_literals() {
+        for argument in [
+            r#""a" + '"'"#,
+            "'('",
+            r"')' + '\\'",
+            r#""it's (" + '\''"#,
+            r#""""{"a": "it's ("}""", "", ')'"#,
+            r#""""a \""" (""""#,
+            r#"größe + "ö""#,
+            r#""a\"(" + "b\\""#,
+        ] {
+            assert_eq!(split(&format!("t.get({argument})")), Some(("t", "get")));
+        }
     }
 
     #[test]

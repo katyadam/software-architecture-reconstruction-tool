@@ -1,11 +1,10 @@
 //! The type declaring an annotated method.
 
 use models::ir::syntax::DeclaredTypes;
+use statix::util::node_text_without_comments;
 use tree_sitter::Node;
 
-use crate::extraction::endpoints::annotations::{
-    get_annotations_from_modifiers, is_named, strip_comments,
-};
+use crate::extraction::endpoints::annotations::{get_annotations_from_modifiers, is_named};
 
 pub(crate) const TYPE_KINDS: &[&str] = &[
     "class_declaration",
@@ -85,8 +84,9 @@ fn constants_of(field: Node, code: &str) -> Vec<(String, String)> {
     field
         .children_by_field_name("declarator", &mut field.walk())
         .filter_map(|d| {
-            let text = |part| Some(&code[d.child_by_field_name(part)?.byte_range()]);
-            Some((text("name")?.to_string(), strip_comments(text("value")?)))
+            let part = |field| d.child_by_field_name(field);
+            let text = |field| part(field).map(|n| node_text_without_comments(n, code));
+            Some((text("name")?, text("value")?))
         })
         .collect()
 }

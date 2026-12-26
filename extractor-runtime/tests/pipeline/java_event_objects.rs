@@ -69,6 +69,27 @@ fn an_object_is_sent_if_a_sender_takes_its_type() {
 }
 
 #[test]
+fn a_cast_tells_the_class_that_is_passed() {
+    let send = "void go(Object o) { rabbit.convertAndSend(key(), o); }";
+    for (caller, expected) in [
+        (
+            "void run(Object e) { Object x = e; go((PriceChange) x); }",
+            &SENT[..],
+        ),
+        (
+            "void run() { Event e = new Other(1L); go(e); }",
+            &["lib/src/main/java/lib/Outbox.java: Other"],
+        ),
+    ] {
+        assert_eq!(
+            with_sender(&format!("{send} {caller}")),
+            expected,
+            "{caller}"
+        );
+    }
+}
+
+#[test]
 fn an_object_that_no_sender_takes_is_not_sent() {
     for method in [
         "void go(Event e) { log.info(e); }",
