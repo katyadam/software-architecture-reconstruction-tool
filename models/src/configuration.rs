@@ -55,6 +55,15 @@ impl BaseMatch {
     pub fn rank(&self) -> (bool, usize, Reverse<usize>) {
         (self.below, self.depth, Reverse(self.distance))
     }
+
+    /// If the project itself is `base`, its directory there, not a package of that name in it.
+    fn from_the_root(self, base: &str, file: &str) -> Self {
+        let root = self.end.saturating_sub(self.distance);
+        match match_from(base, &file[..root], || root) {
+            Some(BaseMatch { start, end, .. }) if self.below => Self { start, end, ..self },
+            _ => self,
+        }
+    }
 }
 
 /// `base` in `file` by whole path components. The base may be a fragment of the path, unless
@@ -63,7 +72,11 @@ impl BaseMatch {
 /// below it goes first, see also `project_root::is_foreign`.
 pub fn base_match(base: &str, file: &str) -> Option<BaseMatch> {
     let root = || file.len() - project_root::below(file).len();
-    match_from(base, file, root).filter(|m| m.below || !project_root::is_foreign(base))
+    let found = match_from(base, file, root)?;
+    if project_root::is_foreign(base) {
+        return found.below.then_some(found);
+    }
+    Some(found.from_the_root(base, file))
 }
 
 /// `base_match` where the first `root` bytes of `file` lead to the project.
@@ -296,6 +309,19 @@ mod tests {
             assert_eq!(owner_in(root, "alpha/x.py", &nested), Some("alpha"));
             assert_eq!(owner_in(root, "x.py", &["beta", "."]), Some("."));
         }
+    }
+
+    #[test]
+    fn a_package_does_not_hide_the_directory_of_the_service() {
+        let file = "/w/cart/src/test/java/com/cart/A.java";
+        let start = |base: &str| {
+            let found = match_from(base, file, || "/w/cart/".len())?;
+            Some(&file[found.from_the_root(base, file).end..])
+        };
+        assert_eq!(start("cart"), Some("/src/test/java/com/cart/A.java"));
+        assert_eq!(start("src"), Some("/test/java/com/cart/A.java"));
+        assert_eq!(start("/w/cart"), Some("/src/test/java/com/cart/A.java"));
+        assert_eq!(start("."), Some(file));
     }
 
     #[test]

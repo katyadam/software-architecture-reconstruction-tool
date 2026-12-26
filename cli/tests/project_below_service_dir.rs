@@ -11,23 +11,24 @@ const BETA: &str = "package main\n\nimport \"github.com/segmentio/kafka-go\"\n\n
     func main() {\n\tr := kafka.NewReader(kafka.ReaderConfig{Topic: \"orders\"})\n\t\
     r.ReadMessage(nil)\n}\n";
 
-/// Message links of a project with these files at `root`; `beta` lies at its base directory.
-fn links(root: &str, beta: &str, files: &[(&str, &str)]) -> Vec<(String, String)> {
+/// Message links of a project with these files at `root`; the bases are those of `alpha` and `beta`.
+fn links(root: &str, bases: [&str; 2], files: &[(&str, &str)]) -> Vec<(String, String)> {
     let tmp = tempfile::tempdir().expect("tempdir");
     let write = |path: &Path, text: &str| {
         fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         fs::write(path, text).expect("write");
     };
+    fs::create_dir(tmp.path().join("run")).expect("mkdir");
     for (path, text) in files {
-        write(&tmp.path().join(root).join(path), text);
+        write(&tmp.path().join("run").join(root).join(path), text);
     }
     let config = serde_json::json!({"service_descriptions": [
-        {"name": "alpha", "base_dir_path": "alpha", "urls": []},
-        {"name": "beta", "base_dir_path": beta, "urls": []}]});
+        {"name": "alpha", "base_dir_path": bases[0], "urls": []},
+        {"name": "beta", "base_dir_path": bases[1], "urls": []}]});
     write(&tmp.path().join("config.json"), &config.to_string());
     let run = Command::new(env!("CARGO_BIN_EXE_cli"))
-        .current_dir(tmp.path())
-        .args(["-p", root, "-c", "config.json", "-o", "out"])
+        .current_dir(tmp.path().join("run"))
+        .args(["-p", root, "-c", "../config.json", "-o", "../out"])
         .output()
         .expect("cli runs");
     assert!(run.status.success(), "{root}: {run:?}");
@@ -53,7 +54,7 @@ fn the_folder_of_the_project_owns_nothing() {
         ("beta/main.go", BETA),
     ];
     for root in ["shop", "alpha", "beta", "beta/shop"] {
-        assert_eq!(links(root, "beta", &files), [link()], "{root}");
+        assert_eq!(links(root, ["alpha", "beta"], &files), [link()], "{root}");
     }
 }
 
@@ -67,8 +68,18 @@ fn a_project_that_is_the_service_keeps_its_files() {
         ("worker/main.go", BETA),
     ];
     for root in ["alpha", "alpha/"] {
-        assert_eq!(links(root, "alpha/worker", &files), [link()], "{root}");
+        assert_eq!(
+            links(root, ["alpha", "alpha/worker"], &files),
+            [link()],
+            "{root}"
+        );
         // `worker` is a directory of the project, too: the project stays the service.
-        assert_eq!(links(root, "worker", &files[1..]), [link()], "{root}");
+        assert_eq!(
+            links(root, ["alpha", "worker"], &files[1..]),
+            [link()],
+            "{root}"
+        );
     }
+    let bases = ["../alpha", "../alpha/worker"];
+    assert_eq!(links("../alpha", bases, &files), [link()]);
 }

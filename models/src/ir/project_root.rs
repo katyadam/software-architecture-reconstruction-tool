@@ -37,7 +37,9 @@ fn foreign(root: &Path, bases: &[&str]) -> Vec<String> {
     // Without a slash or `.` at its end.
     let path = root.components().collect::<PathBuf>();
     let path = path.to_string_lossy();
-    let inside = |base: &str| !is_rooted(base, &path) && root.join(base).exists();
+    // `../shop` leads out of the project and back.
+    let inside =
+        |base: &str| !is_rooted(base, &path) && !base.contains("..") && root.join(base).exists();
     let is_foreign = |base: &&&str| {
         let above = match_from(base, &path, || path.len()).filter(|m| m.end > 0);
         above.is_some_and(|m| !is_rooted(base, &path) && (m.end < path.len() || inside(base)))
