@@ -566,3 +566,21 @@ fn equal_segment_beats_a_word_beside_a_hole() {
         vec![("/orders/users".into(), MatchTag::Suffix)]
     );
 }
+
+#[test]
+fn application_path_can_be_left_out() {
+    let order = svc("ts-order-service", 12031);
+    let e = Endpoint {
+        uri: "/ctx/rest/orders/{id}".into(),
+        application_paths: vec!["/rest".into()],
+        ..Default::default()
+    };
+    let eps = [(endpoint(e, ServiceId(order.name.clone())), order)];
+    let is_found = |target: &str| !found(&call(HttpMethod::GET, target), &eps).is_empty();
+    assert!(is_found("http://proxy/ctx/rest/orders/7"));
+    assert!(is_found("http://proxy/ctx/orders/7"));
+    assert!(!is_found("http://proxy/ctx/api/orders/7"));
+    assert!(!is_found("http://proxy/orders/7"));
+    assert!(covers("/ctx/orders/**", &eps[0].0));
+    assert!(!covers("/orders/**", &eps[0].0));
+}

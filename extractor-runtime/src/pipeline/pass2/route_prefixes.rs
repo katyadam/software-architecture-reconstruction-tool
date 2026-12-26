@@ -580,7 +580,7 @@ mod tests {
         facts: Vec<(usize, Vec<RouteFact>)>,
         g: &ImportGraph,
     ) -> Chains {
-        resolve_with_facts(&mut files, &facts, g);
+        resolve_with_facts(&mut files, &facts, g, &[]);
         let mut out: Chains = files
             .iter()
             .flat_map(|f| {
@@ -1098,7 +1098,7 @@ mod tests {
             .collect();
         let g = graph(&[]);
         let walk = || {
-            let r = Resolver::new(&files, &facts, &g);
+            let r = Resolver::new(&files, &facts, &g, &[]);
             let chains = r.prefixes(0, "", "r0", &mut vec![]);
             (r.steps.get(), chains)
         };

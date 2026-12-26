@@ -13,6 +13,7 @@ mod grpc_services;
 mod http_wrappers;
 mod identification;
 mod inline_url_helpers;
+mod java_applications;
 mod java_class_constants;
 mod java_event_objects;
 mod java_field_base_url;

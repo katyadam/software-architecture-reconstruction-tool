@@ -67,10 +67,9 @@ pub fn candidates<'a>(
     let mut found: Vec<Found> = scope
         .iter()
         .filter_map(|e| {
-            paths(e).find_map(|path| {
-                let s = segments(path);
-                match_tag(&c, &s, leading_hole, host_known).map(|t| (*e, t, s))
-            })
+            served_segments(e)
+                .into_iter()
+                .find_map(|s| match_tag(&c, &s, leading_hole, host_known).map(|t| (*e, t, s)))
         })
         .collect();
     let is_sure = |s: &[&str]| has_evidence(&c, s, host_known);
@@ -177,19 +176,22 @@ pub fn path(p: &ConnectionPoint) -> &str {
     }
 }
 
-/// The path of an endpoint, then without that of its application: a proxy or a base url that is
-/// not known can add it.
-fn paths(e: &ConnectionPoint) -> impl Iterator<Item = &str> {
-    let uri = path(e);
+/// Path segments of an endpoint, then those without the path of its application: a proxy or a
+/// base url that is not known can add it.
+fn served_segments(e: &ConnectionPoint) -> Vec<Vec<&str>> {
+    let full = segments(path(e));
     let applications = match &e.element {
         CodeElement::Endpoint(endpoint) => endpoint.application_paths.as_slice(),
         _ => &[],
     };
-    let bare = applications
-        .iter()
-        .filter_map(|application| uri.strip_prefix(application.as_str()))
-        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
-    std::iter::once(uri).chain(bare)
+    let bare = applications.iter().filter_map(|application| {
+        let application = segments(application);
+        let mut places = full.windows(application.len().max(1));
+        let at = places.position(|place| place == application)?;
+        Some([&full[..at], &full[at + application.len()..]].concat())
+    });
+    let bare: Vec<_> = bare.collect();
+    std::iter::once(full).chain(bare).collect()
 }
 
 /// Copy of synthesizer `request_kind`: classify by the matched endpoint's
