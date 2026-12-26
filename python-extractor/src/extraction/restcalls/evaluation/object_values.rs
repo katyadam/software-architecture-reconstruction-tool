@@ -14,7 +14,7 @@ use statix::{
     matcher::CallableMatcher,
     objects::{Env, Evaluate},
     or_value::PASSED,
-    python::{matcher::PythonCallableMatcher, parser::KEYWORD},
+    python::{matcher::PythonCallableMatcher, own_class::OWN_CLASS, parser::KEYWORD},
     symbolic::{is_own_field, leaves},
 };
 
@@ -25,6 +25,7 @@ use super::{
     names::{Class, Method, Names},
     object_index::Setters,
     objects::{arguments_of, calls_in},
+    overrides::{class_text, has_replaced},
     scope::Scope,
 };
 
@@ -82,6 +83,8 @@ impl<'a> Values<'a, '_> {
             attributes: self.class_body(class, left),
             arguments: vec![],
         };
+        set_class(class, &mut made.attributes);
+        self.add_first_properties(class, &mut made.attributes, left);
         match self.names.method_of(class, INIT) {
             Some(init) => self.construct(init, args, &mut made, left),
             None if args.is_some_and(|args| !args.is_empty()) => {
@@ -98,6 +101,8 @@ impl<'a> Values<'a, '_> {
         self.set_by_methods(class, &mut made.attributes, left);
         self.forget_remade(class, &mut made.attributes);
         self.forget_unsure(class, &mut made.attributes);
+        set_class(class, &mut made.attributes);
+        self.add_properties(class, &mut made.attributes, left);
         made
     }
 
@@ -262,18 +267,30 @@ impl<'a> Values<'a, '_> {
 
     /// Drops the attributes that `class` sets in a way that is not read, and its properties.
     pub fn forget_unsure(&self, class: Class<'a>, attributes: &mut Env) {
+        let mut replaced = BTreeSet::new();
         for (file, class) in self.names.lineage(class) {
             let declared = &file.declared_types.classes[class];
             if declared.unread.contains(ALL_ATTRIBUTES) {
                 attributes.clear();
             }
             let methods = declared.methods.iter();
-            // A variable has no hash.
-            let methods = methods.filter(|(_, hashes)| hashes.iter().any(|h| !h.is_empty()));
-            let unsure = declared.unread.iter().chain(methods.map(|(name, _)| name));
+            // A variable has no hash, and hides the method of a base class.
+            let (methods, variables): (Vec<_>, Vec<_>) =
+                methods.partition(|(_, hashes)| hashes.iter().any(|h| !h.is_empty()));
+            let methods = methods.into_iter().map(|(name, _)| name);
+            let methods = methods.filter(|name| !replaced.contains(name));
+            let unsure = declared.unread.iter().chain(methods);
             let unsure: BTreeSet<_> = unsure.map(|name| field(name)).collect();
             attributes.retain(|name, _| !unsure.contains(own_name(name)));
+            replaced.extend(variables.into_iter().map(|(name, _)| name));
         }
+    }
+}
+
+/// Notes the class of an object of `class` where its methods depend on it.
+fn set_class(class: Class<'_>, attributes: &mut Env) {
+    if has_replaced(class) {
+        attributes.insert(OWN_CLASS.to_string(), typed(class_text(class)));
     }
 }
 
@@ -305,7 +322,7 @@ pub(super) fn either(left: Expr, right: Expr) -> Expr {
 }
 
 /// The attributes that `stmts` set.
-fn fields_set(stmts: &[Stmt]) -> BTreeSet<String> {
+pub(super) fn fields_set(stmts: &[Stmt]) -> BTreeSet<String> {
     let bound = statix::bindings::bound_names(stmts).into_iter();
     bound
         .filter(|name| is_own_field(name))

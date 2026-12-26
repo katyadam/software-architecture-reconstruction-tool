@@ -9,6 +9,7 @@ use statix::{bindings::count_bindings, expr::flatten_attr_to_dot_key, strings::u
 use super::{
     helpers::{Helper, simple_name},
     names::{Class, Names, is_same},
+    objects::function_around,
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
 
@@ -25,14 +26,10 @@ pub(super) struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// Classes with textually equal methods share the hash: the call can be in either.
     pub(super) fn of_caller(file: &'a TypedFileRecord, hash: &str) -> Self {
-        let classes = file.declared_types.classes.iter();
-        let mut owners = classes.filter(|(_, class)| class.has_method(hash));
-        let owner = owners.next().filter(|_| owners.next().is_none());
         Self {
             file,
-            class: owner.map(|(name, _)| (file, name.as_str())),
+            class: own_class(file, hash),
             helper: None,
             caller: file,
         }
@@ -137,6 +134,35 @@ impl<'a> Scope<'a> {
         match self.owner_of(variable, names) {
             Some(helper) => format!("{{{helper}().{name}}}"),
             None => format!("{{{name}}}"),
+        }
+    }
+}
+
+/// The class of `self` in the function `hash`, also in one inside a method. Classes with
+/// textually equal methods share the hash: the call can be in either.
+fn own_class<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<Class<'a>> {
+    let owner_of = |hash: &str| {
+        let classes = file.declared_types.classes.iter();
+        let mut owners = classes.filter(|(_, class)| class.has_method(hash));
+        let owner = owners.next()?;
+        let is_only = owners.next().is_none();
+        is_only.then_some((file, owner.0.as_str()))
+    };
+    let own = owner_of(hash);
+    if own.is_some() || file.declared_types.classes.is_empty() {
+        return own;
+    }
+    let mut callables = file.callables.iter();
+    let mut inner = callables.find(|c| c.metadata.hash == hash)?;
+    loop {
+        let mut parameters = inner.metadata.parameters.iter();
+        if parameters.any(|p| matches!(&p.name[..], "self" | "cls")) {
+            return None;
+        }
+        inner = function_around(file, inner)?.0;
+        let owner = owner_of(&inner.metadata.hash);
+        if owner.is_some() {
+            return owner;
         }
     }
 }

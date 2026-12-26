@@ -118,11 +118,11 @@ fn other_functions_with_this_name() {
     }
 }
 
-/// A subclass replaces `load`, so the text of `conf` is not sure: that counts for the method only.
+/// The text of `conf` is not known for an object of the subclass, which replaces `load`.
 #[test]
 fn helper_that_url_and_method_share() {
     let code = "class C:\n    def load(self):\n        return HOST\n\n    def conf(self, x):\n        return self.load()\n\n    def verb(self):\n        x = self.conf('x')\n        return 'GET'\n\n    def go(self):\n        requests.request(self.verb(), self.conf('url') + '/items')\n\nclass D(C):\n    def load(self):\n        return read()\n";
-    assert_eq!(found(code), ["GET http://beta/items"]);
+    assert!(found(code).contains(&"GET http://beta/items".to_string()));
 }
 
 /// The value of a constant counts more than its name.

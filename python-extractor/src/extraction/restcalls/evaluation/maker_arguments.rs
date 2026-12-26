@@ -206,7 +206,7 @@ fn is_inside(call: &ParsedCallStatement, function: &ParsedCallable) -> bool {
 }
 
 /// Can `value` depend on what a caller passes?
-fn is_open(value: &Expr) -> bool {
+pub(super) fn is_open(value: &Expr) -> bool {
     match value {
         Expr::Literal(text) => text.contains('{'),
         Expr::StructLiteral { fields, .. } => fields.iter().any(|(_, value)| is_open(value)),

@@ -3,6 +3,7 @@ pub mod env_lookup;
 pub mod imports;
 mod loop_values;
 pub mod matcher;
+pub mod own_class;
 pub mod parser;
 mod text_methods;
 

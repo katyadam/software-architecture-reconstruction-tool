@@ -325,7 +325,7 @@ fn one_of(left: Expr, right: Expr) -> Expr {
 }
 
 /// What `stmts` return, each with a byte of its statement.
-fn returns(stmts: &[Stmt]) -> Vec<(&Expr, u32)> {
+pub(super) fn returns(stmts: &[Stmt]) -> Vec<(&Expr, u32)> {
     let (mut found, mut at) = (Vec::new(), 0);
     for stmt in stmts {
         match stmt {

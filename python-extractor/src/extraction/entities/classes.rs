@@ -9,7 +9,11 @@ use statix::{
 };
 use tree_sitter::Node;
 
-use super::{attributes::mark_assigned, environment::environment_of};
+use super::{
+    attributes::mark_assigned,
+    environment::environment_of,
+    method_kinds::{is_abstract, is_property},
+};
 
 pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
     let mut types = DeclaredTypes {
@@ -42,8 +46,15 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
         for member in body.map(named_operands).unwrap_or_default() {
             let method = member.child_by_field_name("definition").unwrap_or(member);
             if let Some(name) = name_of(method, "function_definition", code) {
+                let hash = hash_text(&code[method.byte_range()]);
+                if is_property(member, code) {
+                    class.properties.insert(name.to_string(), hash.clone());
+                }
+                if is_abstract(member, method, code) {
+                    class.abstract_methods.insert(name.to_string());
+                }
                 let hashes = class.methods.entry(name.to_string()).or_default();
-                hashes.push(hash_text(&code[method.byte_range()]));
+                hashes.push(hash);
             } else {
                 class.variables.extend(variables_in(member, code));
                 // `find = other` and methods in an `if`: no definition that is known to count.

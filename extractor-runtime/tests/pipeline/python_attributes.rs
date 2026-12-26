@@ -160,7 +160,7 @@ fn unknown_values_stay_holes() {
         format!("{CLASS}\ndef make(base='b'):\n    return C(base)\n\nmake(read())\n"),
         format!("class A:\n    base = 'b'\n\n{CLASS}"),
         "class C(Library):\n    base = 'b'\n\n<USE>\nC('a')\n".to_string(),
-        "class C:\n    @property\n    def base(self):\n        return 'a'\n\n<USE>".to_string(),
+        "class C:\n    @property\n    def base(self):\n        return read()\n\n<USE>".to_string(),
     ] {
         let [urls, _] = found(&code, &[]);
         assert_eq!(urls, [UNKNOWN], "{code}");
