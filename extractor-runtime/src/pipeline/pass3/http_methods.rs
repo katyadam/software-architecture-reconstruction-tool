@@ -94,8 +94,8 @@ impl<'a> MethodArgument<'a> {
         calls.collect()
     }
 
-    /// The values of the argument, only sure ones. Where unknown methods stay, the known texts of a
-    /// variable count alone, like those of a URL.
+    /// The values of the argument, only sure ones. Where unknown methods stay, the texts of a variable
+    /// count alone, like those of a URL; one with a hole is unknown.
     fn values(&self, names: &Env, enums: &HashMap<String, Vec<String>>) -> Vec<Expr> {
         let mut values = self.values_of(&self.value, names);
         if !self.keeps_unknown {
@@ -114,7 +114,11 @@ impl<'a> MethodArgument<'a> {
         }
         let is_name = matches!(self.value, Expr::Var(_) | Expr::Attr { .. });
         let is_known = values.iter().all(is_text);
-        values.retain(|value| is_text(value) && (is_name || is_known));
+        let is_literal = |value: &Expr| matches!(value, Expr::Literal(_)) && !is_none(value);
+        values.retain(|value| is_literal(value) && (is_name || is_known));
+        for hole in values.iter_mut().filter(|value| !is_text(value)) {
+            *hole = Expr::Empty;
+        }
         if values.is_empty() {
             values.push(Expr::Empty);
         }

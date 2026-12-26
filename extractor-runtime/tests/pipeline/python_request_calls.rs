@@ -84,6 +84,9 @@ fn an_unknown_method_needs_a_known_host() {
     assert_eq!(got, ["UNKNOWN 'http://beta'/items"]);
     let helper = "def verb(x):\n    return x or 'GET'\ndef go(item):\n    requests.request(verb(item), HOST + '/items')";
     assert_eq!(found(helper), known);
+    let either = "M = os.environ['M']\ndef go(flag):\n    verb = 'GET'\n    if flag:\n        verb = M\n    requests.request(verb, HOST + '/items')";
+    let expected = ["GET http://beta/items", "UNKNOWN http://beta/items"];
+    assert_eq!(found(either), expected);
     let setting = "M = os.getenv('M', 'GET')\ndef go():\n    requests.request(M, HOST + '/items')";
     assert_eq!(found(setting), known);
     for call in [
@@ -113,6 +116,13 @@ fn other_functions_with_this_name() {
     ] {
         assert_eq!(in_function(call), [""; 0], "{call}");
     }
+}
+
+/// A subclass replaces `load`, so the text of `conf` is not sure: that counts for the method only.
+#[test]
+fn helper_that_url_and_method_share() {
+    let code = "class C:\n    def load(self):\n        return HOST\n\n    def conf(self, x):\n        return self.load()\n\n    def verb(self):\n        x = self.conf('x')\n        return 'GET'\n\n    def go(self):\n        requests.request(self.verb(), self.conf('url') + '/items')\n\nclass D(C):\n    def load(self):\n        return read()\n";
+    assert_eq!(found(code), ["GET http://beta/items"]);
 }
 
 /// The value of a constant counts more than its name.

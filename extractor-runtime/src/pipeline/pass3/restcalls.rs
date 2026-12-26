@@ -122,7 +122,13 @@ fn evaluate_open_call<'a>(
     let values = if keeps_unknown { passed } else { sure };
     let argument = (source, keeps_unknown);
     let method = MethodArgument::new(argument, &restcall, file, values.evaluations)?;
-    let by_value = evaluate_call(file, &restcall, values, (&method.evaluation, Some(&method)));
+    // The URL has its own helpers, which need not be sure.
+    let own = if keeps_unknown {
+        evaluation
+    } else {
+        &method.evaluation
+    };
+    let by_value = evaluate_call(file, &restcall, values, (own, Some(&method)));
     if keeps_unknown {
         return Some(by_value);
     }
