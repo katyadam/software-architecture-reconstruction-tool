@@ -127,7 +127,7 @@ fn value<'a>(file: &'a TypedFileRecord, scope: Scope, name: &str) -> Option<&'a 
     Some(&assignment.value)
 }
 
-/// The call that `source`, `new Client(..)`, is in the method `hash` or outside of methods.
+/// The call that `source`, `new Client(..)`, is in the method `hash` or in a field.
 fn creation<'a>(
     source: &str,
     file: &'a TypedFileRecord,
@@ -143,8 +143,14 @@ fn calls_in<'a, 'h>(
     hash: Option<&'h str>,
 ) -> impl Iterator<Item = &'a ParsedCallStatement> + use<'a, 'h> {
     let calls = file.call_statements.iter();
+    let has_locals = |c: &ParsedCallStatement| {
+        let scope = c.metadata.enclosing_function_name.clone();
+        let scope = scope.map(Scope::Function);
+        let mut variables = file.assignments.keys();
+        variables.any(|key| Some(&key.scope) == scope.as_ref())
+    };
     calls.filter(move |c| match hash {
         Some(_) => c.metadata.enclosing_function_hash.as_deref() == hash,
-        None => is_in_initializer(c),
+        None => is_in_initializer(c) && !has_locals(c),
     })
 }

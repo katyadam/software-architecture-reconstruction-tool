@@ -1,26 +1,22 @@
-//! Code of a type outside of its methods and constructors: field initialisers, `static { }` and
-//! `{ }` blocks, compact constructors and the arguments of enum constants. Each is a function
-//! without a name.
+//! Code outside of methods and constructors: field initialisers, `static { }` and `{ }` blocks,
+//! compact constructors and the arguments of enum constants. Each is a function without a name.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use models::{
-    Callable, ParsedCallStatement, ParsedCallable, RestCall,
+    Callable, ParsedCallStatement, ParsedCallable,
     ir::{
         ast::{Expr, Stmt},
-        project::{Sited, TypedFileRecord},
+        project::TypedFileRecord,
     },
 };
-use statix::{blocks::declare_unknown, parse_java_method};
+use statix::{blocks::declare_unknown, call_site::count_bindings, parse_java_method};
 use tree_sitter::{Node, Tree};
 
-use crate::{
-    extraction::{
-        callables::enclosing_lookup::get_enclosing_element_name, calls::targets::paths_of,
-        enclosing_lookup::get_hashed_node_value, objects::initializer,
-        restcalls::evaluation::service_lookup::ServiceLookups, type_names::enclosing,
-    },
-    parsing::calls::split_receiver_and_name,
+use crate::extraction::{
+    callables::enclosing_lookup::get_enclosing_element_name, calls::targets::paths_of,
+    enclosing_lookup::get_hashed_node_value, objects::initializer,
+    restcalls::evaluation::service_lookup::ServiceLookups, type_names::enclosing,
 };
 
 /// The name that the shared code has for code outside of functions. Calls and variables have the
@@ -66,9 +62,9 @@ pub(super) fn initializers(
 ) -> Vec<ParsedCallable> {
     let calls = calls.iter().filter(|call| is_in_initializer(call));
     let nodes = calls.filter_map(|call| {
-        let span = call.call_span.start_byte as usize..call.call_span.end_byte as usize;
-        let node = tree.root_node();
-        initializer_around(node.descendant_for_byte_range(span.start, span.end)?)
+        let (start, end) = (call.call_span.start_byte, call.call_span.end_byte);
+        let root = tree.root_node();
+        initializer_around(root.descendant_for_byte_range(start as usize, end as usize)?)
     });
     let nodes: BTreeMap<_, _> = nodes.map(|node| (node.start_byte(), node)).collect();
     let parsed = nodes.into_values().filter_map(|node| {
@@ -93,41 +89,25 @@ pub(crate) fn is_in_initializer(call: &ParsedCallStatement) -> bool {
     function.is_some_and(|name| name.starts_with("<module>"))
 }
 
-/// The fields without a known value that `initializer` sees, so that it does not read a namesake of
-/// another type.
-pub(super) fn unknown_fields(
+/// Declares the fields without a known value that `initializer` sees and the names bound in its
+/// anonymous classes, so that `body` does not read a namesake of another type.
+pub(super) fn declare_unknown_names(
+    body: &mut Vec<Stmt>,
     initializer: &Callable,
     file: &TypedFileRecord,
     lookups: &ServiceLookups,
-) -> Vec<Stmt> {
+) {
     let types = &file.declared_types;
     let mut names = BTreeSet::new();
     for path in paths_of(initializer, file).flat_map(enclosing) {
-        let with_value = types.constants.get(path).into_iter().flat_map(|c| c.keys());
-        names.extend(with_value.cloned());
+        let with_value = types.constants.get(path).into_iter().flatten();
+        names.extend(with_value.map(|(name, _)| name.clone()));
         let own = |field: &String| Some(field.strip_prefix(path)?.strip_prefix('.')?.to_string());
         names.extend(types.assigned.iter().filter_map(own));
     }
     names.retain(|name| lookups.constant(&Expr::Var(name.clone())).is_none());
-    names.into_iter().map(declare_unknown).collect()
-}
-
-/// Drops the initialisers of `file` in `callables` that send nothing and call none of the project's
-/// `methods`, like those of loggers.
-pub(super) fn drop_unused(
-    callables: &mut Vec<ParsedCallable>,
-    file: &TypedFileRecord,
-    restcalls: &[Sited<RestCall>],
-    methods: &HashSet<&str>,
-) {
-    let is_known = |call: &&ParsedCallStatement| {
-        let called = split_receiver_and_name(&call.metadata.function_name);
-        called.is_some_and(|(_, name)| methods.contains(name))
-    };
-    let calls = file.call_statements.iter().filter(is_known);
-    let used = calls.filter_map(|c| c.metadata.enclosing_function_hash.as_ref());
-    let used = used.chain(restcalls.iter().map(|c| &c.function_hash));
-    let used = used.chain(file.raw_message_edges.iter().map(|m| &m.function_hash));
-    let used: HashSet<&String> = used.collect();
-    callables.retain(|c| c.metadata.name != INITIALIZER || used.contains(&c.metadata.hash));
+    let bound = types.bound.get(&initializer.hash).into_iter().flatten();
+    let bound = bound.filter(|name| count_bindings(body, name) == 0);
+    names.extend(bound.cloned());
+    body.splice(0..0, names.into_iter().map(declare_unknown));
 }

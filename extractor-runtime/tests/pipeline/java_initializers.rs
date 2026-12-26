@@ -115,6 +115,23 @@ fn other_fields_of_the_name() {
     assert_eq!(targets(&inherited), ["{BASE}/x"]);
 }
 
+/// A local of a double-brace block, and one of a block that makes an object like a field does.
+#[test]
+fn locals_of_blocks_stay_there() {
+    let braces = format!(
+        r#"class B {{ static final String BASE = "http://b"; }}
+        class A {{ static RestTemplate rest = null; Map<String, X> m = new HashMap<>() {{{{
+        String BASE = System.getenv("B"); put("a", {GET_BASE}); }}}}; }}"#
+    );
+    assert_eq!(targets(&braces), ["{BASE}/x"]);
+    let code = r#"class C { RestTemplate rest; String base; C(String base) { this.base = base; }
+        X get(String u) { return rest.getForObject(base + u, X.class); } }
+        class A { static { String url = "http://c"; new C(url).toString(); }
+        static String url = "http://b"; static C c = new C(url);
+        X f() { return c.get("/x"); } }"#;
+    assert!(targets(code).contains(&"http://b/x".to_string()));
+}
+
 #[test]
 fn objects_of_two_blocks_stay_apart() {
     let code = r#"class C { RestTemplate rest; String base; C(String base) { this.base = base; }
@@ -138,9 +155,8 @@ fn only_initializers_with_calls_are_functions() {
         "class A {{ static Logger log = Loggers.of(A.class); static RestTemplate rest = null; \
          X x = {GET}; }}"
     );
-    let functions = |ir: &ProjectIR| ir.files[0].callables.len();
-    assert_eq!(functions(&project(&code)), 1);
-    let names: Vec<_> = evaluated(&code).callables;
+    let names = evaluated(&code).callables;
+    assert_eq!(names.len(), 1);
     assert!(names[0].signature.starts_with("class:A/<module>@"));
 }
 

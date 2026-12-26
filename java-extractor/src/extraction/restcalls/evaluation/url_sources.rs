@@ -14,29 +14,26 @@ use statix::{callees::Callees, java::parser::parse_expression, strings::split_co
 use super::service_lookup::ServiceLookups;
 use crate::extraction::{
     calls::type_inference::find_invoked_type,
-    initializers::{INITIALIZER, drop_unused, unknown_fields},
+    initializers::{INITIALIZER, declare_unknown_names},
     type_imports::TypeIndex,
 };
 
 /// Rewrites the service lookups of `file` and binds the helper methods the URLs of `calls`
-/// use. Returns the methods of the file, and its initialisers that matter. `method_names`: of the
-/// project.
+/// use. Returns the methods of the file.
 pub(crate) fn prepare(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
-    (index, method_names): (&TypeIndex, &HashSet<&str>),
+    index: &TypeIndex,
     calls: &mut [Sited<RestCall>],
 ) -> Vec<ParsedCallable> {
     let mut methods = file.callables.clone();
-    drop_unused(&mut methods, file, calls, method_names);
     let mut helpers = HashSet::new();
     for method in &mut methods {
         let ParsedCallable { metadata, ast } = method;
         let mut lookups = ServiceLookups::new(file, files, index, metadata);
         lookups.rewrite_statements(&mut ast.statements);
         if metadata.name == INITIALIZER {
-            let unknown = unknown_fields(metadata, file, &lookups);
-            ast.statements.splice(0..0, unknown);
+            declare_unknown_names(&mut ast.statements, metadata, file, &lookups);
         }
         for call in calls
             .iter_mut()

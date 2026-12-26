@@ -8,12 +8,16 @@
 - **Its hash** has the position in it: two types can have initialisers with the same text.
 - **Names of blocks.** Calls and variables have the name with its position, `<module>@134()`: two blocks can use one name for different variables.
 - **Order.** An initialiser runs before the constructor, so it does not see what constructors give the fields. A field that is assigned elsewhere has no known value.
-- **Namesakes.** Shared code looks up constants by name. A constant that the type declares, but whose value is not known, is therefore declared as unknown in the initialiser.
-- **Only those that matter are kept:** with a REST call, a message, or a call of a method name of the project. Loggers are no functions.
+- **Namesakes.** Shared code looks up constants by name. A constant that the type declares, but whose value is not known, is therefore declared as unknown in the initialiser. So is a variable of an anonymous class in it.
+- **Only those with a REST call stay functions of the result**, by the filter that Python modules have. Loggers are no functions.
 
 ## Known limits
 
 - The component of a record in its compact constructor has no known value.
+- A lambda in a field does not see what the constructor gives the fields.
+- A service lookup, `lb.choose(..)`, on a local variable of a block has an unknown host.
+- One anonymous class in a block hides the helper methods from the whole block.
+- A call from an initialiser to a helper is no edge of the call graph.
 - A REST client from a record accessor, `rest().getForObject(..)`, is not found.
 
 ## Placement
