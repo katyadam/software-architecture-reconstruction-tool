@@ -24,6 +24,7 @@ use crate::{
             shadowing::bindings_at,
             wrappers::{FunctionId, inside, with_argument},
         },
+        captured::functions_around,
         environment::{file_env::Env, settings_parameters::settings_parameters},
         messages::{
             destination_fields::{fields_of, is_read, is_source, sent_from, with_fields},
@@ -146,18 +147,34 @@ impl MessageFile<'_, '_> {
             .then(|| edge.clone())
     }
 
-    /// With the defaults of the parameters, and with the arguments of each call of the function.
-    /// `around`: the functions whose calls are followed already.
+    /// With the defaults of the parameters, and with the arguments of each call of the function and
+    /// of those around it. `around`: the functions whose calls are followed already.
     fn with_object(
         &mut self,
         edge: &Sited<MessageEdge>,
         object: &Object,
         around: &[FunctionId],
     ) -> Vec<MessageEdge> {
-        let mut edges = self.with_values_in(edge, None, object);
+        let edges = self.with_values_in(edge, None, object);
+        let outer = functions_around(&edge.function_hash, &self.file.callables);
+        let outer = outer.map(|(outer, _)| outer.metadata.hash.as_str());
+        let functions = std::iter::once(edge.function_hash.as_str()).chain(outer);
+        functions.fold(edges, |edges, function| {
+            self.with_arguments(edges, (edge, function), object, around)
+        })
+    }
+
+    /// `edges`, those of `edge` so far, with the arguments of each call of the function `hash`.
+    fn with_arguments(
+        &mut self,
+        mut edges: Vec<MessageEdge>,
+        (edge, hash): (&Sited<MessageEdge>, &str),
+        object: &Object,
+        around: &[FunctionId],
+    ) -> Vec<MessageEdge> {
         // With its helper calls bound.
         let evaluation = self.evaluation.as_ref();
-        let Some(function) = evaluation.and_then(|e| e.function(&edge.function_hash)) else {
+        let Some(function) = evaluation.and_then(|e| e.function(hash)) else {
             return edges;
         };
         let parameters = &function.metadata.parameters;
@@ -165,7 +182,7 @@ impl MessageFile<'_, '_> {
         let is_wrapper = parameters
             .iter()
             .any(|p| self.is_origin(&p.name, edge) || is_changed && text_default(p).is_some());
-        let around = inside(around, self.file, &edge.function_hash);
+        let around = inside(around, self.file, hash);
         let Some(around) = around.filter(|_| is_wrapper) else {
             return edges;
         };
@@ -192,7 +209,7 @@ impl MessageFile<'_, '_> {
         edges
     }
 
-    /// `variant`: the function with other defaults.
+    /// `variant`: the function, or one around it, with other defaults.
     fn with_values_in(
         &mut self,
         edge: &Sited<MessageEdge>,

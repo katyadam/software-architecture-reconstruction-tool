@@ -18,6 +18,7 @@ use statix::{
 use crate::pipeline::pass3::{
     callables::{FileEvaluation, build_merged_enums},
     callers::{argument_texts::text_of, call_sites::Callers, passed_values::PassedValues},
+    captured::functions_around,
     environment::{
         env_lookups::mark_unknown,
         file_env::{ConstantsEnv, Env, build_file_env},
@@ -126,15 +127,16 @@ fn evaluate_file_restcalls<'a>(
         .collect()
 }
 
-/// The results with the values that callers of `function` pass, and without if they are no URL.
+/// The results with the values that callers of the function `hash` pass, else with those that callers
+/// of a function around it pass, and without if they are no URL.
 fn passed_on<'a>(
-    function: (&'a TypedFileRecord, &str),
+    (file, hash): (&'a TypedFileRecord, &str),
     objects: &[MadeObject],
     passed: &PassedValues<'_, 'a>,
     evaluate: &dyn Fn(&Object) -> Vec<Evaluated>,
     evaluate_passed: &dyn Fn(&Object, &ParsedCallable) -> Vec<Evaluated>,
 ) -> Vec<(Evaluated, Vec<Files>)> {
-    let results = passed.follow(function, objects, &[], &|object, variant| {
+    let evaluate_with = |object: &Object, variant: Option<&ParsedCallable>| {
         let mut calls = variant.map_or_else(Vec::new, |f| evaluate_passed(object, f));
         // Any other text is no URL: `cache.get(key)`.
         calls.retain(|(call, _)| call.target_uri.contains('/'));
@@ -145,14 +147,27 @@ fn passed_on<'a>(
         let calls = if is_passed { calls } else { evaluate(object) };
         let calls = calls.into_iter().map(|call| (call, is_passed));
         calls.collect()
-    });
+    };
+    let around = functions_around(hash, &file.callables);
+    let around = around.map(|(outer, _)| outer.metadata.hash.as_str());
+    let mut results = passed.follow((file, hash), objects, &[], &evaluate_with);
+    for function in around {
+        // ponytail: values of one function only, as those of two need not belong together.
+        if results.iter().any(|((_, is_passed), _)| *is_passed) {
+            break;
+        }
+        let found = passed.follow((file, function), objects, &[], &evaluate_with);
+        if !found.is_empty() {
+            results = found;
+        }
+    }
     let mut found = Vec::new();
     for ((call, is_passed), routes) in results {
         let Some(call) = settled(call) else {
             continue;
         };
         if is_passed {
-            passed.remember(&function.0.file_path, &routes);
+            passed.remember(&file.file_path, &routes);
         }
         let files = routes.into_iter().map(|route| route.files).collect();
         add(&mut found, call, files);
@@ -247,7 +262,7 @@ fn evaluate_single_restcall(
             );
             AnalysisResult {
                 return_value: Expr::Empty,
-                final_env: evaluation.names_in(&restcall.function_hash, object),
+                final_env: evaluation.names_in(&restcall.function_hash, object, variant),
             }
         });
     let uris = evaluation

@@ -10,7 +10,7 @@ use models::MessageEdge;
 use statix::env_lookup::{ENV_READ, ENV_SHARED, key};
 
 /// `deployed`: entries of the environment of each file.
-fn edges(files: &[(&str, &str)], deployed: &[(String, &str)]) -> Vec<MessageEdge> {
+pub(super) fn edges(files: &[(&str, &str)], deployed: &[(String, &str)]) -> Vec<MessageEdge> {
     let records = files
         .iter()
         .map(|(path, code)| dispatch_syntactic(code, path).unwrap().unwrap());
@@ -26,7 +26,7 @@ fn edges(files: &[(&str, &str)], deployed: &[(String, &str)]) -> Vec<MessageEdge
 }
 
 /// The known destinations of `edges`; `?` and the text for others.
-fn destinations(edges: Vec<MessageEdge>) -> Vec<String> {
+pub(super) fn destinations(edges: Vec<MessageEdge>) -> Vec<String> {
     let mut found: Vec<_> = edges
         .into_iter()
         .map(|e| match e.unresolved.is_empty() {

@@ -7,7 +7,7 @@ use tree_sitter::Node;
 
 use super::{
     bind_unknown,
-    bindings::{is_read, parse_assignment, unread, with_aliases},
+    bindings::{is_read, parse_assignment, set_by_nested, unread, with_aliases},
     branches::{parse_if, parse_try},
     parse_expr,
 };
@@ -105,6 +105,11 @@ fn parse_statement(
         "break_statement" | "continue_statement" => stmts.push(Stmt::Leave),
         "for_statement" | "while_statement" if in_function(child) => {
             stmts.extend(parse_loop(child, source, scope_vars));
+        }
+        "function_definition" | "decorated_definition" | "class_definition"
+            if in_function(child) =>
+        {
+            stmts.extend(set_by_nested(child, source, scope_vars));
         }
         "match_statement" if in_function(child) => {
             stmts.extend(parse_match(child, source, scope_vars))

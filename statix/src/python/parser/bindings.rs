@@ -5,8 +5,9 @@ use std::collections::HashSet;
 use models::ir::ast::{Expr, Stmt};
 use tree_sitter::Node;
 
-use super::parse_expr;
+use super::{parse_callable_parameters, parse_expr};
 use crate::{
+    env_lookup::has_name_hole,
     error::ParseError,
     python::blocks::keeps_old_value,
     symbolic::is_own_field,
@@ -120,6 +121,83 @@ pub(super) fn with_aliases(with_stmt: Node, source: &str) -> Result<Vec<String>,
         }
     }
     Ok(names)
+}
+
+/// What the functions in `definition`, one or a class, set the variables of the function around it to
+/// with `nonlocal`: from there on each value is possible.
+/// ponytail: one that is set again after the definition has only that value.
+pub(super) fn set_by_nested(
+    definition: Node,
+    source: &str,
+    scope_vars: &HashSet<String>,
+) -> Vec<Stmt> {
+    if !source[definition.byte_range()].contains("nonlocal ") {
+        return vec![];
+    }
+    let set = functions_in(definition).into_iter();
+    let set = set.flat_map(|function| set_nonlocal(function, source));
+    let set = set.filter(|(name, _)| scope_vars.contains(name));
+    set.map(|(name, value)| Stmt::If {
+        condition: Expr::Empty,
+        then_branch: vec![Stmt::Assignment { name, value }],
+        else_branch: None,
+    })
+    .collect()
+}
+
+/// The variables from around `function` that it or a function in it sets. A value that is no
+/// literal is unknown, as its names are those of that function.
+fn set_nonlocal(function: Node, source: &str) -> Vec<(String, Expr)> {
+    let text = |node: Node| source[node.byte_range()].to_string();
+    let Some(body) = function.child_by_field_name("body") else {
+        return vec![];
+    };
+    let (mut declared, mut set) = (HashSet::new(), Vec::new());
+    let mut own = bound_names(body, false, source);
+    let mut pending = vec![body];
+    while let Some(node) = pending.pop() {
+        let operands = named_operands(node);
+        match node.kind() {
+            "function_definition" => continue,
+            "nonlocal_statement" => declared.extend(operands.iter().map(|name| text(*name))),
+            "assignment" => {
+                let left = node.child_by_field_name("left").map(text);
+                let value = node
+                    .child_by_field_name("right")
+                    .map(|v| parse_expr(v, source));
+                if let (Some(at), Some(Ok(Expr::Literal(value)))) = (
+                    own.iter().position(|name| Some(name) == left.as_ref()),
+                    value,
+                ) && !has_name_hole(&value)
+                {
+                    set.push((own.swap_remove(at), Expr::Literal(value)));
+                }
+            }
+            _ => {}
+        }
+        pending.extend(operands);
+    }
+    set.extend(own.into_iter().map(|name| (name, Expr::Empty)));
+    let parameters = function.child_by_field_name("parameters");
+    let parameters = parameters.map(|p| parse_callable_parameters(p, source));
+    let mut hidden: HashSet<_> = set.iter().map(|(name, _)| name.clone()).collect();
+    hidden.extend(parameters.into_iter().flatten().map(|p| p.name));
+    set.retain(|(name, _)| declared.contains(name));
+    let inner = functions_in(body).into_iter();
+    let inner = inner.flat_map(|function| set_nonlocal(function, source));
+    set.extend(inner.filter(|(name, _)| declared.contains(name) || !hidden.contains(name)));
+    set
+}
+
+/// The outermost functions in `node`, which can be one itself.
+fn functions_in(node: Node) -> Vec<Node> {
+    match node.kind() {
+        "function_definition" => vec![node],
+        _ => named_operands(node)
+            .into_iter()
+            .flat_map(functions_in)
+            .collect(),
+    }
 }
 
 fn left_is_pattern(assignment: Node) -> bool {

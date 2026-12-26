@@ -87,6 +87,8 @@ pub(crate) trait LanguageSpecificEvaluator {
         file: &TypedFileRecord,
         files: &[TypedFileRecord],
     ) -> Option<BoundCall>;
+    /// Is the name of a variable without a value no destination? Else it stands for one.
+    fn hides_unknown_names(&self) -> bool;
     /// `template` so that a name in it without a value stays a hole.
     fn with_holes(&self, template: &str) -> String;
     /// An expression of the source.
@@ -123,6 +125,7 @@ struct EvaluatorStrategy {
     bound_call: BindCall,
     is_composed: IsComposed,
     bound_destination: BindCall,
+    hides_unknown_names: bool,
     with_holes: fn(&str) -> String,
     parsed: fn(&str) -> Option<Expr>,
     objects: for<'a> fn(&'a [TypedFileRecord]) -> Option<ObjectFinder<'a>>,
@@ -197,6 +200,10 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.bound_destination)(source, function, file, files)
     }
 
+    fn hides_unknown_names(&self) -> bool {
+        self.hides_unknown_names
+    }
+
     fn with_holes(&self, template: &str) -> String {
         (self.with_holes)(template)
     }
@@ -239,6 +246,7 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     bound_call: java_bind_call,
     is_composed: |_, _, _| false,
     bound_destination: java_bind_call,
+    hides_unknown_names: false,
     // The generator writes them itself.
     with_holes: str::to_string,
     parsed: statix::java::parser::parse_expression,
@@ -260,6 +268,7 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     bound_destination: |source, (_, hash), file, files| {
         python_destinations::bind_destination(source, hash, file, files)
     },
+    hides_unknown_names: true,
     with_holes: python_uris::with_holes,
     parsed: statix::python::parser::parse_expression,
     objects: |files| Some(Rc::new(PythonObjects::new(files))),
@@ -279,6 +288,7 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     bound_call: |_, _, _, _| None,
     is_composed: |_, _, _| false,
     bound_destination: |_, _, _, _| None,
+    hides_unknown_names: false,
     with_holes: str::to_string,
     parsed: |_| None,
     objects: |_| None,
