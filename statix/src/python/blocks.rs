@@ -150,13 +150,33 @@ pub(super) fn parse_loop(node: Node, source: &str, scope_vars: &mut HashSet<Stri
     let mut stmts = Vec::new();
     if let Some(other) = other {
         stmts = unsure(&before_next_run(&body));
+        stmts.extend(bound_at_end(node, source, scope_vars));
         stmts.extend(parse_contained(other, source, scope_vars));
         stmts = may_run(stmts);
     }
     let last = block.and_then(|block| last_target(&targets, block, source));
     stmts.extend(may_repeat(body, counters(node, source), false));
     stmts.extend(last);
+    if other.is_none() {
+        let bound = bound_at_end(node, source, scope_vars);
+        stmts.extend(
+            match block.is_some_and(|block| has_break(block, &OWN_BREAKS)) {
+                true => may_run(bound),
+                false => bound,
+            },
+        );
+    }
     stmts
+}
+
+/// What the condition of the loop `node` binds when it ends the loop.
+fn bound_at_end(node: Node, source: &str, scope_vars: &mut HashSet<String>) -> Vec<Stmt> {
+    let Some(condition) = node.child_by_field_name("condition") else {
+        return vec![];
+    };
+    let mut bound = bound_before(condition, source, scope_vars);
+    bound.extend(bound_if(condition, Side::False, source, scope_vars));
+    bound
 }
 
 /// The target of a loop over literals has the last one behind it.

@@ -103,26 +103,31 @@ pub(super) fn parse_augmented(
         side.ok_or(ParseError::FieldNotFound(field.to_string()))
     };
     let (left, right) = (side("left")?, side("right")?);
-    let is_number = matches!(right.kind(), "integer" | "float");
+    let name = node_text(left, source)?;
+    let operator = node_field_text(node, "operator", source)?;
+    let is_number = matches!(right.kind(), "integer" | "float") && operator != "%=";
     if is_number && left.kind() == "identifier" {
         return Ok(unread(node, source)); // A counter is no text.
     }
-    let name = node_text(left, source)?;
     let old = Expr::Var(name.clone());
-    let value = match node_field_text(node, "operator", source)?.as_str() {
+    let value = match operator.as_str() {
         "+=" if !is_number => Expr::Call {
             name: format!("{TEXT_CALL}+"),
-            // As a part of a text it is a hole if it is not known.
-            receiver: Some(Box::new(Expr::Concat(
-                Box::new(Expr::Literal(String::new())),
-                Box::new(old),
-            ))),
-            args: vec![parse_expr(right, source)?],
+            receiver: Some(Box::new(old)),
+            args: summands(parse_expr(right, source)?),
         },
         "%=" => parse_percent(old, right, source)?,
         _ => Expr::Empty,
     };
     Ok(vec![bind(name, value, scope_vars)])
+}
+
+/// `a`, `b` and `c` of `a + b + c`: each can be a hole alone.
+fn summands(sum: Expr) -> Vec<Expr> {
+    match sum {
+        Expr::Concat(left, right) => [summands(*left), summands(*right)].concat(),
+        part => vec![part],
+    }
 }
 
 /// `value`, where a name that may not be known does not fail the function.

@@ -51,7 +51,10 @@ fn enter_statement(
     stmts: &mut Vec<Stmt>,
 ) {
     stmts.push(site(child, SiteKind::Statement));
-    stmts.extend(bound_before(child, source, scope_vars));
+    // A loop runs its condition before each run.
+    if child.kind() != "while_statement" || !in_function(child) {
+        stmts.extend(bound_before(child, source, scope_vars));
+    }
     for scope in inner_scopes(child) {
         let kind = match scope.kind() {
             "lambda" => SiteKind::Later,

@@ -119,12 +119,21 @@ fn parts_that_are_not_known_are_holes() {
             "url = 'http://a/i'\n for x in xs:\n  url += '/' + x\n GET",
             &["http://a/i", "http://a/i/{x}"],
         ),
-        ("n += '/i'\n url = n\n GET", &["{n}/i"]),
         (
             "p = 80\n p += 1\n p += n\n url = f'http://a/{p}'\n GET",
             &["http://a/{p}"],
         ),
         ("url = 'http://%(h)s/i'\n url %= {'h': 'a'}\n GET", &[A]),
+        ("url = 'http://a/%d'\n url %= 5\n GET", &["http://a/5"]),
+        ("n += 'x'\n url = f'http://a/{n}'\n GET", &["http://a/{n}"]),
+        (
+            "url = 'http://a'\n while (url := url + '/i'):\n  GET\n  break",
+            &[A],
+        ),
+        (
+            "url = make(n)\n GET\n\ndef make(p):\n u = 'http://a'\n u += '/' + p\n return u",
+            &["http://a/{n}"],
+        ),
         ("a = (url, b) = 'http://a/i', 1\n GET", &[A]),
         (
             "while (url := 'http://a/i') and n:\n  url = 1\n  break\n else:\n  GET",

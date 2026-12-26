@@ -12,7 +12,7 @@ pub(super) fn text_method(name: &str) -> Option<TextMethod> {
     Some(match name.strip_prefix(TEXT_CALL).unwrap_or(name) {
         "format" => format,
         "%" => |text, args| Some(percent(text, args).unwrap_or_default()),
-        "+" => plus,
+        "+" => |text, args| Some(plus(text, args)),
         "replace" => replace,
         "join" => join,
         "strip" => |text, args| strip(text, args, |t, c| t.trim_matches(c)),
@@ -26,13 +26,13 @@ fn literal(text: impl Into<String>) -> Expr {
     Expr::Literal(text.into())
 }
 
-/// `text + x`. `None` if it is no text but a number, as in `offset += limit`.
-fn plus(text: &str, args: &[Expr]) -> Option<Vec<Expr>> {
-    let is_number = |text: &str| text.parse::<f64>().is_ok();
-    let adds =
-        |arg: &Expr| matches!(arg, Expr::Literal(arg) if is_number(arg) || arg.starts_with('{'));
-    let is_sum = is_number(text) && args.iter().all(adds);
-    (!is_sum).then(|| [&[literal(text)], args].concat())
+/// `text + a + b`. A number is no text, as in `offset += limit`: its sum is unknown.
+// ponytail: `"1"` is taken for one too, as the value of both is the text.
+fn plus(text: &str, args: &[Expr]) -> Vec<Expr> {
+    match text.parse::<f64>() {
+        Ok(_) => vec![],
+        Err(_) => [&[literal(text)], args].concat(),
+    }
 }
 
 /// The argument `name=value`, also of a dictionary.
