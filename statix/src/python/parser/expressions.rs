@@ -1,9 +1,11 @@
 //! Expressions.
 
+use std::collections::HashSet;
+
 use models::ir::ast::Expr;
 use tree_sitter::Node;
 
-use super::choices::parse_choice;
+use super::{bindings::lenient, choices::parse_choice};
 use crate::{
     error::ParseError,
     or_value::OR_CALL,
@@ -70,6 +72,7 @@ pub(crate) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         "attribute" => parse_attribute(node, source),
         "call" => parse_call(node, source),
         "binary_operator" => parse_binary(node, source),
+        "named_expression" => parse_walrus(node, source),
         _ => Ok(Expr::Empty),
     }
 }
@@ -229,6 +232,13 @@ fn parse_argument(node: Node, source: &str) -> Result<Expr, ParseError> {
     })
 }
 
+/// `(a := x)` has the value `x`, which must not fail the function if it is not known.
+fn parse_walrus(node: Node, source: &str) -> Result<Expr, ParseError> {
+    let value = node.child_by_field_name("value");
+    let value = value.map_or(Ok(Expr::Empty), |value| parse_expr(value, source))?;
+    Ok(lenient(value, &HashSet::new()))
+}
+
 fn parse_binary(node: Node, source: &str) -> Result<Expr, ParseError> {
     let left_node = node
         .child_by_field_name("left")
@@ -239,15 +249,20 @@ fn parse_binary(node: Node, source: &str) -> Result<Expr, ParseError> {
     let left = Box::new(parse_expr(left_node, source)?);
     Ok(match node_field_text(node, "operator", source)?.as_str() {
         "+" => Expr::Concat(left, Box::new(parse_expr(right_node, source)?)),
-        "%" => Expr::Call {
-            name: format!("{TEXT_CALL}%"),
-            receiver: Some(left),
-            args: vec![match right_node.kind() {
-                "dictionary" => parse_dictionary(right_node, source)?,
-                _ => parse_expr(right_node, source)?,
-            }],
-        },
+        "%" => parse_percent(*left, right_node, source)?,
         _ => Expr::Empty,
+    })
+}
+
+/// `text % values`
+pub(super) fn parse_percent(text: Expr, values: Node, source: &str) -> Result<Expr, ParseError> {
+    Ok(Expr::Call {
+        name: format!("{TEXT_CALL}%"),
+        receiver: Some(Box::new(text)),
+        args: vec![match values.kind() {
+            "dictionary" => parse_dictionary(values, source)?,
+            _ => parse_expr(values, source)?,
+        }],
     })
 }
 

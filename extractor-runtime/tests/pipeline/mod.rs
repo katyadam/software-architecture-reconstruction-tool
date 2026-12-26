@@ -26,6 +26,7 @@ mod module_attributes;
 mod module_resolution;
 mod pass3_evaluation;
 mod paths_that_end;
+mod python_assignment_forms;
 mod python_attribute_forms;
 mod python_attributes;
 mod python_module_wrappers;

@@ -139,9 +139,9 @@ fn an_attribute_that_is_set_again() {
     let class = CLASS.replace("= base\n", "= 'a'\n");
     let known = format!("{class}\n    def move(self):\n        self.base = 'b'\n");
     check(&known, &[], &["a", "b"]);
+    check(&known.replace("= 'b'", "+= 'b'"), &[], &["a", "ab"]);
     for change in [
         "    def move(self, base):\n        self.base = base\n",
-        "    def move(self):\n        self.base += 'b'\n",
         "    def move(self):\n        self.base, x = x, 1\n",
         "    @classmethod\n    def move(cls):\n        cls.base = 'b'\n",
         "\nc = C(1)\nc.base = 'b'\n",

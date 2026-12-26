@@ -65,20 +65,32 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
 
 /// The variables that a statement in the body of a class sets, with their source.
 fn variables_in(statement: Node, code: &str) -> Vec<(String, String)> {
-    let plain = statement.named_child(0).and_then(|assignment| {
-        let name = assignment.child_by_field_name("left")?;
-        let value = assignment.child_by_field_name("right")?;
-        let is_plain = assignment.kind() == "assignment"
-            && name.kind() == "identifier"
-            && value.kind() != "assignment";
-        let name = || code[name.byte_range()].to_string();
-        is_plain.then(|| (name(), node_text_without_comments(value, code)))
-    });
-    if let Some(plain) = plain {
-        return vec![plain];
+    // `a = b = value`: one assignment is the value of the other.
+    let parts = std::iter::successors(statement.named_child(0), |a| a.child_by_field_name("right"));
+    let (targets, value): (Vec<_>, Vec<_>) = parts.partition(|part| part.kind() == "assignment");
+    let targets = targets.iter().map(|a| a.child_by_field_name("left"));
+    let targets: Option<Vec<_>> = targets
+        .map(|target| target.filter(|target| target.kind() == "identifier"))
+        .collect();
+    if let (Some(targets), [value, ..]) = (targets, &value[..])
+        && !targets.is_empty()
+        && !(targets.len() > 1 && reads_any(&targets, *value, code))
+    {
+        let source = node_text_without_comments(*value, code);
+        let names = targets
+            .iter()
+            .map(|name| code[name.byte_range()].to_string());
+        return names.map(|name| (name, source.clone())).collect();
     }
     let names = names_in(statement, code).into_iter();
     names.map(|name| (name, String::new())).collect()
+}
+
+/// Is one of `targets` read in `value`? In a chain the later ones do not get the new one.
+fn reads_any(targets: &[Node], value: Node, code: &str) -> bool {
+    let read = names_in(value, code);
+    let mut targets = targets.iter().map(|target| &code[target.byte_range()]);
+    targets.any(|target| read.iter().any(|name| name == target))
 }
 
 /// The methods and variables that a statement in the body of a class binds.

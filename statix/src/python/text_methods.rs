@@ -12,6 +12,7 @@ pub(super) fn text_method(name: &str) -> Option<TextMethod> {
     Some(match name.strip_prefix(TEXT_CALL).unwrap_or(name) {
         "format" => format,
         "%" => |text, args| Some(percent(text, args).unwrap_or_default()),
+        "+" => |text, args| Some(plus(text, args)),
         "replace" => replace,
         "join" => join,
         "strip" => |text, args| strip(text, args, |t, c| t.trim_matches(c)),
@@ -23,6 +24,15 @@ pub(super) fn text_method(name: &str) -> Option<TextMethod> {
 
 fn literal(text: impl Into<String>) -> Expr {
     Expr::Literal(text.into())
+}
+
+/// `text + a + b`. A number is no text, as in `offset += limit`: its sum is unknown.
+// ponytail: `"1"` is taken for one too, as the value of both is the text.
+fn plus(text: &str, args: &[Expr]) -> Vec<Expr> {
+    match text.parse::<f64>() {
+        Ok(_) => vec![],
+        Err(_) => [&[literal(text)], args].concat(),
+    }
 }
 
 /// The argument `name=value`, also of a dictionary.

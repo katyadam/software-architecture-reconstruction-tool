@@ -304,9 +304,12 @@ fn topics_of_loops_are_sure() {
         assert_eq!(topics(&body), [None], "{next}");
     }
     for block in BLOCKS {
-        let block = block.replace('$', "t += \"s\"\n");
-        let body = format!(" t = \"orders\"\n{block} producer.send(t, v)\n");
-        assert_eq!(topics(&body), [None], "{body}");
+        let after = |change: &str| {
+            let block = block.replace('$', &format!("{change}\n"));
+            topics(&format!(" t = \"orders\"\n{block} producer.send(t, v)\n"))
+        };
+        assert_eq!(after("t += v.name"), [None], "{block}");
+        assert_eq!(after("t += \"s\""), after("t = t + \"s\""), "{block}");
     }
     for kept in ["ids = [t for t in xs]", "xs.sort(key=lambda t: t.id)"] {
         let body = format!(" t = \"orders\"\n {kept}\n producer.send(t, v)\n");

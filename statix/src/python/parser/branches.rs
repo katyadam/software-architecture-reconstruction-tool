@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
-use super::{choices::unset_condition, parse_block, parse_expr};
+use super::{Side, bound_before, bound_if, choices::unset_condition, parse_block, parse_expr};
 use crate::{
     blocks::may_run,
     call_site::{either, never_passed},
@@ -51,23 +51,25 @@ fn parse_conditional(
     // Like `parse_try`: the evaluator runs each branch in its own scope, so a
     // variable first bound in the then branch is a Declaration in the else branch too.
     let mut else_scope = scope_vars.clone();
-    let then_branch = parse_block(consequence_node, source, scope_vars)?;
+    let mut then_branch = bound_if(condition_node, Side::True, source, scope_vars);
+    then_branch.extend(parse_block(consequence_node, source, scope_vars)?);
     let condition = unset_condition(condition_node, source, &then_branch).unwrap_or(condition);
 
+    let mut other = bound_if(condition_node, Side::False, source, &mut else_scope);
     let else_branch = match rest.split_first() {
-        None => None,
-        Some((alt, later)) if alt.kind() == "elif_clause" => Some(vec![parse_conditional(
-            *alt,
-            later,
-            source,
-            &mut else_scope,
-        )?]),
+        None => (!other.is_empty()).then_some(other),
+        Some((alt, later)) if alt.kind() == "elif_clause" => {
+            other.extend(bound_before(*alt, source, &mut else_scope));
+            other.push(parse_conditional(*alt, later, source, &mut else_scope)?);
+            Some(other)
+        }
         // else_clause: actual statements are in its `body` field, not on the node itself
         Some((alt, _)) => {
             let body_node = alt
                 .child_by_field_name("body")
                 .ok_or(ParseError::FieldNotFound("else body".to_string()))?;
-            Some(parse_block(body_node, source, &mut else_scope)?)
+            other.extend(parse_block(body_node, source, &mut else_scope)?);
+            Some(other)
         }
     };
     scope_vars.extend(else_scope);
