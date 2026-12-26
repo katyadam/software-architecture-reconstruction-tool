@@ -20,6 +20,7 @@ use crate::extraction::{
     calls::targets::Method, endpoints::spring_data_rest::module::root, spring_values::is_usable,
 };
 
+pub(super) use arguments::initializer;
 pub use index::Objects;
 
 /// The declaring file of a type and its path there.

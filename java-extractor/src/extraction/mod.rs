@@ -13,7 +13,7 @@ use tree_sitter::{Node, Parser, Tree};
 use crate::extraction::{
     assignments::map::get_assignments_map,
     callables::extractor::CallablesExtractor,
-    calls::{declared_names, extractor::CallStatementsExtractor},
+    calls::{declared_names, extractor::CallStatementsExtractor, targets::simple_name},
     endpoints::{
         declaring_type::declared_types,
         file_endpoints,
@@ -172,13 +172,14 @@ pub fn identify(files: &mut [TypedFileRecord]) {
         .filter(|f| f.language == Language::Java)
         .collect();
     let index = by_type(&java);
-    let called = initializers::method_names(&java);
+    let methods = java.iter().flat_map(|f| &f.callables);
+    let methods = methods.map(|m| simple_name(&m.metadata.name)).collect();
     let identified: Vec<Option<(Vec<Sited<RestCall>>, Vec<ParsedCallable>)>> = files
         .iter()
         .map(|file| {
             (file.language == Language::Java).then(|| {
                 let mut calls = identify_in(file, &index);
-                let callables = url_sources::prepare(file, files, (&index, &called), &mut calls);
+                let callables = url_sources::prepare(file, files, (&index, &methods), &mut calls);
                 (calls, callables)
             })
         })

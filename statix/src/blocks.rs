@@ -135,7 +135,7 @@ pub(crate) fn forget(stmts: &mut [Stmt], names: &BTreeSet<String>) {
     });
 }
 
-pub(crate) fn declare_unknown(name: String) -> Stmt {
+pub fn declare_unknown(name: String) -> Stmt {
     Stmt::Declaration {
         name,
         dtype: None,

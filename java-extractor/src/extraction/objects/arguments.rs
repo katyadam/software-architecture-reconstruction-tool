@@ -276,7 +276,7 @@ pub(super) fn text_of(value: &Expr) -> Option<String> {
 }
 
 /// Stands for the code of `class` outside of methods.
-pub(super) fn initializer(class: &str) -> Callable {
+pub(in crate::extraction) fn initializer(class: &str) -> Callable {
     Callable {
         name: String::new(),
         signature: String::new(),
