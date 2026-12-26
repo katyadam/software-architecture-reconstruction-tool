@@ -36,7 +36,8 @@ pub(in crate::extraction) fn method_text(expr: &Expr, at: &ServiceLookups) -> Op
             args,
         } if name == "valueOf" => {
             let is_method = matches!(class.as_ref(), Expr::Var(class) if is_type(class));
-            return args.first().filter(|_| is_method).cloned();
+            let arg = args.first().filter(|_| is_method)?;
+            return Some(at.constant(arg).map_or_else(|| arg.clone(), Expr::Literal));
         }
         Expr::Attr { object, field } => match object.as_ref() {
             Expr::Var(class) => named_in(&format!("{class}.{field}")),
@@ -50,13 +51,14 @@ pub(in crate::extraction) fn method_text(expr: &Expr, at: &ServiceLookups) -> Op
     Some(Expr::Literal(method.as_str().to_string()))
 }
 
-/// Does `helper` give a method, or its text, that its arguments or its object can decide on? Which
-/// one a call gets is not known.
-pub(super) fn is_choice(helper: &ParsedCallable) -> bool {
+/// Does `helper` give a method that its arguments or its object can decide on? Which one a call
+/// gets is not known. `or_text`: also the text of one.
+pub(super) fn is_choice(helper: &ParsedCallable, or_text: bool) -> bool {
     let statements = &helper.ast.statements;
     let is_branch = |stmt: &Stmt| matches!(stmt, Stmt::If { .. } | Stmt::TryCatch { .. });
     statements.iter().any(is_branch)
-        && (helper.metadata.return_type.as_deref().is_some_and(is_type) || has_text(statements))
+        && (helper.metadata.return_type.as_deref().is_some_and(is_type)
+            || or_text && has_text(statements))
 }
 
 /// Do `statements` read the text of a method: `return "GET";`?

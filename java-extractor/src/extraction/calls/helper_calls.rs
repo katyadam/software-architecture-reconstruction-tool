@@ -68,6 +68,8 @@ struct Binder<'t, 'a> {
     found: Vec<Method<'a>>,
     /// How many expressions are bound.
     changes: usize,
+    /// Is a text read as an HTTP method, by `HttpMethod.valueOf(..)`?
+    reads_method: bool,
 }
 
 impl<'t, 'a> Binder<'t, 'a> {
@@ -76,6 +78,7 @@ impl<'t, 'a> Binder<'t, 'a> {
             targets,
             found: Vec::new(),
             changes: 0,
+            reads_method: false,
         }
     }
 
@@ -96,7 +99,13 @@ impl<'t, 'a> Binder<'t, 'a> {
         let mut bound = method.clone();
         let Targets { files, index, .. } = self.targets;
         let caller = ServiceLookups::new(file, files, index, &method.metadata);
+        self.reads_method = false;
         self.statements(&mut bound.ast.statements, &caller);
+        if self.reads_method {
+            // The text can come from a statement before.
+            bound = method.clone();
+            self.statements(&mut bound.ast.statements, &caller);
+        }
         bound
     }
 
@@ -130,6 +139,7 @@ impl<'t, 'a> Binder<'t, 'a> {
     fn expr(&mut self, expr: &Expr, caller: &ServiceLookups) -> Expr {
         if let Some(method) = method_text(expr, caller) {
             self.changes += 1;
+            self.reads_method |= !matches!(method, Expr::Literal(_));
             return self.expr(&method, caller);
         }
         match expr {
@@ -144,7 +154,7 @@ impl<'t, 'a> Binder<'t, 'a> {
             } => {
                 let args: Vec<_> = args.iter().map(|arg| self.expr(arg, caller)).collect();
                 let target = self.target(name, receiver.as_deref(), args.len(), caller.method);
-                let target = target.filter(|(_, helper)| !is_choice(helper));
+                let target = target.filter(|(_, helper)| !is_choice(helper, self.reads_method));
                 self.changes += usize::from(target.is_some());
                 self.found.extend(target);
                 match target {

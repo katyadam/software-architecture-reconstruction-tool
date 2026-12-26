@@ -45,8 +45,8 @@ impl<'a> MethodArgument<'a> {
     }
 
     /// `calls`, the results for the URL `template` where the names have the values `names`, with
-    /// each method that they can have there. `is_passed`: a caller gave some of the values, which
-    /// can decide on the way through the function.
+    /// each method that they can have there. `is_passed`: a caller or the object gave some of the
+    /// values, which can decide on the way through the function.
     pub fn with_methods(
         &self,
         calls: Vec<Evaluated>,
@@ -55,8 +55,9 @@ impl<'a> MethodArgument<'a> {
     ) -> Vec<Evaluated> {
         let value = self.evaluation.value(&self.value, names);
         let values = leaves(&value);
-        let is_sure =
-            values.len() == 1 || !is_passed && calls.len() == 1 && !reads_choice(template, names);
+        let is_known = values.iter().all(|value| matches!(value, Expr::Literal(_)));
+        let is_free = !is_passed && calls.len() == 1 && !reads_choice(template, names);
+        let is_sure = values.len() == 1 || is_known && is_free;
         let calls = calls.iter().flat_map(|(call, bindings)| {
             values.iter().map(move |value| {
                 let (mut call, mut bindings) = (call.clone(), bindings.clone());

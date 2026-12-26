@@ -49,6 +49,12 @@ fn known_method() {
         ("verb()", "", put, &["PUT"]),
         ("Verbs.READ", "", "", &["GET"]),
         (
+            "HttpMethod.valueOf(T)",
+            "",
+            "static final String T = \"PUT\";",
+            &["PUT"],
+        ),
+        (
             "same(HttpMethod.PUT)",
             "",
             "HttpMethod same(HttpMethod x) { return x; }",
@@ -111,6 +117,13 @@ fn unknown_method_gives_no_call_unless_the_source_mentions_one() {
             "p",
             "if (p == null) p = HttpMethod.GET;",
             "void go() { load(HttpMethod.POST); }",
+            &[],
+        ),
+        // So does the object.
+        (
+            "x",
+            "HttpMethod x = m; if (x == null) x = HttpMethod.GET;",
+            "final HttpMethod m; Client(HttpMethod m) { this.m = m; } static void make() { new Client(HttpMethod.POST).load(null); }",
             &[],
         ),
         ("getMethod", "", "", &["GET"]),
@@ -177,4 +190,17 @@ fn method_in_the_text_of_a_constant() {
         r#"static final String P = HttpMethod.GET + "/x"; void go() { rest.getForObject("http://b/" + P, X.class); }"#,
     );
     assert_ne!(found, ["GET http://b/HttpMethod.GET/x"]);
+}
+
+#[test]
+fn text_of_a_method_as_a_routing_key() {
+    let code = r#"package p; class Client { RabbitTemplate rabbit;
+        String key(boolean gone) { if (gone) return "DELETE"; return "UPDATE"; }
+        void go(boolean g) { String k = key(g); rabbit.convertAndSend("orders", k, event); } }"#;
+    let edges = evaluated(&[("svc/Client.java", code)]).message_edges;
+    let found = format!("{edges:?}");
+    assert!(
+        found.contains("DELETE") && found.contains("UPDATE"),
+        "{found}"
+    );
 }

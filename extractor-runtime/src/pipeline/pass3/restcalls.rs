@@ -271,7 +271,7 @@ fn evaluate_single_restcall(
         return calls;
     };
     let at = (restcall.target_uri.as_str(), &analysis.final_env);
-    method.with_methods(calls, at, variant.is_some())
+    method.with_methods(calls, at, variant.is_some() || !object.is_empty())
 }
 
 fn with_bindings(restcall: &RestCall, uris: Vec<String>, env: &Env) -> Vec<Evaluated> {
