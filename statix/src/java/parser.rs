@@ -31,6 +31,7 @@ pub fn find_method_nodes(root: Node) -> Vec<Node> {
     methods
 }
 
+/// The code of a method, a constructor or an initialiser.
 pub fn parse_method(node: Node, code: &str) -> Result<CallableAst, ParseError> {
     let body = if let Some(body_node) = node.child_by_field_name("body") {
         let statements = parse_block(body_node, code)?;
@@ -39,6 +40,9 @@ pub fn parse_method(node: Node, code: &str) -> Result<CallableAst, ParseError> {
             true => vec![Stmt::Empty],
             false => statements,
         }
+    } else if node.kind() != "method_declaration" {
+        // An initialiser: a block or a declaration.
+        parse_block(node, code)?
     } else {
         Vec::new()
     };

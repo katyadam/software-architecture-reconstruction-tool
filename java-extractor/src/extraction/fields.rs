@@ -12,6 +12,7 @@ use crate::extraction::{
         declaring_type::{TYPE_KINDS, enclosing_type, type_path},
     },
     generated_constructors,
+    initializers::{initializer_hash, is_initializer},
     spring_values::{method_around, type_of_parameter},
 };
 
@@ -45,6 +46,9 @@ const ALL_ARGUMENTS: &str = "@AllArgsConstructor";
 
 /// Parts of a type that hold local variables or the fields of an anonymous class.
 const MEMBERS: &[&str] = &[
+    "field_declaration",
+    "constant_declaration",
+    "static_initializer",
     "method_declaration",
     "constructor_declaration",
     "compact_constructor_declaration",
@@ -91,6 +95,12 @@ pub fn record_changes(root: Node, code: &str, types: &mut DeclaredTypes) {
         record_anonymous(*method, hash.clone(), code, types);
         if let Some(names) = outermost_member(*method).and_then(|m| bound.get(&m.id())) {
             types.bound.entry(hash).or_default().extend(names.clone());
+        }
+    }
+    for part in nodes.iter().filter(|n| is_initializer(**n)) {
+        if let Some(names) = outermost_member(*part).and_then(|m| bound.get(&m.id())) {
+            let hash = initializer_hash(*part, code);
+            types.bound.insert(hash, names.clone());
         }
     }
 }
@@ -212,7 +222,9 @@ fn bound_names(nodes: &[Node], code: &str) -> BoundNames {
             continue;
         };
         if let Some(member) = outermost_member(*node) {
-            let field = node.parent().filter(|p| p.kind() == "field_declaration");
+            let is_field =
+                |p: &Node| matches!(p.kind(), "field_declaration" | "constant_declaration");
+            let field = node.parent().filter(is_field);
             // Fields of a named class are found by its path.
             if field.is_some_and(|f| enclosing_type(f).is_some()) {
                 continue;

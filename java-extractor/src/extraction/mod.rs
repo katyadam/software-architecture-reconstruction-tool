@@ -44,6 +44,7 @@ mod fields;
 pub mod gateway_routes;
 mod generated_constructors;
 pub mod imports;
+mod initializers;
 pub mod message_edges;
 pub mod objects;
 pub mod properties;
@@ -120,7 +121,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 
     // Build ParsedCallable list: combine rich Callable metadata with parsed ASTs
     let mut parsed_callables_map = parse_java(&tree, code);
-    let parsed_callables: Vec<ParsedCallable> = callables
+    let mut parsed_callables: Vec<ParsedCallable> = callables
         .into_iter()
         .filter_map(|callable| {
             // Two classes of a file can declare the same header.
@@ -131,6 +132,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
             })
         })
         .collect();
+    parsed_callables.extend(initializers::initializers(&calls, &tree, code, file_name));
 
     let raw_message_edges = message_edges::identify(&calls, &assignments, code, &tree, file_name);
     let raw_message_edges = spring_values::name_settings(raw_message_edges, &declared_types);
@@ -171,12 +173,13 @@ pub fn identify(files: &mut [TypedFileRecord]) {
         .filter(|f| f.language == Language::Java)
         .collect();
     let index = by_type(&java);
+    let called = initializers::method_names(&java);
     let identified: Vec<Option<(Vec<Sited<RestCall>>, Vec<ParsedCallable>)>> = files
         .iter()
         .map(|file| {
             (file.language == Language::Java).then(|| {
                 let mut calls = identify_in(file, &index);
-                let callables = url_sources::prepare(file, files, &index, &mut calls);
+                let callables = url_sources::prepare(file, files, (&index, &called), &mut calls);
                 (calls, callables)
             })
         })

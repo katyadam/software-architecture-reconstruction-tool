@@ -6,8 +6,11 @@ use tree_sitter::{Query, QueryCursor, StreamingIterator};
 
 use crate::{
     extraction::{
-        enclosing_lookup::{get_enclosing_node_by_kind, get_field_string_from_node},
+        enclosing_lookup::{
+            get_enclosing_class, get_enclosing_node_by_kind, get_field_string_from_node,
+        },
         extractor::Extractor,
+        initializers::{INITIALIZER, initializer_around},
         queries::ASSINGMENTS_QUERY,
     },
     parsing::parameters::parse_callable_params,
@@ -74,9 +77,11 @@ impl Extractor<(AssignmentKey, Assignment)> for AssignmentsExtractor {
                                 function_name = Some(name);
                                 params_string = Some(params);
                             }
-                        } else if let Some(class_node) =
-                            get_enclosing_node_by_kind(capture.node, "class_declaration")
+                        } else if capture.node.kind() == "local_variable_declaration"
+                            && initializer_around(capture.node).is_some()
                         {
+                            scope = Some(Scope::Function(INITIALIZER.to_string()));
+                        } else if let Some(class_node) = get_enclosing_class(capture.node) {
                             if let Some(name) = get_field_string_from_node(class_node, "name", code)
                             {
                                 scope = Some(Scope::Class(name));

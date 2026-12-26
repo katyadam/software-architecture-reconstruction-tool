@@ -12,7 +12,10 @@ use super::{
     index::{class_around, method_in},
 };
 use crate::{
-    extraction::calls::targets::{Method, last_part},
+    extraction::{
+        calls::targets::{Method, last_part},
+        initializers::is_in_initializer,
+    },
     parsing::calls::split_receiver_and_name,
 };
 
@@ -140,5 +143,8 @@ fn calls_in<'a, 'h>(
     hash: Option<&'h str>,
 ) -> impl Iterator<Item = &'a ParsedCallStatement> + use<'a, 'h> {
     let calls = file.call_statements.iter();
-    calls.filter(move |c| c.metadata.enclosing_function_hash.as_deref() == hash)
+    calls.filter(move |c| match hash {
+        Some(_) => c.metadata.enclosing_function_hash.as_deref() == hash,
+        None => is_in_initializer(c),
+    })
 }

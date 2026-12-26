@@ -8,9 +8,11 @@ use crate::{
     extraction::{
         calls::source_span::last_class_first_function_span,
         enclosing_lookup::{
-            get_enclosing_node_by_kind, get_field_string_from_node, get_hashed_node_value,
+            get_enclosing_class, get_enclosing_node_by_kind, get_field_string_from_node,
+            get_hashed_node_value,
         },
         extractor::Extractor,
+        initializers::{INITIALIZER, initializer_around, initializer_hash},
         queries::CALL_STATEMENTS_QUERY,
     },
     parsing::arguments::parse_call_arguments,
@@ -95,7 +97,8 @@ impl CallStatementsExtractor {
 
                         let n = ["method_declaration", "constructor_declaration"]
                             .iter()
-                            .find_map(|kind| get_enclosing_node_by_kind(capture.node, kind));
+                            .find_map(|kind| get_enclosing_node_by_kind(capture.node, kind))
+                            .or_else(|| initializer_around(capture.node));
 
                         function_span =
                             n.map(|n| SourceSpan::new(n.start_byte() as u32, n.end_byte() as u32));
@@ -112,16 +115,12 @@ impl CallStatementsExtractor {
                                 enclosing_function_name = Some(fname + &params);
                             }
                             enclosing_function_hash = Some(get_hashed_node_value(n, code));
+                        } else if let Some(n) = initializer_around(capture.node) {
+                            enclosing_function_name = Some(INITIALIZER.to_string());
+                            enclosing_function_hash = Some(initializer_hash(n, code));
                         }
 
-                        let n = [
-                            "class_declaration",
-                            "interface_declaration",
-                            "record_declaration",
-                            "enum_declaration",
-                        ]
-                        .iter()
-                        .find_map(|kind| get_enclosing_node_by_kind(capture.node, kind));
+                        let n = get_enclosing_class(capture.node);
                         if let Some(n) = n {
                             enclosing_class_name = get_field_string_from_node(n, "name", code);
                         }
