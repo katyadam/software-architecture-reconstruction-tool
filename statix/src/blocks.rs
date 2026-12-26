@@ -173,7 +173,7 @@ pub(crate) fn each_value(stmts: &mut [Stmt], change: &mut impl FnMut(Option<&str
     }
 }
 
-fn reads(expr: &Expr, name: &str) -> bool {
+pub(crate) fn reads(expr: &Expr, name: &str) -> bool {
     match expr {
         Expr::Var(read) => read == name,
         Expr::Concat(left, right) => reads(left, name) || reads(right, name),

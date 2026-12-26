@@ -1,5 +1,5 @@
 //! Expressions that give a text, with the values of their parts: the holes of an f-string and the
-//! sides of `a if c else b`, which `parse_expression` leaves open.
+//! sides of `a if c else b` and `a and b`, which `parse_expression` leaves open.
 
 use models::ir::ast::Expr;
 use tree_sitter::Node;
@@ -31,6 +31,11 @@ fn text_of(node: Node, source: &str) -> Result<Expr, ParseError> {
             call_of(IF_CALL, &[*value, *other], source)
         }
         ("boolean_operator", sides) if is_operator("or") => call_of(OR_CALL, sides, source),
+        // If the left side counts, it is false, so no text.
+        ("boolean_operator", [_, right]) => {
+            let none = Expr::Literal("None".to_string());
+            Ok(call(IF_CALL, vec![text_of(*right, source)?, none]))
+        }
         ("binary_operator", parts) if is_operator("+") => joined(texts_of(parts, source)?),
         ("concatenated_string", parts) => joined(texts_of(parts, source)?),
         ("string", parts) if parts.iter().any(is_hole) => joined(parts_of(node, source)?),

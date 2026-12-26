@@ -147,8 +147,8 @@ impl MessageFiles<'_, '_> {
         }
     }
 
-    /// Has the module a value for `name`, but the function of `edge` or one around it an unknown
-    /// one?
+    /// Is `name` a variable of the function of `edge` or of one around it, without a known value?
+    /// The module can have another one, or a consumer a topic that is only called like it.
     fn is_hidden(
         &self,
         name: &str,
@@ -158,7 +158,9 @@ impl MessageFiles<'_, '_> {
         let is_own = || {
             is_local(name, edge, file) || is_captured(name, &edge.function_hash, &file.callables)
         };
-        unquote(name).is_none() && env.contains_key(name) && is_own()
+        let is_word = || name.chars().all(|c| c.is_alphanumeric() || c == '_');
+        let hides = || evaluation_for(file.language).is_some_and(|e| e.hides_unknown_names());
+        unquote(name).is_none() && (env.contains_key(name) || is_word() && hides()) && is_own()
     }
 
     /// The last value of `raw`, as in `x or NAME`, if it has a value or a declaration.

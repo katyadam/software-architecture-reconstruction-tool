@@ -84,7 +84,7 @@ impl<'a, 's> ArgumentTexts<'a, 's> {
 
     /// The values of all arguments, once for each combination. `object`: what the function of the
     /// call sees of the object that it runs on.
-    /// `variant`: that function with other defaults.
+    /// `variant`: that function, or one around it, with other defaults.
     pub fn values(&self, object: &Object, variant: Option<&ParsedCallable>) -> Vec<Vec<String>> {
         let calls = self.bound.iter().map(|(_, call)| call.clone());
         let function = (self.function_name(), self.hash);
@@ -94,7 +94,7 @@ impl<'a, 's> ArgumentTexts<'a, 's> {
             .evaluation
             .at_call(function, variant, offset, &calls, object);
         let mut final_env = names.map_or_else(
-            |_| self.evaluation.names_in(self.hash, object),
+            |_| self.evaluation.names_in(self.hash, object, variant),
             |analysis| analysis.final_env,
         );
         for (_, (name, operand)) in &self.bound {

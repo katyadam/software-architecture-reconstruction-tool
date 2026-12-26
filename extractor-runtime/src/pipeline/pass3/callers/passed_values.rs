@@ -340,8 +340,9 @@ fn parameters_that_matter<T: PartialEq>(
     };
     let (alone, together) = (results(function), results(&given));
     let matters = names.iter().filter(|name| {
-        results(&with(function, name, PROBE)) != alone
-            || results(&with(&given, name, OTHER_PROBE)) != together
+        alone != together
+            && (results(&with(function, name, PROBE)) != alone
+                || results(&with(&given, name, OTHER_PROBE)) != together)
     });
     matters.map(|name| name.to_string()).collect()
 }

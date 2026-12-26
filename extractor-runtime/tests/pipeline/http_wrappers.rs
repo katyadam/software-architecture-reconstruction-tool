@@ -234,3 +234,47 @@ fn values_of_java_callers() {
         assert_eq!(java(members, body), expected, "{members} {body}");
     }
 }
+
+/// The parameter of a function around the one that sends hides the constant of the module.
+#[test]
+fn values_passed_to_the_function_around() {
+    let head = "import requests\n\nBASE = 'http://a'\n\n";
+    let get = "requests.get(BASE + '/items')";
+    let outer = format!("def outer(BASE):\n    def inner():\n        {get}\n    inner()\n\n");
+    let deco = format!(
+        "def outer(BASE):\n    def deco(f):\n        def wrap():\n            {get}\n        return wrap\n    return deco\n\n"
+    );
+    for (code, expected) in [
+        (
+            format!("{outer}outer('http://b')\n"),
+            &["http://b/items"] as &[_],
+        ),
+        (
+            format!("{outer}outer('http://b')\nouter('http://c')\n"),
+            &["http://b/items", "http://c/items"],
+        ),
+        (outer.clone(), &["{BASE}/items"]),
+        (
+            format!("{deco}@outer('http://b')\ndef go():\n    pass\n"),
+            &["http://b/items"],
+        ),
+        (
+            format!(
+                "def outer(h):\n    BASE = f'http://{{h}}:80'\n    def inner():\n        {get}\n\nouter('b')\n"
+            ),
+            &["http://b:80/items"],
+        ),
+        (
+            format!(
+                "def outer():\n    BASE = 'http://b'\n    def set():\n        nonlocal BASE\n        BASE = 'http://c'\n    set()\n    {get}\n"
+            ),
+            &["http://b/items", "http://c/items"],
+        ),
+    ] {
+        assert_eq!(
+            python_files(&[("s.py", &format!("{head}{code}"))]),
+            expected,
+            "{code}"
+        );
+    }
+}

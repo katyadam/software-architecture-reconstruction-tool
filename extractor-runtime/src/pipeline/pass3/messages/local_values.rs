@@ -65,6 +65,11 @@ pub(super) fn is_call(raw: &str) -> bool {
     raw.ends_with(')') && !raw.starts_with(['"', '\'', '(']) && raw.contains('(')
 }
 
+/// Is `name` a variable of a function around that of `edge`, and not its own?
+fn is_outer(name: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
+    is_captured(name, &edge.function_hash, &file.callables) && !is_local(name, edge, file)
+}
+
 /// The fields of `edge` that hold the name of a variable of its function or one in `object` or
 /// `bound`, or an expression.
 fn local_fields<'e>(
@@ -73,7 +78,6 @@ fn local_fields<'e>(
     object: &Object,
     bound: &Bound,
 ) -> Vec<(DestinationField, &'e str)> {
-    let is_outer = |raw: &str| is_captured(raw, &edge.function_hash, &file.callables);
     let is_name = |raw: &str| raw.chars().all(|c| c.is_alphanumeric() || c == '_');
     DestinationField::ALL
         .into_iter()
@@ -82,7 +86,7 @@ fn local_fields<'e>(
             object.contains_key(*raw)
                 || bound.has(raw)
                 || is_call(raw)
-                || is_name(raw) && (is_local(raw, edge, file) || is_outer(raw))
+                || is_name(raw) && (is_local(raw, edge, file) || is_outer(raw, edge, file))
                 || is_composed(raw, edge, file)
         })
         .collect()
@@ -132,8 +136,9 @@ fn known_values(bound: &Expr, fields: &[DestinationField]) -> Vec<String> {
 }
 
 /// `edge` once for each value that its local variables have at the call, as literals. A field
-/// stays unless all its values are known. `variant`: its function with other defaults. `object`:
-/// what that sees of the object that it runs on. `is_value(name, text)`: is it no source text?
+/// stays unless all its values are known. `variant`: its function, or one around it, with other
+/// defaults. `object`: what it sees of the object that it runs on. `is_value(name, text)`: is it no
+/// source text?
 pub(super) fn with_local_values(
     edge: &Sited<MessageEdge>,
     (variant, object): (Option<&ParsedCallable>, &Object),
@@ -153,15 +158,18 @@ pub(super) fn with_local_values(
     }
     let at_call = names_at(edge, (variant, object), evaluation, bound);
     if at_call.is_none() {
-        // Its variables have no sure value then. Of an object, those from before it are known.
+        // Its variables have no sure value then. Those from before it are known.
         variables.retain(|name, _| {
-            object.contains_key(*name) || bound.has(name) || is_composed(name, edge, file)
+            object.contains_key(*name)
+                || bound.has(name)
+                || is_composed(name, edge, file)
+                || is_outer(name, edge, file)
         });
         if variables.is_empty() {
             return unchanged;
         }
     }
-    let names = at_call.unwrap_or_else(|| known_names(edge, (variant, object), evaluation));
+    let names = at_call.unwrap_or_else(|| known_names(edge, (variant, object), file, evaluation));
     let names = bound.with_values(names, evaluation);
     let values_of = |name: &str, fields: &[DestinationField]| {
         let value = names.get(name);
@@ -205,7 +213,7 @@ fn names_at(
     let function = (edge.function_name.as_str(), edge.function_hash.as_str());
     if function.0.is_empty() {
         // The module itself.
-        return Some(evaluation.names_in(function.1, object));
+        return Some(evaluation.names_in(function.1, object, None));
     }
     let calls = &bound.expressions;
     let at_call = evaluation.at_call(function, variant, edge.offset, calls, object);
@@ -216,15 +224,17 @@ fn names_at(
 fn known_names(
     edge: &Sited<MessageEdge>,
     (variant, object): (Option<&ParsedCallable>, &Object),
+    file: &TypedFileRecord,
     evaluation: &FileEvaluation<'_>,
 ) -> Env {
     let hash = &edge.function_hash;
-    let mut before = evaluation.names_in(hash, object);
-    let function = variant.cloned().or_else(|| evaluation.function(hash));
+    let mut before = evaluation.names_in(hash, object, variant);
+    let own = variant.filter(|v| v.metadata.hash == *hash);
+    let function = own.cloned().or_else(|| evaluation.function(hash));
     let Some(function) = function else {
         return before;
     };
-    before.retain(|name, _| object.contains_key(name));
+    before.retain(|name, _| object.contains_key(name) || is_outer(name, edge, file));
     let mut names = evaluation.names_at(&function, edge.offset, &before);
     names.extend(before);
     names

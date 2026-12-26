@@ -2,12 +2,26 @@
 
 use models::ir::ast::{Expr, Stmt};
 
+use crate::blocks::reads;
+
 /// How often `stmts` bind `name`, also in code that is not read.
 pub fn count_bindings(stmts: &[Stmt], name: &str) -> usize {
     bound_names(stmts)
         .into_iter()
         .filter(|n| *n == name)
         .count()
+}
+
+/// Do `stmts` give `name` a value that is made of `other`?
+pub fn is_made_of(stmts: &[Stmt], name: &str, other: &str) -> bool {
+    let mut bound = Vec::new();
+    collect_bound(stmts, &mut bound);
+    bound.into_iter().any(|stmt| match stmt {
+        Stmt::Declaration { name: n, value, .. } | Stmt::Assignment { name: n, value } => {
+            n == name && reads(value, other)
+        }
+        _ => false,
+    })
 }
 
 /// How often `stmts` bind `name` to something else than `None`, for the code after them: not in

@@ -32,6 +32,7 @@ mod python_rabbitmq;
 mod python_request_calls;
 mod python_text_formatting;
 mod python_topic_expressions;
+mod python_topic_scopes;
 mod python_url_helpers;
 mod rest_client_identification;
 mod spring_cloud_stream;

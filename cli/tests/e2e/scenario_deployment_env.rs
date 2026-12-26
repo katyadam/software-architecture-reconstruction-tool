@@ -133,7 +133,7 @@ async fn base_decides_before_overlays_and_a_conflict_stays_open() {
     let [(_, alpha), beta] = got.topics()[..] else {
         panic!("{:?}", got.topics);
     };
-    assert!(alpha.contains("environ") || alpha == "topic", "{alpha}");
+    assert!(alpha.contains("environ") || alpha == "{topic}", "{alpha}");
     assert_eq!(beta, ("beta", "b-topic"));
 }
 

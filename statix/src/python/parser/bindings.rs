@@ -7,6 +7,7 @@ use tree_sitter::Node;
 
 use super::parse_expr;
 use crate::{
+    env_lookup::has_name_hole,
     error::ParseError,
     python::blocks::keeps_old_value,
     symbolic::is_own_field,
@@ -120,6 +121,49 @@ pub(super) fn with_aliases(with_stmt: Node, source: &str) -> Result<Vec<String>,
         }
     }
     Ok(names)
+}
+
+/// What the `nonlocal` variables in `definition`, a nested function, are set to: from there on each
+/// value is possible.
+/// ponytail: one that is set again after the definition has only that value, and a value other than
+/// a literal is unknown, as its names are those of the nested function.
+pub(super) fn set_by_nested(
+    definition: Node,
+    source: &str,
+    scope_vars: &HashSet<String>,
+) -> Vec<Stmt> {
+    let text = |node: Node| &source[node.byte_range()];
+    if !text(definition).contains("nonlocal ") {
+        return vec![];
+    }
+    let (mut names, mut assignments) = (HashSet::new(), Vec::new());
+    let mut pending = vec![definition];
+    while let Some(node) = pending.pop() {
+        let operands = named_operands(node);
+        match node.kind() {
+            "nonlocal_statement" => names.extend(operands.iter().map(|name| text(*name))),
+            "assignment" => assignments.push(node),
+            _ => {}
+        }
+        pending.extend(operands);
+    }
+    let set = assignments.into_iter().filter_map(|assignment| {
+        let name = text(assignment.child_by_field_name("left")?);
+        let value = assignment.child_by_field_name("right")?;
+        (names.contains(name) && scope_vars.contains(name)).then(|| Stmt::Assignment {
+            name: name.to_string(),
+            value: match parse_expr(value, source) {
+                Ok(Expr::Literal(text)) if !has_name_hole(&text) => Expr::Literal(text),
+                _ => Expr::Empty,
+            },
+        })
+    });
+    let possible = |stmt| Stmt::If {
+        condition: Expr::Empty,
+        then_branch: vec![stmt],
+        else_branch: None,
+    };
+    set.map(possible).collect()
 }
 
 fn left_is_pattern(assignment: Node) -> bool {

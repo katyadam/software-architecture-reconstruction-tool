@@ -36,9 +36,9 @@ fn is_call(raw: &str) -> bool {
         || env_lookup_in(raw).is_some()
 }
 
-/// The part of an expression that gives its value: the content of parentheses, the
-/// fallback of a conditional, a prefixed literal without its prefix. `None` if that is
-/// the whole expression.
+/// The part of an expression that gives its value: the content of parentheses, the fallback of a
+/// conditional, the last side of an `and`, a prefixed literal without its prefix. `None` if that
+/// is the whole expression.
 pub fn value_source(expression: &str) -> Option<String> {
     source_in(expression, false)
 }
@@ -57,7 +57,7 @@ fn source_in(expression: &str, reads_or: bool) -> Option<String> {
     while matches!(
         node.kind(),
         "parenthesized_expression" | "conditional_expression"
-    ) || reads_or && node.kind() == "boolean_operator" && is_or(node)
+    ) || node.kind() == "boolean_operator" && (reads_or || !is_or(node))
     {
         node = last_part(node)?;
     }
@@ -87,6 +87,7 @@ mod tests {
             (r#"None if flag else "a""#, r#""a""#),
             (r#""b" if flag else ("c" if x else 'a')"#, "'a'"),
             ("None if flag\n    else TOPIC", "TOPIC"),
+            (r#"flag and x and "a""#, r#""a""#),
             (r#"None if flag == " else " else "a""#, r#""a""#),
             (r#"("a")"#, r#""a""#),
             (r#"f"a""#, r#""a""#),
@@ -98,6 +99,7 @@ mod tests {
             r#""a else b""#,
             r#"f"a{b}""#,
             "TOPIC",
+            "x or TOPIC",
             "a.b(c)",
             "*topics",
             "a, b",
