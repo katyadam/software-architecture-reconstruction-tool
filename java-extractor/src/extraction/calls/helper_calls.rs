@@ -1,5 +1,5 @@
-//! Binds the calls of helper methods to the ones that Java runs, for values that have to be
-//! sure: the evaluator finds methods by name.
+//! Binds the calls of helper methods to the ones that Java runs, and the names of HTTP methods to
+//! their text, for values that have to be sure: the evaluator finds methods by name.
 
 use std::collections::HashSet;
 
@@ -12,21 +12,27 @@ use models::{
 };
 use statix::{expr::flatten_attr_to_dot_key, java::parser::parse_expression};
 
-use super::targets::{Call, Method, Targets};
-use crate::extraction::restcalls::evaluation::url_sources::is_in_one_class;
+use super::{
+    http_methods::{is_choice, method_text},
+    targets::{Call, Method, Targets},
+};
+use crate::extraction::restcalls::evaluation::{
+    service_lookup::ServiceLookups, url_sources::is_in_one_class,
+};
 
 /// Methods by the name that the evaluator calls them with.
 type Bound = Vec<(String, ParsedCallable)>;
 
 /// The methods of `file` with their helper calls bound, by hash, and the helpers, by key.
 pub fn bind_helpers(file: &TypedFileRecord, files: &[TypedFileRecord]) -> Bound {
-    let mut binder = Binder::new(files, &file.file_path);
+    let targets = Targets::new(files, &file.file_path);
+    let mut binder = Binder::new(&targets);
     let mut bound = Vec::new();
     let mut methods = file.callables.iter();
     while let Some(method) = methods.find(|m| is_in_one_class(&m.metadata.hash, file)) {
-        let before = binder.found.len();
-        let with_calls = binder.method(method);
-        if binder.found.len() > before {
+        let before = binder.changes;
+        let with_calls = binder.method(method, file);
+        if binder.changes > before {
             bound.push((method.metadata.hash.clone(), with_calls));
         }
     }
@@ -49,23 +55,27 @@ pub fn bind_call(
         ..caller.metadata.clone()
     };
     let call = parse_expression(source)?;
-    let mut binder = Binder::new(files, &file.file_path);
+    let targets = Targets::new(files, &file.file_path);
+    let mut binder = Binder::new(&targets);
+    let caller = ServiceLookups::new(file, files, &targets.index, &caller);
     let call = binder.expr(&call, &caller);
-    let is_bound = !binder.found.is_empty();
-    is_bound.then(|| (call, binder.helpers()))
+    (binder.changes > 0).then(|| (call, binder.helpers()))
 }
 
-struct Binder<'a> {
-    targets: Targets<'a>,
+struct Binder<'t, 'a> {
+    targets: &'t Targets<'a>,
     /// The helpers of all calls that are bound so far.
     found: Vec<Method<'a>>,
+    /// How many expressions are bound.
+    changes: usize,
 }
 
-impl<'a> Binder<'a> {
-    fn new(files: &'a [TypedFileRecord], asking: &str) -> Self {
+impl<'t, 'a> Binder<'t, 'a> {
+    fn new(targets: &'t Targets<'a>) -> Self {
         Self {
-            targets: Targets::new(files, asking),
+            targets,
             found: Vec::new(),
+            changes: 0,
         }
     }
 
@@ -73,22 +83,24 @@ impl<'a> Binder<'a> {
     fn helpers(mut self) -> Bound {
         let mut keys = HashSet::new();
         let mut bound = Vec::new();
-        while let Some((_, helper)) = self.found.pop() {
+        while let Some((file, helper)) = self.found.pop() {
             let key = key_of(&helper.metadata);
             if keys.insert(key.clone()) {
-                bound.push((key, self.method(helper)));
+                bound.push((key, self.method(helper, file)));
             }
         }
         bound
     }
 
-    fn method(&mut self, method: &ParsedCallable) -> ParsedCallable {
+    fn method(&mut self, method: &ParsedCallable, file: &TypedFileRecord) -> ParsedCallable {
         let mut bound = method.clone();
-        self.statements(&mut bound.ast.statements, &method.metadata);
+        let Targets { files, index, .. } = self.targets;
+        let caller = ServiceLookups::new(file, files, index, &method.metadata);
+        self.statements(&mut bound.ast.statements, &caller);
         bound
     }
 
-    fn statements(&mut self, stmts: &mut [Stmt], caller: &Callable) {
+    fn statements(&mut self, stmts: &mut [Stmt], caller: &ServiceLookups) {
         for stmt in stmts {
             match stmt {
                 Stmt::Declaration { value, .. }
@@ -115,7 +127,11 @@ impl<'a> Binder<'a> {
         }
     }
 
-    fn expr(&mut self, expr: &Expr, caller: &Callable) -> Expr {
+    fn expr(&mut self, expr: &Expr, caller: &ServiceLookups) -> Expr {
+        if let Some(method) = method_text(expr, caller) {
+            self.changes += 1;
+            return self.expr(&method, caller);
+        }
         match expr {
             Expr::Concat(left, right) => Expr::Concat(
                 Box::new(self.expr(left, caller)),
@@ -127,7 +143,9 @@ impl<'a> Binder<'a> {
                 args,
             } => {
                 let args: Vec<_> = args.iter().map(|arg| self.expr(arg, caller)).collect();
-                let target = self.target(name, receiver.as_deref(), args.len(), caller);
+                let target = self.target(name, receiver.as_deref(), args.len(), caller.method);
+                let target = target.filter(|(_, helper)| !is_choice(helper));
+                self.changes += usize::from(target.is_some());
                 self.found.extend(target);
                 match target {
                     Some((_, helper)) => Expr::Call {

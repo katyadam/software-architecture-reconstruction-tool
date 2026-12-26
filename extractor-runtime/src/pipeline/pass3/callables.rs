@@ -72,7 +72,7 @@ pub(super) struct FileEvaluation<'a> {
     /// By hash of the nested function: the outer variables it reads.
     captured: HashMap<String, Env>,
     /// Only values that are sure, see `AnalysisContext::exact`.
-    exact: bool,
+    pub exact: bool,
 }
 
 impl<'a> FileEvaluation<'a> {

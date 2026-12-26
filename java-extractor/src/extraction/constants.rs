@@ -9,6 +9,7 @@ use models::ir::syntax::DeclaredTypes;
 use statix::import_graph::shared_components;
 use statix::strings::{concat_text, parenthesized, split_concat};
 
+use crate::extraction::calls::http_methods;
 use crate::extraction::type_imports::{TypeIndex, resolve};
 use crate::extraction::type_names::{
     enclosing, explicit_import, in_package, own_type, wildcard_candidates,
@@ -64,7 +65,7 @@ pub fn declaration<'a>(
 const MAX_DECLARATIONS: usize = 64;
 
 /// Text of the constant or field `name`, see [`declaration`]; `None` unless all it is built from
-/// is known and nothing can change it. `method`: hash of the method the name is written in.
+/// is known and nothing can change it; an HTTP method is its own source. `method`: hash of the method the name is written in.
 pub fn text<'a>(
     name: &str,
     class: &str,
@@ -86,6 +87,9 @@ fn text_within<'a>(
     index: &TypeIndex<'a>,
     read: &mut usize,
 ) -> Option<String> {
+    if http_methods::named_in(name).is_some() {
+        return Some(name.to_string());
+    }
     *read += 1;
     if *read > MAX_DECLARATIONS {
         return None;

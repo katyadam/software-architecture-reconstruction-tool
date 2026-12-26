@@ -1,6 +1,7 @@
 pub(crate) mod callables;
 mod callers;
 mod environment;
+mod http_methods;
 pub(crate) mod language_backend;
 mod llm_enhance;
 mod messages;

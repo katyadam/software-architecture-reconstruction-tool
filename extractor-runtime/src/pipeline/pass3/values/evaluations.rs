@@ -88,7 +88,7 @@ impl<'a> Evaluations<'a> {
         let mut finders = self.finders.borrow_mut();
         let finder = finders.entry(file.language).or_insert_with(|| {
             let evaluator = evaluation_for(file.language)?;
-            evaluator.objects(self.files)
+            evaluator.objects(self.files, self.exact)
         });
         let finder = finder.clone();
         drop(finders);

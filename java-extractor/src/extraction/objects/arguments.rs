@@ -24,7 +24,8 @@ use super::{
     index::{MadeBy, class_around, method_in},
 };
 use crate::extraction::{
-    calls::targets::Method, constants::inherits,
+    calls::{http_methods::method_text, targets::Method},
+    constants::inherits,
     restcalls::evaluation::service_lookup::ServiceLookups,
 };
 
@@ -209,6 +210,12 @@ impl<'a> Finder<'a, '_> {
             return None;
         }
         let lookups = ServiceLookups::new(file, self.objects.files, &self.objects.index, around);
+        let written = self.objects.with_methods.then(|| parse_expression(source));
+        if let Some(Expr::Literal(method)) =
+            written.flatten().and_then(|e| method_text(&e, &lookups))
+        {
+            return Some(method);
+        }
         let source = lookups.rewrite_template(source);
         let value = self
             .evaluate

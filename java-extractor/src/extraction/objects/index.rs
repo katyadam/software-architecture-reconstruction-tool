@@ -34,6 +34,8 @@ type Found<'a> = Rc<Vec<MadeBy<'a>>>;
 pub struct Objects<'a> {
     pub(super) files: &'a [TypedFileRecord],
     pub(super) index: TypeIndex<'a>,
+    /// Are HTTP methods values too?
+    pub(super) with_methods: bool,
     callers: Callers<'a>,
     /// The `new` expressions by the simple name of the class.
     makers: HashMap<&'a str, Vec<CallIn<'a>>>,
@@ -46,7 +48,7 @@ pub struct Objects<'a> {
 }
 
 impl<'a> Objects<'a> {
-    pub fn new(files: &'a [TypedFileRecord]) -> Self {
+    pub fn new(files: &'a [TypedFileRecord], with_methods: bool) -> Self {
         let java = files.iter().filter(|f| f.language == Language::Java);
         let java: Vec<_> = java.collect();
         let mut makers: HashMap<_, Vec<_>> = HashMap::new();
@@ -73,6 +75,7 @@ impl<'a> Objects<'a> {
         Self {
             files,
             index: by_type(&java),
+            with_methods,
             callers: Callers::new(files),
             makers,
             derived,
