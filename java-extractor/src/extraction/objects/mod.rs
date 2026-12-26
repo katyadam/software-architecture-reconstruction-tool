@@ -16,7 +16,9 @@ use models::{
 };
 use statix::objects::{Evaluate, FindObjects, MadeObject, Object};
 
-use crate::extraction::{calls::targets::Method, spring_values::is_usable};
+use crate::extraction::{
+    calls::targets::Method, endpoints::spring_data_rest::module::root, spring_values::is_usable,
+};
 
 pub use index::Objects;
 
@@ -69,11 +71,12 @@ impl<'a> Finder<'a, '_> {
             let fields = self.fields_seen(class, made, false).into_iter();
             names.extend(fields.map(|(field, text)| (format!("self.{field}"), text)));
             names.retain(|name, text| {
+                *text = without_secrets(text);
                 let field = name.rsplit('.').next().unwrap_or(name);
                 is_usable(field, text, &method.0.file_path)
             });
             let names = names.into_iter();
-            let object = names.map(|(name, text)| (name, vec![without_secrets(&text)]));
+            let object = names.map(|(name, text)| (name, vec![text]));
             add(&mut found, object.collect(), origins.clone());
         }
         drop_unknown(&mut found);
@@ -85,11 +88,12 @@ impl<'a> Finder<'a, '_> {
 /// Drops the objects of which nothing is known if the same module makes a known one, like a URL
 /// with an unknown host beside one with a known host.
 fn drop_unknown(found: &mut Vec<MadeObject>) {
-    let module = |path: &String| match format!("/{path}").split_once("/src/") {
-        Some((module, _)) => Some(module.to_string()),
-        None => path.rsplit_once('/').map(|(folder, _)| folder.to_string()),
+    let modules = |files: &Files| {
+        files
+            .iter()
+            .map(|path| root(path).to_string())
+            .collect::<BTreeSet<_>>()
     };
-    let modules = |files: &Files| files.iter().filter_map(module).collect::<BTreeSet<_>>();
     let is_known = |object: &Object| !object.is_empty();
     let known = found.iter().filter(|(object, _)| is_known(object));
     let known: Vec<_> = known.flat_map(|(_, files)| files).map(modules).collect();

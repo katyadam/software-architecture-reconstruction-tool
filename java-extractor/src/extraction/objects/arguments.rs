@@ -8,13 +8,14 @@ use models::{
         ast::Expr,
         language_rules::CallIn,
         origins::{Files, add},
+        project::TypedFileRecord,
     },
     placeholders::names_secret,
 };
 use statix::{
     java::parser::parse_expression,
     objects::Env,
-    strings::{is_number, split_concat},
+    strings::{is_number, split_concat, unquote},
 };
 
 use super::{
@@ -179,19 +180,42 @@ impl<'a> Finder<'a, '_> {
         });
         // Any other name can be one of another class.
         names.retain(|name, _| known.contains_key(name) || bound.is_some_and(|b| b.contains(name)));
-        let around = method.map_or_else(|| initializer(&call.metadata), |m| m.metadata.clone());
-        let lookups = ServiceLookups::new(file, self.objects.files, &self.objects.index, &around);
-        let text = |source: &str| {
-            let source = lookups.rewrite_template(source);
-            let value = evaluate.value(file, &parse_expression(&source)?, &names);
-            // Numbers are added.
-            let is_sum = |text: &str| split_concat(&source).len() > 1 && is_number(text);
-            text_of(&value).filter(|text| !is_sum(text))
-        };
+        let class = call.metadata.enclosing_class_name.as_deref();
+        let around = method.map_or_else(
+            || initializer(class.unwrap_or_default()),
+            |m| m.metadata.clone(),
+        );
+        let text = |source: &str| self.text(source, file, &around, &names);
         Arguments {
             texts: arguments.iter().map(|a| text(&a.value)).collect(),
             types: arguments.iter().map(|a| a.datatype.clone()).collect(),
         }
+    }
+
+    /// The text of the expression `source` in the method `around`, where the names have the values
+    /// `names`.
+    pub fn text(
+        &self,
+        source: &str,
+        file: &'a TypedFileRecord,
+        around: &Callable,
+        names: &Env,
+    ) -> Option<String> {
+        let is_secret = |operand: &&str| {
+            let name = operand.trim().rsplit('.').next().unwrap_or(operand);
+            unquote(operand).is_none() && names_secret(name)
+        };
+        if split_concat(source).iter().any(is_secret) {
+            return None;
+        }
+        let lookups = ServiceLookups::new(file, self.objects.files, &self.objects.index, around);
+        let source = lookups.rewrite_template(source);
+        let value = self
+            .evaluate
+            .value(file, &parse_expression(&source)?, names);
+        // Numbers are added.
+        let is_sum = |text: &str| split_concat(&source).len() > 1 && is_number(text);
+        text_of(&value).filter(|text| !is_sum(text))
     }
 }
 
@@ -228,12 +252,12 @@ pub(super) fn text_of(value: &Expr) -> Option<String> {
     }
 }
 
-/// Stands for the code around `call` outside of methods.
-fn initializer(call: &CallStatement) -> Callable {
+/// Stands for the code of `class` outside of methods.
+pub(super) fn initializer(class: &str) -> Callable {
     Callable {
         name: String::new(),
         signature: String::new(),
-        namespace: Namespace::Class(call.enclosing_class_name.clone().unwrap_or_default()),
+        namespace: Namespace::Class(class.to_string()),
         parameters: vec![],
         return_type: None,
         is_async: false,

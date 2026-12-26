@@ -10,11 +10,11 @@ use models::{
     },
     placeholders::names_secret,
 };
-use statix::{java::parser::parse_expression, objects::Env, strings::is_number};
+use statix::{objects::Env, strings::is_number};
 
 use super::{
     Class, Finder, Names,
-    arguments::{Arguments, by_name, env_of, text_of},
+    arguments::{Arguments, by_name, env_of, initializer, text_of},
 };
 use crate::extraction::calls::targets::{class_of, fits, last_part, paths_of};
 
@@ -150,10 +150,10 @@ impl<'a> Finder<'a, '_> {
     /// Gives the fields of `class` the values that they are declared with.
     fn set_declared(&self, class: Class<'a>, made: &mut Made) {
         let declared = class.0.declared_types.constants.get(class.1);
+        let around = initializer(last_part(class.1));
         let set = fields_of(class).map(|field| {
-            let source = declared.and_then(|values| parse_expression(values.get(field)?));
-            let value = source.map(|source| self.evaluate.value(class.0, &source, &Env::new()));
-            let text = value.as_ref().and_then(text_of);
+            let source = declared.and_then(|values| values.get(field));
+            let text = source.and_then(|s| self.text(s, class.0, &around, &Env::new()));
             (field.to_string(), text.filter(|text| !is_number(text)))
         });
         self.set_fields(class, set, made);

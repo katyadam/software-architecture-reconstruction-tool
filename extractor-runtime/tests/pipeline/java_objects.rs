@@ -230,6 +230,29 @@ fn values_that_do_not_belong_to_the_field() {
             ),
             &["t"],
         ),
+        (
+            format!(
+                "{load} class T extends S {{ static final String K = \"k\"; String c = K; T() {{ super(\"t\"); }} }} class M {{ S s = new T(); }}"
+            ),
+            &["t"],
+        ),
+        (
+            format!(
+                "{} class M {{ S s = new S(); }}",
+                twice.replace("\"a\"", "K + \"a\"; static final String K = \"k\"")
+            ),
+            &["ka"],
+        ),
+        (
+            format!(
+                "{} class M {{ S s = new S(\"b\"); }}",
+                load.replace(
+                    "<USE>",
+                    "<USE> void set(String[] l) { for (String base : l) { } base = l[0]; }"
+                )
+            ),
+            &["{base}"],
+        ),
         // The framework makes one too.
         (
             format!("@Component {load} class T extends S {{ T(String b) {{ super(b); }} }}"),
@@ -259,6 +282,16 @@ fn secrets_stay_out() {
             "S(String b) { base = b; }",
             "new S(\"http://me:S3CRET@beta:80\")",
             "http://beta:80/items",
+        ),
+        (
+            "S(String b) { base = b; }",
+            "new S(\"http://me:S3CRET@beta\")",
+            "http://beta/items",
+        ),
+        (
+            "static final String API_TOKEN = \"S3CRET\"; S(String b, String k) { base = b + \"/\" + k; }",
+            "new S(\"http://beta:80\", S.API_TOKEN)",
+            "http://beta:80/{value}/items",
         ),
     ] {
         let code = format!(

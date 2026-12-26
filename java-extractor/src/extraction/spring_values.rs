@@ -103,7 +103,7 @@ fn readers_of<'a>(name: &str, method: Node<'a>, code: &str) -> Vec<Node<'a>> {
     methods
 }
 
-fn type_of_parameter<'a>(name: &str, method: Node, code: &'a str) -> Option<&'a str> {
+pub(super) fn type_of_parameter<'a>(name: &str, method: Node, code: &'a str) -> Option<&'a str> {
     let parameters = method.child_by_field_name("parameters")?;
     let mut cursor = parameters.walk();
     let mut parameters = parameters.named_children(&mut cursor);
@@ -159,7 +159,7 @@ fn record_assigned(
     }
 }
 
-fn method_around(node: Node) -> Option<Node> {
+pub(super) fn method_around(node: Node) -> Option<Node> {
     std::iter::successors(node.parent(), Node::parent).find(|n| METHODS.contains(&n.kind()))
 }
 

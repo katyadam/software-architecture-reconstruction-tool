@@ -147,7 +147,10 @@ impl<'a> Objects<'a> {
             let is_own = |m: &ParsedCallable| {
                 class_of(&m.metadata) == last_part(path)
                     && simple_name(&m.metadata.name) == name
-                    && fits(&m.metadata.parameters, &types)
+                    && (fits(&m.metadata.parameters, &types)
+                        // Also `String... names`, which fits no known number of arguments.
+                        || (m.metadata.parameters.iter().map(|p| p.datatype.as_deref()))
+                            .eq(types.iter().copied()))
             };
             let mut calls = file.call_statements.iter();
             file.callables.iter().any(is_own)

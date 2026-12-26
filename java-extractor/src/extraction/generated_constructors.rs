@@ -18,6 +18,12 @@ const MANAGED: &[&str] = &[
     "@Repository",
     "@Controller",
     "@RestController",
+    "@ControllerAdvice",
+    "@RestControllerAdvice",
+    "@SpringBootApplication",
+    "@ApplicationScoped",
+    "@RequestScoped",
+    "@Stateless",
     "@Configuration",
     "@Named",
     "@Singleton",
@@ -31,7 +37,8 @@ pub fn record(nodes: &[Node], code: &str, types: &mut DeclaredTypes) {
             "class_declaration" => of_class(*node, code),
             _ => continue,
         };
-        if has_annotation(*node, code, |a| MANAGED.iter().any(|m| is_named(a, m))) {
+        let is_abstract = has_modifier(*node, "abstract");
+        if !is_abstract && has_annotation(*node, code, |a| MANAGED.iter().any(|m| is_named(a, m))) {
             types.managed.insert(type_path(*node, code));
         }
         if !found.is_empty() {
@@ -76,8 +83,9 @@ fn of_class(class: Node, code: &str) -> Vec<Vec<String>> {
         }
     }
     let all = has(ALL_FIELDS).then_some(all);
+    let none = has(&["@NoArgsConstructor"]).then(Vec::new);
     let required = has(REQUIRED_FIELDS).then_some(required);
-    all.into_iter().chain(required).collect()
+    all.into_iter().chain(required).chain(none).collect()
 }
 
 fn members(class: Node) -> Vec<Node> {

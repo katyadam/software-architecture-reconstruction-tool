@@ -21,4 +21,5 @@
 
 - Both tools, Java projects. `cli` changes only by the better extraction.
 - Not covered: enum constants with arguments, conditional arguments, `Objects.requireNonNull(x)`, setters and builders, a field passed to a wrapper method of a message, a constructor parameter with `@Value` that `new` also passes.
+- Also not: a field in a concatenated destination (`base + ".orders"`), a helper method that a superclass declares, a factory that needs its own field and its parameter if there are several of both, the body of `new C(..) { .. }`, a private method that a subclass declares again.
 - A loopback or public host stays unknown, as for settings: only the path tells the service then.

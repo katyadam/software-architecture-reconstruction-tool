@@ -12,6 +12,7 @@ use crate::extraction::{
         declaring_type::{TYPE_KINDS, enclosing_type, type_path},
     },
     generated_constructors,
+    spring_values::{method_around, type_of_parameter},
 };
 
 /// Annotations that leave a field alone. Any other can inject a value (`@Value`, `@Autowired`,
@@ -164,7 +165,9 @@ fn record_assignment(
     if let (Some(is_final), Some(_)) = (field, enclosing_type(target)) {
         // A local variable of the name counts as the field.
         if !is_final {
-            if !is_bound && !is_in_constructor(target) {
+            let method = method_around(target).filter(|_| object.is_empty());
+            let parameter = method.and_then(|m| type_of_parameter(name, m, code));
+            if parameter.is_none() && !is_in_constructor(target) {
                 types.reset.insert(own.clone());
             }
             types.assigned.insert(own);
