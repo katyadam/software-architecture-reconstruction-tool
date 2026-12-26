@@ -11,7 +11,7 @@ use crate::{
     language_rules::rules,
     pipeline::pass3::{
         callers::{
-            passed_objects::{can_run_on, is_on_result},
+            passed_objects::{can_run_on, hash_around, is_on_result},
             shadowing::bindings_at,
             wrappers::{FunctionId, with_argument},
         },
@@ -54,11 +54,10 @@ impl MessageFile<'_, '_> {
             };
             passed.retain(|(parameter, _)| matters(parameter));
             if object.keys().any(|name| is_own_field(name)) {
-                let own = call.metadata.enclosing_function_hash.as_deref();
-                let own = own.unwrap_or_default();
+                let own = hash_around(file, call);
                 let evaluations = self.files.evaluations;
                 let seen = evaluations.seen_by(file, own, is_on_result(call));
-                if !can_run_on(call, &seen, object) {
+                if !can_run_on(call, function, &seen, object) {
                     continue;
                 }
             }

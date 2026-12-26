@@ -8,11 +8,12 @@ use models::{
         origins::{Files, add},
     },
 };
-use statix::{objects::Env, or_value::PASSED};
+use statix::{objects::Env, or_value::PASSED, python::parser::parse_expression, symbolic::leaves};
 
 use super::{
     helpers::simple_name,
     names::{Class, is_same},
+    object_arguments::attributes_as,
     object_index::Maker,
     object_values::{INIT, MAX_CHAIN, typed},
     objects::{Finder, arguments_of, method_around, passed_from_outside},
@@ -28,7 +29,18 @@ impl<'a> Finder<'a, '_> {
     /// call. `own`: the class that the call makes an object of, if it says only `cls`.
     pub fn arguments(
         &self,
+        maker: Maker<'a>,
+        own: Option<Class<'a>>,
+        depth: usize,
+    ) -> Passed<Vec<Expr>> {
+        self.values_at(maker, &arguments_of(maker.1), own, depth)
+    }
+
+    /// The values that `exprs` have together at the call. See [`Finder::arguments`].
+    fn values_at(
+        &self,
         (file, call): Maker<'a>,
+        exprs: &[Expr],
         own: Option<Class<'a>>,
         depth: usize,
     ) -> Passed<Vec<Expr>> {
@@ -39,12 +51,12 @@ impl<'a> Finder<'a, '_> {
         let function = hash.and_then(|hash| evaluate.function(file, hash));
         let Some(function) = function else {
             let names = evaluate.names_of(file);
-            let arguments = (self.values).arguments(&scope, arguments_of(call), &names, MAX_CHAIN);
+            let arguments = (self.values).arguments(&scope, exprs.to_vec(), &names, MAX_CHAIN);
             return vec![(arguments, vec![[file.file_path.clone()].into()])];
         };
         let arguments = |known: &Env| {
             let names = evaluate.names_at(file, &function, Some(call.offset()), known);
-            (self.values).arguments(&scope, arguments_of(call), &names, MAX_CHAIN)
+            (self.values).arguments(&scope, exprs.to_vec(), &names, MAX_CHAIN)
         };
         let mut found = Vec::new();
         for (known, origins) in self.known_in(&scope, &function, depth) {
@@ -57,7 +69,9 @@ impl<'a> Finder<'a, '_> {
                 add(&mut found, alone, origins);
                 continue;
             };
-            for (parameters, callers) in passed {
+            // One that runs the function on another object passes nothing to this one.
+            let passed = passed.into_iter().filter(|((on, _), _)| can_be(&known, on));
+            for ((_, parameters), callers) in passed {
                 let mut known = known.clone();
                 known.extend(parameters);
                 add(&mut found, arguments(&known), joined(&origins, &callers));
@@ -92,14 +106,16 @@ impl<'a> Finder<'a, '_> {
         objects
     }
 
-    /// The parameters of the function of `scope`, once per call of it. `None` if no call is known.
-    /// `own`: only those on this class.
+    /// The attributes of the object that a call runs the function of `scope` on, and the
+    /// parameters, once per call of it. `None` if no call is known
+    /// but its own. `wanted`: only those on
+    /// this class.
     fn passed_to(
         &self,
         scope: &Scope<'a>,
-        own: Option<Class<'a>>,
+        wanted: Option<Class<'a>>,
         depth: usize,
-    ) -> Option<Passed<Env>> {
+    ) -> Option<Passed<(Env, Env)>> {
         let depth = depth.checked_sub(1)?;
         let function = scope.helper?;
         let mut parameters = function.metadata.parameters.iter();
@@ -109,27 +125,58 @@ impl<'a> Finder<'a, '_> {
         {
             return None;
         }
-        let callers = self.objects.callers(scope);
+        let has_object = function.metadata.parameters.first();
+        let has_object = has_object.is_some_and(|p| p.name == "self");
         let mut found = Vec::new();
-        for (call, class) in &callers {
-            if let (Some(own), Some(class)) = (own, class)
-                && !is_same(own, *class)
-            {
+        let mut is_for_others = false;
+        for (call, class) in self.objects.callers(scope) {
+            let object = call.1.metadata.function_name.rsplit_once('.');
+            let object = object.map(|(object, _)| object.trim_end());
+            // The class around can be a base of `own`.
+            let own = wanted.filter(|_| matches!(object, Some("self" | "cls")));
+            if !self.is_on(wanted, class, own.is_some()) {
+                is_for_others = true;
                 continue;
             }
+            let object = object.filter(|_| has_object).and_then(parse_expression);
+            let mut exprs = arguments_of(call.1);
+            let count = exprs.len();
+            exprs.extend(object);
             let is_own = is_inside(call.1, function);
-            for (args, origins) in self.arguments(*call, None, depth) {
+            for (mut args, origins) in self.values_at(call, &exprs, own, depth) {
+                let on = args.split_off(count).pop();
+                let on = on.map_or_else(Env::new, |on| attributes_as("self", on));
                 // It passes on what it gets itself.
                 if is_own && args.iter().any(is_open) {
                     continue;
                 }
                 let args = Some(&args[..]);
                 let parameters = (self.values).parameters(scope.file, function, args, MAX_CHAIN);
-                add(&mut found, parameters, origins);
+                add(&mut found, (on, parameters), origins);
             }
         }
-        (!callers.is_empty()).then_some(found)
+        (is_for_others || !found.is_empty()).then_some(found)
     }
+
+    /// Is a call on `class` one on `own`? `is_inherited`: it can be on a subclass of `class`.
+    fn is_on(&self, own: Option<Class<'a>>, class: Option<Class<'a>>, is_inherited: bool) -> bool {
+        let (Some(own), Some(class)) = (own, class) else {
+            return true;
+        };
+        let bases = || self.values.names.lineage(own);
+        is_same(own, class) || is_inherited && bases().iter().any(|base| is_same(*base, class))
+    }
+}
+
+/// Can the object with the attributes in `known` be `other`?
+fn can_be(known: &Env, other: &Env) -> bool {
+    other.iter().all(|(name, (_, other))| {
+        let own = known.get(name).map(|(_, own)| own);
+        own.is_none_or(|own| {
+            let others = leaves(other);
+            is_open(own) || is_open(other) || leaves(own).iter().all(|value| others.contains(value))
+        })
+    })
 }
 
 fn is_inside(call: &ParsedCallStatement, function: &ParsedCallable) -> bool {

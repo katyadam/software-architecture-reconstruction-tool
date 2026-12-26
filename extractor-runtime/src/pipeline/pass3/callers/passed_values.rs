@@ -22,13 +22,13 @@ use statix::{
 use super::{
     argument_texts::{ArgumentTexts, is_known, is_unknown},
     call_sites::Callers,
-    passed_objects::{fitting, is_on_result, object_of, passed_objects, possible_objects},
+    passed_objects::{
+        fitting, hash_around, is_on_result, object_of, passed_objects, possible_objects,
+    },
     wrappers::{FunctionId, inside, with_argument, without_value},
 };
 use crate::language_rules::rules;
-use crate::pipeline::pass3::{
-    environment::pass_module::MODULE_CALLABLE_NAME, values::evaluations::Evaluations,
-};
+use crate::pipeline::pass3::values::evaluations::Evaluations;
 
 /// A path that no source has, to see whether a parameter matters.
 const PROBE: &str = "/$probe";
@@ -245,14 +245,10 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         passed: &[(String, String)],
         around: &[FunctionId],
     ) -> Passed<Arguments> {
-        let mut callables = file.callables.iter();
-        let mut module = || callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
-        let own = call.metadata.enclosing_function_hash.clone();
-        let hash = own.or_else(|| Some(module()?.metadata.hash.clone()));
-        let hash = hash.unwrap_or_default();
+        let hash = hash_around(file, call);
         let with_calls = !passed.is_empty() || is_on_result(call);
-        let objects = self.evaluations.seen_by(file, &hash, with_calls);
-        let Some(texts) = ArgumentTexts::new(self, (file, call), &hash, sources) else {
+        let objects = self.evaluations.seen_by(file, hash, with_calls);
+        let Some(texts) = ArgumentTexts::new(self, (file, call), hash, sources) else {
             return vec![];
         };
         let evaluate = |object: &Object, variant: Option<&ParsedCallable>| {
@@ -269,7 +265,7 @@ impl<'e, 'a> PassedValues<'e, 'a> {
             .iter()
             .chain(passed.iter().map(|(_, source)| source));
         let sources: Vec<_> = sources.cloned().collect();
-        let mut found = self.follow((file, &hash), &sources, &objects, around, &evaluate);
+        let mut found = self.follow((file, hash), &sources, &objects, around, &evaluate);
         if found.is_empty() {
             add_alone(&mut found, &*objects, &evaluate);
         }
@@ -309,7 +305,11 @@ fn results_for<T: PartialEq>(
                 true => pairs(&call.routes, made_by),
                 false => call.routes.clone(),
             };
+            // What the call knows can be unknown of all that make such an object.
             let mut on = on.clone();
+            for (name, values) in &call.object {
+                on.entry(name.clone()).or_insert_with(|| values.clone());
+            }
             on.extend(call.passed.clone());
             for item in evaluate(&on, call.function.as_ref()) {
                 add(&mut found, item, routes.clone());

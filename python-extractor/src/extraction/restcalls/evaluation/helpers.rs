@@ -35,6 +35,11 @@ impl<'a> Helper<'a> {
         format!("{KEY}{file}:{class}:{}:{}", own.file_path, own.hash)
     }
 
+    pub(super) fn runs_on_self(&self) -> bool {
+        let first = self.callable.metadata.parameters.first();
+        self.class.is_some() && first.is_some_and(|p| p.name == "self")
+    }
+
     pub(super) fn id(&self) -> HelperId<'a> {
         let class = self.class;
         let class = class.map(|(file, class)| (std::ptr::from_ref(file), class));

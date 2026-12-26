@@ -105,10 +105,10 @@ impl<'a> Objects<'a> {
         let calls = calls.get(simple_name(&function.metadata)).into_iter();
         let is_beside = is_beside((scope.file, ""));
         let calls = calls.flatten().filter(|(file, _)| is_beside(file));
-        let callers = calls.filter_map(|(file, call)| {
-            let mut runs = self.runs(file, &call.metadata).into_iter();
-            let helper = runs.find(|helper| std::ptr::eq(helper.callable, function))?;
-            Some(((*file, *call), helper.class))
+        let callers = calls.flat_map(|(file, call)| {
+            let runs = self.runs(file, &call.metadata).into_iter();
+            let runs = runs.filter(|helper| std::ptr::eq(helper.callable, function));
+            runs.map(|helper| ((*file, *call), helper.class))
         });
         callers.collect()
     }

@@ -122,7 +122,7 @@ impl<'a> Finder<'a, '_> {
             for parameter in &function.metadata.parameters {
                 known.entry(parameter.name.clone()).or_default();
             }
-            named.extend(self.values.objects_in(file, function, &known));
+            named.extend(self.values.objects_in(file, function, &known, MAX_CHAIN));
         }
         own.extend(named);
         own

@@ -46,17 +46,19 @@ impl<'a> Values<'a, '_> {
         attributes
     }
 
-    /// The attributes of the objects that `function` of `file` has in its variables.
+    /// The attributes of the objects that `function` of `file` has in its variables. `left`: see
+    /// [`Values::object`].
     pub fn objects_in(
         &self,
         file: &'a TypedFileRecord,
         mut function: ParsedCallable,
         known: &Env,
+        left: usize,
     ) -> Env {
         let mut objects = Env::new();
         for making in self.names.makings(file, &function, known) {
             if !is_own_field(&making.name) {
-                objects.extend(self.make(file, &mut function, &making, known, MAX_CHAIN));
+                objects.extend(self.make(file, &mut function, &making, known, left));
             }
         }
         objects
@@ -91,7 +93,7 @@ impl<'a> Values<'a, '_> {
                 return Env::new();
             };
             // A value that the user gives for an attribute counts for the variables too.
-            let made = || self.objects_in(file, module.clone(), &known);
+            let made = || self.objects_in(file, module.clone(), &known, MAX_CHAIN);
             let mut own = self.evaluate.once((&file.file_path, "made"), &made);
             known.extend(own.clone());
             own.extend(self.variables_of(file, &module, &known));

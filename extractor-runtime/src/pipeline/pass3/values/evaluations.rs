@@ -145,6 +145,10 @@ impl Evaluate for Evaluations<'_> {
         evaluation.map_or(Expr::Empty, |e| e.value(expr, names))
     }
 
+    fn is_finding(&self) -> bool {
+        !self.pending.borrow().is_empty()
+    }
+
     fn once(&self, (path, what): (&str, &'static str), find: &dyn Fn() -> Env) -> Env {
         let key = (path.to_string(), what);
         if let Some(found) = self.found.borrow().get(&key) {

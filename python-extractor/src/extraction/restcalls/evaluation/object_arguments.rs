@@ -7,14 +7,16 @@ use models::{
 use statix::{
     expr::flatten_attr_to_dot_key,
     objects::{Env, argument_name},
-    or_value::{OR_CALL, PASSED, is_flag},
+    or_value::{IF_CALL, OR_CALL, PASSED, is_flag},
     python::parser::{AWAIT_CALL, ENTERED, KEYWORD, parse_expression},
     symbolic::is_none,
 };
 
 use super::{
     helpers::passed,
+    names::Class,
     object_values::{MAX_CHAIN, Values, closed, typed},
+    returned_objects::one_object,
     scope::Scope,
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
@@ -44,6 +46,14 @@ impl<'a> Values<'a, '_> {
                 }
                 None
             }
+            Expr::Call { name, args, .. } if name == IF_CALL => {
+                let sides = args.iter().map(|side| {
+                    let object = self.object_in(scope, side, names, left);
+                    let is_object = || !self.names.classes_of(side, scope).is_empty();
+                    (object, is_object)
+                });
+                one_object(sides)
+            }
             Expr::Call { name, args, .. } if name == AWAIT_CALL => {
                 self.object_in(scope, args.first()?, names, left)
             }
@@ -51,16 +61,7 @@ impl<'a> Values<'a, '_> {
                 let Some(class) = self.names.class_made_by(scope, expr) else {
                     return self.returned_object(scope, expr, names, left);
                 };
-                // Objects in objects: fewer each time, as one can make several.
-                let left = left / 4;
-                let args = self.arguments(scope, args.clone(), names, left);
-                let mut attributes = self.object(class, Some(&args), left).attributes;
-                let mut related = self.names.lineage(class);
-                related.push((scope.file, ""));
-                self.forget_assigned(&mut attributes, &related);
-                // A flag is often only the default of a setting: it must not decide on a branch.
-                attributes.retain(|_, (_, value)| !is_flag(value));
-                attributes_of("self", &attributes)
+                self.new_object(scope, class, args, names, left)
             }
             Expr::StructLiteral { type_name, .. } if type_name.as_deref() == Some(ENTERED) => {
                 self.returned_object(scope, expr, names, left)
@@ -71,6 +72,27 @@ impl<'a> Values<'a, '_> {
             }
             _ => None,
         }
+    }
+
+    /// The object of `class` that a call with `args` in `scope` makes.
+    fn new_object(
+        &self,
+        scope: &Scope<'a>,
+        class: Class<'a>,
+        args: &[Expr],
+        names: &Env,
+        left: usize,
+    ) -> Option<Expr> {
+        // Objects in objects: fewer each time, as one can make several.
+        let left = left / 4;
+        let args = self.arguments(scope, args.to_vec(), names, left);
+        let mut attributes = self.object(class, Some(&args), left).attributes;
+        let mut related = self.names.lineage(class);
+        related.push((scope.file, ""));
+        self.forget_assigned(&mut attributes, &related);
+        // A flag is often only the default of a setting: it must not decide on a branch.
+        attributes.retain(|_, (_, value)| !is_flag(value));
+        attributes_of("self", &attributes)
     }
 
     /// The objects that `function` of `file` makes in the arguments of its calls, and those that
@@ -92,7 +114,7 @@ impl<'a> Values<'a, '_> {
         for call in calls {
             let arguments = call.metadata.arguments.iter().map(|a| a.value.trim());
             let receiver = call.metadata.function_name.rsplit_once('.');
-            for source in arguments.chain(receiver.map(|(object, _)| object)) {
+            for source in arguments.chain(receiver.map(|(object, _)| object.trim_end())) {
                 if !source.ends_with(')') {
                     continue;
                 }

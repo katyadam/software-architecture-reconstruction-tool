@@ -1,16 +1,18 @@
 //! Objects in calls: the one that a method runs on, and those that a function gets.
 
-use models::{ParsedCallStatement, ParsedCallable, Scope, ir::project::TypedFileRecord};
+use models::{Namespace, ParsedCallStatement, ParsedCallable, Scope, ir::project::TypedFileRecord};
 use statix::{
     bindings::count_bindings,
     objects::{MadeObject, Object, argument_name},
     symbolic::is_own_field,
 };
 
+use crate::pipeline::pass3::environment::pass_module::MODULE_CALLABLE_NAME;
+
 /// Does `call` run a method on an object that has no name: `Client(url).load()`?
 pub(in crate::pipeline::pass3) fn is_on_result(call: &ParsedCallStatement) -> bool {
     let object = call.metadata.function_name.rsplit_once('.');
-    object.is_some_and(|(object, _)| object.ends_with(')') && object != "super()")
+    object.is_some_and(|(object, _)| object.trim_end().ends_with(')') && object != "super()")
 }
 
 /// What `call` tells of the object that it runs a method on: `client.base` is `self.base` there.
@@ -19,6 +21,7 @@ pub(super) fn object_of(call: &ParsedCallStatement, seen: &Object) -> Object {
     let Some((receiver, _)) = call.metadata.function_name.rsplit_once('.') else {
         return Object::new();
     };
+    let receiver = receiver.trim_end();
     let new = argument_name(receiver, call.offset());
     let receiver = match receiver == "super" || receiver.starts_with("super(") {
         true => "self",
@@ -117,13 +120,31 @@ pub(super) fn fitting<'o>(objects: &'o [MadeObject], object: &Object) -> Vec<&'o
     if same.is_empty() { others } else { same }
 }
 
-/// Can `call` run its function on `object`? `seen`: the names where the call is, for each object
+/// The hash of the function that `call` in `file` is in, or that of the module.
+pub(in crate::pipeline::pass3) fn hash_around<'f>(
+    file: &'f TypedFileRecord,
+    call: &'f ParsedCallStatement,
+) -> &'f str {
+    let mut callables = file.callables.iter().map(|c| &c.metadata);
+    let own = call.metadata.enclosing_function_hash.as_ref();
+    let own = own.or_else(|| Some(&callables.find(|c| c.name == MODULE_CALLABLE_NAME)?.hash));
+    own.map_or("", |hash| hash)
+}
+
+/// Can `call` run `function` on `object`? `seen`: the names where the call is, for each object
 /// that it can stand in.
 pub(in crate::pipeline::pass3) fn can_run_on(
     call: &ParsedCallStatement,
+    function: &ParsedCallable,
     seen: &[MadeObject],
     object: &Object,
 ) -> bool {
+    // `Base.send(self, v)`: the object is an argument.
+    let on = call.metadata.function_name.rsplit_once('.');
+    let on = on.and_then(|(on, _)| on.rsplit('.').next());
+    if matches!(&function.metadata.namespace, Namespace::Class(class) if on == Some(class)) {
+        return true;
+    }
     let made = [(object.clone(), vec![])];
     let mut on = seen.iter().map(|(seen, _)| object_of(call, seen));
     on.any(|on| on.is_empty() || !fitting(&made, &on).is_empty())

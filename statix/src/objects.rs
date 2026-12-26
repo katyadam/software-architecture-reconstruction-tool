@@ -60,4 +60,7 @@ pub trait Evaluate {
     /// files. Empty while it is being found: files can need each other, and
     /// what is found from that is not kept.
     fn once(&self, key: (&str, &'static str), find: &dyn Fn() -> Env) -> Env;
+
+    /// Is `once` looking for something? What is evaluated meanwhile can lack it.
+    fn is_finding(&self) -> bool;
 }

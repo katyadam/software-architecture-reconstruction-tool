@@ -10,7 +10,7 @@ use statix::{
 };
 
 use super::{
-    helpers::{Helper, KEY, is_self},
+    helpers::{Helper, KEY, is_self, simple_name},
     names::{Class, Names, is_same},
     object_arguments::{OBJECT, attributes_as},
     object_values::{Values, either, typed},
@@ -99,10 +99,16 @@ impl<'a> Names<'a> {
     fn runs_in(&self, call: &Expr, scope: &Scope<'a>, left: usize) -> Vec<Helper<'a>> {
         let (names, own) = match call {
             Expr::Call { name, .. } if name.starts_with(KEY) => {
-                return self.helper_of(name).into_iter().collect();
+                let helper = self.helper_of(name).map(|h| self.for_class(h, scope));
+                let is_sure = |h: &Helper<'a>| !h.runs_on_self() || self.is_only(h);
+                return helper.filter(is_sure).into_iter().collect();
             }
             Expr::Call { name, receiver, .. } => {
                 let helper = self.helper(name, receiver.as_deref(), scope);
+                if is_self(receiver.as_deref()) && !helper.as_ref().is_some_and(|h| self.is_only(h))
+                {
+                    return vec![];
+                }
                 (vec![name.as_str()], helper)
             }
             _ => (ENTER.to_vec(), None),
@@ -116,6 +122,38 @@ impl<'a> Names<'a> {
             return methods.collect();
         }
         own.into_iter().collect()
+    }
+
+    /// `helper` as a class method in `scope` runs it, `cls.make()`: on its own class, that can be a
+    /// subclass of the one that the bound call names.
+    fn for_class(&self, helper: Helper<'a>, scope: &Scope<'a>) -> Helper<'a> {
+        let around = scope.helper.and_then(|f| f.metadata.parameters.first());
+        let own = scope
+            .class
+            .filter(|_| around.is_some_and(|p| p.name == "cls"));
+        let own = own.filter(|own| {
+            let bases = self.lineage(*own);
+            let named = helper.class;
+            named.is_some_and(|class| bases.iter().any(|base| is_same(*base, class)))
+        });
+        let own = own.and_then(|own| self.method(own, simple_name(&helper.callable.metadata)));
+        own.unwrap_or(helper)
+    }
+
+    /// Does no subclass replace the method `helper`?
+    fn is_only(&self, helper: &Helper<'a>) -> bool {
+        let name = simple_name(&helper.callable.metadata);
+        let is_replaced = |class| self.is_replaced(name, class, self.files);
+        !helper.class.is_some_and(is_replaced)
+    }
+
+    /// Is `value`, which `helper` returns, an object of a known class, not only its own result?
+    fn is_object_beside(&self, value: &Expr, helper: &Helper<'a>) -> bool {
+        let own = self.returned.borrow_mut().insert(helper.id(), vec![]);
+        let classes = self.classes_of(value, &Scope::of_helper(helper));
+        let own = own.unwrap_or_default();
+        self.returned.borrow_mut().insert(helper.id(), own);
+        !classes.is_empty()
     }
 
     /// The classes of the objects that `helper` returns, else the one that it is declared to.
@@ -155,22 +193,42 @@ impl<'a> Values<'a, '_> {
         names: &Env,
         left: usize,
     ) -> Option<Expr> {
+        let left = left.checked_sub(1)?;
         let runs = self.names.runs_of(call, scope);
-        let ([helper], 1..) = (&runs[..], left) else {
-            return None;
-        };
+        let objects = runs.iter().map(|helper| {
+            let object = self.returned_from(helper, scope, call, names, left);
+            (object, || true)
+        });
+        one_object(objects)
+    }
+
+    /// See [`Values::returned_object`]; `call` runs `helper`.
+    fn returned_from(
+        &self,
+        helper: &Helper<'a>,
+        scope: &Scope<'a>,
+        call: &Expr,
+        names: &Env,
+        left: usize,
+    ) -> Option<Expr> {
         if self.names.returned_by(helper).is_empty() {
             return None;
         }
-        let own = object_of(call).and_then(|own| self.object_in(scope, own, names, left));
-        let args = self.arguments(scope, arguments_for(helper, call), names, left / 2);
+        let this = Expr::Var("self".to_string());
+        // A bound method has no object, as it runs on that of the code around.
+        let this = helper.runs_on_self().then_some(&this);
+        let own = object_of(call).or(this);
+        let own = own.and_then(|own| self.object_in(scope, own, names, left));
+        let args = self.arguments(scope, arguments_for(helper, call), names, left);
         let key = (helper.id(), format!("{args:?}{own:?}"), left);
         if let Some(known) = self.names.returned_objects.borrow().get(&key) {
             return known.clone();
         }
         let object = self.object_returned_by(helper, &args, own, left);
-        let mut known = self.names.returned_objects.borrow_mut();
-        known.insert(key, object.clone());
+        if !self.evaluate.is_finding() {
+            let mut known = self.names.returned_objects.borrow_mut();
+            known.insert(key, object.clone());
+        }
         object
     }
 
@@ -185,18 +243,32 @@ impl<'a> Values<'a, '_> {
         let (file, callable) = (helper.file, helper.callable);
         let function = self.evaluate.function(file, &callable.metadata.hash)?;
         let mut known = self.objects_around(file, &function);
-        known.extend(self.parameters(file, callable, Some(args), left / 2));
+        known.extend(self.parameters(file, callable, Some(args), left));
         known.extend(own.map_or_else(Env::new, |own| attributes_as("self", own)));
-        known.extend(self.objects_in(file, function.clone(), &known));
+        known.extend(self.objects_in(file, function.clone(), &known, left));
         let inner = Scope::of_helper(helper);
         let returned = returns(&function.ast.statements).into_iter();
-        let objects = returned.filter_map(|(value, at)| {
+        let objects = returned.map(|(value, at)| {
             let offset = at.saturating_sub(function.ast.start);
             let names = (self.evaluate).names_at(file, &function, Some(offset), &known);
-            self.object_in(&inner, value, &names, left / 2)
+            let object = self.object_in(&inner, value, &names, left);
+            (object, || self.names.is_object_beside(value, helper))
         });
-        objects.reduce(one_of)
+        one_object(objects)
     }
+}
+
+/// The object that is one of `sides`: only what is known of all is known. A side without an object
+/// counts if it is one all the same.
+pub(super) fn one_object(
+    sides: impl Iterator<Item = (Option<Expr>, impl FnOnce() -> bool)>,
+) -> Option<Expr> {
+    let objects = sides.filter_map(|(object, is_object)| match object {
+        Some(object) => Some(Some(object)),
+        None => is_object().then_some(None),
+    });
+    let objects: Option<Vec<_>> = objects.collect();
+    objects?.into_iter().reduce(one_of)
 }
 
 /// The arguments of `call`, which runs `helper`. A bound one has a value for each parameter.
