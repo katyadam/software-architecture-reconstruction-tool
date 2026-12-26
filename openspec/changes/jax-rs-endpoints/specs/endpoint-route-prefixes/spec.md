@@ -16,7 +16,7 @@ The system SHALL report a JAX-RS method under the HTTP method of each of its req
 - **THEN** no endpoint is reported for it
 
 ### Requirement: JAX-RS application paths are part of the endpoint URI
-`agentic` SHALL put the value of `@ApplicationPath` in front of every endpoint of a root resource that the application serves, and of the subresources it locates. The applications of the build module of the resource SHALL count, else those of its service. Of several, the ones that name the resource SHALL serve it, and the only one that names none. An unknown path, or no such application, SHALL add no prefix. Endpoints of other frameworks SHALL stay unchanged.
+`agentic` SHALL put the value of `@ApplicationPath` in front of every endpoint of a root resource that the application serves, and of the subresources it locates. The applications of its service that name the resource, or a class that implements it, SHALL serve it. Of the nearest applications, those of the build module of the resource or else of the service, the only one that registers no class SHALL serve it too, and a single one SHALL serve it if none names it. An unknown path, or no such application, SHALL add no prefix. Endpoints of other frameworks SHALL stay unchanged.
 
 #### Scenario: One application
 - **WHEN** a service has `@ApplicationPath("rest/*") class App extends Application` and a resource `@Path("/items")` with `@GET @Path("/list")`

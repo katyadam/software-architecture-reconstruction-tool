@@ -25,10 +25,14 @@ pub struct Endpoint {
     /// Unevaluated prefix chains, outermost first: pass 2 -> pass 3 only, never serialized.
     #[serde(skip)]
     pub route_prefixes: Vec<Vec<PrefixExpr>>,
-    /// Paths of the applications that serve it, like `/rest`: the endpoint may be
-    /// called without it, behind a proxy or a base url that adds it. Never serialized.
+    /// Paths of the applications that serve it, like `/rest`, each in front of one of its URIs.
+    /// Never serialized.
     #[serde(skip)]
     pub application_paths: Vec<String>,
+    /// `uri` without the path of its application: a proxy or a base url can add that. Never
+    /// serialized.
+    #[serde(skip)]
+    pub bare_uri: Option<String>,
 }
 
 /// Router prefix expression and the file where it is written.

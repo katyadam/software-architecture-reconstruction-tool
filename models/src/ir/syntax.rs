@@ -97,6 +97,8 @@ pub struct Application {
     pub path: String,
     /// The types that its body names, as written.
     pub mentioned: BTreeSet<String>,
+    /// Does its body have a class literal, `Items.class`?
+    pub has_class_literal: bool,
 }
 
 /// A variable that the framework fills from the configuration.

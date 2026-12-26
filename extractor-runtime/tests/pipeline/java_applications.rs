@@ -17,7 +17,10 @@ fn uris(files: &[(&str, &str)]) -> Vec<String> {
     });
     let records = files
         .iter()
-        .map(|(path, code)| extract_syntactic(&format!("package com.x;\n{code}"), path))
+        .map(|(path, code)| match code.starts_with("package") {
+            true => extract_syntactic(code, path),
+            false => extract_syntactic(&format!("package com.x;\n{code}"), path),
+        })
         .collect::<Result<_, _>>()
         .expect("Java parses");
     let mut project = build_project_ir_of(records, &services);
@@ -94,6 +97,49 @@ fn several_applications_serve_what_they_name() {
     assert_eq!(of(items, ""), ["/a/items", "/b/items", "/b/orders"]);
 }
 
+#[test]
+fn implementations_other_modules_and_namesakes() {
+    let class =
+        |name: &str| format!("Set<Class<?>> getClasses() {{ return Set.of({name}.class); }}");
+    let (a, b) = (
+        app("A", "\"/a\"", &class("ItemsImpl")),
+        app("B", "\"/b\"", &class("Orders")),
+    );
+    let api = r#"@Path("/items") public interface Items { @GET String all(); }"#;
+    // `@Path` is on the interface of the named class; the other module names `Orders`.
+    let got = uris(&[
+        ("beta/api/src/main/java/com/x/A.java", &a),
+        ("beta/web/src/main/java/com/x/B.java", &b),
+        ("beta/api/src/main/java/com/x/Items.java", api),
+        (
+            "beta/api/src/main/java/com/x/ItemsImpl.java",
+            "class ItemsImpl implements Items {}",
+        ),
+        ("beta/api/src/main/java/com/x/Orders.java", ORDERS),
+    ]);
+    assert_eq!(got, ["/a/items", "/b/orders"]);
+    let (a, b) = (
+        app("A", "\"/v1\"", &class("V1.Items")),
+        app("B", "\"/v2\"", &class("V2.Items")),
+    );
+    let nested = |x: &str| {
+        format!(
+            r#"@Path("/items") static class Items {{ @GET @Path("{x}") String x() {{ return ""; }} }}"#
+        )
+    };
+    let v1 = format!(
+        "class V1 {{ {} }}\nclass V2 {{ {} }}",
+        nested("/one"),
+        nested("/two")
+    );
+    let got = uris(&[
+        ("beta/src/main/java/com/x/A.java", &a),
+        ("beta/src/main/java/com/x/B.java", &b),
+        ("beta/src/main/java/com/x/V1.java", &v1),
+    ]);
+    assert_eq!(got, ["/v1/items/one", "/v2/items/two"]);
+}
+
 const ROOT: &str =
     r#"@Path("/r") public class Root { @Path("/sub") public Sub sub() { return null; } }"#;
 const SUB: &str = r#"public class Sub { @GET @Path("/x") public String x() { return ""; } }"#;
@@ -120,4 +166,32 @@ fn locator_finds_the_only_type_in_the_modules_of_its_service() {
     }
     let elsewhere = "other/src/main/java/com/x/Sub.java";
     assert_eq!(uris(&[(root, ROOT), (elsewhere, SUB)]), ["/x"]);
+    // A package called `test` is main code.
+    let (root, sub) = (
+        "beta/api/src/main/java/com/x/test/Root.java",
+        "beta/impl/src/main/java/com/x/test/Sub.java",
+    );
+    let [of_root, of_sub] = [ROOT, SUB].map(|code| format!("package com.x.test;\n{code}"));
+    assert_eq!(uris(&[(root, &of_root), (sub, &of_sub)]), ["/r/sub/x"]);
+}
+
+#[test]
+fn own_module_goes_first() {
+    let root = format!("import com.y.*;\n{ROOT}");
+    let files = [
+        (
+            "beta/web/src/main/java/com/x/Root.java",
+            format!("package com.x;\n{root}"),
+        ),
+        (
+            "beta/web/src/main/java/com/y/Sub.java",
+            format!("package com.y;\n{SUB}"),
+        ),
+        (
+            "beta/batch/src/main/java/com/x/Sub.java",
+            format!("package com.x;\n{SUB}"),
+        ),
+    ];
+    let files: Vec<_> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    assert_eq!(uris(&files), ["/r/sub/x", "/x"]);
 }

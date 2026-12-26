@@ -64,12 +64,22 @@ pub fn candidates<'a>(
     let c = segments(target);
     let leading_hole = !target.contains("://") && c.first().is_some_and(|s| is_var(s));
 
+    // One endpoint per handler: several applications can serve it.
+    let mut bare_seen = BTreeSet::new();
     let mut found: Vec<Found> = scope
         .iter()
         .filter_map(|e| {
-            served_segments(e)
-                .into_iter()
-                .find_map(|s| match_tag(&c, &s, leading_hole, host_known).map(|t| (*e, t, s)))
+            let tag = |s: &[&str]| match_tag(&c, s, leading_hole, host_known);
+            let full = segments(path(e));
+            if let Some(t) = tag(&full) {
+                return Some((*e, t, full));
+            }
+            let bare = bare_segments(e)?;
+            let t = tag(&bare)?;
+            let handler = (&e.service, e.element.file(), e.element.function_name());
+            bare_seen
+                .insert((handler, bare.clone()))
+                .then_some((*e, t, bare))
         })
         .collect();
     let is_sure = |s: &[&str]| has_evidence(&c, s, host_known);
@@ -176,22 +186,12 @@ pub fn path(p: &ConnectionPoint) -> &str {
     }
 }
 
-/// Path segments of an endpoint, then those without the path of its application: a proxy or a
-/// base url that is not known can add it.
-fn served_segments(e: &ConnectionPoint) -> Vec<Vec<&str>> {
-    let full = segments(path(e));
-    let applications = match &e.element {
-        CodeElement::Endpoint(endpoint) => endpoint.application_paths.as_slice(),
-        _ => &[],
-    };
-    let bare = applications.iter().filter_map(|application| {
-        let application = segments(application);
-        let mut places = full.windows(application.len().max(1));
-        let at = places.position(|place| place == application)?;
-        Some([&full[..at], &full[at + application.len()..]].concat())
-    });
-    let bare: Vec<_> = bare.collect();
-    std::iter::once(full).chain(bare).collect()
+/// Path segments of an endpoint without the path of its application, if it has one.
+fn bare_segments(e: &ConnectionPoint) -> Option<Vec<&str>> {
+    match &e.element {
+        CodeElement::Endpoint(endpoint) => endpoint.bare_uri.as_deref().map(segments),
+        _ => None,
+    }
 }
 
 /// Copy of synthesizer `request_kind`: classify by the matched endpoint's

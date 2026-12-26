@@ -1,12 +1,12 @@
 //! `@ApplicationPath("/rest")`: the path in front of every root resource of a JAX-RS application.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use models::RouteFact;
 use models::configuration::{ServiceDescription, assign_service};
 use models::endpoints::PrefixExpr;
 use models::ir::project::TypedFileRecord;
 use models::ir::syntax::{Application, DeclaredTypes};
+use models::{Endpoint, RouteFact};
 use statix::strings::concat_text;
 use tree_sitter::Node;
 
@@ -35,37 +35,43 @@ pub fn record(root: Node, code: &str, types: &mut DeclaredTypes) {
                 .filter(|a| is_named(a, JAX_RS_APPLICATION))
                 .find_map(|a| path_values(a).first().map(|path| path.to_string()))
         {
-            let mentioned = mentioned(body, code);
             types
                 .applications
-                .insert(declared.path, Application { path, mentioned });
+                .insert(declared.path, application(path, body, code));
         }
         stack.extend(node.named_children(&mut node.walk()));
     }
 }
 
-/// Names of the types in `body`: `Items` in `Set.of(Items.class)` or `new Items()`.
-fn mentioned(body: Node, code: &str) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
+/// With the types that `body` names: `Items` in `Set.of(Items.class)` or `new Items()`.
+fn application(path: String, body: Node, code: &str) -> Application {
+    let (mut mentioned, mut has_class_literal) = (BTreeSet::new(), false);
     let mut stack = vec![body];
     while let Some(node) = stack.pop() {
+        has_class_literal |= node.kind() == "class_literal";
         if matches!(node.kind(), "type_identifier" | "scoped_type_identifier") {
-            names.insert(code[node.byte_range()].to_string());
+            mentioned.insert(code[node.byte_range()].to_string());
         }
         stack.extend(node.named_children(&mut node.walk()));
     }
-    names
+    Application {
+        path,
+        mentioned,
+        has_class_literal,
+    }
 }
 
 /// `(file, path of the type there)`.
 type TypeAt<'a> = (&'a str, &'a str);
+type RootResources<'a> = Vec<(&'a str, TypeAt<'a>)>;
 
 struct Served<'a> {
     file: &'a str,
     /// Without slashes around it; empty if it adds nothing or the code does not tell it.
     path: String,
-    /// The resources that it names; all of them if empty.
     named: BTreeSet<TypeAt<'a>>,
+    /// It registers nothing itself: its server finds the resources.
+    is_open: bool,
 }
 
 /// Puts the path of its application in front of every endpoint of a root resource, also of the
@@ -86,9 +92,8 @@ pub fn apply(files: &mut [TypedFileRecord], services: &[ServiceDescription]) {
             let mut chains = Vec::new();
             for chain in &endpoint.route_prefixes {
                 let served = chain.first().map_or(vec![], |root| {
-                    let key = (root.file_path.as_str(), root.expr.as_str());
-                    let class = roots.get(&key);
-                    class.map_or(vec![], |c| serving((key.0, c), &applications, services))
+                    let resource = root_resource(root, chain.len(), endpoint, &roots);
+                    resource.map_or(vec![], |r| serving(r, &applications, services))
                 });
                 chains.extend(served.iter().map(|path| below(path, chain)));
                 if served.is_empty() {
@@ -121,8 +126,25 @@ fn below(path: &str, chain: &[PrefixExpr]) -> Vec<PrefixExpr> {
     prefix.into_iter().chain(chain.iter().cloned()).collect()
 }
 
-/// `(file, source of its path)` -> type, for every root resource.
-fn root_resources(files: &[TypedFileRecord]) -> BTreeMap<(&str, &str), &str> {
+/// The root resource with the path `root`. Two types of a file can have the same one: an endpoint
+/// that no locator reaches, with a chain of one, names its type.
+fn root_resource<'a>(
+    root: &PrefixExpr,
+    length: usize,
+    endpoint: &Endpoint,
+    roots: &RootResources<'a>,
+) -> Option<TypeAt<'a>> {
+    let mut found = roots.iter().filter(|(path, (file, class))| {
+        *path == root.expr
+            && *file == root.file_path
+            && (length > 1 || endpoint.declaring_type.as_deref() == Some(class))
+    });
+    let (_, resource) = found.next()?;
+    found.next().is_none().then_some(*resource)
+}
+
+/// Every root resource, with the source of its path.
+fn root_resources(files: &[TypedFileRecord]) -> RootResources<'_> {
     let facts = files
         .iter()
         .flat_map(|f| f.route_facts.iter().map(move |fact| (f, fact)));
@@ -134,7 +156,8 @@ fn root_resources(files: &[TypedFileRecord]) -> BTreeMap<(&str, &str), &str> {
                 prefix,
                 ..
             } if parent == JAX_RS_APPLICATION => {
-                Some(((file.file_path.as_str(), prefix.as_str()), child.as_str()))
+                let resource = (file.file_path.as_str(), child.as_str());
+                Some((prefix.as_str(), resource))
             }
             _ => None,
         })
@@ -142,24 +165,28 @@ fn root_resources(files: &[TypedFileRecord]) -> BTreeMap<(&str, &str), &str> {
 }
 
 /// The applications outside test code.
-fn applications<'a>(
-    files: &'a [TypedFileRecord],
-    roots: &BTreeMap<(&'a str, &'a str), &'a str>,
-) -> Vec<Served<'a>> {
+fn applications<'a>(files: &'a [TypedFileRecord], roots: &RootResources<'a>) -> Vec<Served<'a>> {
     let index = by_type(&files.iter().collect::<Vec<_>>());
-    let resources: BTreeSet<TypeAt> = roots.iter().map(|((f, _), class)| (*f, *class)).collect();
     let mut found = Vec::new();
     for file in files.iter().filter(|f| !is_test(&f.file_path)) {
         for (class, application) in &file.declared_types.applications {
+            // `@Path` can stand on the interface of a named class.
             let named = application.mentioned.iter().filter_map(|name| {
                 let (declaring, path) = resolve(name, file, &index)?;
-                let is_it = |r: &&TypeAt| **r == (declaring.file_path.as_str(), path.as_str());
-                resources.iter().find(is_it).copied()
+                let supertypes = constants::supertypes(&path, declaring, &index);
+                let is_named = |(file, class): &TypeAt| {
+                    let is =
+                        |f: &TypedFileRecord, path: &str| f.file_path == *file && path == *class;
+                    is(declaring, &path) || supertypes.iter().any(|(f, path)| is(f, path))
+                };
+                roots.iter().map(|(_, r)| *r).find(is_named)
             });
+            let named: BTreeSet<_> = named.collect();
             found.push(Served {
                 file: &file.file_path,
                 path: path_text(&application.path, class, file, files, &index),
-                named: named.collect(),
+                is_open: named.is_empty() && !application.has_class_literal,
+                named,
             });
         }
     }
@@ -185,8 +212,9 @@ fn path_text<'a>(
         .to_string()
 }
 
-/// Paths of the applications that serve `resource`: those of its module, else of its service.
-/// Of several, those that name it and the only one that names none.
+/// Paths of the applications that serve `resource`: those of its service that name it, and of
+/// those nearest to it the only one, or the only one that is open. An application is near in the
+/// build module of the resource, or in another one if that has none.
 fn serving<'a>(
     resource: TypeAt,
     applications: &'a [Served],
@@ -194,20 +222,18 @@ fn serving<'a>(
 ) -> Vec<&'a str> {
     let service = |file: &str| assign_service(file, services).map(|s| &s.name);
     let (module, own) = (module_root(resource.0), service(resource.0));
-    let (in_module, elsewhere): (Vec<_>, Vec<_>) = applications
+    let is_in_module = |a: &Served| module_root(a.file) == module;
+    let reachable: Vec<&Served> = applications
         .iter()
-        .filter(|a| module_root(a.file) == module || own.is_some() && service(a.file) == own)
-        .partition(|a| module_root(a.file) == module);
-    let near = if in_module.is_empty() {
-        elsewhere
-    } else {
-        in_module
-    };
-    let is_only_open = near.iter().filter(|a| a.named.is_empty()).count() == 1;
-    near.iter()
-        .filter(|a| {
-            near.len() == 1 || a.named.contains(&resource) || is_only_open && a.named.is_empty()
-        })
-        .map(|a| a.path.as_str())
-        .collect()
+        .filter(|a| is_in_module(a) || own.is_some() && service(a.file) == own)
+        .collect();
+    let has_own = reachable.iter().any(|a| is_in_module(a));
+    let is_near = |a: &Served| !has_own || is_in_module(a);
+    let count = |is: &dyn Fn(&Served) -> bool| reachable.iter().filter(|a| is(a)).count();
+    let is_named = |a: &Served| a.named.contains(&resource);
+    let is_only = count(&is_named) == 0 && count(&is_near) == 1;
+    let is_only_open = count(&|a| is_near(a) && a.is_open) == 1;
+    let serves = |a: &Served| is_named(a) || is_near(a) && (is_only || is_only_open && a.is_open);
+    let serving = reachable.iter().filter(|a| serves(a));
+    serving.map(|a| a.path.as_str()).collect()
 }

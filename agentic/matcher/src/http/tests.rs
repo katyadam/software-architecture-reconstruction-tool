@@ -572,7 +572,7 @@ fn application_path_can_be_left_out() {
     let order = svc("ts-order-service", 12031);
     let e = Endpoint {
         uri: "/ctx/rest/orders/{id}".into(),
-        application_paths: vec!["/rest".into()],
+        bare_uri: Some("/ctx/orders/{id}".into()),
         ..Default::default()
     };
     let eps = [(endpoint(e, ServiceId(order.name.clone())), order)];
@@ -583,4 +583,21 @@ fn application_path_can_be_left_out() {
     assert!(!is_found("http://proxy/orders/7"));
     assert!(covers("/ctx/orders/**", &eps[0].0));
     assert!(!covers("/orders/**", &eps[0].0));
+}
+
+#[test]
+fn applications_that_serve_one_handler_are_one_candidate() {
+    let order = svc("ts-order-service", 12031);
+    let of = |version: &str| {
+        let e = Endpoint {
+            uri: format!("/{version}/orders"),
+            bare_uri: Some("/orders".into()),
+            ..Default::default()
+        };
+        (endpoint(e, ServiceId(order.name.clone())), order.clone())
+    };
+    let eps = [of("v1"), of("v2")];
+    let count = |target: &str| found(&call(HttpMethod::GET, target), &eps).len();
+    assert_eq!(count("http://proxy/orders"), 1);
+    assert_eq!(count("http://proxy/v2/orders"), 1);
 }

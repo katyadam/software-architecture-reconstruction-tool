@@ -11,29 +11,27 @@ pub(super) fn find_type<'n>(
     types: &'n [String],
     services: &[ServiceDescription],
 ) -> Option<(usize, &'n str)> {
-    let file = &files[file];
-    let root = source_root(file);
-    let is_test = |f: &TypedFileRecord| f.language.is_test_path(&f.file_path);
+    let root = source_root(&files[file]);
+    // The name of a package makes no main code a test.
+    let is_test = |f: &TypedFileRecord| f.language.is_test_path(&format!("{}/", source_root(f)));
     let service = |f: &TypedFileRecord| assign_service(&f.file_path, services).map(|s| &s.name);
-    let is_near = |f: &TypedFileRecord| {
-        !is_test(file) && !is_test(f) && service(f).is_some_and(|s| Some(s) == service(file))
+    let declaring = |name: &'n String| {
+        let files = files.iter().enumerate();
+        files.filter_map(move |(i, f)| Some((i, f, f.declared_types.path_of(name)?)))
     };
-    // The first name that is declared at all is the one that the code means.
-    let (name, declared) = types.iter().find_map(|name| {
-        let declaring = files.iter().enumerate();
-        let declared: Vec<_> = declaring
-            .filter_map(|(i, f)| Some((i, f, f.declared_types.path_of(name)?)))
-            .filter(|(_, f, _)| source_root(f) == root || is_near(f))
-            .collect();
-        (!declared.is_empty()).then_some((name, declared))
-    })?;
-    let own = declared.iter().find(|(_, f, _)| source_root(f) == root);
-    match (own, &declared[..]) {
-        (Some((i, _, path)), _) | (None, [(i, _, path)]) => Some((*i, path)),
-        _ => {
-            log::debug!("{name} is declared in several modules");
-            None
-        }
+    let own = types.iter().flat_map(declaring);
+    if let Some((i, _, path)) = own.into_iter().find(|(_, f, _)| source_root(f) == root) {
+        return Some((i, path));
+    }
+    let own = service(&files[file]).filter(|_| !is_test(&files[file]))?;
+    let elsewhere = types.iter().map(|name| -> Vec<_> {
+        let declaring = declaring(name).filter(|(_, f, _)| service(f) == Some(own) && !is_test(f));
+        declaring.map(|(i, _, path)| (i, path)).collect()
+    });
+    // The first name that is declared is the one that the code means.
+    match elsewhere.into_iter().find(|found| !found.is_empty())?[..] {
+        [only] => Some(only),
+        _ => None,
     }
 }
 
