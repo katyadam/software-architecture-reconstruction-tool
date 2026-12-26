@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use models::{Assignment, AssignmentKey, Scope};
 use statix::util::node_text_without_comments;
-use tree_sitter::{Query, QueryCursor, StreamingIterator};
+use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
 use crate::{
     extraction::{
@@ -77,17 +77,8 @@ impl Extractor<(AssignmentKey, Assignment)> for AssignmentsExtractor {
                                 function_name = Some(name);
                                 params_string = Some(params);
                             }
-                        } else if capture.node.kind() == "local_variable_declaration"
-                            && initializer_around(capture.node).is_some()
-                        {
-                            scope = Some(Scope::Function(INITIALIZER.to_string()));
-                        } else if let Some(class_node) = get_enclosing_class(capture.node) {
-                            if let Some(name) = get_field_string_from_node(class_node, "name", code)
-                            {
-                                scope = Some(Scope::Class(name));
-                            }
                         } else {
-                            scope = Some(Scope::Global);
+                            scope = Some(scope_outside_methods(capture.node, code));
                         }
                     }
                     _ => {}
@@ -116,6 +107,19 @@ impl Extractor<(AssignmentKey, Assignment)> for AssignmentsExtractor {
         assignments_map
     }
 }
+
+/// The scope of what `declaration`, which is in no method, declares or assigns.
+fn scope_outside_methods(declaration: Node, code: &str) -> Scope {
+    if declaration.kind() == "local_variable_declaration"
+        && initializer_around(declaration).is_some()
+    {
+        return Scope::Function(INITIALIZER.to_string());
+    }
+    let class = get_enclosing_class(declaration);
+    let name = class.and_then(|class| get_field_string_from_node(class, "name", code));
+    name.map_or(Scope::Global, Scope::Class)
+}
+
 /// Creates [`Assignment`] entries for every parameter of a function so that
 /// type-inference (see [`crate::extraction::calls::type_inference`]) can resolve
 /// parameter types when they are used as call-site arguments.

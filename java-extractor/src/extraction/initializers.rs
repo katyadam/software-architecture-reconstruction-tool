@@ -69,13 +69,13 @@ pub(super) fn initializers(
         let root = tree.root_node();
         let node = root.descendant_for_byte_range(start as usize, end as usize)?;
         let node = initializer_around(node)?;
-        let class = get_enclosing_element_name(node, code);
+        let namespace = Namespace::Class(get_enclosing_element_name(node, code));
         Some(ParsedCallable {
             ast: parse_java_method(&node, code).ok()?,
             metadata: Callable {
                 name: INITIALIZER.to_string(),
-                signature: format!("{class}/{INITIALIZER}"),
-                namespace: Namespace::Class(class),
+                signature: format!("{}/{INITIALIZER}", namespace.get_signature()),
+                namespace,
                 parameters: vec![],
                 return_type: None,
                 is_async: false,
