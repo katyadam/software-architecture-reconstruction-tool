@@ -109,6 +109,11 @@ impl<'a> Finder<'a, '_> {
         let mut callables = file.callables.iter();
         let function = callables.find(|c| c.metadata.hash == hash);
         let is_module = |f: &&ParsedCallable| f.metadata.name == MODULE_CALLABLE_NAME;
+        if function.is_some_and(|f| is_module(&f))
+            && let Some(module) = self.values.evaluate.function(file, hash)
+        {
+            named.extend((self.values).objects_in_arguments(file, &module, &named));
+        }
         let function = function.filter(|f| !is_module(f));
         let around = std::iter::successors(function, |f| Some(function_around(file, f)?.0));
         let around: Vec<_> = around.collect();

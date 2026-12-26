@@ -20,7 +20,7 @@ use statix::{
 
 use super::{
     helpers::simple_name,
-    made_objects::{insert_values, own_name},
+    made_objects::{insert_values, is_rebound, own_name},
     makings::Making,
     names::{Class, Method, Names},
     objects::{arguments_of, calls_in},
@@ -113,6 +113,8 @@ impl<'a> Values<'a, '_> {
         let mut known = self.objects_around(file, &function);
         known.extend(std::mem::take(&mut made.attributes));
         known.extend(arguments);
+        // An object that the constructor replaces.
+        known.retain(|name, _| !name.contains('.') || !is_rebound(&function, name));
         for (_, step) in self.steps((file, class), &function, &known) {
             let (call, next, is_bound) = match step {
                 Step::Make(making) => {
@@ -281,7 +283,7 @@ pub(super) fn definitions<'a>(
 }
 
 /// One of both values.
-fn either(left: Expr, right: Expr) -> Expr {
+pub(super) fn either(left: Expr, right: Expr) -> Expr {
     let both = Expr::Joined {
         vals: vec![left, right],
     };

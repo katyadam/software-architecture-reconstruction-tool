@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
-use super::{choices::keep_known, parse_block, parse_expr};
+use super::{choices::unset_condition, parse_block, parse_expr};
 use crate::{
     blocks::may_run,
     call_site::{either, never_passed},
@@ -51,8 +51,8 @@ fn parse_conditional(
     // Like `parse_try`: the evaluator runs each branch in its own scope, so a
     // variable first bound in the then branch is a Declaration in the else branch too.
     let mut else_scope = scope_vars.clone();
-    let mut then_branch = parse_block(consequence_node, source, scope_vars)?;
-    keep_known(condition_node, source, &mut then_branch);
+    let then_branch = parse_block(consequence_node, source, scope_vars)?;
+    let condition = unset_condition(condition_node, source, &then_branch).unwrap_or(condition);
 
     let else_branch = match rest.split_first() {
         None => None,

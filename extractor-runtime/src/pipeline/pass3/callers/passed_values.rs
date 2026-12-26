@@ -8,7 +8,7 @@ use std::{
 };
 
 use models::{
-    Argument, ParsedCallable, RestCall,
+    Argument, Parameter, ParsedCallable, RestCall,
     ir::{
         language_rules::CallIn,
         origins::{Files, add},
@@ -187,18 +187,14 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         if given.iter().all(|given| given.function.is_none()) {
             return vec![];
         }
-        // A default is a possible value, also if every known caller passes another one.
+        // A default is a possible value, also if every known caller passes another one; but not
+        // beside a parameter without a text as default, and an object has none.
         let has_objects = given.iter().any(|given| !given.passed.is_empty());
         let mut found = results_for(given, objects, evaluate);
         let mut parameters = function.metadata.parameters.iter();
-        if !has_objects
-            && parameters.all(|p| !matters.contains(&p.name) || text_default(p).is_some())
-        {
-            for (on, made_by) in objects {
-                for item in evaluate(on, None) {
-                    add(&mut found, item, made_in(made_by));
-                }
-            }
+        let has_default = |p: &Parameter| !matters.contains(&p.name) || text_default(p).is_some();
+        if !has_objects && parameters.all(has_default) {
+            add_alone(&mut found, objects, evaluate);
         }
         found
     }
@@ -275,11 +271,7 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         let sources: Vec<_> = sources.cloned().collect();
         let mut found = self.follow((file, &hash), &sources, &objects, around, &evaluate);
         if found.is_empty() {
-            for (object, made_by) in objects.iter() {
-                for item in evaluate(object, None) {
-                    add(&mut found, item, made_in(made_by));
-                }
-            }
+            add_alone(&mut found, &*objects, &evaluate);
         }
         for route in found.iter_mut().flat_map(|(_, routes)| routes) {
             route.files.insert(file.file_path.clone());
@@ -337,12 +329,21 @@ fn results_for<T: PartialEq>(
             }
         }
     }
-    for (on, made_by) in left {
+    add_alone(&mut found, left, evaluate);
+    found
+}
+
+/// Adds what `evaluate` gives on each of `objects` with the defaults of the parameters.
+fn add_alone<'o, T: PartialEq>(
+    found: &mut Passed<T>,
+    objects: impl IntoIterator<Item = &'o MadeObject>,
+    evaluate: Evaluate<T>,
+) {
+    for (on, made_by) in objects {
         for item in evaluate(on, None) {
-            add(&mut found, item, made_in(made_by));
+            add(found, item, made_in(made_by));
         }
     }
-    found
 }
 
 fn made_in(files: &[Files]) -> Vec<Route> {

@@ -100,6 +100,7 @@ fn passed(load: &str, call: &str) -> Vec<String> {
 fn an_object_as_a_parameter_of_a_function() {
     let load = "requests.get(conf.base + '/items')";
     for call in [
+        "if __name__ == '__main__':\n    load(Conf('http://a'))",
         "def go():\n    load(Conf('http://a'))",
         "def go():\n    load(conf=Conf(base='http://a'))",
         "def go():\n    c = Conf('http://a')\n    load(c)",
@@ -242,4 +243,39 @@ fn defaults_of_lookups_that_are_names() {
         let class = CLASS.replace("self.base = base", &format!("self.base = {lookup}"));
         check(&format!("DEF = 'a'\n\n{class}\nC('b')\n"), &[], &["a"]);
     }
+}
+
+#[test]
+fn an_object_that_another_one_replaces() {
+    let class = |value: &str| {
+        let set = format!("conf = {value}\n        self.conf = conf");
+        CLIENT.replace("self.conf = conf", &set)
+    };
+    let code = |value: &str| format!("{CONF}\n{}\nC(Conf('a'))\n", class(value));
+    is_unknown(&code("conf.for_env()"), &[]);
+    is_known(&code("conf or Conf('b')"), &[]);
+    let load = "c = conf or Conf('http://b')\n    requests.get(c.base + '/items')";
+    let urls = passed(load, "load(Conf('http://a'))");
+    assert!(!urls.contains(&"http://b/items".to_string()), "{urls:?}");
+}
+
+#[test]
+fn only_none_is_replaced() {
+    for test in [
+        "base if base is not None else 'b'",
+        "'b' if base is None else base",
+    ] {
+        let class = CLASS.replace("= base\n", &format!("= {test}\n"));
+        let [urls, _] = found(&format!("{class}\nC('')\n"), &[]);
+        assert_eq!(urls, [UNKNOWN], "{test}");
+        check(&format!("{class}\nC(None)\n"), &[], &["b"]);
+    }
+}
+
+#[test]
+fn calls_with_the_same_object() {
+    let load = "requests.get(conf.base + '/items')";
+    let go = "def go():\n    url = 'http://a'\n    load(Conf(url))\n    url = 'http://b'\n    load(Conf(url))";
+    assert_eq!(passed(load, go), ["http://a/items", "http://b/items"]);
+    assert_eq!(passed(load, "load(Conf('http://a'))"), ["http://a/items"]);
 }

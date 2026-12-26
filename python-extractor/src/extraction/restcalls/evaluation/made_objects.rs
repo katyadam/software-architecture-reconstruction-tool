@@ -2,13 +2,17 @@
 
 use models::{
     Import, ParsedCallable,
-    ir::{ast::Stmt, project::TypedFileRecord},
+    ir::{
+        ast::{Expr, Stmt},
+        project::TypedFileRecord,
+    },
 };
-use statix::{bindings::bound_names, objects::Env, symbolic::is_own_field};
+use statix::{bindings::bound_names, objects::Env, or_value::OR_CALL, symbolic::is_own_field};
 
 use super::{
     helpers::{is_module, simple_name},
     makings::{Making, collect_bindings},
+    module_variables::is_read,
     names::Class,
     object_arguments::attributes_as,
     object_values::{INIT, MAX_CHAIN, Values, definitions, field},
@@ -53,7 +57,7 @@ impl<'a> Values<'a, '_> {
     /// The attributes of the objects that the module `file` can name, also imported ones.
     pub fn module_objects(&self, file: &'a TypedFileRecord) -> Env {
         self.evaluate.once((&file.file_path, "all"), &|| {
-            let mut objects = self.imported_objects(file);
+            let mut objects = self.imported_objects(file, &|_| true);
             if let Some(module) = module_of(file) {
                 objects.retain(|name, _| !is_bound_in(module, name));
             }
@@ -65,11 +69,14 @@ impl<'a> Values<'a, '_> {
     /// Those that the module `file` makes itself, and its variables that are made of objects.
     fn own_objects(&self, file: &'a TypedFileRecord) -> Env {
         self.evaluate.once((&file.file_path, "own"), &|| {
-            let mut known = self.imported_objects(file);
-            let has_objects = |module: &&ParsedCallable| {
-                !known.is_empty() || !self.names.makings(file, module, &known).is_empty()
+            let Some(module) = module_of(file) else {
+                return Env::new();
             };
-            let module = module_of(file).filter(has_objects);
+            let makes = !self.names.makings(file, module, &Env::new()).is_empty();
+            // Few modules hand on what they import, and it costs a look at the others.
+            let is_used = |name: &str| makes || is_read(file, name);
+            let mut known = self.imported_objects(file, &is_used);
+            let module = Some(module).filter(|_| makes || !known.is_empty());
             let module = module.and_then(|m| self.evaluate.function(file, &m.metadata.hash));
             let Some(module) = module else {
                 return Env::new();
@@ -95,9 +102,9 @@ impl<'a> Values<'a, '_> {
         })
     }
 
-    fn imported_objects(&self, file: &'a TypedFileRecord) -> Env {
+    fn imported_objects(&self, file: &'a TypedFileRecord, is_used: &dyn Fn(&str) -> bool) -> Env {
         let mut objects = Env::new();
-        for import in &file.imports {
+        for import in file.imports.iter().filter(|i| is_used(&i.codeword)) {
             // Functions can import others by the same name.
             let is_other = |i: &Import| {
                 i.codeword == import.codeword
@@ -114,7 +121,7 @@ impl<'a> Values<'a, '_> {
                 false => format!("{}.", import.orig_name),
             };
             for (name, value) in self.own_objects(module) {
-                if name == import.orig_name {
+                if name == import.orig_name && !is_module(module, import) {
                     objects.insert(import.codeword.clone(), value);
                 } else if let Some(rest) = name.strip_prefix(&prefix) {
                     objects.insert(format!("{}.{rest}", import.codeword), value);
@@ -228,6 +235,19 @@ pub(super) fn is_bound_in(function: &ParsedCallable, name: &str) -> bool {
     let root = root(name);
     let mut parameters = function.metadata.parameters.iter();
     parameters.any(|p| p.name == root) || bound_names(&function.ast.statements).contains(&root)
+}
+
+/// Does `function` give the object of the attribute `name` another value than `conf or ..`?
+pub(super) fn is_rebound(function: &ParsedCallable, name: &str) -> bool {
+    let root = root(name);
+    let mut bound = Vec::new();
+    collect_bindings(&function.ast.statements, 0, &mut bound);
+    let keeps = |value: Option<&Expr>| {
+        matches!(value, Some(Expr::Call { name, args, .. })
+            if name == OR_CALL && matches!(args.first(), Some(Expr::Var(first)) if first == root))
+    };
+    let mut bound = bound.into_iter();
+    bound.any(|(name, value, _)| name == root && !keeps(value))
 }
 
 /// Sets the attributes right before the innermost statement at byte `at`, if it is in `stmts`.

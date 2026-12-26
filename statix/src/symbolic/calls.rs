@@ -9,7 +9,7 @@ use crate::{
     error::EvalError,
     expr::CONCAT_CALL,
     helper_text::{FILL_CALL, JOIN_CALL, has_hole},
-    or_value::{IF_CALL, OR_CALL, is_flag_text},
+    or_value::{IF_CALL, OR_CALL, UNSET_CALL, is_flag_text},
     visitor::Visitor,
 };
 
@@ -18,6 +18,7 @@ impl<'a> SymbolicEvaluator<'a> {
     pub(super) fn visit_added_call(
         &mut self,
         name: &str,
+        receiver: Option<&Expr>,
         args: &[Expr],
     ) -> Result<Option<(VarType, Expr)>, EvalError> {
         if name == ENV_LOOKUP {
@@ -25,7 +26,13 @@ impl<'a> SymbolicEvaluator<'a> {
             return Ok(Some((None, value.map_or(Expr::Empty, Expr::Literal))));
         }
         if name == OR_CALL {
-            return Ok(Some((Some("String".to_string()), self.visit_or(args))));
+            return Ok(Some((
+                Some("String".to_string()),
+                self.visit_or(args, receiver.is_some()),
+            )));
+        }
+        if let (UNSET_CALL, [value]) = (name, args) {
+            return Ok(Some((None, self.visit_unset(value, receiver.is_some()))));
         }
         if name == IF_CALL {
             return Ok(Some((Some("String".to_string()), self.visit_either(args))));

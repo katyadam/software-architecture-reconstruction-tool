@@ -56,7 +56,7 @@ impl<'a> Values<'a, '_> {
 }
 
 /// `field` as a parameter, if it is one of the generated constructor.
-fn annotated(field: &Field) -> Option<Parameter> {
+pub(super) fn annotated(field: &Field) -> Option<Parameter> {
     let is_name = field.name.chars().all(|c| c.is_alphanumeric() || c == '_');
     let datatype = field
         .datatype

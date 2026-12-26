@@ -106,7 +106,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         receiver: Option<&Expr>,
         args: &[Expr],
     ) -> Result<Self::Out, Self::Error> {
-        if let Some(value) = self.visit_added_call(name, args)? {
+        if let Some(value) = self.visit_added_call(name, receiver, args)? {
             return Ok(value);
         }
         let mut object = None;

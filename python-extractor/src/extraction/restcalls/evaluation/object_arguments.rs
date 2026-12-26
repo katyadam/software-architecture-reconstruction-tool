@@ -9,14 +9,14 @@ use statix::{
     objects::Env,
     or_value::{OR_CALL, PASSED, is_flag},
     python::parser::{KEYWORD, parse_expression},
-    symbolic::has_text,
+    symbolic::is_none,
 };
 
 use super::{
     helpers::passed,
-    object_values::{MAX_CHAIN, Values, closed, typed},
-    objects::calls_in,
+    object_values::{MAX_CHAIN, Values, closed, either, typed},
 };
+use crate::extraction::module::MODULE_CALLABLE_NAME;
 
 /// Type name of a known object, a struct literal with its attributes: `base` or `api.base`.
 const OBJECT: &str = "$object";
@@ -35,7 +35,8 @@ impl<'a> Values<'a, '_> {
             Expr::Call { name, args, .. } if name == OR_CALL => {
                 for side in args {
                     let object = self.object_in(file, side, names, left);
-                    let is_false = || !has_text(&self.evaluate.value(file, side, names));
+                    // Only a known `None` leads to the next one.
+                    let is_false = || is_none(&self.evaluate.value(file, side, names));
                     if object.is_some() || !is_false() {
                         return object;
                     }
@@ -72,7 +73,13 @@ impl<'a> Values<'a, '_> {
         known: &Env,
     ) -> Env {
         let mut objects = Env::new();
-        for call in calls_in(file, &function.metadata.hash) {
+        let own = &function.metadata.hash;
+        let is_module = function.metadata.name == MODULE_CALLABLE_NAME;
+        let calls = file.call_statements.iter().filter(|call| {
+            let around = call.metadata.enclosing_function_hash.as_ref();
+            around.map_or(is_module, |around| around == own)
+        });
+        for call in calls {
             for argument in &call.metadata.arguments {
                 let source = argument.value.trim();
                 let class = source.split('(').next().unwrap_or_default();
@@ -84,7 +91,14 @@ impl<'a> Values<'a, '_> {
                     .names_at(file, function, Some(call.offset()), known);
                 let expr = parse_expression(source).unwrap_or_default();
                 if let Some(object) = self.object_in(file, &expr, &names, MAX_CHAIN) {
-                    objects.extend(attributes_as(source, object));
+                    // The same source can have other values in another place.
+                    for (name, (_, value)) in attributes_as(source, object) {
+                        let value = match objects.remove(&name) {
+                            Some((_, other)) => either(other, value),
+                            None => value,
+                        };
+                        objects.insert(name, typed(value));
+                    }
                 }
             }
         }

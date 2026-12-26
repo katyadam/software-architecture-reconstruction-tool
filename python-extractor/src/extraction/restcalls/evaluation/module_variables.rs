@@ -30,11 +30,8 @@ impl<'a> Values<'a, '_> {
 
 /// The variables of `file` whose source names one of `objects`, or another such variable.
 fn made_of<'a>(file: &'a TypedFileRecord, objects: &Env) -> Vec<&'a str> {
-    let globals = file.assignments.iter();
-    let globals = globals.filter(|(key, _)| matches!(key.scope, Scope::Global));
-    let globals = globals.map(|(key, value)| (key.variable_name.as_str(), &value.value));
     let assigned = &file.declared_types.assigned;
-    let mut left: Vec<_> = globals
+    let mut left: Vec<_> = variables(file)
         .filter(|(name, _)| !assigned.contains(&rebound(name)))
         .collect();
     let mut found: Vec<&str> = Vec::new();
@@ -48,4 +45,21 @@ fn made_of<'a>(file: &'a TypedFileRecord, objects: &Env) -> Vec<&'a str> {
         found.extend(made.into_iter().map(|(name, _)| name));
     }
     found
+}
+
+/// Does a variable of the module `file` read `name`?
+pub(super) fn is_read(file: &TypedFileRecord, name: &str) -> bool {
+    let is_part = |c: char| c.is_alphanumeric() || "_.".contains(c);
+    let reads = |word: &str| {
+        let rest = word.strip_prefix(name);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    variables(file).any(|(_, source)| source.split(|c| !is_part(c)).any(reads))
+}
+
+/// The variables of the module `file`, with the source of their values.
+fn variables(file: &TypedFileRecord) -> impl Iterator<Item = (&str, &str)> {
+    let globals = file.assignments.iter();
+    let globals = globals.filter(|(key, _)| matches!(key.scope, Scope::Global));
+    globals.map(|(key, variable)| (key.variable_name.as_str(), variable.value.as_str()))
 }
