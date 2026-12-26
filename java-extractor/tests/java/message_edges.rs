@@ -244,8 +244,7 @@ public class KafkaProducer {
         vec!["\"payment-orders\""]
     );
 
-    // Apache client, typed or `var`, through a wildcard import; a
-    // `ProducerRecord` is still a producer edge on its own.
+    // An Apache client takes no topic: its records tell it (`kafka_records.rs`).
     let apache = r#"
 import org.apache.kafka.clients.producer.*;
 
@@ -253,12 +252,9 @@ class Audit {
     void publish(Producer<String, String> producer) {
         producer.send(auditRecord);
         var client = new KafkaProducer<String, String>(props);
-        client.send(billingRecord);
-        Object record = new ProducerRecord("audit", "event");
+        client.send(billingRecord, callback);
     }
 }
 "#;
-    let mut topics = producers(apache, "Audit.java");
-    topics.sort();
-    assert_eq!(topics, vec!["\"audit\"", "auditRecord", "billingRecord"]);
+    assert!(producers(apache, "Audit.java").is_empty());
 }
