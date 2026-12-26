@@ -66,11 +66,10 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
 /// A test file of `sd`: what only tests import is no part of the service.
 fn is_test(file: &str, sd: &ServiceDescription) -> bool {
     let file = file.replace('\\', "/");
-    let own = match base_match(&sd.base_dir_path, &file) {
-        Some(base) if base.end > 0 => &file[base.end..],
-        _ => project_root::below(&file),
-    };
-    Language::from_path(&file).is_test_below(own)
+    // The base directory may also be the project, or lie above it.
+    let start = base_match(&sd.base_dir_path, &file).map_or(0, |base| base.end);
+    let start = start.max(file.len() - project_root::below(&file).len());
+    Language::from_path(&file).is_test_below(&file[start..])
 }
 
 /// Importer -> imported files, from every language's rules.
