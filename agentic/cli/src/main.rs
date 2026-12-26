@@ -15,7 +15,7 @@ use agentic_matcher::jev::JevResult;
 use anyhow::{Context, Result};
 use clap::Parser;
 use clients::typesafe::TypeSafeClient;
-use models::ConfigurationData;
+use models::{ConfigurationData, ir::project_root};
 use serde::Deserialize;
 
 #[derive(Parser, Debug)]
@@ -60,6 +60,7 @@ async fn main() -> Result<()> {
         args.project_dir.is_dir(),
         "project directory does not exist"
     );
+    project_root::set(&args.project_dir);
     let config: ConfigurationData = read_json(&args.config_file)?;
     let constants: Vec<(String, String)> = match &args.constants_file {
         Some(path) => read_json::<Constants>(path)?

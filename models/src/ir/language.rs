@@ -1,5 +1,7 @@
 use std::fmt::Display;
 
+use super::project_root;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Java,
@@ -12,7 +14,7 @@ impl Language {
     /// Decide a file's language from its extension.
     ///
     /// The single home for this mapping -- adding a language means adding one
-    /// arm here, one in [`Language::is_test_path`], and a `LanguageRules` impl
+    /// arm here, one in [`Language::is_test_below`], and a `LanguageRules` impl
     /// in its extractor crate.
     pub fn from_path(file_path: &str) -> Self {
         let ext = std::path::Path::new(file_path)
@@ -33,14 +35,19 @@ impl Language {
         self != Language::Go
     }
 
-    /// Is the file at `path` test code?
+    /// Is the file at `path` test code? Directories above the project do not count.
+    pub fn is_test_path(self, path: &str) -> bool {
+        self.is_test_below(project_root::below(path))
+    }
+
+    /// The same for a path that already starts below the project or a service.
     ///
     /// Lives here, not in `LanguageRules`, because the synthesizer needs it and
     /// depends on `models` only. A new language adds its conventions here, e.g.
     /// TypeScript would match `*.spec.ts` and a `__tests__` segment. A language
     /// whose arm has not been added yet still gets the convention-independent
     /// part of the rule.
-    pub fn is_test_path(self, path: &str) -> bool {
+    pub fn is_test_below(self, path: &str) -> bool {
         let name = path.rsplit('/').next().unwrap_or(path);
         match self {
             Language::Java => {
