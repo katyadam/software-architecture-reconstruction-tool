@@ -9,8 +9,9 @@ use extractor_runtime::call_graph::{CallGraphProvider, resolve_edges, wala::Wala
 use extractor_runtime::pipeline::collect_files;
 use extractor_runtime::pipeline::pass3::{Resolver, evaluate_with_llm, pass_attr, pass_module};
 use extractor_runtime::pipeline::{
-    build_project_ir, collect_syntactic_records, evaluate, placeholders,
+    build_project_ir_of, collect_syntactic_records, evaluate, placeholders,
 };
+use models::configuration::ServiceDescription;
 use models::{Callable, CodeElementsAggregate, ConfigurationData};
 use std::collections::HashMap;
 use std::fs;
@@ -35,6 +36,7 @@ pub async fn get_all_code_elements(
             paths,
             external_constants,
             scraped,
+            &config.service_descriptions,
             true,
         )
         .map(|elements| elements.without_done_elsewhere(&config.service_descriptions));
@@ -42,7 +44,7 @@ pub async fn get_all_code_elements(
     let scopes = placeholders::scopes(&paths);
     let mut file_records = collect_syntactic_records(paths, true)?;
     placeholders::bind_configuration(&mut file_records, &scopes);
-    let project_ir = build_project_ir(file_records);
+    let project_ir = build_project_ir_of(file_records, &config.service_descriptions);
     let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
     let per_file_module_consts =
         pass_module::resolve_all(&project_ir, external_constants, &per_file_attrs);
@@ -93,6 +95,7 @@ pub fn get_java_code_elements_for_modules_with_progress(
         paths,
         external_constants,
         &ScopedEnv::default(),
+        &[],
         report_progress,
     )
 }
@@ -184,6 +187,7 @@ fn get_code_elements_with_progress(
         paths,
         external_constants,
         &ScopedEnv::default(),
+        &[],
         report_progress,
     )
 }
@@ -192,12 +196,13 @@ fn get_code_elements_from_paths_with_progress(
     paths: Vec<PathBuf>,
     external_constants: &HashMap<String, String>,
     scraped: &ScopedEnv,
+    services: &[ServiceDescription],
     report_progress: bool,
 ) -> Result<CodeElementsAggregate> {
     let scopes = placeholders::scopes(&paths);
     let mut file_records = collect_syntactic_records(paths, report_progress)?;
     placeholders::bind_configuration(&mut file_records, &scopes);
-    let project_ir = build_project_ir(file_records);
+    let project_ir = build_project_ir_of(file_records, services);
     let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
     let per_file_module_consts =
         pass_module::resolve_all(&project_ir, external_constants, &per_file_attrs);

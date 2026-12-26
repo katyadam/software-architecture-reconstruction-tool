@@ -6,7 +6,7 @@ mod segments;
 
 use std::collections::BTreeSet;
 
-use agentic_models::{Address, ConnectionPoint, Fact, FactId, InteractionKind};
+use agentic_models::{Address, CodeElement, ConnectionPoint, Fact, FactId, InteractionKind};
 use agentic_tools::address_key;
 use models::HttpMethod;
 use models::interaction_kind::{
@@ -64,11 +64,25 @@ pub fn candidates<'a>(
     let c = segments(target);
     let leading_hole = !target.contains("://") && c.first().is_some_and(|s| is_var(s));
 
+    // One endpoint per handler: several applications can serve it.
+    let mut bare_seen = BTreeSet::new();
     let mut found: Vec<Found> = scope
         .iter()
         .filter_map(|e| {
-            let s = segments(path(e));
-            match_tag(&c, &s, leading_hole, host_known).map(|t| (*e, t, s))
+            let (full, bare) = ((Some(segments(path(e))), false), (bare_segments(e), true));
+            // A leading hole can hold the application path.
+            let forms = if leading_hole {
+                [bare, full]
+            } else {
+                [full, bare]
+            };
+            let (tag, s, is_bare) = forms.into_iter().find_map(|(s, is_bare)| {
+                let s = s?;
+                Some((match_tag(&c, &s, leading_hole, host_known)?, s, is_bare))
+            })?;
+            let handler = (&e.service, e.element.file(), e.element.function_name());
+            let is_new = !is_bare || bare_seen.insert((handler, s.clone()));
+            is_new.then_some((*e, tag, s))
         })
         .collect();
     let is_sure = |s: &[&str]| has_evidence(&c, s, host_known);
@@ -172,6 +186,14 @@ pub fn path(p: &ConnectionPoint) -> &str {
     match &p.address {
         Address::Http { path, .. } => path,
         _ => "",
+    }
+}
+
+/// Path segments of an endpoint without the path of its application, if it has one.
+fn bare_segments(e: &ConnectionPoint) -> Option<Vec<&str>> {
+    match &e.element {
+        CodeElement::Endpoint(endpoint) => endpoint.bare_uri.as_deref().map(segments),
+        _ => None,
     }
 }
 

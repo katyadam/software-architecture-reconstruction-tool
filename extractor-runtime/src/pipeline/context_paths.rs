@@ -1,12 +1,21 @@
-//! Post-Pass-3 step: a module's configured context path prefixes its endpoint
-//! URIs. Language-neutral; the language adapter names the property keys.
+//! Paths in front of all endpoints of an application or module. Language-neutral; the language
+//! adapter reads the code and names the property keys.
 
+use models::Endpoint;
+use models::configuration::ServiceDescription;
 use models::ir::evaluted::EvaluatedIR;
+use models::ir::project::ProjectIR;
 use models::placeholders::{OPEN, PropertyScopes, expand_known};
 
-/// Prepends each endpoint's module context path, placeholders resolved.
+/// Post-Pass-2 step: the paths that the code gives its applications.
+pub fn apply_application_paths(project: &mut ProjectIR, services: &[ServiceDescription]) {
+    java_extractor::extraction::endpoints::application_paths::apply(&mut project.files, services);
+}
+
+/// Post-Pass-3 step. Prepends each endpoint's module context path, placeholders resolved.
 pub fn apply_context_paths(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
     for e in &mut ir.endpoints {
+        e.bare_uri = without_application(e);
         let Some(props) = scopes.scope(&e.file_path) else {
             continue;
         };
@@ -16,8 +25,18 @@ pub fn apply_context_paths(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
         let prefix = expand_known(raw, Some(props));
         if prefix.starts_with('/') && !prefix.contains(OPEN) {
             e.uri = join(&prefix, &e.uri);
+            e.bare_uri = e.bare_uri.take().map(|uri| join(&prefix, &uri));
         }
     }
+}
+
+/// The URI of `e` without the longest application path that it starts with.
+fn without_application(e: &Endpoint) -> Option<String> {
+    let paths = e.application_paths.iter();
+    let bare = paths.filter_map(|path| e.uri.strip_prefix(path.as_str()));
+    bare.filter(|rest| rest.is_empty() || rest.starts_with('/'))
+        .min_by_key(|rest| rest.len())
+        .map(str::to_string)
 }
 
 /// `prefix` + `uri` with one `/` between; a root or empty prefix keeps `uri`.
@@ -36,7 +55,6 @@ fn join(prefix: &str, uri: &str) -> String {
 mod tests {
     use super::*;
     use crate::pipeline::placeholders::scopes_in_memory;
-    use models::Endpoint;
 
     #[test]
     fn join_is_slash_safe() {

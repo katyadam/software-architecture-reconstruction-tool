@@ -2,17 +2,12 @@ use models::{Endpoint, HttpMethod};
 use statix::util::node_text_without_comments;
 use tree_sitter::Node;
 
-static HTTP_METHOD_PREFIXES: &[(&str, HttpMethod)] = &[
+static SPRING_MAPPINGS: &[(&str, HttpMethod)] = &[
     ("@GetMapping", HttpMethod::GET),
-    ("@GET", HttpMethod::GET),
     ("@PostMapping", HttpMethod::POST),
-    ("@POST", HttpMethod::POST),
     ("@PutMapping", HttpMethod::PUT),
-    ("@PUT", HttpMethod::PUT),
     ("@DeleteMapping", HttpMethod::DELETE),
-    ("@DELETE", HttpMethod::DELETE),
     ("@PatchMapping", HttpMethod::PATCH),
-    ("@PATCH", HttpMethod::PATCH),
 ];
 
 /// Cap on paths, prefixes and expanded endpoints per method (mirrors pass 2 `MAX_CHAINS`).
@@ -43,41 +38,50 @@ fn is_uri_annotation(annot: &str) -> bool {
 }
 
 pub fn are_annotations_specifying_endpoint(annotations: &[String]) -> bool {
-    annotations.iter().any(|annot| {
-        is_uri_annotation(annot)
-            || HTTP_METHOD_PREFIXES
-                .iter()
-                .any(|(a, _)| annot.starts_with(a))
-    })
+    annotations
+        .iter()
+        .any(|annot| is_uri_annotation(annot) || http_method_from_annotation(annot).is_some())
 }
 
-/// JAX-RS subresource locator: `@Path` without a request method designator. An unlisted
-/// designator (`@HEAD`, a custom `@LOCK`) counts: they are all upper case by convention.
+/// Name of a JAX-RS request method designator, `HEAD` or a custom `LOCK`: they are all upper
+/// case by convention.
+fn designator(annot: &str) -> Option<&str> {
+    let name = annotation_name(annot).trim_start_matches('@');
+    let is_upper = !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase());
+    is_upper.then_some(name)
+}
+
+/// JAX-RS subresource locator: `@Path` without a request method designator.
 pub fn is_subresource_locator(annotations: &[String]) -> bool {
-    let designator = |a: &str| {
-        let name = annotation_name(a).trim_start_matches('@');
-        !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase())
-    };
     annotations.iter().any(|a| is_named(a, "@Path"))
         && !annotations
             .iter()
-            .any(|a| designator(a) || (is_uri_annotation(a) && !is_named(a, "@Path")))
+            .any(|a| designator(a).is_some() || (is_uri_annotation(a) && !is_named(a, "@Path")))
+}
+
+/// HTTP methods that `annotations` declare, else `default`. None if they only name methods that
+/// `HttpMethod` does not have (`TRACE`, a custom `@LOCK`): no known call reaches those.
+fn http_methods(annotations: &[String], default: HttpMethod) -> Vec<HttpMethod> {
+    let named = annotations
+        .iter()
+        .filter_map(|a| http_method_from_annotation(a));
+    let requested = || annotations.iter().flat_map(|a| request_methods(a));
+    let methods: Vec<HttpMethod> = named
+        .chain(requested().filter_map(|name| name.parse().ok()))
+        .collect();
+    let is_jax_rs = annotations.iter().any(|a| is_named(a, "@Path"));
+    let is_custom = is_jax_rs && annotations.iter().any(|a| designator(a).is_some());
+    if !methods.is_empty() || is_custom || requested().any(|name| name == "TRACE") {
+        return methods;
+    }
+    vec![default]
 }
 
 /// One endpoint per (method path x HTTP method) declared by `annotations`.
 pub fn expand_annotations(endpoint: Endpoint, annotations: &[String]) -> Vec<Endpoint> {
-    let mut methods = vec![endpoint.http_method];
+    let methods = http_methods(annotations, endpoint.http_method);
     let mut uris = vec![(endpoint.uri.clone(), None)];
     for annot in annotations {
-        if let Some(method) = http_method_from_annotation(annot) {
-            methods = vec![method];
-        }
-        if is_named(annot, "@RequestMapping") {
-            let declared = request_methods(annot);
-            if !declared.is_empty() {
-                methods = declared;
-            }
-        }
         if is_uri_annotation(annot) {
             let declared = declared_paths(annot);
             if !declared.is_empty() {
@@ -118,10 +122,11 @@ pub fn distinct_capped<T: PartialEq>(items: impl IntoIterator<Item = T>, what: &
 }
 
 fn http_method_from_annotation(annot: &str) -> Option<HttpMethod> {
-    HTTP_METHOD_PREFIXES
+    SPRING_MAPPINGS
         .iter()
-        .find(|(prefix, _)| annot.starts_with(prefix))
-        .map(|(_, method)| method.clone())
+        .find(|(name, _)| is_named(annot, name))
+        .map(|(_, method)| *method)
+        .or_else(|| designator(annot)?.parse().ok())
 }
 
 /// Top-level arguments of `annot`: `@A(x, y = z)` -> `["x", "y = z"]`.
@@ -144,14 +149,17 @@ fn elements(value: &str) -> Vec<&str> {
     }
 }
 
-/// `method = RequestMethod.POST` or `method = {RequestMethod.GET, ...}`; empty when absent.
-fn request_methods(annot: &str) -> Vec<HttpMethod> {
-    annotation_args(annot)
+/// Names in `method = RequestMethod.POST` or `method = {RequestMethod.GET, ...}` of a
+/// `@RequestMapping`; empty when absent.
+fn request_methods(annot: &str) -> Vec<&str> {
+    let is_mapping = is_named(annot, "@RequestMapping");
+    let args = is_mapping.then(|| annotation_args(annot));
+    args.unwrap_or_default()
         .into_iter()
         .filter_map(named_arg)
         .filter(|(name, _)| *name == "method")
         .flat_map(|(_, value)| elements(value))
-        .filter_map(|m| m.rsplit('.').next()?.trim().parse().ok())
+        .filter_map(|m| Some(m.rsplit('.').next()?.trim()))
         .collect()
 }
 
@@ -266,7 +274,9 @@ mod tests {
 
     use models::Endpoint;
 
-    use super::{MAX_PATHS, declared_paths, expand_annotations, is_named, request_methods};
+    use super::{
+        MAX_PATHS, declared_paths, expand_annotations, http_methods, is_named, request_methods,
+    };
 
     fn extract_uris(annot: &str) -> Vec<String> {
         declared_paths(annot).into_iter().map(|(p, _)| p).collect()
@@ -378,17 +388,17 @@ mod tests {
     fn methods_single_and_array() {
         assert_eq!(
             request_methods(r#"@RequestMapping(value = "/a", method = RequestMethod.POST)"#),
-            vec![HttpMethod::POST]
+            vec!["POST"]
         );
         assert_eq!(
             request_methods(
                 r#"@RequestMapping(value = "/a", method = {RequestMethod.GET, RequestMethod.PUT})"#
             ),
-            vec![HttpMethod::GET, HttpMethod::PUT]
+            vec!["GET", "PUT"]
         );
         assert_eq!(
             request_methods("@RequestMapping(method = DELETE)"),
-            vec![HttpMethod::DELETE]
+            vec!["DELETE"]
         );
         assert!(request_methods(r#"@RequestMapping("/a")"#).is_empty());
     }
@@ -425,6 +435,25 @@ mod tests {
             .into_iter()
             .map(|e| (e.http_method, e.uri))
             .collect()
+    }
+
+    #[test]
+    fn methods_of_all_annotations() {
+        use HttpMethod::*;
+        let of = |annotations: &[&str]| {
+            let annotations: Vec<String> = annotations.iter().map(|a| a.to_string()).collect();
+            http_methods(&annotations, GET)
+        };
+        assert_eq!(of(&["@HEAD", "@Path(\"/a\")"]), [HEAD]);
+        assert_eq!(of(&["@OPTIONS"]), [OPTIONS]);
+        assert_eq!(of(&["@GET", "@Path(\"/a\")", "@HEAD"]), [GET, HEAD]);
+        assert_eq!(of(&["@LOCK", "@Path(\"/a\")"]), []);
+        assert_eq!(of(&["@GET", "@Path(\"/a\")", "@AUDIT"]), [GET]);
+        assert_eq!(of(&["@RequestMapping(\"/a\")", "@AUDIT"]), [GET]);
+        let mapping = |methods: &str| of(&[&format!("@RequestMapping(method = {methods})")]);
+        assert_eq!(mapping("RequestMethod.TRACE"), []);
+        assert_eq!(mapping("{RequestMethod.TRACE, RequestMethod.PUT}"), [PUT]);
+        assert_eq!(mapping("Methods.READ"), [GET]);
     }
 
     #[test]

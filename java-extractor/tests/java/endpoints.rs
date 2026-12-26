@@ -26,6 +26,8 @@ fn test_spring_endpoints() {
             declaring_type: Some(s!("FoodController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!("boolean test_send_delivery()"),
@@ -39,6 +41,8 @@ fn test_spring_endpoints() {
             declaring_type: Some(s!("FoodController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!("HttpEntity findAllFoodOrder(@RequestHeader HttpHeaders headers)"),
@@ -56,6 +60,8 @@ fn test_spring_endpoints() {
             declaring_type: Some(s!("FoodController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -82,6 +88,8 @@ fn test_spring_endpoints() {
             declaring_type: Some(s!("FoodController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -108,6 +116,8 @@ fn test_spring_endpoints() {
             declaring_type: Some(s!("FoodController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -134,6 +144,8 @@ fn test_spring_endpoints() {
             declaring_type: Some(s!("FoodController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -160,6 +172,8 @@ fn test_spring_endpoints() {
             declaring_type: Some(s!("FoodController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -186,6 +200,8 @@ fn test_spring_endpoints() {
             declaring_type: Some(s!("FoodController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -227,6 +243,8 @@ fn test_spring_endpoints() {
             declaring_type: Some(s!("FoodController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
     ];
 
@@ -259,6 +277,8 @@ fn test_jaxrs_endpoints() {
             declaring_type: Some(s!("CallGraphController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -278,6 +298,8 @@ fn test_jaxrs_endpoints() {
             declaring_type: Some(s!("CallGraphController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -297,6 +319,8 @@ fn test_jaxrs_endpoints() {
             declaring_type: Some(s!("CallGraphController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -323,6 +347,8 @@ fn test_jaxrs_endpoints() {
             declaring_type: Some(s!("CallGraphController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!(
@@ -342,6 +368,8 @@ fn test_jaxrs_endpoints() {
             declaring_type: Some(s!("CallGraphController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
         Endpoint {
             function_name: s!("Response deleteCallGraphInputById(@PathParam(\"id\") Long id)"),
@@ -359,6 +387,8 @@ fn test_jaxrs_endpoints() {
             declaring_type: Some(s!("CallGraphController")),
             uri_expr: None,
             route_prefixes: vec![],
+            application_paths: vec![],
+            bare_uri: None,
         },
     ];
 

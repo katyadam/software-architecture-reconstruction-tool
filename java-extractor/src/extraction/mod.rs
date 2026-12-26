@@ -69,6 +69,7 @@ fn file_types(root: Node, code: &str) -> models::ir::syntax::DeclaredTypes {
     let mut types = declared_types(root, code);
     fields::record_changes(root, code, &mut types);
     spring_values::record(root, code, &mut types);
+    endpoints::application_paths::record(root, code, &mut types);
     types
 }
 
