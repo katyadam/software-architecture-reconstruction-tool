@@ -57,7 +57,7 @@ impl BaseMatch {
     }
 
     /// If the project itself is `base`, its directory there, not a package of that name in it.
-    fn from_the_root(self, base: &str, file: &str) -> Self {
+    fn starting_at_root(self, base: &str, file: &str) -> Self {
         let root = self.end.saturating_sub(self.distance);
         match match_from(base, &file[..root], || root) {
             Some(BaseMatch { start, end, .. }) if self.below => Self { start, end, ..self },
@@ -76,7 +76,7 @@ pub fn base_match(base: &str, file: &str) -> Option<BaseMatch> {
     if project_root::is_foreign(base) {
         return found.below.then_some(found);
     }
-    Some(found.from_the_root(base, file))
+    Some(found.starting_at_root(base, file))
 }
 
 /// `base_match` where the first `root` bytes of `file` lead to the project.
@@ -316,7 +316,7 @@ mod tests {
         let file = "/w/cart/src/test/java/com/cart/A.java";
         let start = |base: &str| {
             let found = match_from(base, file, || "/w/cart/".len())?;
-            Some(&file[found.from_the_root(base, file).end..])
+            Some(&file[found.starting_at_root(base, file).end..])
         };
         assert_eq!(start("cart"), Some("/src/test/java/com/cart/A.java"));
         assert_eq!(start("src"), Some("/test/java/com/cart/A.java"));
