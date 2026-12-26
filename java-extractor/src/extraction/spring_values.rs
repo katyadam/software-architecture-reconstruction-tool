@@ -33,7 +33,8 @@ const PLAIN_TYPES: &[&str] = &["String", "int", "long", "Integer", "Long"];
 
 /// Records the settings of the fields and parameters of a file.
 pub fn record(root: Node, code: &str, types: &mut DeclaredTypes) {
-    if !code.contains(&VALUE[1..]) {
+    // With or without its package.
+    if ![VALUE, "annotation.Value"].iter().any(|v| code.contains(v)) {
         return;
     }
     let nodes = descendants(root);
@@ -43,8 +44,9 @@ pub fn record(root: Node, code: &str, types: &mut DeclaredTypes) {
         if let Some(setting) = setting.clone().filter(|_| is_record_component(*node)) {
             let settings = types.settings.entry(type_path(*node, code)).or_default();
             settings.insert(field_text(*node, "name", code).to_string(), setting);
-        } else if let Some(owner) =
-            enclosing_type(*node).filter(|_| node.kind() == "field_declaration")
+        } else if let Some(owner) = (node.kind() == "field_declaration")
+            .then(|| enclosing_type(*node))
+            .flatten()
         {
             let path = type_path(owner, code);
             for declarator in node.children_by_field_name("declarator", &mut node.walk()) {
@@ -64,7 +66,9 @@ pub fn record(root: Node, code: &str, types: &mut DeclaredTypes) {
             }
         }
     }
-    record_assigned(&nodes, code, &fields, types);
+    if !types.settings.is_empty() {
+        record_assigned(&nodes, code, &fields, types);
+    }
 }
 
 /// The setting of a field or parameter with `@Value`.
