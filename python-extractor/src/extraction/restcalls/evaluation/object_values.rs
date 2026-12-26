@@ -25,6 +25,7 @@ use super::{
     names::{Class, Method, Names},
     object_index::Setters,
     objects::{arguments_of, calls_in},
+    scope::Scope,
 };
 
 use crate::extraction::entities::attributes::ALL_ATTRIBUTES;
@@ -129,7 +130,8 @@ impl<'a> Values<'a, '_> {
             let offset = call.offset();
             let names = (self.evaluate).names_at(file, &function, Some(offset), &known);
             made.attributes = own_fields(&names);
-            let args = self.arguments(file, arguments_of(call), &names, left);
+            let scope = Scope::of_method((file, class), hash);
+            let args = self.arguments(&scope, arguments_of(call), &names, left);
             // `Base.__init__(self, x)` passes the object itself.
             let args = &args[usize::from(!is_bound).min(args.len())..];
             match (next, left.checked_sub(1)) {
@@ -141,8 +143,7 @@ impl<'a> Values<'a, '_> {
             }
             // An object that the base class replaces has other attributes.
             let is_lost = |name: &String| own_name(name) != name && is_own_field(name);
-            let lost = known.keys().filter(|name| is_lost(name));
-            let mut set: Env = lost
+            let mut set: Env = (known.keys().filter(|name| is_lost(name)))
                 .map(|name| (name.clone(), typed(Expr::Empty)))
                 .collect();
             set.extend(made.attributes.clone());
@@ -293,7 +294,7 @@ pub(super) fn definitions<'a>(
 }
 
 /// One of both values.
-fn either(left: Expr, right: Expr) -> Expr {
+pub(super) fn either(left: Expr, right: Expr) -> Expr {
     let both = Expr::Joined {
         vals: vec![left, right],
     };

@@ -12,7 +12,7 @@ use statix::{
 };
 
 use super::{
-    names::{Class, Names},
+    names::{Class, HelperId, Names},
     scope::Scope,
 };
 
@@ -26,13 +26,24 @@ pub(super) struct Helper<'a> {
     pub(super) callable: &'a ParsedCallable,
 }
 
-impl Helper<'_> {
+impl<'a> Helper<'a> {
     pub(super) fn key(&self) -> String {
         let (file, class) = self
             .class
             .map_or(("", ""), |(file, class)| (&file.file_path, class));
         let own = &self.callable.metadata;
         format!("{KEY}{file}:{class}:{}:{}", own.file_path, own.hash)
+    }
+
+    pub(super) fn runs_on_self(&self) -> bool {
+        let first = self.callable.metadata.parameters.first();
+        self.class.is_some() && first.is_some_and(|p| p.name == "self")
+    }
+
+    pub(super) fn id(&self) -> HelperId<'a> {
+        let class = self.class;
+        let class = class.map(|(file, class)| (std::ptr::from_ref(file), class));
+        (std::ptr::from_ref(self.callable), class)
     }
 }
 
@@ -61,6 +72,7 @@ impl<'a> Names<'a> {
         scope: &Scope<'a>,
     ) -> Option<Helper<'a>> {
         let written = match object {
+            None if scope.is_variable(name) => return None,
             None => return self.function(name, scope.file),
             _ if is_self(object) => return self.method(scope.class?, name),
             Some(Expr::Call {
@@ -126,12 +138,31 @@ impl<'a> Names<'a> {
             .clone()
     }
 
-    fn method(&self, class: Class<'a>, name: &str) -> Option<Helper<'a>> {
+    pub(super) fn method(&self, class: Class<'a>, name: &str) -> Option<Helper<'a>> {
         let ((file, _), callable) = self.method_of(class, name)?;
         Some(Helper {
             file,
             class: Some(class),
             callable,
+        })
+    }
+
+    /// The helper that a bound call names with `key`.
+    pub(super) fn helper_of(&self, key: &str) -> Option<Helper<'a>> {
+        let (object, own) = key.strip_prefix(KEY)?.split_once(':')?;
+        let (class, own) = own.split_once(':')?;
+        let (path, hash) = own.rsplit_once(':')?;
+        let file_at = |path: &str| self.files.iter().find(|f| f.file_path == path);
+        let file = file_at(path)?;
+        let class = file_at(object).and_then(|object| {
+            let (class, _) = object.declared_types.classes.get_key_value(class)?;
+            Some((object, class.as_str()))
+        });
+        let mut callables = file.callables.iter();
+        Some(Helper {
+            file,
+            class,
+            callable: callables.find(|c| c.metadata.hash == hash)?,
         })
     }
 

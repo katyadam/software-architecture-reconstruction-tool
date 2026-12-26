@@ -61,8 +61,8 @@ struct ByName<'p> {
     language: Language,
     project_ir: &'p ProjectIR,
     methods: Option<Box<dyn FindMethods<'p> + 'p>>,
-    /// What each call on an object runs, by the address of the call.
-    run: RefCell<HashMap<*const CallStatement, Option<&'p ParsedCallable>>>,
+    /// What each call on an object can run, by the address of the call.
+    run: RefCell<HashMap<*const CallStatement, Vec<&'p ParsedCallable>>>,
     /// By the name that the function or class has where it is declared.
     calls: HashMap<&'p str, Vec<CallIn<'p>>>,
 }
@@ -188,7 +188,7 @@ impl<'p> ByName<'p> {
             return false;
         }
         let mut run = self.run.borrow_mut();
-        let method = run.entry(call).or_insert_with(|| {
+        let run = run.entry(call).or_insert_with(|| {
             let method = methods.method_on_self(object, name, (file, call));
             // `Orders.publish(..)`. Not on a subclass or by another name: whether the object is an
             // argument is told by the name of the class.
@@ -200,13 +200,15 @@ impl<'p> ByName<'p> {
                 let own = &method.metadata.namespace;
                 matches!(own, Namespace::Class(own) if own == class).then_some(method)
             };
-            method.or_else(on_class).or_else(|| {
+            let method = method.or_else(on_class).or_else(|| {
                 let class = class_of(object, call, file, self.project_ir)
                     .or_else(|| self.class_in_module(object, call, file))?;
                 methods.method_of(class, name)
-            })
+            });
+            let on_result = || methods.methods_on_result(object, name, (file, call));
+            method.map_or_else(on_result, |method| vec![method])
         });
-        method.is_some_and(|method| method.metadata == *callee)
+        run.iter().any(|method| method.metadata == *callee)
     }
 }
 

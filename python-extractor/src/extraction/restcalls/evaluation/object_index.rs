@@ -1,14 +1,33 @@
 //! The classes and calls of all files that the search for objects reads, looked up once.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
-use models::{ParsedCallStatement, ir::project::TypedFileRecord};
-use statix::objects::Object;
+use models::{
+    CallStatement, ParsedCallStatement, ParsedCallable,
+    ir::{ast::Expr, project::TypedFileRecord},
+};
+use statix::{objects::Object, python::parser::parse_expression};
 
-use super::names::{Class, ClassId, Names, is_same};
+use super::{
+    helpers::{Helper, simple_name},
+    maker_arguments::Passed,
+    names::{Class, ClassId, Names, is_same},
+    object_values::Made,
+    scope::Scope,
+};
 
 /// A call that makes an object, and the file it is in.
 pub(super) type Maker<'a> = (&'a TypedFileRecord, &'a ParsedCallStatement);
+
+/// Calls by the name that the function has where it is declared.
+type Calls<'a> = HashMap<&'a str, Vec<Maker<'a>>>;
+
+/// The objects that calls make, by class and depth.
+type MadeBy<'a> = HashMap<(ClassId<'a>, usize), Rc<Passed<Made>>>;
 
 pub(super) type Setters<'a> = HashMap<&'a str, Vec<&'a TypedFileRecord>>;
 
@@ -20,6 +39,11 @@ pub struct Objects<'a> {
     pub(super) setters: Setters<'a>,
     subclasses: RefCell<HashMap<ClassId<'a>, Rc<Vec<Class<'a>>>>>,
     makers: RefCell<HashMap<ClassId<'a>, Rc<Vec<Maker<'a>>>>>,
+    calls: OnceCell<Calls<'a>>,
+    /// The names in arguments and defaults that are not called there.
+    handed_on: OnceCell<HashSet<&'a str>>,
+    /// See [`super::objects::Finder::made`].
+    pub(super) made: RefCell<MadeBy<'a>>,
     /// `C.x` for each class that a file can name.
     pub(super) class_variables: RefCell<HashMap<*const TypedFileRecord, Object>>,
 }
@@ -39,6 +63,9 @@ impl<'a> Objects<'a> {
             setters,
             subclasses: RefCell::default(),
             makers: RefCell::default(),
+            calls: OnceCell::new(),
+            handed_on: OnceCell::new(),
+            made: RefCell::default(),
             class_variables: RefCell::default(),
         }
     }
@@ -72,6 +99,45 @@ impl<'a> Objects<'a> {
             .clone()
     }
 
+    /// The calls that run the function of `scope`, each with the class of its object.
+    pub(super) fn callers(&self, scope: &Scope<'a>) -> Vec<(Maker<'a>, Option<Class<'a>>)> {
+        let Some(function) = scope.helper else {
+            return vec![];
+        };
+        let calls = self.calls.get_or_init(|| calls_by_name(self.files));
+        let calls = calls.get(simple_name(&function.metadata)).into_iter();
+        let is_beside = is_beside((scope.file, ""));
+        let calls = calls.flatten().filter(|(file, _)| is_beside(file));
+        let callers = calls.flat_map(|(file, call)| {
+            let runs = self.runs(file, &call.metadata).into_iter();
+            let runs = runs.filter(|helper| std::ptr::eq(helper.callable, function));
+            runs.map(|helper| ((*file, *call), helper.class))
+        });
+        callers.collect()
+    }
+
+    /// Can code run `function` that gets it as a value, `Depends(make)`?
+    pub(super) fn is_handed_on(&self, function: &ParsedCallable) -> bool {
+        let names = self.handed_on.get_or_init(|| names_handed_on(self.files));
+        names.contains(simple_name(&function.metadata))
+    }
+
+    /// The functions that `call` in `file` can run.
+    fn runs(&self, file: &'a TypedFileRecord, call: &CallStatement) -> Vec<Helper<'a>> {
+        let (object, name) = match call.function_name.rsplit_once('.') {
+            Some((object, name)) => (parse_expression(object), name),
+            None => (None, call.function_name.as_str()),
+        };
+        let run = Expr::Call {
+            name: name.to_string(),
+            receiver: object.map(Box::new),
+            args: vec![],
+        };
+        let hash = call.enclosing_function_hash.as_deref();
+        let scope = Scope::inside(file, hash.unwrap_or_default());
+        self.names.runs_of(&run, &scope)
+    }
+
     fn find_makers(&self, class: Class<'a>) -> Vec<Maker<'a>> {
         let (_, name) = class;
         let calls = self.files_beside(class).flat_map(|file| {
@@ -98,6 +164,44 @@ impl<'a> Objects<'a> {
         });
         calls.collect()
     }
+}
+
+fn names_handed_on(files: &[TypedFileRecord]) -> HashSet<&str> {
+    let calls = files.iter().flat_map(|file| &file.call_statements);
+    let arguments = calls.flat_map(|call| call.metadata.arguments.iter().map(|a| &a.value));
+    let callables = files.iter().flat_map(|file| &file.callables);
+    let parameters = callables.flat_map(|c| &c.metadata.parameters);
+    let defaults = parameters.filter_map(|p| p.initial_value.as_ref());
+    let is_part = |c: char| c.is_alphanumeric() || c == '_';
+    let sources = arguments.chain(defaults);
+    let words = sources.flat_map(|source| {
+        let words = source.match_indices(is_part);
+        words.filter_map(move |(at, _)| {
+            let word = &source[at..];
+            let end = word.find(|c| !is_part(c)).unwrap_or(word.len());
+            let is_word = !source[..at].ends_with(is_part) && !word[end..].starts_with('(');
+            is_word.then_some(&word[..end])
+        })
+    });
+    words.collect()
+}
+
+fn calls_by_name(files: &[TypedFileRecord]) -> Calls<'_> {
+    let mut calls = Calls::new();
+    for file in files {
+        for call in &file.call_statements {
+            let written = call.metadata.function_name.as_str();
+            let mut imports = file.imports.iter();
+            let name = match written.rsplit_once('.') {
+                Some((_, name)) => name,
+                None => imports
+                    .find(|import| import.codeword == written)
+                    .map_or(written, |import| &import.orig_name),
+            };
+            calls.entry(name).or_default().push((file, call));
+        }
+    }
+    calls
 }
 
 /// See [`Objects::files_beside`].

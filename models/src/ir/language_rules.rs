@@ -69,6 +69,15 @@ pub trait FindMethods<'a> {
         call: (&'a TypedFileRecord, &CallStatement),
     ) -> Option<&'a ParsedCallable>;
 
+    /// The methods `name` that the call can run on `object`, an expression that gives an object: a
+    /// function can return those of several classes.
+    fn methods_on_result(
+        &self,
+        object: &str,
+        name: &str,
+        call: (&'a TypedFileRecord, &CallStatement),
+    ) -> Vec<&'a ParsedCallable>;
+
     /// The module that `name` stands for in `file`, as its imports say.
     fn module_of(&self, name: &str, file: &TypedFileRecord) -> Option<&'a TypedFileRecord>;
 }

@@ -7,12 +7,13 @@ use models::{
 use statix::{bindings::count_bindings, expr::flatten_attr_to_dot_key, strings::unquote};
 
 use super::{
-    helpers::simple_name,
+    helpers::{Helper, simple_name},
     names::{Class, Names, is_same},
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
 
 /// Where an expression stands.
+#[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
     pub file: &'a TypedFileRecord,
     /// That of the object `self`, not the base class that a helper stands in.
@@ -37,6 +38,42 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// In the function `hash` of `file`, or in the module if there is none.
+    pub(super) fn inside(file: &'a TypedFileRecord, hash: &str) -> Self {
+        let mut callables = file.callables.iter();
+        let function = callables.find(|c| c.metadata.hash == hash);
+        Self {
+            helper: function.or_else(|| module_of(file)),
+            ..Self::of_caller(file, hash)
+        }
+    }
+
+    /// In the method `hash` that `class` declares.
+    pub(super) fn of_method((file, class): Class<'a>, hash: &str) -> Self {
+        Self {
+            class: Some((file, class)),
+            ..Self::inside(file, hash)
+        }
+    }
+
+    pub(super) fn of_module(file: &'a TypedFileRecord) -> Self {
+        Self {
+            file,
+            class: None,
+            helper: module_of(file),
+            caller: file,
+        }
+    }
+
+    pub(super) fn of_helper(helper: &Helper<'a>) -> Self {
+        Self {
+            file: helper.file,
+            class: helper.class,
+            helper: Some(helper.callable),
+            caller: helper.file,
+        }
+    }
+
     /// The helper, if the caller can have another `name`: a variable of the helper, or a constant
     /// or class that both files know.
     pub(super) fn owner_of(&self, name: &str, names: &Names<'a>) -> Option<&str> {
@@ -50,7 +87,7 @@ impl<'a> Scope<'a> {
     }
 
     /// Does the helper bind `name`? Its object is that of the caller.
-    fn is_variable(&self, name: &str) -> bool {
+    pub(super) fn is_variable(&self, name: &str) -> bool {
         !matches!(name, "self" | "cls")
             && self.helper.is_some_and(|helper| {
                 helper.metadata.parameters.iter().any(|p| p.name == name)
@@ -58,13 +95,21 @@ impl<'a> Scope<'a> {
             })
     }
 
+    /// Is `cls` the class of the object, not a variable?
+    pub(super) fn has_class(&self) -> bool {
+        self.helper.is_none_or(|helper| {
+            let first = helper.metadata.parameters.first();
+            first.is_some_and(|p| p.name == "cls")
+                && count_bindings(&helper.ast.statements, "cls") == 0
+        })
+    }
+
     /// The text of the constant `name` in the file of the helper.
     pub(super) fn constant_text(&self, name: &str) -> Option<&str> {
         if self.helper.is_none() || self.is_variable(name) {
             return None;
         }
-        let mut callables = self.file.callables.iter();
-        let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)?;
+        let module = module_of(self.file)?;
         let text = unquote(constant(self.file, name)?)?;
         let is_sure = count_bindings(&module.ast.statements, name) == 1 && !text.contains('{');
         is_sure.then_some(text)
@@ -94,6 +139,12 @@ impl<'a> Scope<'a> {
             None => format!("{{{name}}}"),
         }
     }
+}
+
+/// The code of the module itself.
+pub(super) fn module_of(file: &TypedFileRecord) -> Option<&ParsedCallable> {
+    let mut callables = file.callables.iter();
+    callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)
 }
 
 /// Source of the value that the module `file` gives `name`.

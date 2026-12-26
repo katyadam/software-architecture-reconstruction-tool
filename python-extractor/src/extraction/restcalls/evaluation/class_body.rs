@@ -8,6 +8,7 @@ use super::{
     names::Class,
     object_arguments::bind,
     object_values::{INIT, Values, closed, field, typed},
+    scope::Scope,
 };
 
 impl<'a> Values<'a, '_> {
@@ -26,7 +27,7 @@ impl<'a> Values<'a, '_> {
             let values: Vec<_> = values.collect();
             let mut names = self.names_of(file, &values);
             for ((name, _), expr) in declared.variables.iter().zip(&values) {
-                let object = self.object_in(file, expr, &names, left);
+                let object = self.object_in(&Scope::of_module(file), expr, &names, left);
                 let text = || closed(self.evaluate.value(file, expr, &names));
                 let value = object.unwrap_or_else(text);
                 bind(&mut names, name, value.clone());
