@@ -37,8 +37,8 @@ pub(crate) struct Call<'c> {
 struct Unsure;
 
 pub(crate) struct Targets<'a> {
-    files: &'a [TypedFileRecord],
-    index: TypeIndex<'a>,
+    pub files: &'a [TypedFileRecord],
+    pub index: TypeIndex<'a>,
     /// The methods with a body, those of tests only for a test.
     by_name: HashMap<&'a str, Vec<Method<'a>>>,
 }
@@ -301,19 +301,22 @@ fn own_type<'a>(method: &Callable, file: &'a TypedFileRecord) -> Option<&'a str>
 }
 
 /// The types of `file` that `method` can stand in.
-fn paths_of<'a>(method: &Callable, file: &'a TypedFileRecord) -> impl Iterator<Item = &'a str> {
+pub(crate) fn paths_of<'a>(
+    method: &Callable,
+    file: &'a TypedFileRecord,
+) -> impl Iterator<Item = &'a str> {
     let class = class_of(method).to_string();
     let paths = file.declared_types.constants.keys().map(String::as_str);
     paths.filter(move |path| last_part(path) == class)
 }
 
-fn declared<'a>(file: &'a TypedFileRecord, path: &str) -> Option<&'a str> {
+pub(crate) fn declared<'a>(file: &'a TypedFileRecord, path: &str) -> Option<&'a str> {
     let (path, _) = file.declared_types.constants.get_key_value(path)?;
     Some(path)
 }
 
 /// Can `arguments` be passed? One of an unknown type fits all, but a text is no number.
-fn fits(parameters: &[Parameter], arguments: &[Option<&str>]) -> bool {
+pub(crate) fn fits(parameters: &[Parameter], arguments: &[Option<&str>]) -> bool {
     let is_text = |datatype: &str| datatype == "String";
     let is_number = |datatype: &str| {
         matches!(
@@ -339,16 +342,16 @@ fn is_same(a: Method, b: Method) -> bool {
     std::ptr::eq(a.1, b.1)
 }
 
-fn is_same_type(a: Type, b: Type) -> bool {
+pub(crate) fn is_same_type(a: Type, b: Type) -> bool {
     std::ptr::eq(a.0, b.0) && a.1 == b.1
 }
 
-fn class_of(method: &Callable) -> &str {
+pub(crate) fn class_of(method: &Callable) -> &str {
     let (Namespace::Class(name) | Namespace::Module(name)) = &method.namespace;
     name
 }
 
-fn last_part(path: &str) -> &str {
+pub(crate) fn last_part(path: &str) -> &str {
     path.rsplit('.').next().unwrap_or(path)
 }
 

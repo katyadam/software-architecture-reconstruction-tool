@@ -2,9 +2,11 @@ pub(crate) mod callables;
 mod callers;
 mod captured;
 mod environment;
+mod http_methods;
 pub(crate) mod language_backend;
 mod llm_enhance;
 mod messages;
+mod operand_bindings;
 mod request_methods;
 mod restcalls;
 mod route_prefixes;
@@ -25,7 +27,7 @@ use crate::pipeline::pass3::{
 
 pub use environment::{env_lookups, pass_attr, pass_module};
 pub use llm_enhance::{DdfaMode, Resolver};
-pub use restcalls::OperandBindings;
+pub use operand_bindings::OperandBindings;
 
 /// Pass 3: Produce `EvaluatedIR` from `ProjectIR`.
 ///

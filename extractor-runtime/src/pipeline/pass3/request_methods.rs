@@ -2,10 +2,10 @@
 
 use models::{HttpMethod, interaction_kind::host_of};
 
-use super::restcalls::Evaluated;
+use super::{http_methods::UNKNOWN_METHOD, restcalls::Evaluated};
 
 /// Name of the text of an unknown method; no name in a source starts like this.
-const METHOD: &str = "$method";
+const METHOD: &str = "$text";
 
 /// Each of `calls` with each method in `texts`. A text that is no method stays with the call: a
 /// caller can pass another one.
@@ -29,8 +29,12 @@ pub(super) fn with_methods(calls: Vec<Evaluated>, texts: &[String]) -> Vec<Evalu
 }
 
 /// `call` without that text. `None` with a known text, or without a known host beside an unknown
-/// method: many functions that send no HTTP request have the same name.
+/// method: many functions that send no HTTP request have the same name. A call that `http_methods`
+/// evaluates stays as it is, `known_calls` decides on it.
 pub(super) fn settled((call, mut bindings): Evaluated) -> Option<Evaluated> {
+    if bindings.contains_key(UNKNOWN_METHOD) {
+        return Some((call, bindings));
+    }
     let text = bindings.remove(METHOD);
     if text.is_some_and(|text| !text.contains(['{', '('])) {
         return None;

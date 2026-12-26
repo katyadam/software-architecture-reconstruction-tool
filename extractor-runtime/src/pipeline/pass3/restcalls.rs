@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use log::info;
 use models::{
@@ -6,7 +6,7 @@ use models::{
     ir::{
         ast::Expr,
         origins::{Element, Files, Found, Origin, Site, add, join_sites, merge},
-        project::{ProjectIR, TypedFileRecord},
+        project::{ProjectIR, Sited, TypedFileRecord},
     },
 };
 use statix::{
@@ -24,12 +24,11 @@ use crate::pipeline::pass3::{
         file_env::{ConstantsEnv, Env, build_file_env},
         pass_module::PerFileModuleConsts,
     },
+    http_methods::{MethodArgument, UNKNOWN_METHOD, known_calls, without_methods},
+    operand_bindings::{OperandBindings, operand_bindings},
     request_methods::{settled, with_methods},
     values::{evaluations::Evaluations, object_origins::origins_of, path_values::PathValues},
 };
-
-/// Residual operand -> rendered binding at the call, e.g. `self._mds_url` -> `settings.mds_url`.
-pub type OperandBindings = BTreeMap<String, String>;
 
 /// A result for a call in the source.
 pub(super) type Evaluated = (RestCall, OperandBindings);
@@ -54,79 +53,109 @@ pub(super) fn evaluate_restcalls(
         mark_unknown(&mut env, file, &constants_env.lookups);
         env
     };
-    let files = &project_ir.files;
-    let evaluations =
-        Evaluations::new(files, &global_callables, &env_of, external_constants, false);
+    let sure_env = |file: &TypedFileRecord| without_methods(env_of(file));
+    let (files, constants) = (&project_ir.files, external_constants);
+    let evaluations = Evaluations::new(files, &global_callables, &env_of, constants, false);
+    // Opens a file only for a call that gets its HTTP method from a value.
+    let sure = Evaluations::new(files, &global_callables, &sure_env, constants, true);
 
-    let passed = PassedValues::new(&evaluations, Callers::new(project_ir), &merged_enums);
+    let callers = Callers::new(project_ir);
+    let passed = PassedValues::new(&evaluations, &callers, &merged_enums);
+    let sure = PassedValues::new(&sure, &callers, &merged_enums);
     let with_calls = files.iter().filter(|f| !f.raw_restcalls.is_empty());
     let calls = with_calls.flat_map(|file| {
-        let calls = evaluate_file_restcalls(file, &values, &passed).into_iter();
+        let calls = evaluate_file_restcalls(file, &values, &passed, &sure).into_iter();
         file.raw_restcalls.iter().zip(calls)
     });
     // A call is known to lead to another request only when that one is evaluated.
     let calls: Vec<_> = calls.collect();
     let calls = calls.into_iter().map(|(raw, mut call)| {
         call.done_in = passed.done_in(&call.file, raw, raw.offset);
+        (call.done_in).extend(sure.done_in(&call.file, raw, raw.offset));
         call
     });
     if by_service {
         return join_sites(calls);
     }
     let calls = calls.filter(|call| !call.done_in.iter().any(|(file, _)| *file == call.file));
-    join_sites(calls.map(|mut call| {
-        if !call.passed.is_empty() {
-            call.found.clear();
-        }
-        call
-    }))
+    join_sites(calls.map(only_passed))
 }
 
-/// The results for each call of `file`.
+fn only_passed(mut call: Element<Evaluated>) -> Element<Evaluated> {
+    if !call.passed.is_empty() {
+        call.found.clear();
+    }
+    call
+}
+
+/// The results for each call of `file`. `sure`: for the calls with an open HTTP method.
 fn evaluate_file_restcalls<'a>(
     file: &'a TypedFileRecord,
     values: &PathValues<'a>,
     passed: &PassedValues<'_, 'a>,
+    sure: &PassedValues<'_, 'a>,
 ) -> Vec<Element<Evaluated>> {
-    let files = &values.project_ir.files;
-    let (evaluations, enums) = (passed.evaluations, passed.enums);
-    let Some(evaluation) = evaluations.open(file) else {
+    let Some(evaluation) = passed.evaluations.open(file) else {
         return vec![];
     };
-    let functions = file.raw_restcalls.iter().map(|c| c.function_hash.as_str());
-    let objects = evaluations.objects_of(file, &functions.collect::<Vec<_>>(), false);
-    let no_object = [(Object::new(), vec![Files::new()])];
-
-    file.raw_restcalls
-        .iter()
-        .map(|call| {
-            let mut restcall = values.with_target(call);
-            let evaluator = evaluation.evaluator;
-            let operands = evaluator.call_operands(&restcall, file, files);
-            let objects = objects.get(&call.function_hash);
-            let objects = objects.map_or(&no_object[..], |objects| objects);
-            let mut with_holes = restcall.clone();
-            with_holes.target_uri = evaluator.with_holes(&restcall.target_uri);
-            if call.http_method == HttpMethod::Unknown {
-                // It needs a known host, and the name of a variable is none.
-                restcall.clone_from(&with_holes);
+    let calls = file.raw_restcalls.iter().map(|call| {
+        let mut restcall = Sited {
+            item: values.with_target(call),
+            offset: call.offset,
+        };
+        let open = evaluation.evaluator.open_method(call);
+        let open = open.and_then(|(source, mentioned)| {
+            let method = MethodArgument::new(source, call, file, sure.evaluations)?;
+            Some((method, mentioned))
+        });
+        let Some((method, mentioned)) = open else {
+            let is_open = call.http_method == HttpMethod::Unknown;
+            if is_open && !evaluation.evaluator.keeps_unknown_method() {
+                return element_of(file, vec![], vec![]);
             }
-            let evaluate = |object: &Object| {
-                let at = (call.offset, object, None);
-                evaluate_single_restcall(&restcall, at, &operands, &evaluation, enums)
-            };
-            let found = found_on(objects, &evaluate);
-            let evaluate_passed = |object: &Object, function: &ParsedCallable| {
-                let at = (call.offset, object, Some(function));
-                evaluate_single_restcall(&with_holes, at, &operands, &evaluation, enums)
-            };
-            let function = (file, call.function_hash.as_str());
-            let target = std::slice::from_ref(&call.target_uri);
-            let from = (function, target);
-            let passed = passed_on(from, objects, passed, &evaluate, &evaluate_passed);
-            element_of(file, passed, found)
+            return evaluate_call(file, &restcall, passed, (&evaluation, None));
+        };
+        let by_value = (&method.evaluation, Some(&method));
+        let by_value = evaluate_call(file, &restcall, sure, by_value);
+        known_calls(by_value, mentioned, |http_method| {
+            restcall.item.http_method = http_method;
+            evaluate_call(file, &restcall, passed, (&evaluation, None))
         })
-        .collect()
+    });
+    calls.collect()
+}
+
+/// How a call is evaluated: in its file, with its open HTTP method.
+type Evaluation<'m, 'a> = (&'m FileEvaluation<'a>, Option<&'m MethodArgument<'a>>);
+
+/// The results for `restcall` in `file`.
+fn evaluate_call<'a>(
+    file: &'a TypedFileRecord,
+    restcall: &Sited<RestCall>,
+    passed: &PassedValues<'_, 'a>,
+    evaluation: Evaluation<'_, 'a>,
+) -> Element<Evaluated> {
+    let (evaluator, enums) = (evaluation.0.evaluator, passed.enums);
+    let operands = evaluator.call_operands(restcall, file, passed.evaluations.files);
+    let hash = restcall.function_hash.as_str();
+    let objects = passed.evaluations.seen_by(file, hash, false);
+    let mut with_holes = restcall.item.clone();
+    with_holes.target_uri = evaluator.with_holes(&restcall.target_uri);
+    // An unknown method needs a known host, and the name of a variable is none.
+    let is_open = restcall.http_method == HttpMethod::Unknown;
+    let alone = if is_open { &with_holes } else { &restcall.item };
+    let evaluate = |object: &Object| {
+        let at = (restcall.offset, object, None);
+        evaluate_single_restcall(alone, at, &operands, evaluation, enums)
+    };
+    let found = found_on(&objects, &evaluate);
+    let evaluate_passed = |object: &Object, function: &ParsedCallable| {
+        let at = (restcall.offset, object, Some(function));
+        evaluate_single_restcall(&with_holes, at, &operands, evaluation, enums)
+    };
+    let from = ((file, hash), std::slice::from_ref(&restcall.target_uri));
+    let passed = passed_on(from, &objects, passed, &evaluate, &evaluate_passed);
+    element_of(file, passed, found)
 }
 
 /// The results with the values that callers of the function `hash` pass, else with those that callers
@@ -165,10 +194,11 @@ fn passed_on<'a>(
     }
     let mut found = Vec::new();
     for ((call, is_passed), routes) in results {
+        let is_open = call.1.contains_key(UNKNOWN_METHOD);
         let Some(call) = settled(call) else {
             continue;
         };
-        if is_passed {
+        if is_passed && !is_open {
             passed.remember(&file.file_path, &routes);
         }
         let files = routes.into_iter().map(|route| route.files).collect();
@@ -234,7 +264,7 @@ fn evaluate_single_restcall(
     restcall: &RestCall,
     (offset, object, variant): (Option<u32>, &Object, Option<&ParsedCallable>),
     operands: &[(String, Expr)],
-    evaluation: &FileEvaluation<'_>,
+    (evaluation, method): Evaluation<'_, '_>,
     merged_enums: &HashMap<String, Vec<String>>,
 ) -> Vec<Evaluated> {
     if restcall.function_name.is_empty() {
@@ -270,10 +300,14 @@ fn evaluate_single_restcall(
     let uris = evaluation
         .evaluator
         .generate_uris(&restcall.target_uri, &analysis, merged_enums);
-    let methods = evaluation
-        .evaluator
-        .method_texts(restcall, &analysis, merged_enums);
-    with_methods(with_bindings(restcall, uris, &analysis.final_env), &methods)
+    let calls = with_bindings(restcall, uris, &analysis.final_env);
+    let Some(method) = method else {
+        let evaluator = evaluation.evaluator;
+        let methods = evaluator.method_texts(restcall, &analysis, merged_enums);
+        return with_methods(calls, &methods);
+    };
+    let at = (restcall.target_uri.as_str(), &analysis.final_env);
+    method.with_methods(calls, at, variant.is_some() || !object.is_empty())
 }
 
 fn with_bindings(restcall: &RestCall, uris: Vec<String>, env: &Env) -> Vec<Evaluated> {
@@ -288,57 +322,6 @@ fn with_bindings(restcall: &RestCall, uris: Vec<String>, env: &Env) -> Vec<Evalu
             (rc, bindings)
         })
         .collect()
-}
-
-/// Operands are read off the template, not the residual: residual text is
-/// language-specific (Python drops `+`, f-strings keep `{var}`).
-/// Literal-bound operands were resolved, so they are skipped.
-fn operand_bindings(template: &str, env: &Env) -> OperandBindings {
-    template
-        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
-        .map(|token| token.trim_end_matches(".value"))
-        .filter_map(|token| match env.get(token)? {
-            (_, Expr::Literal(_)) => None,
-            (dtype, expr) => Some((token.to_string(), render_binding(token, dtype, expr))),
-        })
-        .collect()
-}
-
-/// `url` bound to itself -> `unresolved: str`; else the expression, plus type.
-fn render_binding(name: &str, dtype: &Option<String>, expr: &Expr) -> String {
-    let value = match expr {
-        Expr::Var(v) if v == name => "unresolved".to_string(),
-        e => render_expr(e),
-    };
-    match dtype {
-        Some(t) => format!("{value}: {t}"),
-        None => value,
-    }
-}
-
-fn render_expr(expr: &Expr) -> String {
-    match expr {
-        Expr::Literal(s) => format!("{s:?}"),
-        Expr::Var(v) => v.clone(),
-        Expr::Concat(a, b) => format!("{} + {}", render_expr(a), render_expr(b)),
-        Expr::StructLiteral { type_name, .. } => {
-            format!("{}{{..}}", type_name.as_deref().unwrap_or_default())
-        }
-        Expr::Call {
-            name,
-            receiver,
-            args,
-        } => {
-            let args: Vec<String> = args.iter().map(render_expr).collect();
-            match receiver {
-                Some(r) => format!("{}.{name}({})", render_expr(r), args.join(", ")),
-                None => format!("{name}({})", args.join(", ")),
-            }
-        }
-        Expr::Empty => "?".to_string(),
-        Expr::Joined { vals } => vals.iter().map(render_expr).collect::<Vec<_>>().join(" | "),
-        Expr::Attr { object, field } => format!("{}.{field}", render_expr(object)),
-    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -427,40 +410,6 @@ mod tests {
         assert!(
             is_restcall_evaluated_enough(&restcall("self._client_base + path"))
                 == EvalState::NeedsResolution
-        );
-    }
-
-    #[test]
-    fn operand_bindings_render_non_literal_operands() {
-        let env: Env = HashMap::from([
-            (
-                "self._mds_url".to_string(),
-                (
-                    None,
-                    Expr::Attr {
-                        object: Box::new(Expr::Var("settings".to_string())),
-                        field: "mds_url".to_string(),
-                    },
-                ),
-            ),
-            (
-                "case_id".to_string(),
-                (Some("str".to_string()), Expr::Var("case_id".to_string())),
-            ),
-            (
-                "PREFIX".to_string(),
-                (None, Expr::Literal("/v1".to_string())),
-            ),
-        ]);
-
-        let bindings = operand_bindings("self._mds_url + PREFIX + \"/cases/\" + case_id", &env);
-
-        assert_eq!(
-            bindings,
-            OperandBindings::from([
-                ("case_id".to_string(), "unresolved: str".to_string()),
-                ("self._mds_url".to_string(), "settings.mds_url".to_string()),
-            ])
         );
     }
 }

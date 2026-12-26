@@ -14,7 +14,9 @@ use statix::{
     symbolic::{AnalysisResult, has_text},
 };
 
-use crate::pipeline::pass3::{callables::FileEvaluation, callers::passed_values::PassedValues};
+use crate::pipeline::pass3::{
+    callables::FileEvaluation, callers::passed_values::PassedValues, http_methods::reads_choice,
+};
 
 /// Most combinations of the values of one call.
 const MAX_VALUES: usize = 256;
@@ -57,10 +59,13 @@ impl<'a, 's> ArgumentTexts<'a, 's> {
         let function = (self.function_name(), self.hash);
         let mut helpers = Vec::new();
         for operand in self.arguments.iter().flatten() {
-            if is_name(operand) {
+            // The name of a constant can stand for a sure value that only its language knows.
+            let is_name = is_name(operand);
+            if is_name && !self.evaluation.exact {
                 continue;
             }
-            let is_call = operand.ends_with(')') && !operand.starts_with(['"', '\'', '(']);
+            let is_call =
+                is_name || operand.ends_with(')') && !operand.starts_with(['"', '\'', '(']);
             let evaluator = self.evaluation.evaluator;
             let bound = is_call.then(|| evaluator.bound_call(operand, function, file, files));
             let parsed = || Some((evaluator.parsed(operand)?, vec![]));
@@ -108,7 +113,22 @@ impl<'a, 's> ArgumentTexts<'a, 's> {
             return_value: Expr::Empty,
             final_env,
         };
+        let is_choice = |operands: &Vec<&str>| {
+            let bound = |operand| self.bound.iter().find(|(source, _)| *source == operand);
+            operands.iter().any(|operand| {
+                let name = bound(*operand).map_or("", |(_, (name, _))| name);
+                [operand, name]
+                    .iter()
+                    .any(|name| reads_choice(name, &names.final_env))
+            })
+        };
+        // Which values of two arguments belong together is not known.
+        let choices = self.arguments.iter().filter(|operands| is_choice(operands));
+        let is_unsure = self.evaluation.exact && choices.count() > 1;
         let arguments = self.arguments.iter().map(|operands| {
+            if is_unsure && is_choice(operands) {
+                return vec!["{$value}".to_string()];
+            }
             let texts = combined(operands.iter().map(|operand| self.texts(operand, &names)));
             let mut values = Vec::new();
             for text in texts.iter().map(|parts| parts.concat()) {

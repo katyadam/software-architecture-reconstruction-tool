@@ -139,14 +139,18 @@ impl<'a> SymbolicEvaluator<'a> {
     ) -> Self {
         let mut visited = self.visited.clone();
         visited.insert(m_name);
+        let own = self
+            .own
+            .filter(|caller| on_this && is_same_class(caller, &parsed_callable.metadata));
+        let mut env = self.shared_with(name);
+        if own.is_some() {
+            env.extend(self.fields_of_this());
+        }
         let mut local_evaluator = SymbolicEvaluator {
-            env: self.shared_with(name),
+            env,
             ctx: self.ctx,
             visited,
-            own: self
-                .own
-                .filter(|caller| on_this && is_same_class(caller, &parsed_callable.metadata))
-                .map(|_| &parsed_callable.metadata),
+            own: own.map(|_| &parsed_callable.metadata),
             block_scope: false,
             ends: Some(Ends::BEFORE_NEXT_RUN),
             has_foreign_holes: is_bound(name),
@@ -172,6 +176,17 @@ impl<'a> SymbolicEvaluator<'a> {
         let own = own.filter(|(field, _)| is_bound(name) && is_own_field(field));
         own.map(|(field, value)| (field.clone(), value.clone()))
             .collect()
+    }
+
+    /// The fields that are known as `this.x`, also as `x`: no local variable of another method
+    /// hides them.
+    fn fields_of_this(&self) -> Env {
+        let named = self.env.iter();
+        let named = named.filter_map(|(name, value)| Some((name.strip_prefix("this.")?, value)));
+        let names = named.flat_map(|(field, value)| {
+            [format!("this.{field}"), field.to_string()].map(|name| (name, value.clone()))
+        });
+        names.collect()
     }
 }
 

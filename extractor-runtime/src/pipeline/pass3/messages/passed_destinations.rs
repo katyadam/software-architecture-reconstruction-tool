@@ -57,7 +57,7 @@ impl MessageFile<'_, '_> {
                 let own = hash_around(file, call);
                 let evaluations = self.files.evaluations;
                 let seen = evaluations.seen_by(file, own, is_on_result(call));
-                if !can_run_on(call, function, &seen, object) {
+                if !can_run_on((file, call), function, &seen, object) {
                     continue;
                 }
             }

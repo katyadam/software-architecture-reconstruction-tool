@@ -18,7 +18,7 @@ use statix::{
 };
 
 use crate::extraction::{
-    calls::type_inference::find_invoked_type,
+    calls::{http_methods::named_in, type_inference::find_invoked_type},
     constants,
     endpoints::annotations::strip_comments,
     restcalls::identification::client_types::has_library_type,
@@ -42,11 +42,11 @@ const SELECTORS: &[&str] = &[
 const UNKNOWN: &str = "$value";
 
 /// Rewrites the lookups and constants of one method.
-pub(super) struct ServiceLookups<'a> {
+pub(in crate::extraction) struct ServiceLookups<'a> {
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
     index: &'a TypeIndex<'a>,
-    method: &'a Callable,
+    pub method: &'a Callable,
     /// Local variables that hold a lookup result.
     instances: HashSet<String>,
     /// Local variables that hold the `URI` of one.
@@ -152,6 +152,7 @@ impl<'a> ServiceLookups<'a> {
         match expr {
             Expr::Var(_) | Expr::Attr { .. } => self
                 .constant(expr)
+                .filter(|text| named_in(text).is_none())
                 .map_or_else(|| expr.clone(), Expr::Literal),
             Expr::Concat(left, right) => {
                 match (self.rewrite(left), self.rewrite(right)) {
@@ -259,11 +260,12 @@ impl<'a> ServiceLookups<'a> {
         let Expr::Var(name) = id else {
             return self.rewrite(id);
         };
-        self.text_of(name).map_or_else(|| id.clone(), Expr::Literal)
+        let text = self.text_of(name).filter(|text| named_in(text).is_none());
+        text.map_or_else(|| id.clone(), Expr::Literal)
     }
 
     /// Text of the constant or field that `expr` (`BASE`, `this.base`, `Urls.BASE`) names.
-    fn constant(&self, expr: &Expr) -> Option<String> {
+    pub fn constant(&self, expr: &Expr) -> Option<String> {
         let name = match expr {
             Expr::Var(name) => name.clone(),
             Expr::Attr { object, field } => match object.as_ref() {
