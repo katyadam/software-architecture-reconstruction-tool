@@ -95,6 +95,18 @@ fn functions_further_around() {
             ),
             "a.v1",
         ),
+        (
+            format!(
+                "def outer(v, T):\n    def m(T: str = 'a'):\n        def f():\n            {send}\n\nouter(1, 'b')\n"
+            ),
+            "a",
+        ),
+        (
+            format!(
+                "def outer(v, T):\n    def f():\n        from conf import T\n        {send}\n\nouter(1, 'b')\n"
+            ),
+            "mod",
+        ),
         // What fails around it says nothing about the other variables.
         (
             format!(
@@ -188,6 +200,14 @@ fn a_nested_function_sets_the_variable() {
         ),
         (
             "def f(t):\n        def g():\n            nonlocal t\n            t = 'y'",
+            "a",
+        ),
+        (
+            "def f(t: str = 'x'):\n        def g():\n            nonlocal t\n            t = 'y'",
+            "a",
+        ),
+        (
+            "def f(*t):\n        def g():\n            nonlocal t\n            t = 'y'",
             "a",
         ),
     ] {
