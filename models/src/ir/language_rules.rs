@@ -142,6 +142,17 @@ pub trait LanguageRules: Sync {
         Vec::new()
     }
 
+    /// The fields of a new object of `class`, declared in `file`, that do not have their default as
+    /// `made_by` passes a value: the name of the class there, and the source. Default: none.
+    fn passed_fields(
+        &self,
+        _class: &Entity,
+        _file: &TypedFileRecord,
+        _made_by: (&str, &str),
+    ) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Finds the calls in `files` that run a function. Default: no rule, names and imports decide.
     fn callers<'a>(&self, _files: &'a [TypedFileRecord]) -> Option<Box<dyn FindCalls<'a> + 'a>> {
         None

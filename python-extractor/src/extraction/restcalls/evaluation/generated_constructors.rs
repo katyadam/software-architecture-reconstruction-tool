@@ -6,7 +6,8 @@ use statix::{objects::Env, python::parser::KEYWORD};
 use super::{
     helpers::passed,
     names::Class,
-    object_values::{INIT, Values, field, typed},
+    object_arguments::bind,
+    object_values::{INIT, Values, field},
 };
 
 impl<'a> Values<'a, '_> {
@@ -49,13 +50,13 @@ impl<'a> Values<'a, '_> {
         let values = parameters.iter().zip(values);
         // One that is not passed has its value from the body of the class.
         for (parameter, value) in values.filter(|(_, value)| *value != Expr::Empty) {
-            attributes.insert(field(&parameter.name), typed(value));
+            bind(attributes, &field(&parameter.name), value);
         }
     }
 }
 
 /// `field` as a parameter, if it is one of the generated constructor.
-fn annotated(field: &Field) -> Option<Parameter> {
+pub(super) fn annotated(field: &Field) -> Option<Parameter> {
     let is_name = field.name.chars().all(|c| c.is_alphanumeric() || c == '_');
     let datatype = field
         .datatype

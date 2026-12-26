@@ -12,7 +12,7 @@ use crate::extraction::{
     entities::{environment, settings},
     imports::module_names,
     module_imports,
-    restcalls::evaluation::methods::Methods,
+    restcalls::evaluation::{methods::Methods, passed_fields},
 };
 
 /// Headers are `fetch_case(self, case_id)`: the neutral simple name fits.
@@ -38,6 +38,15 @@ impl LanguageRules for PythonRules {
 
     fn environment_fields(&self, class: &DeclaredClass, name: &str, source: &str) -> Vec<EnvField> {
         environment::environment_fields(class, name, source)
+    }
+
+    fn passed_fields(
+        &self,
+        class: &Entity,
+        file: &TypedFileRecord,
+        made_by: (&str, &str),
+    ) -> Vec<String> {
+        passed_fields::passed_fields(class, file, made_by)
     }
 
     fn methods<'a>(&self, files: &'a [TypedFileRecord]) -> Option<Box<dyn FindMethods<'a> + 'a>> {

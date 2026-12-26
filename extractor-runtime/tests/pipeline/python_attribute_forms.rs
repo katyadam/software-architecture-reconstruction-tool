@@ -2,10 +2,10 @@
 
 use super::python_attributes::{CLASS, UNKNOWN, check, evaluated, found};
 
-const CONF: &str = "class Conf:\n    def __init__(self, base, path=None):\n        self.base = base\n        self.path = path\n";
+pub const CONF: &str = "class Conf:\n    def __init__(self, base, path=None):\n        self.base = base\n        self.path = path\n";
 
 /// Targets and topics of `code`, where `<USE:x>` gets `x + "/items"` or sends to `x`.
-fn used(code: &str, others: &[(&str, &str)]) -> [Vec<String>; 2] {
+pub fn used(code: &str, others: &[(&str, &str)]) -> [Vec<String>; 2] {
     let (before, rest) = code.split_once("<USE:").unwrap();
     let (name, after) = rest.split_once('>').unwrap();
     let url = format!("requests.get({name} + '/items')");
@@ -21,13 +21,13 @@ fn used(code: &str, others: &[(&str, &str)]) -> [Vec<String>; 2] {
     })
 }
 
-fn is_known(code: &str, others: &[(&str, &str)]) {
+pub fn is_known(code: &str, others: &[(&str, &str)]) {
     let [urls, topics] = used(code, others);
     assert_eq!(urls, ["a/items"], "{code}");
     assert_eq!(topics, ["a"], "{code}");
 }
 
-fn is_unknown(code: &str, others: &[(&str, &str)]) {
+pub fn is_unknown(code: &str, others: &[(&str, &str)]) {
     let [urls, topics] = used(code, others);
     let is_guess = |text: &String| text.starts_with('a') || text.starts_with('b');
     assert!(!urls.iter().any(is_guess), "{urls:?}\n{code}");

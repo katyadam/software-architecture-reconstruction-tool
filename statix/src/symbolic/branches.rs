@@ -12,6 +12,7 @@ use crate::{
     call_site::{declared, end},
     error::EvalError,
     expr::literals,
+    or_value::UNSET_CALL,
     visitor::Visitor,
 };
 
@@ -229,7 +230,8 @@ pub fn has_effect(stmts: &[Stmt]) -> bool {
             else_branch,
         } => {
             // Unknown names in a condition can fail the evaluation.
-            !matches!(condition, Expr::Empty | Expr::Literal(_))
+            let is_unset = matches!(condition, Expr::Call { name, .. } if name == UNSET_CALL);
+            !is_unset && !matches!(condition, Expr::Empty | Expr::Literal(_))
                 || has_effect(then_branch)
                 || has_effect(else_branch.as_deref().unwrap_or_default())
         }

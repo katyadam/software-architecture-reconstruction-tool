@@ -1,9 +1,9 @@
 //! Environment variable lookups in their language-neutral form.
 //!
-//! A lookup is a call of `ENV_LOOKUP` with the variable name and an optional literal
-//! default. The evaluation environment holds the values the running service reads
-//! under `key(name)`. Without the `ENV_READ` marker no deployment was read, and
-//! lookups stay unresolved.
+//! A lookup is a call of `ENV_LOOKUP` with the variable name and an optional default, a
+//! literal or the expression for it. The evaluation environment holds the values the
+//! running service reads under `key(name)`. Without the `ENV_READ` marker no deployment
+//! was read, and lookups stay unresolved.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -27,8 +27,8 @@ const FIELD_PREFIX: &str = "$env=";
 pub struct EnvLookup {
     pub name: String,
     pub default: Option<String>,
-    /// The code has a default that is no literal, as in `os.getenv("X", DEFAULT)`.
-    pub has_open_default: bool,
+    /// Source of a default that is no literal, as in `os.getenv("X", DEFAULT)`.
+    pub open_default: Option<String>,
 }
 
 /// Environment facts of one source file.
@@ -45,7 +45,7 @@ impl EnvLookup {
         Self {
             name: name.to_string(),
             default: None,
-            has_open_default: false,
+            open_default: None,
         }
     }
 
@@ -68,13 +68,13 @@ impl EnvLookup {
         Some(Self {
             name: literal(0)?,
             default: literal(1),
-            has_open_default: false,
+            open_default: None,
         })
     }
 
     /// Whether the code names something to use instead of an unset variable.
     pub fn has_default(&self) -> bool {
-        self.has_open_default || self.default.as_ref().is_some_and(|text| !text.is_empty())
+        self.open_default.is_some() || self.default.as_ref().is_some_and(|text| !text.is_empty())
     }
 
     /// The deployed value, else the default in the code. A variable that is set to an

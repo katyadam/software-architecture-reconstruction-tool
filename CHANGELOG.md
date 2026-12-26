@@ -35,6 +35,7 @@
 - Java, Python: URLs, addresses and paths of HTTP requests passed to wrappers, also through several functions and with the object of the call (#307)
 - Python: attributes (`self.x`, `Class.x`) in URLs and topics get their values from constructor calls, defaults, `super().__init__` and the class body, once per object (#200, #223)
 - Python: attributes of objects in variables, modules and attributes (`conf.x`, `self.conf.x`), of dataclasses and models; `x or default`, tuples and `None` (#294, #295)
+- Python: objects passed to constructors and functions, in class bodies and under other names keep their attributes; module variables made of them (`URL = conf.base + ..`), `a if a else b`, and defaults of lookups that are no literal (`os.getenv(..) or DEFAULT`) (#303, #304)
 - Java: REST calls on `RestOperations`, its variants and project types that extend a REST client; URLs built with `String.format` or in local variables (#169)
 - Java: URL hosts from `LoadBalancerClient.choose` and `DiscoveryClient.getInstances`, URLs from helper methods of the same class (#170)
 

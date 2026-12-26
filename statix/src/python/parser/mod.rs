@@ -3,6 +3,7 @@
 mod bindings;
 mod branches;
 mod callables;
+mod choices;
 mod expressions;
 mod statements;
 mod texts;

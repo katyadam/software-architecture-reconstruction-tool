@@ -14,22 +14,32 @@ pub const OR_CALL: &str = "$or";
 /// Callee name of `a if c else b`, with `a` and `b` as arguments.
 pub const IF_CALL: &str = "$if";
 
+/// Name of the condition that its argument has no value. The receiver of it and of `OR_CALL` is
+/// `None` if no other value is false.
+pub const UNSET_CALL: &str = "$unset";
+
 /// Name of a value that a caller passes and that is not known; no source name is like this.
 pub const PASSED: &str = "?";
 
 impl SymbolicEvaluator<'_> {
-    /// Each of `sides`: which one counts is not known.
+    /// Each of `sides`: which one counts is not known. With an unknown one all are, as another
+    /// place can know it; where only exact values count, the unknown one stays beside the others.
     pub(crate) fn visit_either(&mut self, sides: &[Expr]) -> Expr {
         let values = sides.iter().map(|side| self.visit_expr(side));
         let values = values.map(|value| value.map_or(Expr::Empty, |(_, value)| value));
-        one_of(values.collect()).unwrap_or_default()
+        let value = one_of(values.collect()).unwrap_or_default();
+        let is_known = |value: &Expr| matches!(value, Expr::Literal(_));
+        match self.ctx.exact || leaves(&value).into_iter().all(is_known) {
+            true => value,
+            false => Expr::Empty,
+        }
     }
 
     /// The values of the first side that are true, and those of the next one if there are others.
     /// Where nothing is known about a side, the next one counts alone, like the default of a
     /// parameter or of an environment lookup. One that a caller passes stays possible, but not
     /// where only exact values count: there would be none.
-    pub(crate) fn visit_or(&mut self, sides: &[Expr]) -> Expr {
+    pub(crate) fn visit_or(&mut self, sides: &[Expr], only_none: bool) -> Expr {
         let mut values = Vec::new();
         let mut unknown = None;
         for (at, side) in sides.iter().enumerate() {
@@ -46,7 +56,7 @@ impl SymbolicEvaluator<'_> {
             }
             let mut is_always_true = true;
             for value in leaves(&value) {
-                let is_true = is_true(value);
+                let is_true = is_set(value, only_none);
                 is_always_true &= is_true;
                 if matches!(value, Expr::Literal(text) if is_hole(text)) {
                     unknown = Some(value.clone());
@@ -63,6 +73,17 @@ impl SymbolicEvaluator<'_> {
         let value = one_of(values).unwrap_or_default();
         unknown.filter(|_| !has_text(&value)).unwrap_or(value)
     }
+
+    /// `false` if `value` has a known value, else nothing is known.
+    pub(crate) fn visit_unset(&mut self, value: &Expr, only_none: bool) -> Expr {
+        let value = self.visit_expr(value);
+        let value = value.map_or(Expr::Empty, |(_, value)| value);
+        let is_known = |value: &Expr| is_set(value, only_none) && !is_flag(value);
+        match leaves(&value).into_iter().all(is_known) {
+            true => Expr::Literal("false".to_string()),
+            false => Expr::Empty,
+        }
+    }
 }
 
 pub fn is_flag(value: &Expr) -> bool {
@@ -73,11 +94,12 @@ pub fn is_flag_text(text: &str) -> bool {
     matches!(text.to_lowercase().as_str(), "true" | "false")
 }
 
-/// Is `value` known and true?
-fn is_true(value: &Expr) -> bool {
+/// Is `value` known and true, or for `only_none` at least not `None`?
+fn is_set(value: &Expr, only_none: bool) -> bool {
     match value {
         Expr::Literal(text) => {
-            !matches!(text.as_str(), "" | "None" | "False" | "0") && !is_hole(text)
+            let is_false = matches!(text.as_str(), "" | "False" | "0") && !only_none;
+            !is_false && text != "None" && !is_hole(text)
         }
         value => !matches!(value, Expr::Empty | Expr::Var(_)),
     }

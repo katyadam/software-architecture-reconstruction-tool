@@ -121,16 +121,18 @@ fn evaluate_file_restcalls<'a>(
                 evaluate_single_restcall(&with_holes, at, &operands, &evaluation, enums)
             };
             let function = (file, call.function_hash.as_str());
-            let passed = passed_on(function, objects, passed, &evaluate, &evaluate_passed);
+            let target = std::slice::from_ref(&call.target_uri);
+            let from = (function, target);
+            let passed = passed_on(from, objects, passed, &evaluate, &evaluate_passed);
             element_of(file, passed, found)
         })
         .collect()
 }
 
 /// The results with the values that callers of the function `hash` pass, else with those that callers
-/// of a function around it pass, and without if they are no URL.
+/// of a function around it pass, and without if they are no URL. `target`: the source of the URL.
 fn passed_on<'a>(
-    (file, hash): (&'a TypedFileRecord, &str),
+    ((file, hash), target): ((&'a TypedFileRecord, &str), &[String]),
     objects: &[MadeObject],
     passed: &PassedValues<'_, 'a>,
     evaluate: &dyn Fn(&Object) -> Vec<Evaluated>,
@@ -150,13 +152,13 @@ fn passed_on<'a>(
     };
     let around = functions_around(hash, &file.callables);
     let around = around.map(|(outer, _)| outer.metadata.hash.as_str());
-    let mut results = passed.follow((file, hash), objects, &[], &evaluate_with);
+    let mut results = passed.follow((file, hash), target, objects, &[], &evaluate_with);
     for function in around {
         // ponytail: values of one function only, as those of two need not belong together.
         if results.iter().any(|((_, is_passed), _)| *is_passed) {
             break;
         }
-        let found = passed.follow((file, function), objects, &[], &evaluate_with);
+        let found = passed.follow((file, function), target, objects, &[], &evaluate_with);
         if !found.is_empty() {
             results = found;
         }
