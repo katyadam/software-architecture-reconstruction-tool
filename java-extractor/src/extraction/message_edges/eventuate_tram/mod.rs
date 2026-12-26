@@ -9,8 +9,6 @@ pub(super) mod delivery;
 mod handlers;
 mod replies;
 
-use std::collections::HashMap;
-
 use models::{
     CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
     ir::project::{Sited, TypedFileRecord},
@@ -20,7 +18,6 @@ use tree_sitter::{Node, Tree};
 use super::{clean_java_value, variable_types::DeclaredTypes};
 use crate::extraction::{
     enclosing_lookup::{get_enclosing_node_by_kind, get_hashed_node_value},
-    spring_values::value_placeholders,
     type_imports::TypeIndex,
 };
 
@@ -43,7 +40,6 @@ pub(super) fn identify(tree: &Tree, code: &str, file_path: &str) -> Vec<Sited<Me
         code,
         file_path,
         declared: DeclaredTypes::from_tree(tree.root_node(), code),
-        placeholders: value_placeholders(code),
     };
     let mut edges = Vec::new();
     let mut stack = vec![tree.root_node()];
@@ -98,7 +94,6 @@ struct SourceFile<'a> {
     code: &'a str,
     file_path: &'a str,
     declared: DeclaredTypes,
-    placeholders: HashMap<String, String>,
 }
 
 impl<'a> SourceFile<'a> {
@@ -118,9 +113,7 @@ impl<'a> SourceFile<'a> {
         if class.ends_with(CLASS) {
             return class.to_string();
         }
-        let source = clean_java_value(text);
-        let name = source.strip_prefix("this.").unwrap_or(&source);
-        self.placeholders.get(name).cloned().unwrap_or(source)
+        clean_java_value(text)
     }
 
     /// An edge at `node` for messages of the class `message`, see the module.

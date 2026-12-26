@@ -20,6 +20,7 @@ mod java_nested_blocks;
 mod java_routes;
 mod java_service_lookup;
 mod java_url_variable;
+mod java_value_settings;
 mod literal_destinations;
 mod module_resolution;
 mod pass3_evaluation;

@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 use super::{clean_java_value, variable_types::DeclaredTypes};
 use models::{
@@ -8,9 +8,7 @@ use models::{
 use regex::Regex;
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
 
-use crate::extraction::{
-    enclosing_lookup::get_hashed_node_value, spring_values::value_placeholders,
-};
+use crate::extraction::enclosing_lookup::get_hashed_node_value;
 
 const KAFKA_LISTENER_QUERY: &str = r#"
 (method_declaration
@@ -94,13 +92,11 @@ impl KafkaIdentificationStrategy {
         code: &str,
         file_path: &str,
     ) -> Vec<Sited<MessageEdge>> {
-        let placeholders = value_placeholders(code);
         let kafka_file = contains_any_marker(code, KAFKA_FILE_MARKERS);
         let streams_file = contains_any_marker(code, KAFKA_STREAM_MARKERS);
         let declared_types = OnceLock::new();
         let ctx = CallContext {
             file_path,
-            placeholders: &placeholders,
             kafka_file,
             streams_file,
             code,
@@ -122,7 +118,6 @@ impl KafkaIdentificationStrategy {
         let query = kafka_listener_query();
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
-        let placeholders = value_placeholders(code);
         let mut edges = Vec::new();
 
         while let Some(m) = matches.next() {
@@ -150,10 +145,7 @@ impl KafkaIdentificationStrategy {
                 .iter()
                 .filter(|a| a.starts_with(KAFKA_LISTENER_ANNOTATION))
             {
-                for topic in extract_kafka_listener_topics(annotation)
-                    .into_iter()
-                    .map(|topic| resolve_placeholder_alias(&topic, &placeholders))
-                {
+                for topic in extract_kafka_listener_topics(annotation) {
                     edges.push(MessageEdge {
                         protocol: CommunicationProtocol::Kafka,
                         role: MessageRole::Consumer,
@@ -201,7 +193,6 @@ impl KafkaIdentificationStrategy {
         let regex = TO_RE.get_or_init(|| {
             Regex::new(STREAM_OUTPUT_PATTERN).expect("valid Kafka Streams output regex")
         });
-        let placeholders = value_placeholders(code);
         regex
             .captures_iter(code)
             .filter_map(|captures| captures.get(1).map(|topic| topic.as_str().to_string()))
@@ -215,7 +206,7 @@ impl KafkaIdentificationStrategy {
                 })
             })
             .map(|topic| {
-                let topic = resolve_placeholder_alias(&topic, &placeholders);
+                let topic = clean_java_value(&topic);
                 MessageEdge {
                     protocol: CommunicationProtocol::Kafka,
                     role: MessageRole::Producer,
@@ -239,7 +230,6 @@ impl KafkaIdentificationStrategy {
     fn identify_call(&self, call: &CallStatement, ctx: &CallContext) -> Option<MessageEdge> {
         let CallContext {
             file_path,
-            placeholders,
             kafka_file,
             streams_file,
             ..
@@ -249,39 +239,26 @@ impl KafkaIdentificationStrategy {
             // The only argument is a record or a message.
             METHOD_SEND if call.arguments.len() > 1 && kafka_file && ctx.is_kafka_sender(call) => {
                 let topic = &call.arguments.first()?.value;
-                Some(topic_producer(topic, placeholders, call, file_path))
+                Some(topic_producer(topic, call, file_path))
             }
-            METHOD_SUBSCRIBE if kafka_file => {
-                self.identify_subscribe(call, file_path, placeholders)
-            }
-            METHOD_RECEIVE if kafka_file => self.identify_receive(call, file_path, placeholders),
-            METHOD_STREAM if streams_file => {
-                self.identify_stream_consumer(call, file_path, placeholders)
-            }
-            STREAM_OUTPUT_METHOD if streams_file => {
-                self.identify_stream_producer(call, file_path, placeholders)
-            }
+            METHOD_SUBSCRIBE if kafka_file => self.identify_subscribe(call, file_path),
+            METHOD_RECEIVE if kafka_file => self.identify_receive(call, file_path),
+            METHOD_STREAM if streams_file => self.identify_stream_consumer(call, file_path),
+            STREAM_OUTPUT_METHOD if streams_file => self.identify_stream_producer(call, file_path),
             METHOD_NAME
                 if code_looks_like_topic_builder_target(&call.function_name) || kafka_file =>
             {
-                self.identify_topic_builder(call, file_path, placeholders)
+                self.identify_topic_builder(call, file_path)
             }
-            METHOD_NEW_TOPIC if kafka_file => {
-                self.identify_new_topic(call, file_path, placeholders)
-            }
+            METHOD_NEW_TOPIC if kafka_file => self.identify_new_topic(call, file_path),
             _ => None,
         }
     }
 
-    fn identify_subscribe(
-        &self,
-        call: &CallStatement,
-        file_path: &str,
-        placeholders: &HashMap<String, String>,
-    ) -> Option<MessageEdge> {
+    fn identify_subscribe(&self, call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
         let raw = clean_java_value(&call.arguments.first()?.value);
         let topics = split_topics_argument(&raw);
-        let topic = resolve_placeholder_alias(topics.first().unwrap_or(&raw), placeholders);
+        let topic = clean_java_value(topics.first().unwrap_or(&raw));
         Some(edge(
             MessageRole::Consumer,
             topic.clone(),
@@ -292,16 +269,8 @@ impl KafkaIdentificationStrategy {
         ))
     }
 
-    fn identify_receive(
-        &self,
-        call: &CallStatement,
-        file_path: &str,
-        placeholders: &HashMap<String, String>,
-    ) -> Option<MessageEdge> {
-        let topic = resolve_placeholder_alias(
-            &clean_java_value(&call.arguments.first()?.value),
-            placeholders,
-        );
+    fn identify_receive(&self, call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
+        let topic = clean_java_value(&call.arguments.first()?.value);
         Some(edge(
             MessageRole::Consumer,
             topic.clone(),
@@ -316,12 +285,8 @@ impl KafkaIdentificationStrategy {
         &self,
         call: &CallStatement,
         file_path: &str,
-        placeholders: &HashMap<String, String>,
     ) -> Option<MessageEdge> {
-        let topic = resolve_placeholder_alias(
-            &clean_java_value(&call.arguments.first()?.value),
-            placeholders,
-        );
+        let topic = clean_java_value(&call.arguments.first()?.value);
         Some(edge(
             MessageRole::Consumer,
             topic.clone(),
@@ -336,12 +301,8 @@ impl KafkaIdentificationStrategy {
         &self,
         call: &CallStatement,
         file_path: &str,
-        placeholders: &HashMap<String, String>,
     ) -> Option<MessageEdge> {
-        let topic = resolve_placeholder_alias(
-            &clean_java_value(&call.arguments.first()?.value),
-            placeholders,
-        );
+        let topic = clean_java_value(&call.arguments.first()?.value);
         Some(edge(
             MessageRole::Producer,
             topic.clone(),
@@ -352,16 +313,8 @@ impl KafkaIdentificationStrategy {
         ))
     }
 
-    fn identify_topic_builder(
-        &self,
-        call: &CallStatement,
-        file_path: &str,
-        placeholders: &HashMap<String, String>,
-    ) -> Option<MessageEdge> {
-        let topic = resolve_placeholder_alias(
-            &clean_java_value(&call.arguments.first()?.value),
-            placeholders,
-        );
+    fn identify_topic_builder(&self, call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
+        let topic = clean_java_value(&call.arguments.first()?.value);
         Some(edge(
             MessageRole::TopicDeclaration,
             topic.clone(),
@@ -372,16 +325,8 @@ impl KafkaIdentificationStrategy {
         ))
     }
 
-    fn identify_new_topic(
-        &self,
-        call: &CallStatement,
-        file_path: &str,
-        placeholders: &HashMap<String, String>,
-    ) -> Option<MessageEdge> {
-        let topic = resolve_placeholder_alias(
-            &clean_java_value(&call.arguments.first()?.value),
-            placeholders,
-        );
+    fn identify_new_topic(&self, call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
+        let topic = clean_java_value(&call.arguments.first()?.value);
         Some(edge(
             MessageRole::TopicDeclaration,
             topic.clone(),
@@ -396,7 +341,6 @@ impl KafkaIdentificationStrategy {
 /// What `identify_call` needs about the file beyond the call itself.
 struct CallContext<'a> {
     file_path: &'a str,
-    placeholders: &'a HashMap<String, String>,
     kafka_file: bool,
     streams_file: bool,
     code: &'a str,
@@ -438,13 +382,8 @@ fn kafka_listener_query() -> &'static Query {
 }
 
 /// The producer that `call` is for the topic with the source text `raw`.
-pub(super) fn topic_producer(
-    raw: &str,
-    placeholders: &HashMap<String, String>,
-    call: &CallStatement,
-    file_path: &str,
-) -> MessageEdge {
-    let topic = resolve_placeholder_alias(raw, placeholders);
+pub(super) fn topic_producer(raw: &str, call: &CallStatement, file_path: &str) -> MessageEdge {
+    let topic = clean_java_value(raw);
     let role = MessageRole::Producer;
     edge(role, topic.clone(), Some(topic), None, call, file_path)
 }
@@ -549,13 +488,6 @@ fn split_topics_argument(raw: &str) -> Vec<String> {
         .map(|topic| clean_java_value(&topic))
         .filter(|topic| !topic.is_empty())
         .collect()
-}
-
-/// The `@Value` placeholder of a field named `raw`, else `raw`; `${...}` stays
-/// marked for the property-scope step after Pass 3.
-fn resolve_placeholder_alias(raw: &str, placeholders: &HashMap<String, String>) -> String {
-    let cleaned = clean_java_value(raw);
-    placeholders.get(&cleaned).cloned().unwrap_or(cleaned)
 }
 
 fn code_looks_like_topic_builder_target(function_name: &str) -> bool {

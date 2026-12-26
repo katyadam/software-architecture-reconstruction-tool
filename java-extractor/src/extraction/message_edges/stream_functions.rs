@@ -11,8 +11,7 @@ use tree_sitter::{Node, Tree};
 
 use super::{clean_java_value, variable_types::DeclaredTypes};
 use crate::{
-    extraction::{enclosing_lookup::get_hashed_node_value, spring_values::value_placeholders},
-    parsing::calls::split_receiver_and_name,
+    extraction::enclosing_lookup::get_hashed_node_value, parsing::calls::split_receiver_and_name,
 };
 
 const BRIDGE: &[(&str, &str)] = &[("StreamBridge", "org.springframework.cloud.stream")];
@@ -43,7 +42,6 @@ pub(super) fn sent_by_bridge(
         return Vec::new();
     }
     let declared = DeclaredTypes::from_tree(tree.root_node(), code);
-    let placeholders = value_placeholders(code);
     let is_send = |call: &&ParsedCallStatement| {
         let types = declared.receiver_types(&call.metadata);
         let is_bridge = |t: &&str| declared.names_one_of(t, BRIDGE);
@@ -52,8 +50,6 @@ pub(super) fn sent_by_bridge(
     };
     let edge = |call: &ParsedCallStatement| {
         let binding = clean_java_value(&call.metadata.arguments.first()?.value);
-        let name = binding.strip_prefix("this.").unwrap_or(&binding);
-        let binding = placeholders.get(name).cloned().unwrap_or(binding);
         let edge = MessageEdge {
             destination: binding.clone(),
             topic: Some(binding),

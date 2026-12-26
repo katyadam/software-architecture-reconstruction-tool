@@ -1,0 +1,40 @@
+# java-settings Specification
+
+## ADDED Requirements
+
+### Requirement: Annotated fields and parameters have the value of their setting
+A Java field, or a parameter of a method or constructor, with `@Value` and a text with placeholders SHALL have that text with the values of the module of its file, if its type is a string or an integer. A value of the module SHALL win over the default in the placeholder. A field that is assigned once, in a constructor or method, from such parameters and literals SHALL have the concatenated value. A field that is assigned otherwise SHALL have no known value in expressions.
+
+#### Scenario: Concatenated URL
+- **WHEN** `application.yml` has `beta.url: http://beta:8080` and a class with `@Value("${beta.url}") String base` requests `base + "/items"`
+- **THEN** the call has the target `http://beta:8080/items`
+
+#### Scenario: Host and port from a constructor
+- **WHEN** a constructor with `@Value("${h:beta}") String h, @Value("${p:80}") int p` sets `this.base = "http://" + h + ":" + p`
+- **THEN** a request to `base + "/items"` has the target `http://beta:80/items`
+
+#### Scenario: Topic from a part
+- **WHEN** a class sends to `topic + ".x"` and the setting of `topic` is `orders`
+- **THEN** the edge has the known topic `orders.x`
+
+### Requirement: A setting without a value stays unresolved
+A setting without a value and default SHALL have no known value, and neither SHALL a Spring expression `#{..}`. A value that names a loopback or public host SHALL count as unknown in expressions, so that a call is still found by its path.
+
+#### Scenario: Missing key
+- **WHEN** a class sends to a field with `@Value("${app.topic}")`, no file of its module sets `app.topic`, and another service consumes from the topic `app.topic`
+- **THEN** the services are not linked
+
+#### Scenario: Local default
+- **WHEN** a request goes to `base + "/items"` with `@Value("${beta.url:http://localhost:8081}") String base`
+- **THEN** the target is `{base}/items`
+
+### Requirement: Libraries get the values of their services
+A module without an application configuration SHALL get, for each key that it does not define, the value that all services depending on it have. If they do not all have the same one, the key SHALL have no value in that module, and a default SHALL NOT count.
+
+#### Scenario: Different values
+- **WHEN** two services use a class of a library that sends to a setting, and each sets another topic
+- **THEN** the topic is unresolved for both
+
+#### Scenario: Same value
+- **WHEN** both services set the topic to `orders`
+- **THEN** the topic is `orders`
