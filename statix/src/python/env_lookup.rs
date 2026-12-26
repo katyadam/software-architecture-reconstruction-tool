@@ -39,7 +39,7 @@ pub fn env_lookup_in(expression: &str) -> Option<EnvLookup> {
 }
 
 /// Cheap test before parsing.
-fn mentions_env(code: &str) -> bool {
+pub fn mentions_env(code: &str) -> bool {
     code.contains("environ") || code.contains("getenv")
 }
 

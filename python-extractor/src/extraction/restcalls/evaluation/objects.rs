@@ -37,11 +37,13 @@ impl<'a> FindObjects<'a> for Objects<'a> {
         &self,
         file: &'a TypedFileRecord,
         functions: &[&str],
+        with_arguments: bool,
         evaluate: &dyn Evaluate,
     ) -> HashMap<String, Vec<MadeObject>> {
         let values = Values {
             names: &self.names,
             files: self.files,
+            setters: &self.setters,
             evaluate,
         };
         let finder = Finder {
@@ -55,7 +57,10 @@ impl<'a> FindObjects<'a> for Objects<'a> {
         for hash in functions {
             objects.entry(hash.to_string()).or_insert_with(|| {
                 let mut found = Vec::new();
-                for (names, origins) in finder.seen_by(file, hash, MAX_MAKERS) {
+                for (mut names, origins) in finder.seen_by(file, hash, MAX_MAKERS) {
+                    if with_arguments {
+                        finder.add_arguments(file, hash, &mut names);
+                    }
                     let mut object = known(names);
                     object.extend(of_classes.clone());
                     add(&mut found, object, origins);
@@ -108,13 +113,7 @@ impl<'a> Finder<'a, '_> {
         let mut named = self.values.module_objects(file);
         let mut callables = file.callables.iter();
         let function = callables.find(|c| c.metadata.hash == hash);
-        let is_module = |f: &&ParsedCallable| f.metadata.name == MODULE_CALLABLE_NAME;
-        if function.is_some_and(|f| is_module(&f))
-            && let Some(module) = self.values.evaluate.function(file, hash)
-        {
-            named.extend((self.values).objects_in_arguments(file, &module, &named));
-        }
-        let function = function.filter(|f| !is_module(f));
+        let function = function.filter(|f| f.metadata.name != MODULE_CALLABLE_NAME);
         let around = std::iter::successors(function, |f| Some(function_around(file, f)?.0));
         let around: Vec<_> = around.collect();
         for function in around.into_iter().rev() {
@@ -128,16 +127,23 @@ impl<'a> Finder<'a, '_> {
             for parameter in &function.metadata.parameters {
                 known.entry(parameter.name.clone()).or_default();
             }
-            let objects = self.values.objects_in(file, function.clone(), &known);
-            named.extend(objects.clone());
-            if function.metadata.hash == hash {
-                known.extend(objects);
-                let passed = self.values.objects_in_arguments(file, &function, &known);
-                named.extend(passed);
-            }
+            named.extend(self.values.objects_in(file, function, &known));
         }
         own.extend(named);
         own
+    }
+
+    /// Adds the objects that the function `hash` makes in the arguments of its calls to `names`,
+    /// what it sees.
+    fn add_arguments(&self, file: &'a TypedFileRecord, hash: &str, names: &mut Env) {
+        let Some(function) = self.values.evaluate.function(file, hash) else {
+            return;
+        };
+        let mut known = names.clone();
+        for parameter in &function.metadata.parameters {
+            known.entry(parameter.name.clone()).or_default();
+        }
+        names.extend((self.values).objects_in_arguments(file, &function, &known));
     }
 
     /// The attributes of each object that the function `hash` of `file` can run on, in a

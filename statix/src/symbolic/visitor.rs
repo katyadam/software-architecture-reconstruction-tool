@@ -230,15 +230,24 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         }
 
         let (then_evaluator, then_ret) = self.run_block(then_b)?;
-        let (else_evaluator, else_ret) = self.run_block(else_b)?;
-
         let then_ends = self.ends(then_b);
-        let else_ends = self.ends(else_b);
-        self.leave_branches(
-            (then_evaluator, then_ends),
-            (else_evaluator, else_ends),
-            Some(&sym_cond),
-        )?;
+        let else_ret = match else_b {
+            [] if then_ends => None,
+            [] => {
+                self.merge_branch(then_evaluator, &sym_cond)?;
+                None
+            }
+            _ => {
+                let (else_evaluator, else_ret) = self.run_block(else_b)?;
+                let else_ends = self.ends(else_b);
+                self.leave_branches(
+                    (then_evaluator, then_ends),
+                    (else_evaluator, else_ends),
+                    Some(&sym_cond),
+                )?;
+                else_ret
+            }
+        };
 
         // A branch that returns nothing is no unknown value.
         if self.ctx.exact {

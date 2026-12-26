@@ -51,7 +51,7 @@ pub(super) fn evaluate_restcalls(
     let (attrs, consts) = (per_file_attrs, per_file_module_consts);
     let env_of = |file: &TypedFileRecord| {
         let mut env = build_file_env(file, project_ir, &constants_env, attrs, consts);
-        mark_unknown(&mut env, file);
+        mark_unknown(&mut env, file, &constants_env.lookups);
         env
     };
     let files = &project_ir.files;
@@ -94,7 +94,7 @@ fn evaluate_file_restcalls<'a>(
         return vec![];
     };
     let functions = file.raw_restcalls.iter().map(|c| c.function_hash.as_str());
-    let objects = evaluations.objects_of(file, &functions.collect::<Vec<_>>());
+    let objects = evaluations.objects_of(file, &functions.collect::<Vec<_>>(), false);
     let no_object = [(Object::new(), vec![Files::new()])];
 
     file.raw_restcalls

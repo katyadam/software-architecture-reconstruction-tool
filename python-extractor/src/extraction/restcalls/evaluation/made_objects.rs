@@ -189,7 +189,9 @@ impl<'a> Values<'a, '_> {
     pub fn forget_assigned(&self, attributes: &mut Env, related: &[Class<'a>]) {
         let is_related =
             |file: &TypedFileRecord| related.iter().any(|(other, _)| std::ptr::eq(file, *other));
-        let setters: Vec<_> = self.setters(attributes).collect();
+        let mut setters: Vec<_> = self.setters(attributes).collect();
+        setters.sort_by_key(|file| std::ptr::from_ref(*file));
+        setters.dedup_by_key(|file| std::ptr::from_ref(*file));
         for file in setters {
             let is_known = |(other, _): &Class<'a>| {
                 self.targets(other).any(|target| std::ptr::eq(target, file))
@@ -208,10 +210,9 @@ impl<'a> Values<'a, '_> {
         &'s self,
         attributes: &'s Env,
     ) -> impl Iterator<Item = &'a TypedFileRecord> + 's {
-        self.files.iter().filter(|file| {
-            !file.language.is_test_path(&file.file_path)
-                && attributes.keys().any(|name| sets(file, name))
-        })
+        let names = attributes.keys().flat_map(|name| attributes_in(name));
+        let setters = names.filter_map(|name| self.setters.get(name));
+        setters.flatten().copied()
     }
 
     /// The files that `from` imports.
@@ -227,8 +228,12 @@ impl<'a> Values<'a, '_> {
 /// Does `file` set the attribute `self.x`, or one of the object in it, from outside?
 fn sets(file: &TypedFileRecord, attribute: &str) -> bool {
     let assigned = &file.declared_types.assigned;
-    let mut parts = attribute.split('.').skip(1);
-    !assigned.is_empty() && parts.any(|part| assigned.contains(part))
+    attributes_in(attribute).any(|part| assigned.contains(part))
+}
+
+/// `conf` and `base` of `self.conf.base`.
+fn attributes_in(name: &str) -> impl Iterator<Item = &str> {
+    name.split('.').skip(1)
 }
 
 fn module_of(file: &TypedFileRecord) -> Option<&ParsedCallable> {

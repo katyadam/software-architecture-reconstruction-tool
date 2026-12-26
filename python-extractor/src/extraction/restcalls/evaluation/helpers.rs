@@ -12,7 +12,7 @@ use statix::{
 };
 
 use super::{
-    names::{Class, Names, is_same},
+    names::{Class, Names},
     scope::Scope,
 };
 
@@ -118,23 +118,12 @@ impl<'a> Names<'a> {
         let mut known = self.subclasses.borrow_mut();
         let found = known.entry((std::ptr::from_ref(class.0), class.1));
         found
-            .or_insert_with(|| Rc::new(self.find_subclasses(class, files)))
+            .or_insert_with(|| {
+                let is_test = |file: &TypedFileRecord| file.language.is_test_path(&file.file_path);
+                let derived = self.derived(class, files);
+                Rc::new(derived.filter(|(file, _)| !is_test(file)).collect())
+            })
             .clone()
-    }
-
-    fn find_subclasses(&self, class: Class<'a>, files: &'a [TypedFileRecord]) -> Vec<Class<'a>> {
-        let running = files
-            .iter()
-            .filter(|f| !f.language.is_test_path(&f.file_path));
-        let classes = running.flat_map(|file| {
-            let declared = file.declared_types.classes.iter();
-            let derived = declared.filter(|(_, declared)| !declared.bases.is_empty());
-            derived.map(move |(name, _)| (file, name.as_str()))
-        });
-        let is_derived = |other: &Class<'a>| {
-            !is_same(*other, class) && self.lineage(*other).iter().any(|c| is_same(*c, class))
-        };
-        classes.filter(is_derived).collect()
     }
 
     fn method(&self, class: Class<'a>, name: &str) -> Option<Helper<'a>> {

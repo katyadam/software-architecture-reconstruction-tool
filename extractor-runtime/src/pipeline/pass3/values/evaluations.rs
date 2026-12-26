@@ -79,11 +79,12 @@ impl<'a> Evaluations<'a> {
         evaluation
     }
 
-    /// What each of `functions`, hashes in `file`, sees of the objects that it can run on.
+    /// See [`statix::objects::FindObjects::objects_of`].
     pub fn objects_of(
         &self,
         file: &'a TypedFileRecord,
         functions: &[&str],
+        with_arguments: bool,
     ) -> HashMap<String, Vec<MadeObject>> {
         let mut finders = self.finders.borrow_mut();
         let finder = finders.entry(file.language).or_insert_with(|| {
@@ -92,7 +93,9 @@ impl<'a> Evaluations<'a> {
         });
         let finder = finder.clone();
         drop(finders);
-        finder.map_or_else(HashMap::new, |f| f.objects_of(file, functions, self))
+        finder.map_or_else(HashMap::new, |f| {
+            f.objects_of(file, functions, with_arguments, self)
+        })
     }
 }
 

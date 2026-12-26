@@ -14,7 +14,8 @@ use crate::language_rules::rules;
 use crate::pipeline::{
     pass2::constants::declared_constants,
     pass3::environment::{
-        constants::constants_to_env, env_lookups::resolve_constants,
+        constants::constants_to_env,
+        env_lookups::{Lookups, resolve_constants},
         pass_module::PerFileModuleConsts,
     },
 };
@@ -25,6 +26,7 @@ pub(crate) type Env = HashMap<String, (Option<String>, Expr)>;
 pub(crate) struct ConstantsEnv {
     project: Env,
     external: Env,
+    pub lookups: Lookups,
 }
 
 impl ConstantsEnv {
@@ -35,6 +37,7 @@ impl ConstantsEnv {
         Self {
             project: build_constants_env(project_constants, external_constants),
             external: build_constants_env(&HashMap::new(), external_constants),
+            lookups: Lookups::default(),
         }
     }
 }
@@ -69,7 +72,7 @@ pub(crate) fn build_file_env(
                 env.insert(name.to_string(), (Some("String".to_string()), bound));
             }
         }
-        resolve_constants(&mut env, file);
+        resolve_constants(&mut env, file, &constants_env.lookups);
         return env;
     }
 
@@ -100,7 +103,7 @@ pub(crate) fn build_file_env(
         per_file_module_consts,
         per_file_attrs,
     );
-    resolve_constants(&mut env, file);
+    resolve_constants(&mut env, file, &constants_env.lookups);
 
     env
 }

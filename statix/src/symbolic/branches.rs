@@ -103,6 +103,30 @@ impl<'a> SymbolicEvaluator<'a> {
         Ok(())
     }
 
+    /// [`Self::merge_branches`] of `branch` and one that does nothing, without a copy for that.
+    pub(super) fn merge_branch(&mut self, branch: Self, sym_cond: &Expr) -> Result<(), EvalError> {
+        let mut changed = Vec::new();
+        for (key, (_, old)) in &self.env {
+            let (_, value) = branch
+                .env
+                .get(key)
+                .ok_or_else(|| missing(key, "branch_a"))?;
+            if value != old {
+                changed.push((key.clone(), branch.filled(value), self.filled(old)));
+            }
+        }
+        for (key, value, old) in changed {
+            let (_, joined) = self.join(sym_cond, &value, &old)?;
+            if let Some((_, known)) = self.env.get_mut(&key) {
+                *known = joined;
+            }
+        }
+        for (key, value) in branch.env {
+            self.env.entry(key).or_insert(value);
+        }
+        Ok(())
+    }
+
     /// Phase 1 of [`Self::merge_branches`] for the variable `key`.
     fn merge_known_var(
         &mut self,
@@ -111,25 +135,13 @@ impl<'a> SymbolicEvaluator<'a> {
         branch_b: &Self,
         sym_cond: Option<&Expr>,
     ) -> Result<(), EvalError> {
-        let (_, a_val) = branch_a.env.get(key).ok_or_else(|| {
-            EvalError::NonSenseEvaluation(format!(
-                "merge_branches: key '{key}' missing in branch_a env"
-            ))
-        })?;
-        let (_, b_val) = branch_b.env.get(key).ok_or_else(|| {
-            EvalError::NonSenseEvaluation(format!(
-                "merge_branches: key '{key}' missing in branch_b env"
-            ))
-        })?;
+        let (_, a_val) = (branch_a.env.get(key)).ok_or_else(|| missing(key, "branch_a"))?;
+        let (_, b_val) = (branch_b.env.get(key)).ok_or_else(|| missing(key, "branch_b"))?;
         if a_val != b_val {
             let joined = self.join_filled((branch_a, a_val), (branch_b, b_val), sym_cond)?;
             self.env
                 .get_mut(key)
-                .ok_or_else(|| {
-                    EvalError::NonSenseEvaluation(format!(
-                        "merge_branches: key '{key}' missing in parent env"
-                    ))
-                })?
+                .ok_or_else(|| missing(key, "parent"))?
                 .1 = joined;
         // Two unknown values need not be equal.
         } else if let Some((_, old)) = self.env.get_mut(key)
@@ -219,6 +231,10 @@ impl<'a> SymbolicEvaluator<'a> {
             _ => {}
         }
     }
+}
+
+fn missing(key: &str, env: &str) -> EvalError {
+    EvalError::NonSenseEvaluation(format!("merge_branches: key '{key}' missing in {env} env"))
 }
 
 /// Can `stmts` change a value or return one? If not, no need to copy the environment.

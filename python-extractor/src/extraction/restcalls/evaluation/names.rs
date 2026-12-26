@@ -1,6 +1,11 @@
 //! What a name stands for in a file, and which method an object of a class has.
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+};
 
 use models::{
     Import, ParsedCallable,
@@ -19,6 +24,8 @@ pub(super) type Method<'a> = (Class<'a>, &'a ParsedCallable);
 
 pub(super) struct Names<'a> {
     modules: Modules<'a>,
+    /// The lineage of each class with a base.
+    lineages: OnceCell<Vec<Vec<Class<'a>>>>,
     /// See [`Names::subclasses`].
     pub(super) subclasses: RefCell<HashMap<ClassId<'a>, Rc<Vec<Class<'a>>>>>,
 }
@@ -34,6 +41,7 @@ impl<'a> Names<'a> {
     pub fn new(files: &'a [TypedFileRecord], installed: Vec<PathBuf>) -> Self {
         Self {
             modules: Modules::new(files.iter(), installed),
+            lineages: OnceCell::new(),
             subclasses: RefCell::default(),
         }
     }
@@ -115,6 +123,26 @@ impl<'a> Names<'a> {
             pending.extend(bases.filter_map(|base| self.class(file, base)));
         }
         found
+    }
+
+    /// The classes in `files`, those of the names, with `class` as a base, also of a base.
+    pub fn derived(
+        &self,
+        class: Class<'a>,
+        files: &'a [TypedFileRecord],
+    ) -> impl Iterator<Item = Class<'a>> {
+        let lineages = self.lineages.get_or_init(|| {
+            let classes = files.iter().flat_map(|file| {
+                let declared = file.declared_types.classes.iter();
+                let derived = declared.filter(|(_, declared)| !declared.bases.is_empty());
+                derived.map(move |(name, _)| (file, name.as_str()))
+            });
+            classes.map(|class| self.lineage(class)).collect()
+        });
+        let derived = lineages.iter().filter(move |lineage| {
+            !is_same(lineage[0], class) && lineage.iter().any(|base| is_same(*base, class))
+        });
+        derived.map(|lineage| lineage[0])
     }
 
     /// The class that `file` calls `written`.
