@@ -4,9 +4,11 @@ use models::ir::ast::Expr;
 use statix::{
     expr::CONCAT_CALL,
     java::parser::{parse_expression, without_wrappers},
-    strings::split_concat,
+    strings::{is_number, split_concat},
     symbolic::AnalysisResult,
 };
+
+use crate::extraction::endpoints::annotations::is_string_literal;
 
 /// Every value one operand can have.
 type ResolvedPart = Vec<String>;
@@ -94,24 +96,30 @@ fn resolve_part(part: &str, analysis: &AnalysisResult) -> ResolvedPart {
         if operands.len() == 1 || operands.iter().take(2).any(|o| is_text(o, analysis)) {
             return combine(operands.iter().map(|o| resolve_part(o, analysis)));
         }
-    } else if part.starts_with("String.format") || part.starts_with('\'') {
-        match parse_expression(part) {
-            Some(Expr::Literal(character)) => return vec![character],
-            Some(format) if matches!(&format, Expr::Call { name, .. } if name == CONCAT_CALL) => {
-                return resolve_expr(&format, analysis);
-            }
-            _ => {}
-        }
+    } else if let Some(format) = format_of(part) {
+        return resolve_expr(&format, analysis);
+    } else if part.starts_with('\'')
+        && let Some(Expr::Literal(character)) = parse_expression(part)
+    {
+        return vec![character];
     }
     resolve_name(part, analysis)
 }
 
-/// Is `operand` surely a `String`?
+/// The concatenation that `String.format(..)` is.
+fn format_of(part: &str) -> Option<Expr> {
+    let format = part.starts_with("String.format").then_some(part)?;
+    parse_expression(format).filter(|e| matches!(e, Expr::Call { name, .. } if name == CONCAT_CALL))
+}
+
+/// Is `operand` surely a `String`? A number that a caller passes only has that type here.
 fn is_text(operand: &str, analysis: &AnalysisResult) -> bool {
     let known = analysis.final_env.get(operand);
-    operand.starts_with('"')
-        || operand.starts_with("String.format")
-        || known.is_some_and(|(datatype, _)| datatype.as_deref() == Some("String"))
+    is_string_literal(operand)
+        || format_of(operand).is_some()
+        || known.is_some_and(|(datatype, value)| {
+            datatype.as_deref() == Some("String") && !values_of(value).iter().all(|v| is_number(v))
+        })
         || without_wrappers(operand).is_some_and(|inner| {
             let mut operands = split_concat(&inner).into_iter().take(2);
             operands.any(|o| is_text(o, analysis))

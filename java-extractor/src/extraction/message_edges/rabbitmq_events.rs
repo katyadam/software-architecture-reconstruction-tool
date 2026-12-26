@@ -11,7 +11,7 @@ use std::{
 };
 
 use models::{
-    AssignmentKey, CallStatement, CommunicationProtocol, MessageEdge, MessageRole, Scope,
+    Argument, AssignmentKey, CallStatement, CommunicationProtocol, MessageEdge, MessageRole, Scope,
     ir::{
         language::Language,
         language_rules::FindCalls,
@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
     extraction::{
-        calls::targets::Callers,
+        calls::{targets::Callers, type_inference::infer_argument_type},
         endpoints::spring_data_rest::module_root,
         type_imports::{TypeIndex, by_type, import_edges},
     },
@@ -237,9 +237,7 @@ fn passed<'a>(
             let Some(argument) = argument else {
                 continue;
             };
-            // `(StockReserved) event`
-            let cast = argument.datatype.iter().cloned();
-            found.extend(cast.map(|class| (file, class)));
+            found.extend(cast_type(argument, call, file).map(|class| (file, class)));
             for word in values(&argument.value, call, file) {
                 let own = around.and_then(|m| {
                     let position = m.metadata.parameters.iter().position(|p| p.name == word)?;
@@ -259,6 +257,18 @@ fn passed<'a>(
         }
     }
     found
+}
+
+/// `StockReserved` of `(StockReserved) event`: the type that `argument` does not have without a cast.
+fn cast_type(argument: &Argument, call: &CallStatement, file: &TypedFileRecord) -> Option<String> {
+    let mut uncast = Argument {
+        datatype: None,
+        ..argument.clone()
+    };
+    let (function, class) = (&call.enclosing_function_name, &call.enclosing_class_name);
+    infer_argument_type(&mut uncast, function, class, &file.assignments);
+    let datatype = argument.datatype.clone();
+    datatype.filter(|_| argument.datatype != uncast.datatype)
 }
 
 /// The classes that `expression`, an argument of `call`, creates or that its variables have, and

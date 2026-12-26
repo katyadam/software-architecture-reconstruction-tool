@@ -32,8 +32,9 @@ fn final_args_open_paren(call: &str) -> Option<usize> {
     while let Some(i) = end.checked_sub(1) {
         end = i;
         match (quote, bytes[i]) {
-            (None, _) if call[..=i].ends_with(TEXT_BLOCK) => {
-                end = call[..i - 2].rfind(TEXT_BLOCK)?;
+            (None, _) if bytes[..=i].ends_with(TEXT_BLOCK.as_bytes()) => {
+                let mut before = call[..i - 2].rmatch_indices(TEXT_BLOCK);
+                end = before.find(|(at, _)| !call[..*at].ends_with('\\'))?.0;
             }
             // Backwards, the first quote without a `\` is the opening one.
             (Some(open), byte) => {
@@ -108,6 +109,8 @@ mod tests {
             r"')' + '\\'",
             r#""it's (" + '\''"#,
             r#""""{"a": "it's ("}""", "", ')'"#,
+            r#""""a \""" (""""#,
+            r#"größe + "ö""#,
             r#""a\"(" + "b\\""#,
         ] {
             assert_eq!(split(&format!("t.get({argument})")), Some(("t", "get")));

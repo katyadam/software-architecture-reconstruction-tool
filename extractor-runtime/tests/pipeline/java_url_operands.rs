@@ -34,6 +34,7 @@ fn what_can_be_another_value_stays_a_hole() {
         ("(1 + 2)", "{(1 + 2)}"),
         ("(1L + page)", "{(1L + page)}"),
         ("('a' + 1)", "{('a' + 1)}"),
+        (r#"("ab".length() + 1)"#, r#"{("ab".length() + 1)}"#),
         (r#"("x/" + (page + 1))"#, "x/{(page + 1)}"),
         (r#"(1 + 2 + "/x")"#, "{$value}/x"),
         (
@@ -48,6 +49,17 @@ fn what_can_be_another_value_stays_a_hole() {
         let expected = format!("http://beta/items/{hole}");
         assert_eq!(target("", &url), [expected], "{operand}");
     }
+}
+
+#[test]
+fn a_passed_number_is_not_joined() {
+    let client = r#"package p; class Client { RestTemplate rest;
+        Object load(int page) { return rest.getForObject("http://beta/items/" + (page + 1), X.class); }
+        void go() { load(2); } }"#;
+    assert_eq!(
+        targets(&[("svc/Client.java", client)]),
+        ["http://beta/items/{(page + 1)}"]
+    );
 }
 
 #[test]
