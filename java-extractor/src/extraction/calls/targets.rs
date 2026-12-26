@@ -37,8 +37,8 @@ pub(crate) struct Call<'c> {
 struct Unsure;
 
 pub(crate) struct Targets<'a> {
-    files: &'a [TypedFileRecord],
-    index: TypeIndex<'a>,
+    pub files: &'a [TypedFileRecord],
+    pub index: TypeIndex<'a>,
     /// The methods with a body, those of tests only for a test.
     by_name: HashMap<&'a str, Vec<Method<'a>>>,
 }

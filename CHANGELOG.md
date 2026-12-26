@@ -38,6 +38,7 @@
 - Java: REST calls on `RestOperations`, its variants and project types that extend a REST client; URLs built with `String.format` or in local variables (#169)
 - Java: URL hosts from `LoadBalancerClient.choose` and `DiscoveryClient.getInstances`, URLs from helper methods of the same class (#170)
 - Java: fields that a constructor sets have the values that `new` passes, in URLs and in topics, queues and exchanges: through `this(..)`, `super(..)`, other objects, factory and `@Bean` methods, Lombok constructors and records, once per object and service (#308)
+- Java: the HTTP method of `exchange` and `execute` from variables, constants, fields, helpers and the arguments of callers, each with its own URL (#315)
 
 ## Fixes
 

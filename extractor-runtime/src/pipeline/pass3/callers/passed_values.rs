@@ -51,7 +51,7 @@ type Evaluate<'e, T> = &'e dyn Fn(&Object, Option<&ParsedCallable>) -> Vec<T>;
 
 pub(crate) struct PassedValues<'e, 'a> {
     pub evaluations: &'e Evaluations<'a>,
-    callers: Callers<'a>,
+    callers: &'e Callers<'a>,
     pub enums: &'a HashMap<String, Vec<String>>,
     /// What each function sees of the objects that it can run on.
     objects: RefCell<HashMap<FunctionId, Rc<Vec<MadeObject>>>>,
@@ -82,7 +82,7 @@ struct Given {
 impl<'e, 'a> PassedValues<'e, 'a> {
     pub fn new(
         evaluations: &'e Evaluations<'a>,
-        callers: Callers<'a>,
+        callers: &'e Callers<'a>,
         enums: &'a HashMap<String, Vec<String>>,
     ) -> Self {
         Self {
@@ -260,7 +260,8 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         found
     }
 
-    fn objects_of(&self, file: &'a TypedFileRecord, hash: &str) -> Rc<Vec<MadeObject>> {
+    /// What the function `hash` of `file` sees of each object that it can run on.
+    pub fn objects_of(&self, file: &'a TypedFileRecord, hash: &str) -> Rc<Vec<MadeObject>> {
         let id = (file.file_path.clone(), hash.to_string());
         if let Some(objects) = self.objects.borrow().get(&id) {
             return objects.clone();

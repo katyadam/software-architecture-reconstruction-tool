@@ -9,8 +9,9 @@ use java_extractor::extraction::restcalls::evaluation::{
     uri_generator::generate_target_uris as java_generate_target_uris,
     url_sources::call_operands as java_call_operands,
 };
+use java_extractor::extraction::restcalls::identification::rest_template::open_method as java_open_method;
 use models::{
-    ParsedCallable, RestCall,
+    HttpMethod, ParsedCallable, RestCall,
     ir::{ast::Expr, language::Language, project::TypedFileRecord},
 };
 use python_extractor::extraction::restcalls::evaluation::{
@@ -50,6 +51,9 @@ pub(crate) trait LanguageSpecificEvaluator {
         file: &TypedFileRecord,
         files: &[TypedFileRecord],
     ) -> Vec<(String, Expr)>;
+    /// The source of the HTTP method of `call` if only its value tells it, and the method to take
+    /// if that is not known.
+    fn open_method<'c>(&self, call: &'c RestCall) -> Option<OpenMethod<'c>>;
     /// Methods of `file` with the calls of helpers bound to what they run, by hash, and those
     /// helpers. The keys in the values of `call_operands` name them too. `exact`: for the
     /// evaluation of values that have to be sure.
@@ -72,8 +76,9 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn with_holes(&self, template: &str) -> String;
     /// An expression of the source.
     fn parsed(&self, source: &str) -> Option<Expr>;
-    /// Finds the objects in `files`; `None` if the language has no rule for them.
-    fn objects<'a>(&self, files: &'a [TypedFileRecord]) -> Option<ObjectFinder<'a>>;
+    /// Finds the objects in `files`; `None` if the language has no rule for them. `exact`: see
+    /// `bound_helpers`.
+    fn objects<'a>(&self, files: &'a [TypedFileRecord], exact: bool) -> Option<ObjectFinder<'a>>;
     /// The environment lookup an expression text stands for.
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup>;
     /// The part of an expression text that gives its value, if not the whole.
@@ -82,6 +87,7 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn env_use(&self, code: &str) -> EnvUse;
 }
 
+pub(crate) type OpenMethod<'c> = (&'c str, Option<HttpMethod>);
 pub(crate) type BoundCall = (Expr, Vec<(String, ParsedCallable)>);
 
 type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
@@ -95,11 +101,12 @@ struct EvaluatorStrategy {
     matcher_factory: MatcherFactory,
     uri_generator: UriGenerator,
     call_operands: CallOperands,
+    open_method: fn(&RestCall) -> Option<OpenMethod<'_>>,
     bound_helpers: BoundHelpers,
     bound_call: BindCall,
     with_holes: fn(&str) -> String,
     parsed: fn(&str) -> Option<Expr>,
-    objects: for<'a> fn(&'a [TypedFileRecord]) -> Option<ObjectFinder<'a>>,
+    objects: for<'a> fn(&'a [TypedFileRecord], bool) -> Option<ObjectFinder<'a>>,
     env_lookup: fn(&str) -> Option<EnvLookup>,
     value_source: fn(&str) -> Option<String>,
     env_use: fn(&str) -> EnvUse,
@@ -126,6 +133,10 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         files: &[TypedFileRecord],
     ) -> Vec<(String, Expr)> {
         (self.call_operands)(call, file, files)
+    }
+
+    fn open_method<'c>(&self, call: &'c RestCall) -> Option<OpenMethod<'c>> {
+        (self.open_method)(call)
     }
 
     fn bound_helpers(
@@ -155,8 +166,8 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.parsed)(source)
     }
 
-    fn objects<'a>(&self, files: &'a [TypedFileRecord]) -> Option<ObjectFinder<'a>> {
-        (self.objects)(files)
+    fn objects<'a>(&self, files: &'a [TypedFileRecord], exact: bool) -> Option<ObjectFinder<'a>> {
+        (self.objects)(files, exact)
     }
 
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup> {
@@ -176,6 +187,7 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(JavaCallableMatcher::new()),
     uri_generator: |template, analysis, _enums| java_generate_target_uris(template, analysis),
     call_operands: java_call_operands,
+    open_method: java_open_method,
     // REST calls find their helpers by name and in `call_operands`.
     bound_helpers: |file, files, exact| match exact {
         true => java_bind_helpers(file, files),
@@ -185,7 +197,7 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     // The generator writes them itself.
     with_holes: str::to_string,
     parsed: statix::java::parser::parse_expression,
-    objects: |files| Some(Rc::new(JavaObjects::new(files))),
+    objects: |files, exact| Some(Rc::new(JavaObjects::new(files, exact))),
     env_lookup: |_| None,
     value_source: |_| None,
     env_use: |_| EnvUse::default(),
@@ -195,11 +207,12 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(PythonCallableMatcher::new()),
     uri_generator: python_uris::generate_target_uris,
     call_operands: python_uris::call_operands,
+    open_method: |_| None,
     bound_helpers: python_bind_helpers,
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
     with_holes: python_uris::with_holes,
     parsed: statix::python::parser::parse_expression,
-    objects: |files| Some(Rc::new(PythonObjects::new(files))),
+    objects: |files, _| Some(Rc::new(PythonObjects::new(files))),
     env_lookup: env_lookup_in,
     value_source: python_extractor::extraction::message_edges::value_source,
     env_use: python_extractor::extraction::container_env::env_use,
@@ -210,11 +223,12 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: go_generate_target_uris,
     // The extractor already puts the text of helpers in the target.
     call_operands: |_, _, _| vec![],
+    open_method: |_| None,
     bound_helpers: |_, _, _| vec![],
     bound_call: |_, _, _, _| None,
     with_holes: str::to_string,
     parsed: |_| None,
-    objects: |_| None,
+    objects: |_, _| None,
     // The extractor already reduces lookups to the bare name.
     env_lookup: |_| None,
     value_source: |_| None,
