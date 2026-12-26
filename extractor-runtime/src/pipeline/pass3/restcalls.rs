@@ -5,28 +5,24 @@ use models::{
     HttpMethod, ParsedCallable, RestCall,
     ir::{
         ast::Expr,
-        origins::{Element, Files, Found, Origin, Site, add, join_sites, merge},
+        origins::{Element, Site, join_sites},
         project::{ProjectIR, Sited, TypedFileRecord},
     },
 };
-use statix::{
-    callables::IndexedCallables,
-    objects::{MadeObject, Object},
-    symbolic::AnalysisResult,
-};
+use statix::{callables::IndexedCallables, objects::Object, symbolic::AnalysisResult};
 
 use crate::pipeline::pass3::{
+    call_results::{element_of, found_on, passed_on},
     callables::{FileEvaluation, build_merged_enums},
-    callers::{argument_texts::text_of, call_sites::Callers, passed_values::PassedValues},
-    captured::functions_around,
+    callers::{call_sites::Callers, passed_values::PassedValues},
     environment::{
         env_lookups::mark_unknown,
         file_env::{ConstantsEnv, Env, build_file_env},
         pass_module::PerFileModuleConsts,
     },
-    http_methods::{MethodArgument, UNKNOWN_METHOD, known_calls, without_methods},
+    http_methods::{MethodArgument, known_calls, without_methods},
     operand_bindings::{OperandBindings, operand_bindings},
-    values::{evaluations::Evaluations, object_origins::origins_of, path_values::PathValues},
+    values::{evaluations::Evaluations, path_values::PathValues},
 };
 
 /// A result for a call in the source.
@@ -139,11 +135,6 @@ fn evaluate_open_call<'a>(
 /// How a call is evaluated: in its file, with its open HTTP method.
 type Evaluation<'m, 'a> = (&'m FileEvaluation<'a>, Option<&'m MethodArgument<'a>>);
 
-type Evaluate<'e> = &'e dyn Fn(&Object) -> Vec<Evaluated>;
-/// With the values that a caller passes.
-type EvaluatePassed<'e> = &'e dyn Fn(&Object, &ParsedCallable) -> Vec<Evaluated>;
-type Settle<'e> = &'e dyn Fn(Evaluated) -> Option<Evaluated>;
-
 /// The results for `restcall` in `file`.
 fn evaluate_call<'a>(
     file: &'a TypedFileRecord,
@@ -180,107 +171,6 @@ fn evaluate_call<'a>(
     let evaluate = (&evaluate as _, &evaluate_passed as _, &settled as _);
     let passed = passed_on(((file, hash), &sources), &objects, passed, evaluate);
     element_of(file, passed, found)
-}
-
-/// The results with the values that callers of the function `hash` pass, else with those that callers
-/// of a function around it pass, and without if they are no URL. `sources`: those of URL and method.
-fn passed_on<'a>(
-    ((file, hash), sources): ((&'a TypedFileRecord, &str), &[String]),
-    objects: &[MadeObject],
-    passed: &PassedValues<'_, 'a>,
-    (evaluate, evaluate_passed, settled): (Evaluate<'_>, EvaluatePassed<'_>, Settle<'_>),
-) -> Vec<(Evaluated, Vec<Files>)> {
-    let evaluate_with = |object: &Object, variant: Option<&ParsedCallable>| {
-        let mut calls = variant.map_or_else(Vec::new, |f| evaluate_passed(object, f));
-        // Any other text is no URL: `cache.get(key)`.
-        calls.retain(|(call, _)| call.target_uri.contains('/'));
-        for (call, _) in &mut calls {
-            call.target_uri = text_of(&call.target_uri);
-        }
-        let is_passed = !calls.is_empty();
-        let calls = if is_passed { calls } else { evaluate(object) };
-        let calls = calls.into_iter().map(|call| (call, is_passed));
-        calls.collect()
-    };
-    let around = functions_around(hash, &file.callables);
-    let around = around.map(|(outer, _)| outer.metadata.hash.as_str());
-    let mut results = passed.follow((file, hash), sources, objects, &[], &evaluate_with);
-    for function in around {
-        // ponytail: values of one function only, as those of two need not belong together.
-        if results.iter().any(|((_, is_passed), _)| *is_passed) {
-            break;
-        }
-        let found = passed.follow((file, function), sources, objects, &[], &evaluate_with);
-        if !found.is_empty() {
-            results = found;
-        }
-    }
-    let mut found = Vec::new();
-    for ((call, is_passed), routes) in results {
-        let Some(call) = settled(call) else {
-            continue;
-        };
-        if is_passed && !call.1.contains_key(UNKNOWN_METHOD) {
-            passed.remember(&file.file_path, &routes);
-        }
-        let files = routes.into_iter().map(|route| route.files).collect();
-        add(&mut found, call, files);
-    }
-    found
-}
-
-/// The results on each of `objects`, with where they come from.
-fn found_on(
-    objects: &[MadeObject],
-    evaluate: Evaluate<'_>,
-    settled: Settle<'_>,
-) -> Found<Evaluated> {
-    let mut found: Found<Evaluated> = Vec::new();
-    for made in objects {
-        let calls = evaluate(&made.0);
-        let origins = origins_of(&calls, made, objects, evaluate);
-        let before = found.len();
-        for result in calls {
-            let mut others = found[..before].iter_mut();
-            match others.find(|(other, _)| !made.0.is_empty() && *other == result) {
-                Some((_, known)) => merge(known, origins.clone()),
-                None => found.push((result, origins.clone())),
-            }
-        }
-    }
-    let mut results = Vec::new();
-    for (call, origins) in found {
-        if let Some(call) = settled(call) {
-            add(&mut results, call, origins);
-        }
-    }
-    results
-}
-
-/// `passed`: the results for the values of callers, with the files that give them. `found`: those
-/// without them, which count if there are no others.
-fn element_of(
-    file: &TypedFileRecord,
-    passed: Vec<(Evaluated, Vec<Files>)>,
-    found: Found<Evaluated>,
-) -> Element<Evaluated> {
-    let is_new = passed
-        .iter()
-        .any(|(call, _)| !found.iter().any(|(old, _)| old == call));
-    let is_outside = |files: &Files| files.iter().any(|path| *path != file.file_path);
-    let is_shared = passed.iter().flat_map(|(_, files)| files).any(is_outside);
-    let known = |files: Files| Origin {
-        files,
-        is_known: true,
-    };
-    let origins = |files: Vec<Files>| files.into_iter().map(known).collect();
-    let passed = passed.into_iter().filter(|_| is_new);
-    Element {
-        file: file.file_path.clone(),
-        passed: passed.map(|(call, files)| (call, origins(files))).collect(),
-        found: if is_new && !is_shared { vec![] } else { found },
-        done_in: vec![],
-    }
 }
 
 fn evaluate_single_restcall(
