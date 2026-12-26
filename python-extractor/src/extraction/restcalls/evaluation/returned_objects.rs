@@ -121,7 +121,7 @@ impl<'a> Names<'a> {
                 // An `__enter__` can be there only to refuse a `with` that is not `async`.
                 match names.len() {
                     1 => methods.next(),
-                    _ => methods.find(|enter| !self.returned_by(enter).is_empty()),
+                    _ => methods.find(|enter| !returns(&enter.callable.ast.statements).is_empty()),
                 }
             });
             return methods.collect();

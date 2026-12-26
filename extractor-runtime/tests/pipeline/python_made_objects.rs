@@ -257,6 +257,12 @@ fn functions_that_give_objects_to_each_other() {
             "async with G('http://a') as c:\n    c.get('/x')\nasync with G('http://b') as d:\n    d.get('/y')",
             &["http://a/x", "http://b/y"],
         ),
+        // It enters something else.
+        (
+            "class G(C):\n    def __enter__(self):\n        return read()\n\n    async def __aenter__(self):\n        return self",
+            "with G('http://a') as c:\n    c.get('/x')",
+            &["/x"],
+        ),
         // The caller can pass any other one.
         (
             "def other(make):\n    c = make('http://a')\n    c.get('/x')",
