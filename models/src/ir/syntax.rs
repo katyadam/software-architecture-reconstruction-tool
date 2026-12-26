@@ -84,6 +84,8 @@ pub struct DeclaredTypes {
     pub classes: BTreeMap<String, DeclaredClass>,
     /// Text of the file, until it is extracted again with the constants of its package. Go only.
     pub source: String,
+    /// The classes that code hands on as a value, like `return C`. Python only.
+    pub class_values: BTreeSet<String>,
     /// gRPC services that a `.proto` file, or generated code that is not extracted, defines.
     pub grpc_services: Vec<GrpcService>,
 }
@@ -124,10 +126,12 @@ pub struct DeclaredClass {
     /// Name -> hash of each definition in the body of the class, empty for one that is no plain
     /// method.
     pub methods: BTreeMap<String, Vec<String>>,
-    /// Name -> hash of the method that a read of the attribute runs, `@property`.
+    /// Name -> hash of the method that a read of the attribute runs, `@property`. Empty if that
+    /// does not tell the value.
     pub properties: BTreeMap<String, String>,
-    /// The methods and properties that only a subclass gives a value.
-    pub abstract_methods: BTreeSet<String>,
+    /// The methods and properties that only a subclass gives a value, and whether the code says so:
+    /// an empty body can also be the whole method.
+    pub abstract_methods: BTreeMap<String, bool>,
     /// The properties, and the methods called on `self`, of the class and its bases that a
     /// subclass of one of them replaces. Known from Pass 2 on.
     pub replaced: BTreeSet<String>,

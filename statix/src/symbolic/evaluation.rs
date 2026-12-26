@@ -9,6 +9,7 @@ use crate::{
     call_site::{CallSite, path_to},
     error::EvalError,
     expr::{param_default_expr, text_default},
+    python::own_class::{OF_CLASS_CALL, ON_CLASS_CALL},
     visitor::Visitor,
 };
 
@@ -154,6 +155,7 @@ impl<'a> SymbolicEvaluator<'a> {
                 args,
             } => {
                 let is_known = self.ctx.matcher.text_method(name).is_some()
+                    || matches!(name.as_str(), ON_CLASS_CALL | OF_CLASS_CALL)
                     || self.callee(name, &vec![None; args.len()]).is_some();
                 is_known && self.visit_expr(expr).is_ok_and(|(_, v)| has_text(&v))
                     || receiver.as_deref().is_some_and(|r| self.calls_for_text(r))

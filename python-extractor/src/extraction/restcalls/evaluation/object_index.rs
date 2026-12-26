@@ -12,6 +12,8 @@ use models::{
 };
 use statix::{objects::Object, python::parser::parse_expression};
 
+use crate::extraction::entities::class_values::{ALL_SUBCLASSES, is_class_name};
+
 use super::{
     helpers::{Helper, simple_name},
     maker_arguments::Passed,
@@ -43,7 +45,7 @@ pub struct Objects<'a> {
     calls: OnceCell<Calls<'a>>,
     /// The names in arguments and defaults that are not called there.
     handed_on: OnceCell<HashSet<&'a str>>,
-    /// Those in the values of variables.
+    /// See [`class_values`].
     named: OnceCell<HashSet<&'a str>>,
     /// See [`super::objects::Finder::made`].
     pub(super) made: RefCell<MadeBy<'a>>,
@@ -111,13 +113,11 @@ impl<'a> Objects<'a> {
         }
     }
 
-    /// Can code make an object of `class` that gets it as a value: `KINDS = {"a": C}`?
+    /// Can code that is not seen make an object of `class`, as it gets it as a value?
     fn is_named(&self, (_, class): Class<'a>) -> bool {
-        let named = self.named.get_or_init(|| {
-            let assignments = self.files.iter().flat_map(|file| file.assignments.values());
-            words(assignments.map(|assignment| &assignment.value)).collect()
-        });
-        named.contains(class) || self.handed_on().contains(class)
+        let named = self.named.get_or_init(|| class_values(self.files));
+        let is_known = |name: &&str| named.contains(*name);
+        !is_class_name(class) || is_known(&class) || ALL_SUBCLASSES.iter().any(is_known)
     }
 
     /// The calls that run the function of `scope`, each with the class of its object.
@@ -138,11 +138,8 @@ impl<'a> Objects<'a> {
 
     /// Can code run `function` that gets it as a value, `Depends(make)`?
     pub(super) fn is_handed_on(&self, function: &ParsedCallable) -> bool {
-        self.handed_on().contains(simple_name(&function.metadata))
-    }
-
-    fn handed_on(&self) -> &HashSet<&'a str> {
-        self.handed_on.get_or_init(|| names_handed_on(self.files))
+        let names = self.handed_on.get_or_init(|| names_handed_on(self.files));
+        names.contains(simple_name(&function.metadata))
     }
 
     /// The functions that `call` in `file` can run.
@@ -194,13 +191,9 @@ fn names_handed_on(files: &[TypedFileRecord]) -> HashSet<&str> {
     let callables = files.iter().flat_map(|file| &file.callables);
     let parameters = callables.flat_map(|c| &c.metadata.parameters);
     let defaults = parameters.filter_map(|p| p.initial_value.as_ref());
-    words(arguments.chain(defaults)).collect()
-}
-
-/// The names in `sources` that are not called there.
-fn words<'a>(sources: impl Iterator<Item = &'a String>) -> impl Iterator<Item = &'a str> {
     let is_part = |c: char| c.is_alphanumeric() || c == '_';
-    sources.flat_map(move |source| {
+    let sources = arguments.chain(defaults);
+    let words = sources.flat_map(|source| {
         let words = source.match_indices(is_part);
         words.filter_map(move |(at, _)| {
             let word = &source[at..];
@@ -208,7 +201,23 @@ fn words<'a>(sources: impl Iterator<Item = &'a String>) -> impl Iterator<Item = 
             let is_word = !source[..at].ends_with(is_part) && !word[end..].starts_with('(');
             is_word.then_some(&word[..end])
         })
-    })
+    });
+    words.collect()
+}
+
+/// The classes that code outside of tests hands on, by the names that they have where they are
+/// declared.
+fn class_values(files: &[TypedFileRecord]) -> HashSet<&str> {
+    let running = files.iter();
+    let running = running.filter(|file| !file.language.is_test_path(&file.file_path));
+    let values = running.flat_map(|file| {
+        let values = &file.declared_types.class_values;
+        let imports = file.imports.iter();
+        let renamed = imports.filter(|import| values.contains(&import.codeword));
+        let renamed = renamed.map(|import| &import.orig_name);
+        values.iter().chain(renamed)
+    });
+    values.map(String::as_str).collect()
 }
 
 fn calls_by_name(files: &[TypedFileRecord]) -> Calls<'_> {

@@ -12,7 +12,7 @@ use tree_sitter::Node;
 use super::{
     attributes::mark_assigned,
     environment::environment_of,
-    method_kinds::{is_abstract, is_property},
+    method_kinds::{abstract_kind, is_fed_by, is_property},
 };
 
 pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
@@ -47,18 +47,16 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
             let method = member.child_by_field_name("definition").unwrap_or(member);
             if let Some(name) = name_of(method, "function_definition", code) {
                 let hash = hash_text(&code[method.byte_range()]);
-                if is_property(member, code) {
-                    class.properties.insert(name.to_string(), hash.clone());
-                }
-                if is_abstract(member, method, code) {
-                    class.abstract_methods.insert(name.to_string());
-                }
+                mark_kind(class, name, member, code);
                 let hashes = class.methods.entry(name.to_string()).or_default();
                 hashes.push(hash);
             } else {
                 class.variables.extend(variables_in(member, code));
                 // `find = other` and methods in an `if`: no definition that is known to count.
                 for name in names_in(member, code) {
+                    if let Some(hash) = class.properties.get_mut(&name) {
+                        hash.clear();
+                    }
                     class.methods.entry(name).or_default().push(String::new());
                 }
             }
@@ -72,6 +70,35 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
         }
     }
     classes
+}
+
+/// Notes if the method `name` is a property, or abstract.
+fn mark_kind(class: &mut DeclaredClass, name: &str, member: Node, code: &str) {
+    let method = member.child_by_field_name("definition").unwrap_or(member);
+    let source = &code[method.byte_range()];
+    if is_property(member, code) {
+        // Of two classes of the same name, no one knows which one counts.
+        let is_first = !class.methods.contains_key(name);
+        let hash = if is_first {
+            hash_text(source)
+        } else {
+            String::new()
+        };
+        class.properties.insert(name.to_string(), hash);
+    } else if let Some(hash) = class.properties.get_mut(name) {
+        let mut before =
+            std::iter::successors(member.prev_named_sibling(), Node::prev_named_sibling);
+        let getter = before.find(|other| {
+            let method = other.child_by_field_name("definition").unwrap_or(*other);
+            hash_text(&code[method.byte_range()]) == *hash
+        });
+        if getter.is_none_or(|getter| is_fed_by(&code[getter.byte_range()], member, code)) {
+            hash.clear();
+        }
+    }
+    if let Some(is_said) = abstract_kind(member, method, code) {
+        class.abstract_methods.insert(name.to_string(), is_said);
+    }
 }
 
 /// The variables that a statement in the body of a class sets, with their source.

@@ -9,7 +9,6 @@ use statix::{bindings::count_bindings, expr::flatten_attr_to_dot_key, strings::u
 use super::{
     helpers::{Helper, simple_name},
     names::{Class, Names, is_same},
-    objects::function_around,
 };
 use crate::extraction::module::MODULE_CALLABLE_NAME;
 
@@ -153,18 +152,17 @@ fn own_class<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<Class<'a>> {
         return own;
     }
     let mut callables = file.callables.iter();
-    let mut inner = callables.find(|c| c.metadata.hash == hash)?;
-    loop {
-        let mut parameters = inner.metadata.parameters.iter();
-        if parameters.any(|p| matches!(&p.name[..], "self" | "cls")) {
-            return None;
-        }
-        inner = function_around(file, inner)?.0;
-        let owner = owner_of(&inner.metadata.hash);
-        if owner.is_some() {
-            return owner;
-        }
+    let inner = callables.find(|c| c.metadata.hash == hash)?;
+    let mut parameters = inner.metadata.parameters.iter();
+    if parameters.any(|p| matches!(&p.name[..], "self" | "cls")) {
+        return None;
     }
+    let around = file.callables.iter();
+    let around = around.filter(|outer| outer.ast.nested.iter().any(|n| n.hash == hash));
+    let mut owners = around.map(|outer| own_class(file, &outer.metadata.hash));
+    let owner = owners.next()??;
+    let is_same = |other: Option<Class<'a>>| other.is_some_and(|other| is_same(other, owner));
+    owners.all(is_same).then_some(owner)
 }
 
 /// The code of the module itself.

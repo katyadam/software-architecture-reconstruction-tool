@@ -13,16 +13,13 @@ use models::{
 use statix::{
     callees::KEEPS_TEXT,
     helper_text::{FILL_CALL, JOIN_CALL},
-    python::{
-        own_class::ON_CLASS_CALL,
-        parser::{AWAIT_CALL, parse_expression},
-    },
+    python::parser::{AWAIT_CALL, parse_expression},
 };
 
 use super::{
     helpers::{Helper, is_self, passed},
     names::{Class, Names},
-    overrides::{class_text, is_bound},
+    overrides::is_bound,
     scope::Scope,
 };
 use crate::extraction::restcalls::identification::method_call::url_argument;
@@ -95,12 +92,14 @@ fn with_statements(callable: &ParsedCallable, statements: Vec<Stmt>) -> ParsedCa
     callable
 }
 
-struct Binder<'a> {
+pub(super) struct Binder<'a> {
     files: &'a [TypedFileRecord],
     names: Names<'a>,
     /// The helpers of all calls that are bound so far.
     found: Vec<Helper<'a>>,
-    is_changed: bool,
+    pub(super) is_changed: bool,
+    /// The class of `self` in the arguments of a call that is bound for each class.
+    pub(super) own: Option<Class<'a>>,
 }
 
 impl<'a> Binder<'a> {
@@ -110,6 +109,7 @@ impl<'a> Binder<'a> {
             names: Names::new(files, vec![]),
             found: Vec::new(),
             is_changed: false,
+            own: None,
         }
     }
 
@@ -201,11 +201,15 @@ impl<'a> Binder<'a> {
         scope: &Scope<'a>,
     ) -> Expr {
         let class = scope.class.filter(|_| is_self(receiver));
-        let replacements = class.map(|c| self.names.replacements(c, name, self.files));
-        let bound = match replacements.filter(|classes| !classes.is_empty()) {
-            Some(classes) => Some(self.on_class(classes, args, scope)),
-            None => (self.names.helper(name, receiver, scope))
-                .and_then(|helper| self.bound(helper, args, scope)),
+        let replacements = match (class, self.own) {
+            (Some(_), Some(own)) => vec![(own, self.names.method(own, name))],
+            (Some(class), None) => self.names.replacements(class, name, self.files),
+            (None, _) => vec![],
+        };
+        let bound = match &replacements[..] {
+            [] => (self.names.helper(name, receiver, scope))
+                .and_then(|helper| self.bound_to_class(helper, args, scope)),
+            _ => Some(self.on_class(replacements, args, scope)),
         };
         if let Some(bound) = bound {
             return bound;
@@ -229,29 +233,18 @@ impl<'a> Binder<'a> {
     }
 
     /// The call of `helper` with `args`; `None` if they do not fit.
-    fn bound(&mut self, helper: Helper<'a>, args: &[Expr], scope: &Scope<'a>) -> Option<Expr> {
+    pub(super) fn bound(
+        &mut self,
+        helper: Helper<'a>,
+        args: &[Expr],
+        scope: &Scope<'a>,
+    ) -> Option<Expr> {
         let passed = passed(&helper.callable.metadata.parameters, args)?;
         let key = helper.key();
         self.found.push(helper);
         self.is_changed = true;
         let args = passed.iter().map(|a| self.argument(a, scope)).collect();
         Some(call(&key, args))
-    }
-
-    /// The call of the helper that each of `classes` has.
-    fn on_class(
-        &mut self,
-        classes: Vec<(Class<'a>, Option<Helper<'a>>)>,
-        args: &[Expr],
-        scope: &Scope<'a>,
-    ) -> Expr {
-        self.is_changed = true;
-        let runs = classes.into_iter().flat_map(|(class, helper)| {
-            let bound = helper.and_then(|helper| self.bound(helper, args, scope));
-            [class_text(class), bound.unwrap_or_default()]
-        });
-        let runs = runs.collect();
-        call(ON_CLASS_CALL, runs)
     }
 
     /// The object of `format`: a literal with the name of an argument has fields, no variables.
@@ -370,7 +363,7 @@ fn literal(text: &str) -> Expr {
     Expr::Literal(text.to_string())
 }
 
-fn call(name: &str, args: Vec<Expr>) -> Expr {
+pub(super) fn call(name: &str, args: Vec<Expr>) -> Expr {
     Expr::Call {
         name: name.to_string(),
         receiver: None,

@@ -1,4 +1,5 @@
 pub(super) mod attributes;
+pub mod class_values;
 pub mod classes;
 pub(crate) mod environment;
 pub mod evaluator;

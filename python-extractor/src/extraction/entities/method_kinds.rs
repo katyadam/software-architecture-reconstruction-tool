@@ -9,9 +9,14 @@ pub(super) fn is_property(member: Node, code: &str) -> bool {
     decorators(member, code).any(|name| name.ends_with("property"))
 }
 
-/// Has `method` no own value: `@abstractmethod`, or a body that only raises
-/// `NotImplementedError` or does nothing?
-pub(super) fn is_abstract(member: Node, method: Node, code: &str) -> bool {
+/// Has `method` no own value, and does the code say so: `@abstractmethod`, or a body that only
+/// raises `NotImplementedError`? `Some(false)` if the body does nothing.
+pub(super) fn abstract_kind(member: Node, method: Node, code: &str) -> Option<bool> {
+    // Not what gives the value.
+    let is_other = |name: &str| matches!(name, "setter" | "deleter" | "overload");
+    if decorators(member, code).any(is_other) {
+        return None;
+    }
     let body = method.child_by_field_name("body");
     let is_empty = |statement: Node| {
         let text = &code[statement.byte_range()];
@@ -26,8 +31,32 @@ pub(super) fn is_abstract(member: Node, method: Node, code: &str) -> bool {
             _ => false,
         }
     };
-    let mut body = body.map(named_operands).unwrap_or_default().into_iter();
-    decorators(member, code).any(|name| name.starts_with("abstract")) || body.all(is_empty)
+    let body = body.map(named_operands).unwrap_or_default();
+    let is_said = decorators(member, code).any(|name| name.starts_with("abstract"))
+        || body.iter().any(|s| s.kind() == "raise_statement");
+    let is_empty = body.into_iter().all(is_empty);
+    match decorators(member, code).any(|name| name.starts_with("abstract")) || is_empty {
+        true => Some(is_said),
+        false => None,
+    }
+}
+
+/// Does `getter`, the source of a property, read an attribute that `member`, its setter, sets?
+/// Then its value depends on `x.name = value`.
+pub(super) fn is_fed_by(getter: &str, member: Node, code: &str) -> bool {
+    if !decorators(member, code).any(|name| name == "setter") {
+        return false;
+    }
+    let mut pending = vec![member];
+    while let Some(node) = pending.pop() {
+        let target = node.child_by_field_name("left");
+        let target = target.map(|target| &code[target.byte_range()]);
+        if target.is_some_and(|t| t.starts_with("self.") && getter.contains(t)) {
+            return true;
+        }
+        pending.extend(named_operands(node));
+    }
+    false
 }
 
 /// The last names of the decorators, without their arguments.

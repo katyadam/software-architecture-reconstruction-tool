@@ -13,7 +13,9 @@ use super::{
     maker_arguments::is_open,
     names::{Class, Names},
     object_arguments::bind,
-    object_values::{INIT, Values, closed, definitions, either, field, fields_set, typed},
+    object_values::{
+        INIT, POST_INIT, Values, closed, definitions, either, field, fields_set, typed,
+    },
     returned_objects::returns,
     scope::Scope,
 };
@@ -42,7 +44,7 @@ impl<'a> Values<'a, '_> {
         }
         let mut found = attributes.clone();
         for (_, method) in definitions(&self.names.lineage(class)) {
-            if simple_name(&method.metadata) == INIT {
+            if [INIT, POST_INIT].contains(&simple_name(&method.metadata)) {
                 let set = fields_set(&method.ast.statements).into_iter();
                 found.extend(set.map(|name| (name, typed(Expr::Var(PASSED.to_string())))));
             }

@@ -84,9 +84,11 @@ impl<'a> Values<'a, '_> {
             arguments: vec![],
         };
         set_class(class, &mut made.attributes);
-        self.add_first_properties(class, &mut made.attributes, left);
         match self.names.method_of(class, INIT) {
-            Some(init) => self.construct(init, args, &mut made, left),
+            Some(init) => {
+                self.add_first_properties(class, &mut made.attributes, left);
+                self.construct(init, args, &mut made, left);
+            }
             None if args.is_some_and(|args| !args.is_empty()) => {
                 self.construct_from_fields(class, args.unwrap_or_default(), &mut made.attributes);
             }
@@ -96,6 +98,7 @@ impl<'a> Values<'a, '_> {
             self.names.method_of(class, INIT),
             self.names.method_of(class, POST_INIT),
         ) {
+            self.add_first_properties(class, &mut made.attributes, left);
             self.construct(end, Some(&[]), &mut made, left);
         }
         self.set_by_methods(class, &mut made.attributes, left);

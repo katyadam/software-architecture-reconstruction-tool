@@ -228,3 +228,104 @@ fn subclasses_of_two_services() {
     );
     assert_eq!(urls, ["http://a/x", "http://b/x"]);
 }
+
+#[test]
+fn a_method_called_on_a_class_runs_on_that_one() {
+    let named = "class Q:\n    @classmethod\n    def base(cls):\n        return 'http://q/x'\n\n    @classmethod\n    def url(cls):\n        return cls.base()\n\nclass Q2(Q):\n    @classmethod\n    def base(cls):\n        return 'http://q2/x'\n\n";
+    check(
+        &format!("{named}def go():\n    USE(Q.url())\n"),
+        &["http://q/x"],
+    );
+    // Also from an object of another class.
+    let code = REPLACED.replace("USE(self.find())", "self.find()\n        USE(Q.url())");
+    check(&format!("{named}{code}D().load()\n"), &["http://q/x"]);
+}
+
+/// Code that is not seen can make objects of a class that is handed on.
+#[test]
+fn a_subclass_that_code_hands_on() {
+    let class = |decorator: &str| {
+        format!(
+            "class C:\n    url = 'http://c/x'\n\n{LOAD}\n{decorator}class D(C):\n    url = 'http://d/x'\n\nC().load()\n"
+        )
+    };
+    let both = ["http://c/x", "http://d/x"];
+    for end in [
+        "def kind():\n    return D\n",
+        "for k in (C, D):\n    k().load()\n",
+        "KINDS = {'d': D}\n",
+        "make(D)\n",
+        "load_class('svc.m.D')\n",
+        "for k in C.__subclasses__():\n    k().load()\n",
+    ] {
+        check(&format!("{}{end}", class("")), &both);
+    }
+    check(&class("@register\n"), &both);
+    for end in [
+        "",
+        "def go(x: D):\n    return isinstance(x, D)\n",
+        "__all__ = ['C', 'D']\n",
+    ] {
+        check(&format!("{}{end}", class("@dataclass\n")), &both[..1]);
+    }
+}
+
+#[test]
+fn two_methods_with_the_same_nested_function() {
+    let class = |name: &str, method: &str| {
+        format!(
+            "class {name}:\n    def find(self):\n        return 'http://{name}/x'\n\n    def {method}(self):\n        def go():\n            USE(self.find())\n        go()\n\n"
+        )
+    };
+    let [urls, topics] = found(&(class("A", "load") + &class("B", "fetch")), &[]);
+    assert!(!urls.iter().any(|url| url.contains("http")), "{urls:?}");
+    assert_eq!(topics, [""; 0]);
+}
+
+#[test]
+fn setters_and_fields_that_change_a_property() {
+    // The value depends on `self.url = ..`.
+    let setter = "class C:\n    def __init__(self):\n        self.url = 'http://a/x'\n\n    @property\n    def url(self):\n        return self._u or 'http://b/x'\n\n    @url.setter\n    def url(self, v):\n        self._u = v\n\n";
+    // The field has the value that is passed.
+    let field = "@dataclass\nclass C:\n    host: str = 'http://b/x'\n\n    def __post_init__(self):\n        self.z = self.url\n\n    @property\n    def url(self):\n        return self.host\n\nC(host='http://a/x').load()\n";
+    // Two classes of one name.
+    let two = "class C:\n    @property\n    def url(self):\n        return 'http://b/x'\n\nclass C:\n    @property\n    def url(self):\n        return 'http://a/x'\n\n";
+    for code in [setter, two] {
+        let found = found(&format!("{code}{LOAD}"), &[]).concat();
+        assert!(!found.contains(&"http://b/x".to_string()), "{code}");
+    }
+    let load = LOAD.replace("url", "z");
+    let code = field.replace("\nC(host", &format!("\n{load}\nC(host"));
+    check(&code, &["http://a/x"]);
+    // It says nothing about the value.
+    let setter = "    @url.setter\n    def url(self, v):\n        pass\n\n";
+    let property = |value: &str| {
+        format!("    @property\n    def url(self):\n        return 'http://{value}/x'\n\n")
+    };
+    let code = format!(
+        "class C:\n{}{setter}{LOAD}\nclass D(C):\n{}",
+        property("a"),
+        property("b")
+    );
+    check(&code, &["http://a/x", "http://b/x"]);
+}
+
+#[test]
+fn an_empty_hook_is_no_abstract_method() {
+    let code = REPLACED
+        .replace("USE(", "self.hook()\n        USE(")
+        .replace("class D(C):\n", "    def hook(self):\n        pass\n\nclass D(C):\n    def hook(self):\n        print(1)\n\n");
+    check(&code, &["http://c/x", "http://d/x"]);
+}
+
+/// Each class needs one more call, not one for each class of the call around it.
+#[test]
+fn calls_of_replaced_methods_in_each_other() {
+    let method = "    def w(self, a):\n        return a\n\n";
+    let call = (0..12).fold("'http://a/x'".to_string(), |a, _| format!("self.w({a})"));
+    let mut code = format!("class C:\n{method}    def load(self):\n        USE({call})\n\n");
+    for i in 0..20 {
+        code += &format!("class D{i}(C):\n{method}");
+    }
+    check(&code, &["http://a/x"]);
+}

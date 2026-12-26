@@ -6,11 +6,12 @@ use models::{
     ParsedCallable,
     ir::{ast::Expr, project::TypedFileRecord, syntax::DeclaredClass},
 };
-use statix::python::own_class::ON_CLASS_CALL;
+use statix::python::own_class::{OF_CLASS_CALL, ON_CLASS_CALL};
 
 use super::{
     helpers::{Helper, KEY},
     names::{Class, ClassId, Names},
+    returned_objects::returns,
 };
 
 /// What subclasses outside of tests change of each class that is a base of one: the names of
@@ -113,7 +114,9 @@ pub(super) fn has_replaced(class: Class<'_>) -> bool {
 
 /// Is `expr` a call that is bound to what it runs?
 pub(super) fn is_bound(expr: &Expr) -> bool {
-    matches!(expr, Expr::Call { name, .. } if name.starts_with(KEY) || name == ON_CLASS_CALL)
+    let is_key =
+        |name: &str| name.starts_with(KEY) || [ON_CLASS_CALL, OF_CLASS_CALL].contains(&name);
+    matches!(expr, Expr::Call { name, .. } if is_key(name))
 }
 
 impl<'a> Names<'a> {
@@ -136,20 +139,41 @@ impl<'a> Names<'a> {
             .collect()
     }
 
-    /// Has each method of `class` that a subclass replaces a value of its own?
+    /// Can there be an object of `class`: has it each method that a subclass replaces?
     pub fn is_complete(&self, class: Class<'a>) -> bool {
+        // An empty method that gives no value in a subclass either is a hook.
+        let gives_value = |name: &str| {
+            let subclasses = self.subclasses(class, self.files);
+            subclasses.iter().any(|class| {
+                let method = self.method_of(*class, name);
+                let method = method.is_some_and(|(_, m)| !returns(&m.ast.statements).is_empty());
+                method || self.property_of(*class, name).is_some()
+            })
+        };
         let mut replaced = declared(class).replaced.iter();
-        replaced.all(|name| {
-            let is_known =
-                self.method_of(class, name).is_some() || self.property_of(class, name).is_some();
-            is_known && !self.is_abstract(class, name)
+        replaced.all(|name| match self.nearest(class, name) {
+            Some((_, nearest)) => match nearest.abstract_methods.get(name) {
+                Some(is_said) => !is_said && !gives_value(name),
+                None => true,
+            },
+            None => false,
         })
     }
 
     fn is_abstract(&self, class: Class<'a>, name: &str) -> bool {
-        let mut lineage = self.lineage(class).into_iter().map(declared);
-        let nearest = lineage.find(|class| class.methods.contains_key(name));
-        nearest.is_some_and(|class| class.abstract_methods.contains(name))
+        let nearest = self.nearest(class, name);
+        nearest.is_some_and(|(_, class)| class.abstract_methods.contains_key(name))
+    }
+
+    /// The first class with an own `name` for an object of `class`, and its file.
+    fn nearest(
+        &self,
+        class: Class<'a>,
+        name: &str,
+    ) -> Option<(&'a TypedFileRecord, &'a DeclaredClass)> {
+        let lineage = self.lineage(class).into_iter();
+        let mut lineage = lineage.map(|class| (class.0, declared(class)));
+        lineage.find(|(_, class)| class.methods.contains_key(name))
     }
 
     /// The method that a read of `name` runs on an object of `class`, with the file it is in.
@@ -158,10 +182,9 @@ impl<'a> Names<'a> {
         class: Class<'a>,
         name: &str,
     ) -> Option<(&'a TypedFileRecord, &'a ParsedCallable)> {
-        let mut lineage = self.lineage(class).into_iter();
-        let nearest = lineage.find(|class| declared(*class).methods.contains_key(name))?;
-        let hash = declared(nearest).properties.get(name)?;
-        let mut callables = nearest.0.callables.iter();
-        Some((nearest.0, callables.find(|c| c.metadata.hash == *hash)?))
+        let (file, nearest) = self.nearest(class, name)?;
+        let hash = nearest.properties.get(name)?;
+        let mut callables = file.callables.iter();
+        Some((file, callables.find(|c| c.metadata.hash == *hash)?))
     }
 }
