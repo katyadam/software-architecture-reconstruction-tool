@@ -18,10 +18,10 @@ fn nested(parameter: &str, body: &str, calls: &str) -> Vec<String> {
 
 const SEND: &str = "producer.send(T, v)";
 
-/// Also if the module has a variable of that name, or one like it.
+/// Also if the module has a variable of that name.
 #[test]
 fn an_unknown_name_is_no_destination() {
-    for name in ["T", "t", "payments", "topic"] {
+    for name in ["T", "u", "topic"] {
         for code in [
             format!("def emit(v, {name}):\n    producer.send({name}, v)\n"),
             format!("def emit(v):\n    {name} = read()\n    producer.send({name}, v)\n"),
@@ -36,6 +36,9 @@ fn an_unknown_name_is_no_destination() {
     }
     let passed = nested("T", SEND, "outer(v, x)");
     assert_eq!(passed, ["?{T}"]);
+    // A constant with the same name in upper case is most likely what callers pass.
+    let similar = sent("def emit(v, payments):\n    producer.send(payments, v)\n");
+    assert_eq!(similar, ["payments"]);
 }
 
 #[test]
@@ -170,56 +173,56 @@ fn decorators_with_an_argument() {
 /// It can run at any time after its definition.
 #[test]
 fn a_nested_function_sets_the_variable() {
-    let after = "    producer.send(t, v)\n";
+    let after = "    producer.send(u, v)\n";
     for (value, before, after, expected) in [
         ("'b'", "", after, &["a", "b"] as &[_]),
         ("None", "", after, &["a"]),
-        ("x", "", after, &["?{t}"]),
+        ("x", "", after, &["?{u}"]),
         ("'b'", after, "", &["a"]),
     ] {
         let code = format!(
-            "def outer(v, x):\n    t = 'a'\n{before}    def set():\n        nonlocal t\n        t = {value}\n    set()\n{after}"
+            "def outer(v, x):\n    u = 'a'\n{before}    def set():\n        nonlocal u\n        u = {value}\n    set()\n{after}"
         );
         assert_eq!(sent(&code), expected, "{code}");
     }
     for (nested, expected) in [
-        ("def f():\n        nonlocal t\n        t += '.x'", "?{t}"),
+        ("def f():\n        nonlocal u\n        u += '.x'", "?{u}"),
         (
-            "def f():\n        nonlocal t\n        t, n = read()",
-            "?{t}",
+            "def f():\n        nonlocal u\n        u, n = read()",
+            "?{u}",
         ),
         (
-            "def f():\n        nonlocal t\n        for t in v: pass",
-            "?{t}",
+            "def f():\n        nonlocal u\n        for u in v: pass",
+            "?{u}",
         ),
-        // Another variable `t`.
-        ("def f():\n        t = 'x'", "a"),
+        // Another variable `u`.
+        ("def f():\n        u = 'x'", "a"),
         (
-            "def f():\n        t = 'x'\n        def g():\n            nonlocal t\n            t = 'y'",
+            "def f():\n        u = 'x'\n        def g():\n            nonlocal u\n            u = 'y'",
             "a",
         ),
         (
-            "def f(t):\n        def g():\n            nonlocal t\n            t = 'y'",
+            "def f(u):\n        def g():\n            nonlocal u\n            u = 'y'",
             "a",
         ),
         (
-            "def f(t: str = 'x'):\n        def g():\n            nonlocal t\n            t = 'y'",
+            "def f(u: str = 'x'):\n        def g():\n            nonlocal u\n            u = 'y'",
             "a",
         ),
         (
-            "def f(*t):\n        def g():\n            nonlocal t\n            t = 'y'",
+            "def f(*u):\n        def g():\n            nonlocal u\n            u = 'y'",
             "a",
         ),
     ] {
-        let code = format!("def outer(v):\n    t = 'a'\n    {nested}\n    producer.send(t, v)\n");
+        let code = format!("def outer(v):\n    u = 'a'\n    {nested}\n    producer.send(u, v)\n");
         assert_eq!(sent(&code), [expected], "{code}");
     }
     for nested in [
-        "class C:\n        def f(self):\n            nonlocal t\n            t = 'b'",
-        "def f():\n        def g():\n            nonlocal t\n            t = 'b'",
-        "@deco\n    def f():\n        nonlocal t\n        t = 'b'",
+        "class C:\n        def f(self):\n            nonlocal u\n            u = 'b'",
+        "def f():\n        def g():\n            nonlocal u\n            u = 'b'",
+        "@deco\n    def f():\n        nonlocal u\n        u = 'b'",
     ] {
-        let code = format!("def outer(v):\n    t = 'a'\n    {nested}\n    producer.send(t, v)\n");
+        let code = format!("def outer(v):\n    u = 'a'\n    {nested}\n    producer.send(u, v)\n");
         assert_eq!(sent(&code), ["a", "b"], "{code}");
     }
 }

@@ -7,7 +7,7 @@ A name in a Python destination is read in the wrong scope. A nested function doe
 ## What Changes
 
 - Python: the values that callers pass to a function reach the functions nested in it, at any depth, for topics, RabbitMQ fields and URLs. This covers decorators with an argument.
-- The name of a variable without a known value is no destination, also if a constant or topic has that name or one like it.
+- The name of a variable without a known value is no destination, also if a topic has that name. A constant with a similar name still gives the value: that guess finds edges in xb-kafka-ml.
 - After its definition, a nested function can have set the `nonlocal` variables that it assigns.
 - `a and b` as a destination has the value of `b`.
 
