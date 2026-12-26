@@ -1,10 +1,17 @@
-//! Post-Pass-3 step: a module's configured context path prefixes its endpoint
-//! URIs. Language-neutral; the language adapter names the property keys.
+//! Paths in front of all endpoints of an application or module. Language-neutral; the language
+//! adapter reads the code and names the property keys.
 
+use models::configuration::ServiceDescription;
 use models::ir::evaluted::EvaluatedIR;
+use models::ir::project::ProjectIR;
 use models::placeholders::{OPEN, PropertyScopes, expand_known};
 
-/// Prepends each endpoint's module context path, placeholders resolved.
+/// Post-Pass-2 step: the paths that the code gives its applications.
+pub fn apply_application_paths(project: &mut ProjectIR, services: &[ServiceDescription]) {
+    java_extractor::extraction::endpoints::application_paths::apply(&mut project.files, services);
+}
+
+/// Post-Pass-3 step. Prepends each endpoint's module context path, placeholders resolved.
 pub fn apply_context_paths(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
     for e in &mut ir.endpoints {
         let Some(props) = scopes.scope(&e.file_path) else {

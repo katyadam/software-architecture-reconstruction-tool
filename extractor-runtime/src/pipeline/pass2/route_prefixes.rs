@@ -6,6 +6,7 @@ use std::{
 use log::warn;
 use models::{
     Parameter, RouteFact, Scope,
+    configuration::ServiceDescription,
     endpoints::PrefixExpr,
     ir::{
         language::Language,
@@ -25,7 +26,11 @@ const MAX_CHAINS: usize = 256;
 const MAX_STEPS: usize = 100_000;
 
 /// Record on every endpoint the unevaluated prefix chains of its router.
-pub fn resolve_route_prefixes(files: &mut [TypedFileRecord], import_graph: &ImportGraph) {
+pub fn resolve_route_prefixes(
+    files: &mut [TypedFileRecord],
+    import_graph: &ImportGraph,
+    services: &[ServiceDescription],
+) {
     let facts: Vec<(usize, Vec<RouteFact>)> = files
         .iter()
         .enumerate()
@@ -36,7 +41,7 @@ pub fn resolve_route_prefixes(files: &mut [TypedFileRecord], import_graph: &Impo
         })
         .filter(|(_, facts)| !facts.is_empty())
         .collect();
-    resolve_with_facts(files, &facts, import_graph);
+    resolve_with_facts(files, &facts, import_graph, services);
 }
 
 /// Per-language route fact adapters.
@@ -117,6 +122,7 @@ impl<'a> Resolver<'a> {
         files: &'a [TypedFileRecord],
         facts: &'a [(usize, Vec<RouteFact>)],
         graph: &'a ImportGraph,
+        services: &[ServiceDescription],
     ) -> Self {
         let mut r = Resolver {
             files,
@@ -186,7 +192,7 @@ impl<'a> Resolver<'a> {
                         types,
                         prefix,
                     } => {
-                        if let Some((found, child)) = find_type(files, *i, types) {
+                        if let Some((found, child)) = find_type(files, *i, types, services) {
                             r.attach
                                 .entry((found, String::new(), child.to_string()))
                                 .or_default()
@@ -381,12 +387,13 @@ fn resolve_with_facts(
     files: &mut [TypedFileRecord],
     facts: &[(usize, Vec<RouteFact>)],
     graph: &ImportGraph,
+    services: &[ServiceDescription],
 ) {
     if facts.is_empty() {
         return;
     }
     let chains: Vec<Vec<Vec<Vec<PrefixExpr>>>> = {
-        let r = Resolver::new(files, facts, graph);
+        let r = Resolver::new(files, facts, graph, services);
         files
             .iter()
             .enumerate()

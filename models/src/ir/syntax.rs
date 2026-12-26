@@ -78,6 +78,8 @@ pub struct DeclaredTypes {
     /// Dotted type path or method hash -> field or parameter that gets the value of a setting.
     /// Java only, until the settings are bound.
     pub settings: BTreeMap<String, BTreeMap<String, Setting>>,
+    /// Dotted path of each JAX-RS application -> its path. Java only.
+    pub applications: BTreeMap<String, Application>,
     /// The objects that the file sends with a RabbitMQ client. Java only.
     pub sent: Vec<SentObject>,
     /// Python only.
@@ -86,6 +88,15 @@ pub struct DeclaredTypes {
     pub source: String,
     /// gRPC services that a `.proto` file, or generated code that is not extracted, defines.
     pub grpc_services: Vec<GrpcService>,
+}
+
+/// A class with `@ApplicationPath`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Application {
+    /// Source text of the path.
+    pub path: String,
+    /// The types that its body names, as written.
+    pub mentioned: BTreeSet<String>,
 }
 
 /// A variable that the framework fills from the configuration.

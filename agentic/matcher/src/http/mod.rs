@@ -6,7 +6,7 @@ mod segments;
 
 use std::collections::BTreeSet;
 
-use agentic_models::{Address, ConnectionPoint, Fact, FactId, InteractionKind};
+use agentic_models::{Address, CodeElement, ConnectionPoint, Fact, FactId, InteractionKind};
 use agentic_tools::address_key;
 use models::HttpMethod;
 use models::interaction_kind::{
@@ -67,8 +67,10 @@ pub fn candidates<'a>(
     let mut found: Vec<Found> = scope
         .iter()
         .filter_map(|e| {
-            let s = segments(path(e));
-            match_tag(&c, &s, leading_hole, host_known).map(|t| (*e, t, s))
+            paths(e).find_map(|path| {
+                let s = segments(path);
+                match_tag(&c, &s, leading_hole, host_known).map(|t| (*e, t, s))
+            })
         })
         .collect();
     let is_sure = |s: &[&str]| has_evidence(&c, s, host_known);
@@ -173,6 +175,21 @@ pub fn path(p: &ConnectionPoint) -> &str {
         Address::Http { path, .. } => path,
         _ => "",
     }
+}
+
+/// The path of an endpoint, then without that of its application: a proxy or a base url that is
+/// not known can add it.
+fn paths(e: &ConnectionPoint) -> impl Iterator<Item = &str> {
+    let uri = path(e);
+    let applications = match &e.element {
+        CodeElement::Endpoint(endpoint) => endpoint.application_paths.as_slice(),
+        _ => &[],
+    };
+    let bare = applications
+        .iter()
+        .filter_map(|application| uri.strip_prefix(application.as_str()))
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    std::iter::once(uri).chain(bare)
 }
 
 /// Copy of synthesizer `request_kind`: classify by the matched endpoint's
