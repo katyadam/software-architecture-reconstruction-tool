@@ -90,6 +90,7 @@
 - Python: message destinations that are expressions: lookups with a default, `topic or "orders"`, conditionals, f-strings, `+` and `format`, also as module constants and as arguments of a wrapper; loops over literal lists give each value, in URLs too; an expression with an unknown part no longer links by a name in it (#299, #305, #266, #210)
 - Python: names in message destinations and URLs are read in their own scope: a nested function gets what callers pass to the functions around it, also through a decorator with an argument, and what a nested function sets with `nonlocal`; a variable without a known value no longer links by its name (#258, #259, #260)
 - Python: `send`, `subscribe` and the like are no Kafka calls on an object that surely comes from another library, like a socket, a websocket, an MQTT or Redis client or a signal (#261)
+- Python: adjacent string literals (`"/items" "/list"`) are one text everywhere, also in routes, router prefixes and defaults of parameters, and with parentheses around them (#222)
 - Python: a variable of the function or of one around it hides the module constant with its name, in topics and URLs
 
 # 0.6.0

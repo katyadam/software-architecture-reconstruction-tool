@@ -10,10 +10,11 @@ use models::{
         syntax::FileRecord,
     },
 };
-use statix::parse_python;
+use statix::{parse_python, python::ts_language};
 use tree_sitter::{Parser, Tree};
 
 use crate::extraction::{
+    adjacent_literals::with_joined_literals,
     assignments::map::get_assignments_map,
     callables::extractor::CallablesExtractor,
     calls::{PythonCallStatement, extractor::CallsExtractor},
@@ -114,30 +115,32 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     })
 }
 
-/// The source with every read of the environment in one form, and its tree.
+/// `plain_source`, unless the tree is too deep for the walks of the extractors.
 fn parse(code: &str) -> Result<(Cow<'_, str>, Tree), ExtractionError> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_python::LANGUAGE.into())
-        .map_err(|_| ExtractionError::Process("Error loading Python grammar".into()))?;
-    let mut parse = |code: &str| {
-        let tree = parser.parse(code, None);
-        tree.ok_or_else(|| ExtractionError::Process("Error parsing code".into()))
-    };
-    let tree = parse(code)?;
+    let (code, tree) = plain_source(code)
+        .ok_or_else(|| ExtractionError::Process("Error parsing Python code".into()))?;
     if statix::util::tree_depth_exceeds(&tree, statix::util::MAX_TREE_DEPTH) {
         return Err(ExtractionError::Process(format!(
             "syntax tree deeper than {} levels",
             statix::util::MAX_TREE_DEPTH
         )));
     }
-    match with_plain_lookups(code, tree.root_node()) {
-        Some(plain) => {
-            let tree = parse(&plain)?;
-            Ok((Cow::Owned(plain), tree))
+    Ok((code, tree))
+}
+
+/// The source with adjacent literals and every read of the environment in one form, and its tree.
+pub(super) fn plain_source(code: &str) -> Option<(Cow<'_, str>, Tree)> {
+    let mut parser = Parser::new();
+    parser.set_language(&ts_language()).ok()?;
+    let mut code = Cow::Borrowed(code);
+    let mut tree = parser.parse(&*code, None)?;
+    for form in [with_joined_literals, with_plain_lookups] {
+        if let Some(plain) = form(&code, tree.root_node()) {
+            tree = parser.parse(&plain, None)?;
+            code = Cow::Owned(plain);
         }
-        None => Ok((Cow::Borrowed(code), tree)),
     }
+    Some((code, tree))
 }
 
 /// Pass 2: identify Python REST calls and message edges from type-resolved
