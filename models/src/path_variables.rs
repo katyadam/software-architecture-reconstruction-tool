@@ -21,10 +21,10 @@ pub fn fits_unknown_better(call: &[&str], a: &[&str], b: &[&str]) -> bool {
         && better
 }
 
-/// True for `Paths.CANCEL`: a fixed text, only not known here.
+/// True for `Paths.CANCEL` and `Action.CANCEL.path()`: a fixed text, only not known here.
 fn is_constant(name: &str) -> bool {
-    let last = name.rsplit('.').next().unwrap_or(name);
-    last.starts_with(char::is_uppercase) && !last.contains(char::is_lowercase)
+    name.split('.')
+        .any(|part| part.starts_with(char::is_uppercase) && !part.contains(char::is_lowercase))
 }
 
 /// True for an endpoint segment that takes any one value: `{id}`, `{id:[0-9]+}` or `:id`, but not
@@ -37,6 +37,7 @@ fn is_variable(seg: &str) -> bool {
     let (name, rule) = inner.split_once(':').unwrap_or((inner, ""));
     let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     !name.is_empty()
+        && !is_constant(name)
         && name.chars().all(is_word)
         && rule != "path"
         && ![".*", ".+", "|"].iter().any(|part| rule.contains(part))
@@ -93,6 +94,12 @@ mod tests {
             ("{a}.json", "{file}", "all.json"),
             ("{a}-{b}", "{id}", "one-two"),
             ("order/{Paths.CANCEL}", "order/{id}", "order/cancel"),
+            (
+                "order/{Action.CANCEL.getPath()}",
+                "order/{id}",
+                "order/cancel",
+            ),
+            ("order/{x}", "order/{CANCEL_PATH}", "order/admin"),
             ("order/{ORDER_PATH_2}", "order/{id}", "order/cancel"),
             // Better in one segment, other in the next.
             ("{x}/{y}", "{a}/two", "one/{b}"),
