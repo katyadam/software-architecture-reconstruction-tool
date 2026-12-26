@@ -95,6 +95,13 @@ fn functions_further_around() {
             ),
             "a.v1",
         ),
+        // What fails around it says nothing about the other variables.
+        (
+            format!(
+                "def outer(v, T):\n    n = missing\n    def f():\n        {send}\n\nouter(1, 'a')\n"
+            ),
+            "a",
+        ),
         // The nearest one counts.
         (
             format!(
@@ -163,9 +170,38 @@ fn a_nested_function_sets_the_variable() {
         );
         assert_eq!(sent(&code), expected, "{code}");
     }
-    let own =
-        "def outer(v):\n    t = 'a'\n    def f():\n        t = 'b'\n    producer.send(t, v)\n";
-    assert_eq!(sent(own), ["a"]);
+    for (nested, expected) in [
+        ("def f():\n        nonlocal t\n        t += '.x'", "?{t}"),
+        (
+            "def f():\n        nonlocal t\n        t, n = read()",
+            "?{t}",
+        ),
+        (
+            "def f():\n        nonlocal t\n        for t in v: pass",
+            "?{t}",
+        ),
+        // Another variable `t`.
+        ("def f():\n        t = 'x'", "a"),
+        (
+            "def f():\n        t = 'x'\n        def g():\n            nonlocal t\n            t = 'y'",
+            "a",
+        ),
+        (
+            "def f(t):\n        def g():\n            nonlocal t\n            t = 'y'",
+            "a",
+        ),
+    ] {
+        let code = format!("def outer(v):\n    t = 'a'\n    {nested}\n    producer.send(t, v)\n");
+        assert_eq!(sent(&code), [expected], "{code}");
+    }
+    for nested in [
+        "class C:\n        def f(self):\n            nonlocal t\n            t = 'b'",
+        "def f():\n        def g():\n            nonlocal t\n            t = 'b'",
+        "@deco\n    def f():\n        nonlocal t\n        t = 'b'",
+    ] {
+        let code = format!("def outer(v):\n    t = 'a'\n    {nested}\n    producer.send(t, v)\n");
+        assert_eq!(sent(&code), ["a", "b"], "{code}");
+    }
 }
 
 /// `a and b` gives `b` or something false, which is no topic.

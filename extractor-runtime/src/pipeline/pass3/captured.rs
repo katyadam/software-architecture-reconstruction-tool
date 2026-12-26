@@ -6,7 +6,7 @@ use models::{ParsedCallable, ir::ast::NestedRef};
 const MAX_DEPTH: usize = 8;
 
 /// The function around the function `hash`, and what it knows of that.
-pub(super) fn function_around<'c>(
+fn function_around<'c>(
     hash: &str,
     callables: &'c [ParsedCallable],
 ) -> Option<(&'c ParsedCallable, &'c NestedRef)> {

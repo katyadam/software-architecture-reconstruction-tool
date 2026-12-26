@@ -106,7 +106,9 @@ fn parse_statement(
         "for_statement" | "while_statement" if in_function(child) => {
             stmts.extend(parse_loop(child, source, scope_vars));
         }
-        "function_definition" | "decorated_definition" if in_function(child) => {
+        "function_definition" | "decorated_definition" | "class_definition"
+            if in_function(child) =>
+        {
             stmts.extend(set_by_nested(child, source, scope_vars));
         }
         "match_statement" if in_function(child) => {

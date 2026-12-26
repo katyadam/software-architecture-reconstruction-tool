@@ -254,6 +254,11 @@ fn values_passed_to_the_function_around() {
             &["http://b/items", "http://c/items"],
         ),
         (outer.clone(), &["{BASE}/items"]),
+        // No URL with a part of each.
+        (
+            "def outer(b):\n    def inner(p):\n        requests.get(b + p)\n    inner('/items')\n\nouter('http://b')\n".to_string(),
+            &["{b}/items"],
+        ),
         (
             format!("{deco}@outer('http://b')\ndef go():\n    pass\n"),
             &["http://b/items"],

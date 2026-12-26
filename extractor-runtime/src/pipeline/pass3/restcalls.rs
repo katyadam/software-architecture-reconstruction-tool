@@ -127,8 +127,8 @@ fn evaluate_file_restcalls<'a>(
         .collect()
 }
 
-/// The results with the values that callers of `function` and of those around it pass, and without
-/// if they are no URL.
+/// The results with the values that callers of the function `hash` pass, else with those that callers
+/// of a function around it pass, and without if they are no URL.
 fn passed_on<'a>(
     (file, hash): (&'a TypedFileRecord, &str),
     objects: &[MadeObject],
@@ -150,9 +150,17 @@ fn passed_on<'a>(
     };
     let around = functions_around(hash, &file.callables);
     let around = around.map(|(outer, _)| outer.metadata.hash.as_str());
-    let results = std::iter::once(hash)
-        .chain(around)
-        .flat_map(|function| passed.follow((file, function), objects, &[], &evaluate_with));
+    let mut results = passed.follow((file, hash), objects, &[], &evaluate_with);
+    for function in around {
+        // ponytail: values of one function only, as those of two need not belong together.
+        if results.iter().any(|((_, is_passed), _)| *is_passed) {
+            break;
+        }
+        let found = passed.follow((file, function), objects, &[], &evaluate_with);
+        if !found.is_empty() {
+            results = found;
+        }
+    }
     let mut found = Vec::new();
     for ((call, is_passed), routes) in results {
         let Some(call) = settled(call) else {

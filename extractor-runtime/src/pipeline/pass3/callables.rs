@@ -254,19 +254,18 @@ impl<'a> FileEvaluation<'a> {
                 offset: nested.start.saturating_sub(outer.ast.start),
                 runs_later: true,
             });
-            let outer = &outer.metadata;
-            let context = self.context(&names);
-            let result = match variant.filter(|v| v.metadata.hash == outer.hash) {
-                Some(variant) => SymbolicEvaluator::eval_function(
-                    &outer.hash,
-                    variant,
-                    &context,
-                    &names,
-                    site,
-                    &[],
-                ),
-                None => self.evaluate(&outer.name, &outer.hash, &names, site, &[]),
+            let hash = &outer.metadata.hash;
+            let variant = variant.filter(|v| v.metadata.hash == *hash);
+            let function = variant
+                .or_else(|| self.callables.get(hash))
+                .unwrap_or(outer);
+            let evaluate = |tolerant| {
+                let mut context = self.context(&names);
+                context.tolerant = tolerant;
+                SymbolicEvaluator::eval_function(hash, function, &context, &names, site, &[])
             };
+            // What fails there says nothing about its other variables.
+            let result = evaluate(false).or_else(|_| evaluate(true));
             let mut found = result.map_or_else(|_| Env::new(), |result| result.final_env);
             for name in &nested.captured {
                 let value = found.remove(name).unwrap_or_default();
