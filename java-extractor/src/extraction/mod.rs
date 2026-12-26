@@ -8,7 +8,7 @@ use models::{
     },
 };
 use statix::parse_java;
-use tree_sitter::Parser;
+use tree_sitter::{Node, Parser};
 
 use crate::extraction::{
     assignments::map::get_assignments_map,
@@ -62,6 +62,14 @@ pub(crate) fn reject_deep_tree(tree: &tree_sitter::Tree) -> Result<(), Extractio
     Ok(())
 }
 
+/// The types of a file with their fields: the constants, and what changes or sets the others.
+fn file_types(root: Node, code: &str) -> models::ir::syntax::DeclaredTypes {
+    let mut types = declared_types(root, code);
+    fields::record_changes(root, code, &mut types);
+    spring_values::record(root, code, &mut types);
+    types
+}
+
 pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, ExtractionError> {
     let mut parser = Parser::new();
     parser
@@ -101,8 +109,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         callables.ok_or_else(|| ExtractionError::Process("Callables extraction failed".into()))?;
     let calls = calls.ok_or_else(|| ExtractionError::Process("Calls extraction failed".into()))?;
 
-    let mut declared_types = declared_types(tree.root_node(), code);
-    fields::record_changes(tree.root_node(), code, &mut declared_types);
+    let mut declared_types = file_types(tree.root_node(), code);
     declared_types.sent = message_edges::rabbitmq_payloads::sent(&tree, code);
     let mut route_facts = route_facts(&tree, code, &imports, &declared_types);
     qualify_own_constants(&mut endpoints, &mut route_facts, &declared_types);
@@ -122,6 +129,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         .collect();
 
     let raw_message_edges = message_edges::identify(&calls, &assignments, code, &tree, file_name);
+    let raw_message_edges = spring_values::name_settings(raw_message_edges, &declared_types);
 
     Ok(FileRecord {
         file_path: file_name.to_string(),

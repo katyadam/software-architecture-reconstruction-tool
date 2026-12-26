@@ -1,5 +1,6 @@
 use java_extractor::extraction::{
     calls::extractor::CallStatementsExtractor,
+    extract_syntactic,
     message_edges::{kafka::KafkaIdentificationStrategy, rabbitmq::RabbitMqIdentificationStrategy},
 };
 use models::{CommunicationProtocol, MessageDestinationKind, MessageRole};
@@ -123,16 +124,8 @@ class Messaging {
     }
 }
 "##;
-    let tree = get_tree(code);
-    let calls = CallStatementsExtractor.extract_parsed(code, &tree);
-    let strategy = KafkaIdentificationStrategy::new();
-    let mut edges = strategy.identify_from_calls(&calls, code, "Messaging.java");
-    edges.extend(
-        strategy
-            .identify_from_annotations(code, &tree, "Messaging.java")
-            .into_iter()
-            .map(Into::into),
-    );
+    let record = extract_syntactic(code, "Messaging.java").unwrap();
+    let edges = record.raw_message_edges;
 
     assert!(edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka
@@ -177,6 +170,7 @@ class Streams {
     }
 }
 "#;
+    let strategy = KafkaIdentificationStrategy::new();
     let fallback_edges = strategy.identify_stream_chain_outputs(&[], fluent_only, "Streams.java");
     assert!(fallback_edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::Kafka

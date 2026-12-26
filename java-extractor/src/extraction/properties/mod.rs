@@ -4,6 +4,7 @@
 //! shared files (`shared.rs`) sit under a module's own values.
 
 mod context_path;
+mod libraries;
 mod modules;
 mod parse;
 mod shared;
@@ -11,7 +12,7 @@ mod shared;
 pub use context_path::context_path;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use models::placeholders::{Properties, PropertyScopes};
 
@@ -29,6 +30,8 @@ pub(crate) struct ModuleProperties {
     pub files: Vec<String>,
     /// Config-server shared files served to this module.
     pub shared: Vec<String>,
+    /// Indexes of the modules it depends on, directly or not, and its own.
+    uses: BTreeSet<usize>,
 }
 
 /// Scopes for the project files `paths`, read from disk.
@@ -47,7 +50,16 @@ pub(crate) fn normalized(paths: &[PathBuf]) -> Vec<String> {
 /// Scopes for `paths`, reading build and resource files with `read`.
 pub fn scopes_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> PropertyScopes {
     let mut out = PropertyScopes::default();
-    for m in module_properties(paths, &read) {
+    let modules = module_properties(paths, &read);
+    let added = libraries::from_services(&modules);
+    let configured = modules.iter().filter(|m| !m.properties.is_empty());
+    let configured: Vec<String> = configured.map(|m| m.root.clone()).collect();
+    for (mut m, added) in modules.into_iter().zip(added) {
+        // Without properties it has those of the module around it.
+        let is_inside = |root: &String| root.is_empty() || Path::new(&m.root).starts_with(root);
+        if !m.properties.is_empty() || !configured.iter().any(is_inside) {
+            m.properties.extend(added);
+        }
         if !m.properties.is_empty() {
             out.add(&m.root, m.properties);
         }
@@ -79,7 +91,8 @@ pub(crate) fn module_properties(
     let own: Vec<Properties> = files.iter().map(|f| read_files(f, read)).collect();
     let mut out = Vec::new();
     for (i, files) in files.into_iter().enumerate() {
-        let props = classpath(i, &modules, &own, &mut BTreeSet::new());
+        let mut uses = BTreeSet::new();
+        let props = classpath(i, &modules, &own, &mut uses);
         let shared = shared::files_for(&served, paths, &props);
         let mut properties = read_files(&shared, read);
         properties.extend(props);
@@ -88,6 +101,7 @@ pub(crate) fn module_properties(
             properties,
             files,
             shared,
+            uses,
         });
     }
     out
@@ -192,5 +206,26 @@ mod tests {
         assert_eq!(s.resolve("p/order/src/main/java/A.java", "${k}"), "own");
         assert_eq!(s.resolve("p/common/src/main/java/C.java", "${k}"), "shared");
         assert_eq!(s.resolve("p/stock/src/main/java/S.java", "${t}"), "t");
+    }
+
+    #[test]
+    fn library_gets_only_what_its_services_agree_on() {
+        let app = |name: &str| format!("p/{name}/src/main/resources/application.yml");
+        let files = HashMap::from([
+            ("p/a/pom.xml".to_string(), pom("a", &["lib"])),
+            ("p/b/pom.xml".to_string(), pom("b", &["lib"])),
+            ("p/lib/pom.xml".to_string(), pom("lib", &[])),
+            (app("a"), "same: x\ndiffers: a\nonly: a\n".to_string()),
+            (app("b"), "same: x\ndiffers: b\n".to_string()),
+        ]);
+        let paths: Vec<String> = files.keys().cloned().collect();
+        let s = scopes_with(&paths, |p| files.get(p).cloned());
+        let file = "p/lib/src/main/java/L.java";
+        assert_eq!(s.resolve(file, "${same}"), "x");
+        assert_eq!(s.resolve(file, "${none:d}"), "d");
+        for raw in ["${differs}", "${differs:d}", "${only:d}"] {
+            assert!(!s.resolves(file, raw), "{raw}");
+        }
+        assert_eq!(s.resolve("p/b/src/main/java/B.java", "${only:d}"), "d");
     }
 }

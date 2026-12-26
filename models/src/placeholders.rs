@@ -1,7 +1,11 @@
 //! `${key}` and `${key:default}` placeholders, resolved per module scope.
 //! Language-neutral: adapters supply the scopes, nothing here knows a framework.
 
+mod secrets;
+
 use std::collections::BTreeMap;
+
+use secrets::{names_secret, without_secrets};
 
 /// Property key -> value.
 pub type Properties = BTreeMap<String, String>;
@@ -63,13 +67,17 @@ pub fn expand(raw: &str, properties: Option<&Properties>) -> String {
     expand_at(raw, properties, 0, &mut Missing::default())
 }
 
-/// Like `expand`, but a placeholder with neither value nor default stays: `${key}`.
+/// Like `expand`, but a placeholder with neither value nor default stays: `${key}`. What it
+/// fills in brings no user information or secret parameter of a URL.
 pub fn expand_known(raw: &str, properties: Option<&Properties>) -> String {
+    if !raw.contains(OPEN) {
+        return raw.to_string();
+    }
     let mut missing = Missing {
         keep: true,
         ..Missing::default()
     };
-    expand_at(raw, properties, 0, &mut missing)
+    without_secrets(&expand_at(raw, properties, 0, &mut missing))
 }
 
 /// Placeholders with neither value nor default.
@@ -134,12 +142,14 @@ fn lookup(
         keep: missing.keep,
     };
     let key = expand_at(key, properties, depth + 1, &mut unknown_key);
+    let is_secret = names_secret(&key);
+    let default = default.filter(|_| !is_secret);
     match properties.and_then(|p| p.get(key.trim())) {
-        Some(value) => {
+        Some(value) if !is_secret => {
             missing.any |= unknown_key.any;
             expand_at(value, properties, depth + 1, missing)
         }
-        None => match default {
+        _ => match default {
             Some(d) => expand_at(d, properties, depth + 1, missing),
             None => {
                 missing.any = true;
@@ -213,6 +223,49 @@ mod tests {
         let got = |raw: &str| expand_known(raw, Some(&p));
         assert_eq!(got("${url}/x"), "http://${HOST}:80/x");
         assert_eq!(got("${a.${b}}"), "${a.${b}}");
+    }
+
+    #[test]
+    fn secrets_have_no_value() {
+        for key in "api.key api-key apiKey API_KEY app.secret.value db.passwd x.pwd db.pass authToken my.credentials signing-key"
+            .split(' ')
+        {
+            let p = props(&[(key, "S3CRET"), ("b", &format!("x/${{{key}}}"))]);
+            let name = format!("${{{key}}}");
+            assert_eq!(expand_known(&name, Some(&p)), name);
+            assert_eq!(expand_known("${b}", Some(&p)), format!("x/{name}"));
+            assert_eq!(expand_known(&format!("${{{key}:S3CRET}}"), None), name);
+        }
+        let p = props(&[
+            ("routing.key", "a"),
+            ("routing-key", "b"),
+            ("u", "http://me:S3@h:80/x"),
+        ]);
+        let got = |raw: &str| expand_known(raw, Some(&p));
+        assert_eq!(
+            got("${routing.key} ${routing-key} ${u}"),
+            "a b http://h:80/x"
+        );
+        for (raw, expected) in [
+            ("http://me:${pwd}@h", "http://h"),
+            ("http://${routing.key}/a@b", "http://a/a@b"),
+            (
+                "http://${routing.key}:1,http://me:x@b",
+                "http://a:1,http://b",
+            ),
+            ("me:x@${routing.key}", "a"),
+            (
+                "http://a/${routing.key}?token=x&b=token",
+                "http://a/a?token=&b=token",
+            ),
+            ("api_key=x&b=${routing.key}", "api_key=&b=a"),
+            (
+                "${spring.cloud.stream.bindings.token-out-0.destination:t}",
+                "t",
+            ),
+        ] {
+            assert_eq!(got(raw), expected);
+        }
     }
 
     #[test]

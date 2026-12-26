@@ -17,7 +17,7 @@ use super::{
     },
     variable_types::DeclaredTypes,
 };
-use crate::extraction::{fields::descendants, spring_values::value_placeholders};
+use crate::extraction::fields::descendants;
 
 const RECORD: &[(&str, &str)] = &[(PRODUCER_RECORD_MARKER, APACHE_KAFKA_PACKAGE_MARKER)];
 const HEADERS: &[(&str, &str)] = &[("KafkaHeaders", SPRING_KAFKA_PACKAGE_MARKER)];
@@ -40,13 +40,12 @@ pub(super) fn identify(
     }
     let root = tree.root_node();
     let declared = DeclaredTypes::from_tree(root, code);
-    let placeholders = value_placeholders(code);
     let producers = calls.iter().filter_map(|call| {
         let span = &call.call_span;
         let (start, end) = (span.start_byte as usize, span.end_byte as usize);
         let node = root.descendant_for_byte_range(start, end)?;
         let topic = topic(node, call, code, &declared)?;
-        let edge = topic_producer(topic, &placeholders, &call.metadata, file_path);
+        let edge = topic_producer(topic, &call.metadata, file_path);
         Some(Sited::at(call, edge))
     });
     producers.collect()

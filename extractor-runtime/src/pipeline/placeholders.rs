@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use models::ir::evaluted::EvaluatedIR;
 use models::ir::syntax::FileRecord;
-use models::placeholders::{OPEN, PropertyScopes};
+use models::placeholders::{OPEN, PropertyScopes, expand_known};
 use models::{DestinationField, MessageEdge, UnresolvedField};
 
 /// Scopes for the project files `paths`, read from disk.
@@ -27,15 +27,17 @@ pub fn scopes_in_memory(files: &[(String, String)]) -> PropertyScopes {
     })
 }
 
-/// Completes message edges and endpoints that depend on the configuration of their module, and
-/// removes those that it does not bind or serve.
+/// Completes values, message edges and endpoints that depend on the configuration of their module,
+/// and removes the edges and endpoints that it does not bind or serve.
 pub fn bind_configuration(records: &mut [FileRecord], scopes: &PropertyScopes) {
+    java_extractor::extraction::spring_values::bind(records, scopes);
     java_extractor::extraction::endpoints::spring_data_rest::bind(records, scopes);
     java_extractor::extraction::message_edges::stream_bindings::bind(records, scopes);
 }
 
 /// Rewrites every message edge's destination fields in its file's scope.
-/// A placeholder without a value becomes its default or, marked as unresolved, its bare key.
+/// A placeholder without a value becomes its default or stays, marked as unresolved: its key is
+/// no topic.
 pub fn resolve_message_edges(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
     for edge in &mut ir.message_edges {
         java_extractor::extraction::message_edges::stream_bindings::bridge(edge);
@@ -45,12 +47,13 @@ pub fn resolve_message_edges(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
 
 fn resolve_edge(edge: &mut MessageEdge, scopes: &PropertyScopes) {
     let file = edge.file_path.clone();
-    edge.destination = scopes.resolve(&file, &edge.destination);
+    let resolve = |raw: &str| expand_known(raw, scopes.scope(&file));
+    edge.destination = resolve(&edge.destination);
     for field in DestinationField::ALL {
         let Some(raw) = edge.field(field).filter(|v| v.contains(OPEN)) else {
             continue;
         };
-        let value = scopes.resolve(&file, raw);
+        let value = resolve(raw);
         let resolved = scopes.resolves(&file, raw);
         // Around other source text a placeholder does not tell the whole value.
         let whole = raw.starts_with(OPEN) && raw.ends_with('}');
@@ -135,7 +138,7 @@ mod tests {
             .collect();
         let want = vec![
             ("t_order", Some("t_order"), true),
-            ("topic.name.order", Some("topic.name.order"), false),
+            ("${topic.name.order}", Some("${topic.name.order}"), false),
         ];
         assert_eq!(got, want);
     }
