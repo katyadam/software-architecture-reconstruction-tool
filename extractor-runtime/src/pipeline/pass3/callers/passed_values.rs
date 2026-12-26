@@ -8,7 +8,7 @@ use std::{
 };
 
 use models::{
-    Argument, ParsedCallStatement, ParsedCallable, RestCall,
+    Argument, ParsedCallable, RestCall,
     ir::{
         language_rules::CallIn,
         origins::{Files, add},
@@ -243,7 +243,7 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         };
         let evaluate = |object: &Object, variant: Option<&ParsedCallable>| {
             let values = texts.values(object, variant).into_iter();
-            let on = object_of(call, object);
+            let on = object_of((file, call), object);
             values.map(|values| (values, on.clone())).collect()
         };
         let mut found = self.follow((file, &hash), &objects, around, &evaluate);
@@ -348,13 +348,9 @@ fn parameters_that_matter<T: PartialEq>(
 
 /// What `call` tells of the object that it runs a method on: `client.base` is `self.base` there.
 /// `seen`: the names where the call is.
-fn object_of(call: &ParsedCallStatement, seen: &Object) -> Object {
-    let Some((receiver, _)) = call.metadata.function_name.rsplit_once('.') else {
+fn object_of((file, call): CallIn, seen: &Object) -> Object {
+    let Some(receiver) = rules(file.language).receiver(&call.metadata.function_name) else {
         return Object::new();
-    };
-    let receiver = match receiver == "super" || receiver.starts_with("super(") {
-        true => "self",
-        false => receiver,
     };
     let own = seen.iter().filter_map(|(name, values)| {
         let attribute = name.strip_prefix(receiver)?.strip_prefix('.')?;

@@ -72,6 +72,7 @@ fn urls_from_settings() {
             known,
         ),
         (with_field("${app.login}"), known),
+        (constructor("h = \"x\"; base = h;"), "x/items"),
         // Not sure, not known, or secret.
         (with_field("${app.password}"), "{base}/items"),
         (with_field("${app.password:http://beta:80}"), "{base}/items"),
@@ -80,7 +81,6 @@ fn urls_from_settings() {
         (with_field("me:S3CRET@${app.host}"), "beta/items"),
         (constructor("if (p > 1) { base = h; }"), "{base}/items"),
         (constructor("base = h.trim();"), "{base}/items"),
-        (constructor("h = \"x\"; base = h;"), "{base}/items"),
         (constructor("base = p + p;"), "{base}/items"),
         (constructor("other.base = h;"), "{base}/items"),
         (constructor("base = h; base = \"x\" + h;"), "{base}/items"),

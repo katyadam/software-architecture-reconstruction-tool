@@ -42,7 +42,7 @@ const SELECTORS: &[&str] = &[
 const UNKNOWN: &str = "$value";
 
 /// Rewrites the lookups and constants of one method.
-pub(super) struct ServiceLookups<'a> {
+pub(in crate::extraction) struct ServiceLookups<'a> {
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
     index: &'a TypeIndex<'a>,

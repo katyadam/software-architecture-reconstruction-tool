@@ -5,7 +5,8 @@ mod secrets;
 
 use std::collections::BTreeMap;
 
-use secrets::{names_secret, without_secrets};
+pub use secrets::names_secret;
+use secrets::without_secrets;
 
 /// Property key -> value.
 pub type Properties = BTreeMap<String, String>;

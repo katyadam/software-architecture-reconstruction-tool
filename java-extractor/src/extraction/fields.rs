@@ -11,6 +11,7 @@ use crate::extraction::{
         annotations::{get_annotations_from_modifiers, is_named},
         declaring_type::{TYPE_KINDS, enclosing_type, type_path},
     },
+    generated_constructors,
 };
 
 /// Annotations that leave a field alone. Any other can inject a value (`@Value`, `@Autowired`,
@@ -35,10 +36,11 @@ const SETTERS: &[&str] = &[
     "@ConfigurationProperties",
     "@Setter",
     "@Data",
-    "@AllArgsConstructor",
     "@Builder",
     "@SuperBuilder",
 ];
+
+const ALL_ARGUMENTS: &str = "@AllArgsConstructor";
 
 /// Parts of a type that hold local variables or the fields of an anonymous class.
 const MEMBERS: &[&str] = &[
@@ -72,6 +74,7 @@ pub fn record_changes(root: Node, code: &str, types: &mut DeclaredTypes) {
         let path = format!("{}.{name}", type_path(*component, code));
         types.assigned.insert(path);
     }
+    generated_constructors::record(&nodes, code, types);
     let bound = bound_names(&nodes, code);
     for target in nodes.iter().filter_map(|n| assigned_target(*n)) {
         record_assignment(target, code, &declared, &bound, types);
@@ -98,16 +101,23 @@ fn record_field(field: Node, code: &str, types: &mut DeclaredTypes) -> Vec<(Stri
     };
     let is_final = has_modifier(field, "final");
     // The compiler puts the value of a final field where the field is read.
-    let is_set = !is_final
+    let has_setter = |names: &[&str]| {
+        !has_modifier(field, "static")
+            && has_annotation(owner, code, |a| names.iter().any(|s| is_named(a, s)))
+    };
+    let is_reset = !is_final
         && (has_annotation(field, code, |a| !HARMLESS.iter().any(|h| is_named(a, h)))
-            || !has_modifier(field, "static")
-                && has_annotation(owner, code, |a| SETTERS.iter().any(|s| is_named(a, s))));
+            || has_setter(SETTERS));
+    let is_set = is_reset || !is_final && has_setter(&[ALL_ARGUMENTS]);
     let mut declared = Vec::new();
     for declarator in field.children_by_field_name("declarator", &mut field.walk()) {
         let name = field_text(declarator, "name", code);
         let path = format!("{}.{name}", type_path(owner, code));
         if is_set || declarator.child_by_field_name("value").is_none() {
             types.assigned.insert(path.clone());
+        }
+        if is_reset {
+            types.reset.insert(path.clone());
         }
         let is_private = has_modifier(field, "private");
         if !is_private && !is_final {
@@ -146,30 +156,41 @@ fn record_assignment(
     };
     let own = format!("{}.{name}", type_path(target, code));
     let field = declared.get(&own).filter(|_| matches!(object, "" | "this"));
+    let is_bound = object.is_empty()
+        && outermost_member(target)
+            .and_then(|m| bound.get(&m.id()))
+            .is_some_and(|names| names.contains(name));
     // An anonymous class can inherit another field of the name.
     if let (Some(is_final), Some(_)) = (field, enclosing_type(target)) {
         // A local variable of the name counts as the field.
         if !is_final {
+            if !is_bound && !is_in_constructor(target) {
+                types.reset.insert(own.clone());
+            }
             types.assigned.insert(own);
         }
         return;
     }
-    let is_local = object.is_empty()
-        && field.is_none()
-        && outermost_member(target)
-            .and_then(|m| bound.get(&m.id()))
-            .is_some_and(|names| names.contains(name));
-    if !is_local {
+    if !(is_bound && field.is_none()) {
         // The field of an outer class, a superclass or any other object.
         let nested = format!(".{name}");
         let same_name = declared
             .iter()
             .filter(|(path, is_final)| !**is_final && path.ends_with(&nested));
-        types
-            .assigned
-            .extend(same_name.map(|(path, _)| path.clone()));
+        let same_name: Vec<_> = same_name.map(|(path, _)| path.clone()).collect();
+        types.reset.extend(same_name.iter().cloned());
+        types.assigned.extend(same_name);
         types.assigned.insert(name.to_string());
     }
+}
+
+/// Does `node` run in a constructor, and not later in a lambda or an inner class?
+fn is_in_constructor(node: Node) -> bool {
+    let around = std::iter::successors(node.parent(), |n| n.parent());
+    let mut around = around.filter(|n| MEMBERS.contains(&n.kind()) && n.kind() != "block");
+    around
+        .next()
+        .is_some_and(|n| n.kind() == "constructor_declaration")
 }
 
 /// `x` of `x = ..`, `x += ..` and `x++`.
@@ -265,11 +286,15 @@ pub(super) fn modifiers(declaration: Node) -> Option<Node> {
         .find(|c| c.kind() == "modifiers")
 }
 
-fn has_modifier(declaration: Node, modifier: &str) -> bool {
+pub(super) fn has_modifier(declaration: Node, modifier: &str) -> bool {
     modifiers(declaration).is_some_and(|m| m.children(&mut m.walk()).any(|c| c.kind() == modifier))
 }
 
-fn has_annotation(declaration: Node, code: &str, is_wanted: impl Fn(&str) -> bool) -> bool {
+pub(super) fn has_annotation(
+    declaration: Node,
+    code: &str,
+    is_wanted: impl Fn(&str) -> bool,
+) -> bool {
     let written = modifiers(declaration).map(|m| get_annotations_from_modifiers(m, code));
     written.unwrap_or_default().iter().any(|a| is_wanted(a))
 }

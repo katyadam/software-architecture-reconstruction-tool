@@ -10,7 +10,7 @@ use models::{
         project::Sited,
         syntax::{DeclaredTypes, FileRecord, Setting},
     },
-    placeholders::{OPEN, Properties, PropertyScopes, expand_known},
+    placeholders::{OPEN, Properties, PropertyScopes, expand_known, names_secret},
 };
 use statix::strings::{split_concat, unquote};
 use tree_sitter::Node;
@@ -301,9 +301,17 @@ pub fn bind(records: &mut [FileRecord], scopes: &PropertyScopes) {
 /// `text` with the values of its placeholders. `None` also for a loopback or public host: it says
 /// where a local run or the world finds a service, so only the path tells which one it is.
 fn known_value(text: &str, properties: Option<&Properties>, file: &str) -> Option<String> {
-    let value = expand_known(text, properties);
+    Some(expand_known(text, properties)).filter(|value| tells_service(value, file))
+}
+
+/// Can `text`, the value of a field or parameter `name`, be the one of a URL or destination?
+pub(super) fn is_usable(name: &str, text: &str, file: &str) -> bool {
+    !names_secret(name) && tells_service(text, file)
+}
+
+fn tells_service(value: &str, file: &str) -> bool {
     let url = match value.contains("://") {
-        true => value.clone(),
+        true => value.to_string(),
         false => format!("http://{value}"),
     };
     let is_source =
@@ -316,5 +324,5 @@ fn known_value(text: &str, properties: Option<&Properties>, file: &str) -> Optio
     let authority = value.rsplit("://").next().and_then(|a| a.split('/').next());
     let port = authority.and_then(|a| a.rsplit_once(':'));
     let has_secret = value.contains('@') && port.is_some_and(|(_, p)| p.parse::<u16>().is_err());
-    (!is_source && !is_elsewhere && !has_secret).then_some(value)
+    !is_source && !is_elsewhere && !has_secret
 }
