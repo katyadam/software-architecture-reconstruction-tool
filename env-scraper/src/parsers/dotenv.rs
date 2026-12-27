@@ -86,7 +86,7 @@ impl Parser for DotEnvParser {
 fn without_comment(value: &str) -> &str {
     let quote = value.trim_start().chars().next();
     let quote = quote.filter(|c| matches!(c, '"' | '\''));
-    match value.split_once(" #") {
+    match value.split_once(" #").or(value.split_once("\t#")) {
         Some((value, _)) if quote.is_none_or(|q| value.trim_end().ends_with(q)) => value,
         _ => value,
     }
@@ -140,6 +140,7 @@ mod tests {
     fn comment_after_a_value() {
         for (text, value) in [
             ("K=b # c", "b"),
+            ("K=b\t# c", "b"),
             ("K=\"b\" # c", "b"),
             ("K=\"b # c\"", "b # c"),
             ("K= # c", ""),

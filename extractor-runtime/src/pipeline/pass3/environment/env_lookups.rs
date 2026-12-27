@@ -3,14 +3,14 @@
 //! Values go into the per-file attributes under `statix::env_lookup` keys, where the
 //! symbolic evaluation and the message pass find them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use env_scraper::ScopedEnv;
 use models::ir::{
     ast::Expr,
     project::{ProjectIR, TypedFileRecord},
 };
-use statix::env_lookup::{ENV_READ, EnvUse, hole, is_env_key, key, stand_in_key, unknown_key};
+use statix::env_lookup::{ENV_READ, EnvUse, hole, is_env_key, key, unknown_key};
 
 use crate::pipeline::pass3::{
     environment::{
@@ -42,7 +42,7 @@ pub fn bind(
         .map(|(name, value)| (name.clone(), Some(value.clone())))
         .collect();
     // Files of one directory read the same values.
-    let mut by_dir: HashMap<&str, (Variables, HashSet<&str>)> = HashMap::new();
+    let mut by_dir: HashMap<&str, (Variables, BTreeSet<&str>)> = HashMap::new();
     for file in &project_ir.files {
         let path = file.file_path.as_str();
         // Shared code runs in several services: even a default may be wrong there.
@@ -58,10 +58,9 @@ pub fn bind(
         let bucket = attrs.entry(file.file_path.clone()).or_default();
         bucket.insert(ENV_READ.to_string(), String::new());
         set(bucket, variables);
-        let stand_ins = stand_ins
-            .iter()
-            .map(|name| (stand_in_key(name), String::new()));
-        bucket.extend(stand_ins);
+        for name in stand_ins.iter() {
+            bucket.insert(statix::env_lookup::stand_in_key(name), String::new());
+        }
     }
     let mut launched = launched(attrs, project_ir, external_constants, scraped);
     for file in &project_ir.files {
@@ -100,7 +99,7 @@ fn set(bucket: &mut HashMap<String, String>, variables: &Variables) {
     for (name, value) in variables {
         bucket.remove(&key(name));
         bucket.remove(&unknown_key(name));
-        bucket.remove(&stand_in_key(name));
+        bucket.remove(&statix::env_lookup::stand_in_key(name));
         match value {
             Some(value) => bucket.insert(key(name), value.clone()),
             None => bucket.insert(unknown_key(name), String::new()),

@@ -11,30 +11,32 @@ use crate::discovery::OPEN_PRIORITY;
 /// Bounds values that repeat each other, and nested defaults.
 const MAX_LENGTH: usize = 4096;
 
-/// Values of the file, `None` while a variable in them is open.
-type Known = HashMap<String, Option<String>>;
-
 /// Fills in what the other `entries` of the file say, in any order. A value that stays open is
 /// kept as written, with a lower priority. `is_literal`: in single quotes.
 pub fn expand_all(entries: &mut [EnvEntry], is_literal: &[bool]) {
-    let mut known: Known = entries.iter().map(|e| (e.name.clone(), None)).collect();
+    // `None` while a variable in the value is open.
+    let mut known: HashMap<_, _> = entries.iter().map(|e| (e.name.clone(), None)).collect();
     let mut open: Vec<usize> = (0..entries.len()).collect();
     let mut before = usize::MAX;
     while open.len() < before {
         before = open.len();
         open.retain(|&at| {
+            // As in a shell, the last value of a name counts.
+            let is_last = entries[at + 1..].iter().all(|e| e.name != entries[at].name);
             let EnvEntry { name, value, .. } = &mut entries[at];
             let expanded = match value.contains('$') {
+                true if value.len() > MAX_LENGTH => None,
                 true if is_literal[at] => Some(value.clone()).filter(|v| !v.contains(OPEN)),
                 // User information of a URL may be secret.
                 true => expand(&without_secrets(value), name, &known).map(|v| without_secrets(&v)),
                 false => Some(value.clone()),
             };
-            let Some(expanded) = expanded else {
+            let Some(expanded) = expanded.filter(|value| !lacks_host(value)) else {
                 return true;
             };
-            let of_name = known.entry(name.clone()).or_default();
-            of_name.get_or_insert_with(|| expanded.clone());
+            if is_last {
+                known.insert(name.clone(), Some(expanded.clone()));
+            }
             *value = expanded;
             false
         });
@@ -45,10 +47,7 @@ pub fn expand_all(entries: &mut [EnvEntry], is_literal: &[bool]) {
 }
 
 /// `text` in the value of `own`. `None` if a variable stays open.
-fn expand(text: &str, own: &str, known: &Known) -> Option<String> {
-    if text.len() > MAX_LENGTH {
-        return None;
-    }
+fn expand(text: &str, own: &str, known: &HashMap<String, Option<String>>) -> Option<String> {
     let mut out = String::new();
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('$') {
@@ -74,15 +73,15 @@ fn expand(text: &str, own: &str, known: &Known) -> Option<String> {
         match value {
             Some(value) => out.push_str(&value),
             // The host is what tells the service.
-            None if is_port(&out, tail) => {
-                out.push_str(&rest[before.len()..rest.len() - tail.len()]);
+            None if is_port(&out, name, tail) => {
+                out.push_str(&rest[before.len()..rest.len() - tail.len()])
             }
             None => return None,
         }
         rest = tail;
     }
     out.push_str(rest);
-    (out.len() <= MAX_LENGTH && !lacks_host(&out)).then_some(out)
+    (out.len() <= MAX_LENGTH).then_some(out)
 }
 
 /// Name, default and end of the variable whose `$` stands before `text`. A command, or a brace
@@ -105,11 +104,12 @@ fn lacks_host(value: &str) -> bool {
     value.ends_with("://") || value.contains("://:") || value.contains(":///")
 }
 
-/// Is what stands between `before` and `after` the port of a host other than this one?
-fn is_port(before: &str, after: &str) -> bool {
+/// Is the variable `name` between `before` and `after` the port of a host other than this one?
+fn is_port(before: &str, name: &str, after: &str) -> bool {
     let url = format!("http://{}", before.rsplit("://").next().unwrap_or(before));
     before.ends_with(':')
-        && (after.is_empty() || after.starts_with('/'))
+        && (before.contains("://") || name.contains("PORT"))
+        && (after.is_empty() || after.starts_with(['/', ',']))
         && !host_of(&url).is_empty()
         && !is_reflexive(&url, &[], &[])
 }
@@ -145,7 +145,9 @@ mod tests {
             ("E=\nU=http://b:80$E/x", "http://b:80/x"),
             ("H=b # c\nU=http://$H:80", "http://b:80"),
             ("H=b\nU=${H:?no}", "b"),
-            ("U=b:${PORT}", "b:${PORT}"),
+            ("U=b:${PORT},c:${PORT}", "b:${PORT},c:${PORT}"),
+            ("U=${S:-http://}b", "http://b"),
+            ("H=a\nU=http://$H\nH=$B\nB=b", "http://b"),
             ("U='a$H'\nH=b", "a$H"),
             ("U=http://b:${PORT}/x", "http://b:${PORT}/x"),
             ("PASSWORD=x\nU=http://me:${PASSWORD}@b:80", "http://b:80"),
@@ -166,6 +168,7 @@ mod tests {
             "$(hostname)",
             "${H:?no}",
             "${H",
+            "orders:${ENV}",
             "${B#x}",
             "http://${E}:80",
             "http://${E}/x",

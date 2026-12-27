@@ -108,11 +108,14 @@ fn is_example(name: &str) -> bool {
 }
 
 /// Also `example.env`, `.env.test` and `.env.test.local`. `sample.env` is often the only file
-/// with the values of a service, so it counts as a real one.
+/// with the values of a service, so it counts as a real one, as does `test-runner.env`.
 fn is_example_or_test(name: &str) -> bool {
-    let mut words = name.split(['.', '_', '-']);
     let is_kind = |word| matches!(word, "example" | "template" | "dist" | "test" | "tests");
-    is_example(name) || words.any(is_kind)
+    let mut words = name.split(['.', '_', '-']);
+    match name.starts_with(".env") {
+        true => is_example(name) || words.any(is_kind),
+        false => words.rev().nth(1).is_some_and(is_kind),
+    }
 }
 
 /// Compute the merge priority for a discovered dotenv file.
@@ -158,12 +161,17 @@ mod tests {
     fn example_and_test_files_come_last() {
         for name in
             ".env.example .env.sample .env.template .env.dist example.env .env.test test.env \
-            .env.test.local .env_example"
+            .env.test.local .env_example integration-test.env"
                 .split_whitespace()
         {
             assert_eq!(dotenv_priority(Path::new(name)), EXAMPLE_PRIORITY, "{name}");
         }
-        for name in [".env.latest", "sample.env", "contest.env"] {
+        for name in [
+            ".env.latest",
+            "sample.env",
+            "contest.env",
+            "test-runner.env",
+        ] {
             assert!(dotenv_priority(Path::new(name)) > OPEN_PRIORITY, "{name}");
         }
     }

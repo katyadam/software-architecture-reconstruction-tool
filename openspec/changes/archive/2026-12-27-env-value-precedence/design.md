@@ -20,6 +20,8 @@
 - A default in a gateway configuration, `${URL:http://b}`, is still replaced by an example or open value: the forms of defaults differ there.
 - An example value that code passes to a container it launches counts as a real one in that container.
 - A compose block whose build context has a variable is treated like one without a context.
+- An open value of the service hides a real one further up, as before, so the default in the code counts.
+- A variable is filled in from its file even if a manifest or a user constant sets it to something else.
 - `sample.env` counts as a real file: projects often have no other one.
 - A folder of a service that runs from an image without a context, with code of its own, no longer reads that block.
 

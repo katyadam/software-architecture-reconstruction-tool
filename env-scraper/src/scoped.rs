@@ -2,7 +2,7 @@
 //! service reads its own value and not a same-named one of another service.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use models::configuration::ServiceDescription;
@@ -112,9 +112,9 @@ impl ScopedEnv {
 
     /// Names whose value in `lookups` only counts where the code has no default. What a
     /// manifest sets is no such value.
-    pub fn stand_ins(&self, file: &str) -> HashSet<&str> {
+    pub fn stand_ins(&self, file: &str) -> BTreeSet<&str> {
         let own = self.in_scope(file, false).into_iter();
-        let mut names: HashSet<&str> = own.filter(|o| o.stands_in).map(|o| o.name).collect();
+        let mut names: BTreeSet<&str> = own.filter(|o| o.stands_in).map(|o| o.name).collect();
         names.retain(|name| !self.deployment.of_file(file).any(|(set, _)| set == name));
         names
     }
@@ -551,13 +551,9 @@ mod tests {
                 ("p/a/.env", "TEST=x"),
             ],
         );
-        let names = |file: &str| {
-            let mut names: Vec<_> = env.stand_ins(file).into_iter().collect();
-            names.sort();
-            names
-        };
-        assert_eq!(names("p/z/src/s.py"), ["EXAMPLE", "OPEN", "TEST"]);
-        assert!(names("p/a/src/s.py").is_empty());
+        let names = env.stand_ins("p/z/src/s.py");
+        assert_eq!(names, BTreeSet::from(["EXAMPLE", "OPEN", "TEST"]));
+        assert!(env.stand_ins("p/a/src/s.py").is_empty());
         assert_eq!(env.lookups("p/z/s.py")["BOTH"].as_deref(), Some("x"));
     }
 
