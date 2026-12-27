@@ -255,13 +255,14 @@ fn java_method_of_a_related_type() {
     assert_eq!(targets_of_files(&files), expected);
 }
 
-/// The generators know no method of a text, and drop an unknown value beside a known one.
+/// The generators do not know every method of a text, and drop an unknown value beside a known one.
 #[test]
 fn unsure_values_stay_holes() {
     let base = r#"String base(int n) { return "http://beta"; }
         String segment(String id) { if (id == null) { return "all"; } return id; }"#;
     for (url, expected) in [
-        ("base(n).concat(\"/items\")", "{base(n).concat(\"/items\")}"),
+        ("base(n).concat(\"/items\")", URL),
+        ("base(n).replace('a', 'b')", "{base(n).replace('a', 'b')}"),
         ("base(n).trim() + \"/items\"", URL),
         (
             "\"http://beta/items/\" + segment(id)",

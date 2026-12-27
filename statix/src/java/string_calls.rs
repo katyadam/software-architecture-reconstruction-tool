@@ -3,6 +3,7 @@
 
 use models::ir::ast::Expr;
 
+use super::uri_calls::built;
 use crate::expr::{concat_call, is_text};
 
 /// `String.format("http://a/%s", id)` as a concatenation of literals and arguments, and `url.trim()`
@@ -21,6 +22,9 @@ pub(super) fn as_concat(name: &str, receiver: Option<&Expr>, args: &[Expr]) -> O
             object => object.clone(),
         }],
         ("toString", []) if is_text(object) => vec![object.clone()],
+        // A variable can be of another type with such a method.
+        ("concat", [text]) if !matches!(object, Expr::Var(_)) => vec![object.clone(), text.clone()],
+        ("toUriString" | "toUri" | "toString", []) => built(object)?,
         _ => return None,
     };
     Some(concat_call(text))

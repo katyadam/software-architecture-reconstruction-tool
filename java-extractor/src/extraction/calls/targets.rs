@@ -3,7 +3,7 @@
 use std::{cell::OnceCell, collections::HashMap};
 
 use models::{
-    CallStatement, Callable, Namespace, Parameter, ParsedCallable,
+    CallStatement, Callable, Import, Namespace, Parameter, ParsedCallable,
     ir::{
         language::Language,
         language_rules::{CallIn, FindCalls},
@@ -78,10 +78,18 @@ impl<'a> Targets<'a> {
             .iter()
             .find(|f| f.file_path == caller.file_path)?;
         let own = own_type(caller, file);
+        // `import static a.T.name;`
+        let static_owner = |import: &Import| {
+            let owner = import.orig_module.rsplit_once('.')?.0;
+            let (file, path) =
+                resolve(owner, file, &self.index).filter(|_| import.codeword == call.name)?;
+            Some((file, declared(file, &path)?))
+        };
         let types: Vec<Type> = match call.object {
             // Also a method of a class around it.
             None => enclosing(own?)
                 .filter_map(|path| Some((file, declared(file, path)?)))
+                .chain(file.imports.iter().filter_map(static_owner))
                 .collect(),
             Some("this") => vec![(file, own?)],
             Some(object) => vec![self.type_of(object, caller, file)?],
