@@ -161,3 +161,126 @@ pub(super) fn only<'a>(
         ConstantName::Undeclared
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extraction::{constants::declaration, extract_syntactic};
+
+    const PATHS: &str = r#"public class Paths { public static final String P = "/items"; }"#;
+    const OTHER: &str = r#"interface Other { String P = "/other"; }"#;
+
+    /// Value of `name`, written in the class `User` or outside of it, with `User` in the package `p`
+    /// and each other type in `k`.
+    fn value(name: &str, class: Option<&str>, user: &str, others: &[&str]) -> Option<String> {
+        let user = format!("package p;\n{user}");
+        let mut files: Vec<TypedFileRecord> =
+            vec![extract_syntactic(&user, "s/p/User.java").unwrap().into()];
+        for (i, code) in others.iter().enumerate() {
+            let code = format!("package k;\n{code}");
+            let path = format!("s/k/{i}.java");
+            files.push(extract_syntactic(&code, &path).unwrap().into());
+        }
+        match declaration(name, class, &files[0], &files) {
+            ConstantName::Declared { value, .. } => Some(value.to_string()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn found_through_supertypes_in_javas_order() {
+        let child = "class Child extends Paths { }";
+        let own = r#"class Child extends Paths { static final String P = "/own"; }"#;
+        let private = r#"class Hidden { private static final String P = "/x"; }"#;
+        let user = "import k.*; class User { }";
+        for (name, user, others, expected) in [
+            ("Child.P", user, vec![PATHS, child], "/items"),
+            ("Child.P", user, vec![PATHS, own], "/own"),
+            (
+                "Child.P",
+                user,
+                vec![OTHER, "enum Child implements Other { ONE }"],
+                "/other",
+            ),
+            (
+                "Child.P",
+                user,
+                vec![
+                    OTHER,
+                    private,
+                    "class Child extends Hidden implements Other { }",
+                ],
+                "/other",
+            ),
+            (
+                "P",
+                "import k.*; class User extends Paths { }",
+                vec![PATHS],
+                "/items",
+            ),
+            (
+                "P",
+                "import static k.Child.P; class User { }",
+                vec![PATHS, child],
+                "/items",
+            ),
+            (
+                "P",
+                "import static k.Child.*; class User { }",
+                vec![PATHS, child],
+                "/items",
+            ),
+            // The inner class inherits it, which hides that of the outer one.
+            (
+                "P",
+                r#"import k.*; class Out { static final String P = "/out"; static class User extends Paths { } }"#,
+                vec![PATHS],
+                "/items",
+            ),
+        ] {
+            let class = if user.contains("Out") {
+                "Out.User"
+            } else {
+                "User"
+            };
+            let got = value(name, Some(class), user, &others);
+            assert_eq!(
+                got,
+                Some(format!("\"{expected}\"")),
+                "{name} {user} {others:?}"
+            );
+        }
+        let user = "import k.*; class User extends Paths { }";
+        assert_eq!(
+            value("P", None, user, &[PATHS]).as_deref(),
+            Some("\"/items\"")
+        );
+    }
+
+    #[test]
+    fn unclear_constant_is_undeclared() {
+        let open = "class Child extends Paths { static final String P; static { P = f(); } }";
+        for others in [
+            vec![
+                PATHS,
+                OTHER,
+                "class Child extends Paths implements Other { }",
+            ],
+            vec![PATHS, open],
+            vec![PATHS, "class Child extends lib.Paths { }"],
+            vec![
+                "class Paths { private static final String P = \"/x\"; }",
+                "class Child extends Paths { }",
+            ],
+            vec![
+                "class Paths extends Child { }",
+                "class Child extends Paths { }",
+            ],
+            // Only the package `p` sees that of `User`.
+            vec!["class Child extends p.User { }"],
+        ] {
+            let user = r#"import k.*; class User { static final String P = "/x"; }"#;
+            assert_eq!(value("Child.P", None, user, &others), None, "{others:?}");
+        }
+    }
+}

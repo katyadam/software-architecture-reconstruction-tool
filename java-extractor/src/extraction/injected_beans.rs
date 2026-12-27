@@ -108,3 +108,79 @@ fn is_optional(file: &TypedFileRecord) -> bool {
     let mut names = file.declared_types.mentioned.iter().map(|n| last_part(n));
     names.any(|name| name.starts_with("Conditional") || name == "Profile")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extraction::extract_syntactic;
+
+    const USER: &str = "@Service class User { private final Client client; }";
+    const IMPL: &str = "@Component class Impl implements Client { }";
+
+    /// The files, named after their types, that the bean `User` leads to.
+    fn beans(codes: &[(&str, &str)]) -> Vec<String> {
+        let client = ("Client", "interface Client { }");
+        let records = codes.iter().chain([&client]).map(|(name, code)| {
+            let code = format!("package p;\n{code}");
+            extract_syntactic(&code, &format!("{name}.java"))
+                .unwrap()
+                .into()
+        });
+        let records: Vec<TypedFileRecord> = records.collect();
+        let edges = bean_edges(&records.iter().collect::<Vec<_>>()).into_iter();
+        let edges = edges.filter(|(from, _)| from == "User.java");
+        edges.map(|(_, to)| to.replace(".java", "")).collect()
+    }
+
+    #[test]
+    fn the_only_bean_counts() {
+        let base = ("Base", "abstract class Base implements Client { }");
+        let below = ("Impl", "@Component class Impl extends Base { }");
+        let test = (
+            "src/test/java/Fake",
+            "@Component class Fake implements Client { }",
+        );
+        let own = ("User", USER);
+        assert_eq!(beans(&[own, ("Impl", IMPL)]), ["Impl"]);
+        assert_eq!(beans(&[own, base, below]), ["Impl"]);
+        assert_eq!(beans(&[own, ("Impl", IMPL), test]), ["Impl"]);
+    }
+
+    #[test]
+    fn no_guess_without_a_unique_bean() {
+        for (name, code) in [
+            ("Other", "@Component class Other implements Client { }"),
+            ("Other", "class Other implements Client { }"),
+            (
+                "Config",
+                "class Config { @Bean Client client() { return null; } }",
+            ),
+        ] {
+            assert!(
+                beans(&[("User", USER), ("Impl", IMPL), (name, code)]).is_empty(),
+                "{code}"
+            );
+        }
+        for code in [
+            "class Impl implements Client { }",
+            "@Profile(\"x\") @Component class Impl implements Client { }",
+            "@ConditionalOnProperty(\"x\") @Component class Impl implements Client { }",
+        ] {
+            assert!(
+                beans(&[("User", USER), ("Impl", code)]).is_empty(),
+                "{code}"
+            );
+        }
+        for user in [
+            "class User { private final Client client; }",
+            "@Service class User { private Client client = new Client() { }; }",
+            "@Service class User { void go(Client client) { } }",
+            "@Service class User implements Client { }",
+        ] {
+            assert!(
+                beans(&[("User", user), ("Impl", IMPL)]).is_empty(),
+                "{user}"
+            );
+        }
+    }
+}
