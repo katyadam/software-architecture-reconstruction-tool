@@ -155,6 +155,8 @@ fn local_group_with_the_name_of_a_package_router() {
 #[test]
 fn group_of_a_field() {
     let server = "type S struct{ e *gin.Engine }";
+    // Known limit, but it must end.
+    let own = "func load(e *Cache) {\n\tif ok {\n\t\te := e.Group(\"/shop\")\n\t\te.GET(\"/items\", h)\n\t}\n}";
     let group = |parameter: &str| {
         format!(
             "func load(s {parameter}) {{\n\tapi := s.e.Group(\"/shop\")\n\tv1 := api.Group(\"/v1\")\n\tv1.GET(\"/items\", h)\n}}"
@@ -162,6 +164,7 @@ fn group_of_a_field() {
     };
     check(&[
         (&[server, &group("*S")], &["GET /shop/v1/items"]),
+        (&[server, own], &[]),
         // Its field `e` may be anything.
         (&[server, &group("cache.Client")], &[]),
     ]);

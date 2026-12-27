@@ -29,7 +29,10 @@ pub(super) fn declared_origin<'a>(
                 let group = value?.child_by_field_name("function")?;
                 let method = node_text(group.child_by_field_name("field")?, code);
                 let parent = group.child_by_field_name("operand");
-                declared_origin(parent.filter(|_| method == "Group")?, code, assignments)
+                // `r := r.Group("/shop")` leads to itself.
+                let is_before = |p: &Node| p.start_byte() < receiver.start_byte();
+                let parent = parent.filter(|p| method == "Group" && is_before(p))?;
+                declared_origin(parent, code, assignments)
             }
             _ => None,
         };
@@ -49,11 +52,9 @@ pub(super) fn declared_origin<'a>(
 /// The value that makes the router `name`; for a group, the router that it is made from.
 fn declared<'a>(name: &str, assignments: &'a Assignments) -> Option<&'a str> {
     let value = |name: &str| {
-        let scope = Scope::Global;
-        let variable_name = router_key(name);
         let key = AssignmentKey {
-            scope,
-            variable_name,
+            scope: Scope::Global,
+            variable_name: router_key(name),
         };
         assignments.get(&key).map(|a| a.value.as_str())
     };
