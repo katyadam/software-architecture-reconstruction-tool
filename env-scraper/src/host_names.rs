@@ -5,6 +5,7 @@ use std::path::Path;
 
 use models::configuration::ServiceDescription;
 use models::interaction_kind::host_of;
+use models::ir::language::Language;
 use serde_yaml::Value;
 
 use crate::kubernetes::Deployment;
@@ -45,6 +46,20 @@ pub(crate) fn blocks(path: &Path, text: &str) -> Vec<Block> {
     blocks.collect()
 }
 
+/// Index of the service whose code lies in the build context `dir`. Not if another service lies in
+/// that service, as either can be built there, nor for a stand-in among its tests.
+fn built_from(
+    dir: &str,
+    services: &[ServiceDescription],
+    deployment: &Deployment,
+) -> Option<usize> {
+    let dir = format!("{dir}/");
+    let at = deployment.service_of(&dir)?;
+    let base = |at: usize| Path::new(services[at].base_dir_path.trim_start_matches(['.', '/']));
+    let is_shared = (0..services.len()).any(|o| o != at && base(o).starts_with(base(at)));
+    (!is_shared && !Language::Unknown.is_test_path(&dir)).then_some(at)
+}
+
 /// Host name -> the one service it stands for. A name that several services have, or a compose
 /// service that is not configured, is left out, and so is the host of a configured url.
 pub(crate) fn owners(
@@ -54,8 +69,8 @@ pub(crate) fn owners(
 ) -> BTreeMap<String, String> {
     let keys = ServiceKeys::of(services);
     let owner = |block: &Block| {
-        let context = block.context.as_ref();
-        let built = context.and_then(|dir| deployment.service_of(&format!("{dir}/")));
+        let built = block.context.as_deref();
+        let built = built.and_then(|dir| built_from(dir, services, deployment));
         let named = sole_owner(block.names.iter(), &keys);
         // Two answers are none.
         let is_clear = built.is_none() || named.is_none() || built == named;
@@ -192,6 +207,15 @@ mod tests {
             let start = format!("{name}>");
             assert!(!names.iter().any(|n| n.starts_with(&start)), "{text}");
         }
+    }
+
+    #[test]
+    fn context_that_does_not_tell_the_service() {
+        let nested = [("web", ".", ""), ("worker", "w", "")];
+        let at_root = "  jobs: {build: {context: ., dockerfile: w/Dockerfile}}\n  w: {build: .}";
+        let names = hosts(&nested, &[("compose.yml", at_root)]);
+        assert_eq!(names, ["w>worker", "web>web", "worker>worker"]);
+        assert!(compose("  stock: {build: ./b/test/mock}").is_empty());
     }
 
     #[test]
