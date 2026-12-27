@@ -72,6 +72,7 @@ impl Parser for DotEnvParser {
                 source_path: path_str.to_string(),
                 owner_dir: path.parent().map(|p| p.to_string_lossy().into_owned()),
                 service: None,
+                is_built: false,
                 kind: SourceKind::DotEnv,
                 priority: self.priority,
             });

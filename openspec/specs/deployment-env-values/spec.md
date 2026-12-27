@@ -57,7 +57,7 @@ A lookup declared in one service SHALL NOT bring that service's value into anoth
 - **THEN** `alpha` reads `beta:80`
 
 ### Requirement: Dotenv fallback
-Without a deployed value a lookup SHALL read the service's own compose or dotenv value, and files such as `.env.example`, `.env_example` and `.env-sample` after all others. Files for tests, such as `.env.test` and `test.env`, SHALL count as example files. A value of an example file, or one of a dotenv file with an open variable, SHALL NOT replace a literal default in the code.
+Without a deployed value a lookup SHALL read the service's own compose or dotenv value, and files such as `.env.example`, `.env_example` and `.env-sample` after all others. Files for tests, such as `.env.test` and `test.env`, SHALL count as example files. A value of an example file, or one of a dotenv file with an open variable, SHALL NOT replace a literal default in the code, unless the host of the default is the local machine (`localhost`, `127.0.0.1`, `0.0.0.0`, with or without scheme and port): such a default does not tell the service.
 
 #### Scenario: Example file
 - **WHEN** only `.env.example` in the project root sets `TOPIC` and the code has no default
@@ -69,6 +69,10 @@ Without a deployed value a lookup SHALL read the service's own compose or dotenv
 
 #### Scenario: Default against an example file
 - **WHEN** code reads `os.getenv("B_URL", "http://b:8080")` and only `.env.example` or `.env.test` of the service sets `B_URL=http://d:8080`
+- **THEN** the call goes to `http://b:8080`
+
+#### Scenario: Default on the local machine
+- **WHEN** code reads `os.getenv("B_URL", "http://localhost:8080")` and `.env.example` sets `B_URL=http://b:8080`
 - **THEN** the call goes to `http://b:8080`
 
 #### Scenario: Example file and compose value

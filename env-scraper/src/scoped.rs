@@ -269,7 +269,7 @@ fn nearness(
                 return Some((depth, Reverse((Ownership::Directory, 1))));
             }
             let at = below.iter().position(|dir| *dir == service)?;
-            if owner.is_none() && service_depth.is_some_and(|depth| base.len() + at >= depth) {
+            if !entry.is_built && service_depth.is_some_and(|depth| base.len() + at >= depth) {
                 return None;
             }
             let how = if at == 0 {
@@ -567,6 +567,7 @@ mod tests {
             ("p/z/docker-compose.yml", "image: db", "own"),
             ("p/docker-compose.yml", "image: db", "own"),
             ("p/z/docker-compose.yml", "build: ./src/db", "compose"),
+            ("p/z/docker-compose.yml", "build: '${DIR}/db'", "compose"),
         ] {
             let env = configured("p", &["z"], &[(path, &block(service)), own]);
             assert_eq!(value(&env, "p/z/src/db/s.py", "URL"), want, "{path}");

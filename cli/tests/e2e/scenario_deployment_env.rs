@@ -186,13 +186,21 @@ async fn example_file_replaces_no_default() {
     .await;
     assert_eq!(got.topics(), [("alpha", "a-topic"), ("beta", "dev")]);
 
-    let no_default = CONSUMER.replace("'dev' if os.environ.get('TOPIC') is None else ", "");
-    let got = run(&[
-        ("src/beta/listen.py", &no_default),
-        (".env.example", "TOPIC=example"),
-    ])
-    .await;
-    assert_eq!(got.topics(), [("beta", "example")]);
+    // No default, or one that tells nothing.
+    let default = "'dev' if os.environ.get('TOPIC') is None else ";
+    for other in [
+        "",
+        &default.replace("dev", "tcp://127.0.0.1:80"),
+        &default.replace("dev", "localhost"),
+    ] {
+        let code = CONSUMER.replace(default, other);
+        let got = run(&[
+            ("src/beta/listen.py", &code),
+            (".env.example", "TOPIC=example"),
+        ])
+        .await;
+        assert_eq!(got.topics(), [("beta", "example")], "{other}");
+    }
 }
 
 #[tokio::test]

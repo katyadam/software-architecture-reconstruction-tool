@@ -37,6 +37,8 @@ pub struct EnvEntry {
     pub owner_dir: Option<String>,
     /// Compose service the entry is set for.
     pub service: Option<String>,
+    /// The compose service has a `build`, also one whose directory is not known.
+    pub is_built: bool,
     /// File kind that produced this entry.
     pub kind: SourceKind,
     /// Merge priority (higher wins). See the plan's conflict-resolution table.
