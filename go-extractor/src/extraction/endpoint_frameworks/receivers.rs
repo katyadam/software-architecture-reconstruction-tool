@@ -43,10 +43,9 @@ pub(super) fn declared_origin<'a>(
         Binding::Local { value, datatype } => datatype.or(value)?,
         Binding::Closure { .. } | Binding::Outer => return None,
     };
-    let origin = node_text(origin, code).trim_start_matches(['*', '&']);
-    let end = origin.find(|c: char| !c.is_alphanumeric() && c != '_');
-    let is_foreign = end.is_some_and(|end| origin[end..].starts_with('.'));
-    declared(node_text(receiver, code), assignments).filter(|_| !is_foreign)
+    let in_name = |c: char| c.is_alphanumeric() || "*&_".contains(c);
+    let after = node_text(origin, code).trim_start_matches(in_name);
+    declared(node_text(receiver, code), assignments).filter(|_| !after.starts_with('.'))
 }
 
 /// The value that makes the router `name`; for a group, the router that it is made from.

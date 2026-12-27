@@ -14,8 +14,8 @@ impl EndpointIdentificationStrategy for ChiStrategy {
     fn identify(&self, params: &ExtractParams<'_>) -> Option<EndpointMatch> {
         let function_node = params.node.child_by_field_name("function")?;
         // Closure first: `receiver_origin` would pick up a same-named outer router.
-        let router = match closure_router(function_node, params) {
-            Some(router) => Some(router),
+        let router = || match closure_router(function_node, params) {
+            Some(router) => Some(Some(router)),
             None if is_known_router_receiver(
                 function_node,
                 params.code,
@@ -23,9 +23,9 @@ impl EndpointIdentificationStrategy for ChiStrategy {
                 params.imports,
             ) || is_router_parameter(function_node, params, ROUTER_PARAMETER_TYPES) =>
             {
-                router_variable(function_node, params)
+                Some(router_variable(function_node, params))
             }
-            None => return None,
+            None => None,
         };
         let selector = selector_name(function_node, params.code)?;
         let arguments = call_arguments(params.node);
@@ -36,7 +36,7 @@ impl EndpointIdentificationStrategy for ChiStrategy {
                 "Get" | "Post" | "Put" | "Delete" | "Patch" | "Options" | "Head"
             ) || is_http_method_selector(s) =>
             {
-                identify_two_arg_route(s, &arguments, router, params)
+                identify_two_arg_route(s, &arguments, router()?, params)
             }
             "Method" | "MethodFunc" => {
                 if arguments.len() < 3 {
@@ -54,7 +54,7 @@ impl EndpointIdentificationStrategy for ChiStrategy {
                     ))?,
                     path,
                     handler: normalized_handler(arguments[2], params.code),
-                    router,
+                    router: router()?,
                 })
             }
             _ => None,

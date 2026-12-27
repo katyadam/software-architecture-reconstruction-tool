@@ -12,8 +12,6 @@ use super::{
     struct_types::PACKAGE_VARIABLES,
 };
 
-/// Types that may have a prefix, which is not known for a field.
-const GROUPS: &[&str] = &["Group", ".IRouter", ".IRoutes"];
 const NEW_SERVE_MUX: &str = "http.NewServeMux()";
 
 /// Key of a router variable, or of a router field in whatever struct, `s.router`.
@@ -31,10 +29,8 @@ pub(super) fn of_sources(files: &[TypedFileRecord], sources: &[Source]) -> Vec<O
         types.flat_map(move |(holder, names)| {
             let dot = if holder == PACKAGE_VARIABLES { "" } else { "." };
             let named = move |(name, text): (&String, &'_ String)| {
-                (
-                    router_key(&format!("{dot}{name}")),
-                    router(text, &file.imports),
-                )
+                let key = router_key(&format!("{dot}{name}"));
+                (key, router(text, &file.imports))
             };
             names.iter().map(named)
         })
@@ -67,13 +63,13 @@ pub(super) fn makes_router(value: &str) -> bool {
 /// A value that makes the router with this value or type: `*gin.Engine`.
 fn router(text: &str, imports: &[Import]) -> Option<String> {
     let is = |types| is_router_type(text, imports, types);
-    let is_group = GROUPS.iter().any(|group| text.ends_with(group))
+    // A group in a field has a prefix that is not known here.
+    let groups = ["Group", ".IRouter", ".IRoutes"];
+    let is_group = groups.iter().any(|group| text.ends_with(group))
         || is(&[("github.com/gofiber/fiber", &["Router"])]);
-    let value = match () {
-        _ if makes_router(text) => text,
-        _ if is(SERVE_MUX_PARAMETER_TYPES) => NEW_SERVE_MUX,
-        _ if !is_group && is(ROUTER_PARAMETER_TYPES) => "chi.NewRouter()",
-        _ => return None,
-    };
-    Some(value.to_string())
+    let new = is(ROUTER_PARAMETER_TYPES) && !is_group;
+    let new = new.then_some("chi.NewRouter()");
+    let new = new.or(is(SERVE_MUX_PARAMETER_TYPES).then_some(NEW_SERVE_MUX));
+    new.or(makes_router(text).then_some(text))
+        .map(str::to_string)
 }

@@ -156,7 +156,6 @@ fn words(text: &str) -> HashSet<&str> {
         let mut dots = token.match_indices('.').map(|(at, _)| at);
         let first = dots.next().unwrap_or(token.len());
         let second = dots.next().unwrap_or(token.len());
-        // The last one is a field, `.router`.
         words.extend([&token[..first], &token[..second], &token[first..second]]);
     }
     words
