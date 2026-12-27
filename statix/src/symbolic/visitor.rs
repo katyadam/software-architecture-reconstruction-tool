@@ -44,6 +44,10 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             }
             Expr::StructLiteral { .. } => Ok((None, Expr::Empty)),
             Expr::Empty => Ok((None, Expr::Empty)),
+            // The texts of a Python loop have their values, and a loop over none adds none.
+            Expr::Joined { .. } if self.ctx.matcher.assignment_declares() => {
+                Ok((None, expr.clone()))
+            }
             Expr::Joined { vals } => Ok((None, self.visit_choice(vals))),
             // The key would be the bare name of the field.
             Expr::Attr { object, .. } if self.ctx.tolerant && !is_name(object) => {
