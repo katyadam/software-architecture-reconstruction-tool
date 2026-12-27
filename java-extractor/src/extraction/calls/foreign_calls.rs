@@ -47,7 +47,7 @@ impl<'a> Targets<'a> {
         let above: HashSet<&str> = types.iter().flat_map(|name| self.above(name)).collect();
         let fitting = named.iter().map(|(_, method)| &method.metadata);
         let fitting = fitting.filter(|m| m.parameters.len() == call.arguments.len());
-        let classes: HashSet<&str> = fitting.map(|method| class_of(method)).collect();
+        let classes: HashSet<&str> = fitting.map(class_of).collect();
         let is_below = |class: &str| {
             self.above(class)
                 .iter()
