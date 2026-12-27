@@ -157,7 +157,6 @@ fn with_bodies(
 ) -> Vec<ParsedCallable> {
     let mut parsed = parse_java(tree, code);
     let with_body = callables.into_iter().filter_map(|metadata| {
-        // Two classes of a file can declare the same header.
         let ast = parsed.remove(&metadata.hash)?.ast;
         Some(ParsedCallable { metadata, ast })
     });

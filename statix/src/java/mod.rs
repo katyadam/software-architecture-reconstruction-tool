@@ -16,3 +16,9 @@ pub const IDENTIFIER_KINDS: &[&str] = &["identifier", "type_identifier"];
 pub fn ts_language() -> tree_sitter::Language {
     tree_sitter_java::LANGUAGE.into()
 }
+
+/// The hash that identifies the method or constructor `method`. Those of two anonymous classes can
+/// have the same names around them.
+pub fn method_hash(method: tree_sitter::Node, code: &str) -> String {
+    crate::function_hash::hash_in_file(method, code, true)
+}

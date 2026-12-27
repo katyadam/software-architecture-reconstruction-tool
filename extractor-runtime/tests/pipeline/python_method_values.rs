@@ -254,8 +254,8 @@ fn two_methods_with_the_same_nested_function() {
         )
     };
     let [urls, topics] = found(&(class("A", "load") + &class("B", "fetch")), &[]);
-    assert!(!urls.iter().any(|url| url.contains("http")), "{urls:?}");
-    assert_eq!(topics, [""; 0]);
+    assert_eq!(urls, ["http://A/x", "http://B/x"]);
+    assert_eq!(topics, urls);
 }
 
 #[test]

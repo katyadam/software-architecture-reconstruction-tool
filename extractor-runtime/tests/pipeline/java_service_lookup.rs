@@ -196,16 +196,29 @@ fn many_branches_stay_bounded() {
     assert!(!got.is_empty() && got.iter().all(|uri| uri.starts_with("http://a/c")));
 }
 
-/// Equal methods of two classes can't be told apart, so neither gets a helper's URL.
+/// Each of two equal methods calls the helper of its own class.
 #[test]
-fn equal_callers_stay_unknown() {
+fn equal_callers_of_two_classes() {
     let class = |name: &str| {
         format!(
             r#"class {name} {{ RestTemplate rest; Object call() {{ return rest.getForObject(url(), X.class); }} String url() {{ return "http://{name}/c"; }} }}"#
         )
     };
     let code = format!("package p;\n{}\n{}\n", class("a"), class("b"));
-    assert_eq!(targets(&[("svc/A.java", &code)]), ["{url()}", "{url()}"]);
+    assert_eq!(
+        targets(&[("svc/A.java", &code)]),
+        ["http://a/c", "http://b/c"]
+    );
+}
+
+/// The initialiser of a class in a method calls the helper of that class, not the one around it.
+#[test]
+fn initializer_of_a_local_class() {
+    let code = r#"package p; class A { RestTemplate rest; String url() { return "http://a/c"; }
+        void go() { class Job { String url() { return "http://b/c"; }
+            Object got = rest.getForObject(url(), X.class); } } }"#;
+    let got = targets(&[("svc/A.java", code)]);
+    assert!(!got.iter().any(|uri| uri.contains("http://a")), "{got:?}");
 }
 
 /// The name `toString` alone does not say whose text it is.

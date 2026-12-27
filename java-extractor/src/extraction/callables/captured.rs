@@ -31,9 +31,7 @@ pub(in crate::extraction) fn record(
     for (hash, method) in &methods {
         let outer = method_around(*method).map(|n| get_hashed_node_value(n, code));
         let around = |c: &&mut ParsedCallable| Some(&c.metadata.hash) == outer.as_ref();
-        // Methods with the same text can read different variables.
-        let is_only = methods.iter().filter(|(other, _)| other == hash).count() == 1;
-        let (Some(class), None, true) = (method.parent(), enclosing_type(*method), is_only) else {
+        let (Some(class), None) = (method.parent(), enclosing_type(*method)) else {
             continue;
         };
         let Some(around) = callables.iter_mut().find(around) else {

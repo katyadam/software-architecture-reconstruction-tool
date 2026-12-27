@@ -54,7 +54,8 @@ pub(crate) fn collect_decorator_matches(params: ExtractParams<'_>) -> Vec<Decora
                 "decorator.args" => endpoint.decorator_args = value,
                 "function.params" => endpoint.parameters.extend(parse_parameters(&value)),
                 "function" => {
-                    endpoint.function_hash = statix::strings::hash_text(&value);
+                    endpoint.function_hash =
+                        statix::python::function_hash(capture.node, params.code);
                     // Signature is "name(params) -> ret"; keep the bare name.
                     endpoint.enclosing_function =
                         find_enclosing_information(capture.node, params.code)

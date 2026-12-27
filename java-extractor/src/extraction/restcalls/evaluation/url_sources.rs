@@ -164,7 +164,8 @@ fn is_subtype(class: &str, parent: &str, files: &[TypedFileRecord]) -> bool {
     seen.contains(parent)
 }
 
-/// Classes with textually equal methods share the hash: the call can be in either.
+/// The field initialisers of a class in a method count to that method, but call the methods of their
+/// own class.
 pub(crate) fn is_in_one_class(method_hash: &str, file: &TypedFileRecord) -> bool {
     let calls = file.call_statements.iter().map(|c| &c.metadata);
     let mut classes = calls

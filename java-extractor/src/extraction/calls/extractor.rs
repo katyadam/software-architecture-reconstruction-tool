@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::{collections::HashMap, sync::OnceLock};
 
 use models::{Argument, CallStatement, ParsedCallStatement, source_code::SourceSpan};
 use statix::util::node_text_without_comments;
@@ -44,6 +44,8 @@ impl CallStatementsExtractor {
         let mut query_cursor = QueryCursor::new();
         let mut matches = query_cursor.matches(query, tree.root_node(), code.as_bytes());
         let mut calls = Vec::new();
+        // By node: a method has many calls.
+        let mut hashes: HashMap<usize, String> = HashMap::new();
 
         while let Some(m) = matches.next() {
             let mut invoked_on: Option<String> = None;
@@ -114,7 +116,9 @@ impl CallStatementsExtractor {
                             } else {
                                 enclosing_function_name = Some(fname + &params);
                             }
-                            enclosing_function_hash = Some(get_hashed_node_value(n, code));
+                            let hash = hashes.entry(n.id());
+                            let hash = hash.or_insert_with(|| get_hashed_node_value(n, code));
+                            enclosing_function_hash = Some(hash.clone());
                         } else if let Some(n) = initializer_around(capture.node) {
                             enclosing_function_name = Some(initializer_header(n));
                             enclosing_function_hash = Some(initializer_hash(n, code));

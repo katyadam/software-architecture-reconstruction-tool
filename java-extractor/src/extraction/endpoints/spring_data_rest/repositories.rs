@@ -1,7 +1,10 @@
 //! The repository interfaces of a file and the operations each of them offers.
 
 use models::{Endpoint, HttpMethod};
-use statix::strings::{hash_text, normalize_whitespace};
+use statix::{
+    java::method_hash,
+    strings::{hash_text, normalize_whitespace},
+};
 use tree_sitter::{Node, Tree};
 
 use super::{ANNOTATED, PUBLIC, default_path::default_path, is_test};
@@ -214,7 +217,7 @@ fn method<'a>(node: Node, code: &'a str) -> Option<Method<'a>> {
         header: format!("{} {name}{parameters}", text("type")?),
         parameters,
         types,
-        hash: hash_text(&code[node.byte_range()]),
+        hash: method_hash(node, code),
         annotations: annotations(node, code),
         has_body: node.child_by_field_name("body").is_some(),
     })

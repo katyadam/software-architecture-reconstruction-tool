@@ -70,7 +70,7 @@ impl Extractor for CallablesExtractor {
                         if value.starts_with("async") {
                             is_async = true;
                         }
-                        hash = statix::strings::hash_text(&value);
+                        hash = statix::python::function_hash(capture.node, params.code);
                     }
                     "class.name" => class_name = Some(value),
                     _ => {}
