@@ -4,17 +4,23 @@
 use std::collections::HashSet;
 
 use models::{
-    Callable, ParsedCallable,
+    Callable, ParsedCallable, RestCall,
     ir::{
         ast::{Expr, Stmt},
         project::TypedFileRecord,
     },
 };
-use statix::{expr::flatten_attr_to_dot_key, java::parser::parse_expression};
+use statix::{
+    callees::{KEEPS_TEXT, UNSURE_CALL},
+    expr::flatten_attr_to_dot_key,
+    java::parser::parse_expression,
+    strings::split_concat,
+};
 
 use super::{
     http_methods::{is_choice, method_text},
-    targets::{Call, Method, Targets},
+    object_types::argument_type,
+    targets::{Call, Method, Targets, class_of},
 };
 use crate::extraction::restcalls::evaluation::{
     service_lookup::ServiceLookups, url_sources::is_in_one_class,
@@ -30,14 +36,27 @@ pub fn bind_helpers(file: &TypedFileRecord, files: &[TypedFileRecord]) -> Bound 
     let mut bound = Vec::new();
     let mut methods = file.callables.iter();
     while let Some(method) = methods.find(|m| is_in_one_class(&m.metadata.hash, file)) {
-        let before = binder.changes;
         let with_calls = binder.method(method, file);
-        if binder.changes > before {
+        if with_calls.ast != method.ast {
             bound.push((method.metadata.hash.clone(), with_calls));
         }
     }
+    for call in &file.raw_restcalls {
+        binder.operands(call, file);
+    }
     bound.extend(binder.helpers());
     bound
+}
+
+/// The operands in the URL of `call` with a method call, by their text, with their helper calls
+/// bound.
+pub(crate) fn bind_operands(
+    call: &RestCall,
+    file: &TypedFileRecord,
+    files: &[TypedFileRecord],
+) -> Vec<(String, Expr)> {
+    let targets = Targets::new(files, &file.file_path);
+    Binder::new(&targets).operands(call, file)
 }
 
 /// The call `source`, written in the method `hash` of `file`, and the helpers it runs. `None` if
@@ -48,18 +67,23 @@ pub fn bind_call(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> Option<(Expr, Bound)> {
-    let mut methods = file.callables.iter();
-    let caller = methods.find(|m| m.metadata.hash == hash && is_in_one_class(hash, file))?;
-    let caller = Callable {
-        name: name.to_string(),
-        ..caller.metadata.clone()
-    };
+    let caller = caller_of((name, hash), file)?;
     let call = parse_expression(source)?;
     let targets = Targets::new(files, &file.file_path);
     let mut binder = Binder::new(&targets);
     let caller = ServiceLookups::new(file, files, &targets.index, &caller);
     let call = binder.expr(&call, &caller);
     (binder.changes > 0).then(|| (call, binder.helpers()))
+}
+
+/// The method `hash` of `file`, with its name as its assignments have it.
+pub(crate) fn caller_of((name, hash): (&str, &str), file: &TypedFileRecord) -> Option<Callable> {
+    let mut methods = file.callables.iter();
+    let caller = methods.find(|m| m.metadata.hash == hash && is_in_one_class(hash, file))?;
+    Some(Callable {
+        name: name.to_string(),
+        ..caller.metadata.clone()
+    })
 }
 
 struct Binder<'t, 'a> {
@@ -80,6 +104,29 @@ impl<'t, 'a> Binder<'t, 'a> {
             changes: 0,
             reads_method: false,
         }
+    }
+
+    /// See [`bind_operands`].
+    fn operands(&mut self, call: &RestCall, file: &TypedFileRecord) -> Vec<(String, Expr)> {
+        let written = split_concat(&call.target_uri).into_iter();
+        let written: Vec<_> = written.filter(|operand| operand.contains('(')).collect();
+        if written.is_empty() {
+            return vec![];
+        }
+        let Some(caller) = caller_of((&call.function_name, &call.function_hash), file) else {
+            return vec![];
+        };
+        let Targets { files, index, .. } = self.targets;
+        let caller = ServiceLookups::new(file, files, index, &caller);
+        let written = written.into_iter();
+        written
+            .filter_map(|text| {
+                Some((
+                    text.to_string(),
+                    self.expr(&parse_expression(text)?, &caller),
+                ))
+            })
+            .collect()
     }
 
     /// The found helpers and those that they call.
@@ -152,23 +199,12 @@ impl<'t, 'a> Binder<'t, 'a> {
                 receiver,
                 args,
             } => {
-                let args: Vec<_> = args.iter().map(|arg| self.expr(arg, caller)).collect();
-                let target = self.target(name, receiver.as_deref(), args.len(), caller.method);
-                let target = target.filter(|(_, helper)| !is_choice(helper, self.reads_method));
-                self.changes += usize::from(target.is_some());
-                self.found.extend(target);
-                match target {
-                    Some((_, helper)) => Expr::Call {
-                        name: key_of(&helper.metadata),
-                        receiver: None,
-                        args,
-                    },
-                    None => Expr::Call {
-                        name: name.clone(),
-                        receiver: receiver.clone(),
-                        args,
-                    },
-                }
+                let bound = args.iter().map(|arg| self.expr(arg, caller)).collect();
+                let receiver = receiver.as_deref().map(|object| match object {
+                    Expr::Call { .. } => self.expr(object, caller),
+                    object => object.clone(),
+                });
+                self.call(name, receiver.as_ref(), (args, bound), caller)
             }
             Expr::Joined { vals } => Expr::Joined {
                 vals: vals.iter().map(|value| self.expr(value, caller)).collect(),
@@ -177,25 +213,58 @@ impl<'t, 'a> Binder<'t, 'a> {
         }
     }
 
-    fn target(
-        &self,
+    /// The call bound to the method that it runs. One that can't be told keeps its name, one of
+    /// something outside of the project gets none. `written`: `args` before they were bound.
+    fn call(
+        &mut self,
         name: &str,
-        object: Option<&Expr>,
-        arguments: usize,
-        caller: &Callable,
-    ) -> Option<Method<'a>> {
-        let object = match object {
-            None => None,
+        receiver: Option<&Expr>,
+        (written, args): (&[Expr], Vec<Expr>),
+        caller: &ServiceLookups,
+    ) -> Expr {
+        let object = match receiver {
             Some(Expr::Var(name)) => Some(name.clone()),
             Some(Expr::Attr { object, field }) => Some(flatten_attr_to_dot_key(object, field)),
-            Some(_) => return None,
+            _ => None,
         };
+        let bound = |name: String, receiver: Option<&Expr>| Expr::Call {
+            name,
+            receiver: receiver.cloned().map(Box::new),
+            args: args.clone(),
+        };
+        if receiver.is_some() && object.is_none() || !self.targets.by_name.contains_key(name) {
+            return bound(name.to_string(), receiver);
+        }
+        // A bound argument has lost its type.
+        let types = written.iter();
+        let types = types.map(|arg| match method_text(arg, caller) {
+            Some(_) => Some("HttpMethod".to_string()),
+            None => argument_type(arg, caller.method, caller.file),
+        });
+        let types: Vec<_> = types.collect();
         let call = Call {
             object: object.as_deref(),
             name,
-            arguments: vec![None; arguments],
+            arguments: types.iter().map(Option::as_deref).collect(),
         };
-        self.targets.target(&call, caller)
+        match self.targets.target(&call, caller.method) {
+            Some((_, helper)) if is_choice(helper, self.reads_method) => {
+                bound(name.to_string(), receiver)
+            }
+            Some(target) => {
+                self.changes += 1;
+                self.found.push(target);
+                let method = &target.1.metadata;
+                // Only another object has other fields.
+                let is_own = matches!(receiver, Some(Expr::Var(of)) if of == class_of(method));
+                bound(key_of(method), receiver.filter(|_| !is_own))
+            }
+            None if self.targets.is_foreign(&call, caller.method) => match receiver {
+                Some(text) if KEEPS_TEXT.contains(&name) => text.clone(),
+                _ => bound(UNSURE_CALL.to_string(), receiver),
+            },
+            None => bound(name.to_string(), receiver),
+        }
     }
 }
 
