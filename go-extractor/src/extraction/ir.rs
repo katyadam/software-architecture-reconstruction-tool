@@ -10,18 +10,19 @@ use tree_sitter::Node;
 
 use super::{
     call_statements::collect_call_statements,
-    package_constants::{OuterNames, hidden_names, unknown_value},
+    changed_variables, initializers,
+    package_constants::{OuterNames, hidden_names, unknown_value, with_own_texts},
     shared::{
         evaluate_expression_node, first_operand, is_addition, node_text, operands,
         simple_callable_name, walk_named,
     },
     source_form::{is_literal_node, merged_source_bindings, source_bindings, source_form},
-    struct_types::all_assigned_names,
 };
 
 pub(super) fn collect_global_assignments(
     root: Node,
     code: &str,
+    outer: &OuterNames,
     assignments: &mut HashMap<AssignmentKey, Assignment>,
 ) {
     for child in root.named_children(&mut root.walk()) {
@@ -32,6 +33,7 @@ pub(super) fn collect_global_assignments(
             _ => {}
         }
     }
+    changed_variables::forget(root, code, outer, assignments);
 }
 
 pub(super) fn collect_callable_ir(
@@ -44,6 +46,7 @@ pub(super) fn collect_callable_ir(
     outer: &OuterNames,
 ) -> HashMap<String, Callable> {
     let mut callable_lookup = HashMap::new();
+    let outer = &with_own_texts(outer, assignments);
     for child in root.named_children(&mut root.walk()) {
         if !matches!(child.kind(), "function_declaration" | "method_declaration") {
             continue;
@@ -54,19 +57,27 @@ pub(super) fn collect_callable_ir(
         register_callable_aliases(&metadata, &mut callable_lookup);
 
         if let Some(body) = child.child_by_field_name("body") {
-            let hidden = hidden_names(child, code, outer);
             let scope = Scope::Function(metadata.signature.clone());
+            let hidden = hidden_names(child, code, outer);
             assignments.extend(hidden.iter().map(|name| unknown_value(&scope, name)));
             collect_local_assignments(body, code, &metadata.signature, assignments);
-            collect_call_statements(body, code, &metadata, assignments, hidden, call_statements);
+            collect_call_statements(child, code, &metadata, assignments, call_statements);
         }
 
         callables.push(callable);
     }
+    initializers::collect(
+        root,
+        (code, file_path),
+        outer,
+        assignments,
+        callables,
+        call_statements,
+    );
     callable_lookup
 }
 
-fn build_callable(node: Node, code: &str, file_path: &str) -> ParsedCallable {
+pub(super) fn build_callable(node: Node, code: &str, file_path: &str) -> ParsedCallable {
     let signature = callable_signature(node, code);
     let function_name = node
         .child_by_field_name("name")
@@ -377,15 +388,10 @@ fn collect_declaration_assignments(
             "const_spec" | "var_spec" => {
                 collect_spec_assignments(child, code, scope.clone(), assignments);
             }
-            // `var ( ... )`; a variable without a value, or with a new one later, keeps its name.
+            // `var ( ... )`; a variable without a value keeps its name.
             "var_spec_list" => {
-                let file = std::iter::successors(Some(node), Node::parent).last();
-                let assigned = file.map_or_else(Vec::new, |file| all_assigned_names(file, code));
                 for spec in child.named_children(&mut child.walk()) {
-                    let name = spec.child_by_field_name("name").map(|n| node_text(n, code));
-                    if spec.child_by_field_name("value").is_some()
-                        && !name.is_some_and(|name| assigned.iter().any(|a| a == name))
-                    {
+                    if spec.child_by_field_name("value").is_some() {
                         collect_spec_assignments(spec, code, scope.clone(), assignments);
                     }
                 }
@@ -683,17 +689,6 @@ pub(super) fn assignment_pairs<'a>(node: Node<'a>, code: &'a str) -> Vec<(String
             }
             Some((node_text(left, code).to_string(), right))
         })
-        .collect()
-}
-
-/// Names of `var a, b = 1, 2` with their values.
-pub(super) fn declared_pairs<'a>(spec: Node<'a>, code: &str) -> Vec<(String, Node<'a>)> {
-    let values = spec.child_by_field_name("value").map(operands);
-    spec.children_by_field_name("name", &mut spec.walk())
-        // The field also holds the commas.
-        .filter(Node::is_named)
-        .map(|name| node_text(name, code).to_string())
-        .zip(values.unwrap_or_default())
         .collect()
 }
 

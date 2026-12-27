@@ -2,7 +2,7 @@
 //! imported one. The file is extracted again with their values, so that they count as if
 //! it declared them itself (#180).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
@@ -12,11 +12,12 @@ use statix::strings::is_number;
 use tree_sitter::Node;
 
 use super::{
-    extract,
+    block_scopes::declared,
+    changed_variables, extract, import_suffix,
     imports::default_alias,
     ir::references_binding,
     module_imports::Packages,
-    shared::{PACKAGE_MEMBER, node_text, operands, package_member, walk_named},
+    shared::{PACKAGE_MEMBER, node_text, package_member, walk_named},
     struct_types::PACKAGE_VARIABLES,
 };
 
@@ -30,14 +31,14 @@ const MAIN: &str = "main";
 const MAX_ROUNDS: usize = 8;
 
 /// Go file, by its index in the project.
-struct Source {
-    index: usize,
+pub(super) struct Source {
+    pub(super) index: usize,
     text: String,
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     package: String,
-    is_test: bool,
+    pub(super) is_test: bool,
     /// Qualifier (none for a dot import) and directory of each imported project package.
-    imports: Vec<(Option<String>, PathBuf)>,
+    pub(super) imports: Vec<(Option<String>, PathBuf)>,
 }
 
 /// Directory, package name, declared in `_test.go` files.
@@ -48,7 +49,11 @@ type Declared = BTreeMap<String, Option<Assignment>>;
 pub(super) fn resolve(files: &mut [TypedFileRecord]) {
     let sources = sources(files);
     let words: Vec<HashSet<&str>> = sources.iter().map(|s| words(&s.text)).collect();
-    let changed = changed_variables(files, &sources);
+    let changed = changed_variables::find(files, &sources);
+    let own_changed: Vec<OuterNames> = sources
+        .iter()
+        .map(|s| changed_variables::of_file(&files[s.index], s, &changed))
+        .collect();
     let mut known = vec![OuterNames::new(); sources.len()];
     for _ in 0..MAX_ROUNDS {
         let packages = declarations(files, &sources, &known, &changed);
@@ -62,6 +67,7 @@ pub(super) fn resolve(files: &mut [TypedFileRecord]) {
                     let own = declares(file, name) && !known[at].contains_key(name);
                     !own && !is_constructor_parameter(name, file)
                 });
+                names.extend(own_changed[at].clone());
                 if names == known[at] {
                     return None;
                 }
@@ -94,6 +100,7 @@ fn sources(files: &mut [TypedFileRecord]) -> Vec<Source> {
     let packages = Packages::new(&records, &project, |path| {
         std::fs::read_to_string(path).ok()
     });
+    let dirs: BTreeSet<&Path> = records.iter().map(|f| directory(f)).collect();
     let go_files = files.iter().zip(texts).enumerate();
     go_files
         .filter(|(_, (file, _))| file.language == Language::Go)
@@ -107,7 +114,11 @@ fn sources(files: &mut [TypedFileRecord]) -> Vec<Source> {
                 .imports
                 .iter()
                 .filter_map(|i| {
-                    let dir = packages.dir_of(&i.orig_module, &file.file_path)?;
+                    let (import, path) = (i.orig_module.as_str(), file.file_path.as_str());
+                    let dir = match packages.is_path_of(import, path) {
+                        Some(_) => packages.dir_of(import, path)?,
+                        None => import_suffix::dir_of(import, directory(file), &dirs)?,
+                    };
                     let qualifier = (i.orig_name != "*").then(|| qualifier(i, &dir, &records));
                     Some((qualifier, dir))
                 })
@@ -146,24 +157,6 @@ fn words(text: &str) -> HashSet<&str> {
         words.extend([&token[..first], &token[..second]]);
     }
     words
-}
-
-/// Package variables that code outside tests assigns or takes the address of: their value is not known.
-// ponytail: a local variable of the same name counts too; look at scopes if that hides real values.
-fn changed_variables(files: &[TypedFileRecord], sources: &[Source]) -> HashSet<(PathBuf, String)> {
-    let mut changed = HashSet::new();
-    for source in sources.iter().filter(|s| !s.is_test) {
-        for name in &files[source.index].declared_types.assigned {
-            let Some((qualifier, member)) = name.split_once('.') else {
-                changed.insert((source.dir.clone(), name.clone()));
-                continue;
-            };
-            let imports = source.imports.iter();
-            let dirs = imports.filter(|(alias, _)| alias.as_deref() == Some(qualifier));
-            changed.extend(dirs.map(|(_, dir)| (dir.clone(), member.to_string())));
-        }
-    }
-    changed
 }
 
 fn declarations<'a>(
@@ -209,7 +202,7 @@ fn declarations<'a>(
 
 /// A string or number, a URL or address with unknown parts, or the name of an environment variable.
 /// Other expressions mean something only in the file that contains them.
-fn is_text(assignment: &Assignment) -> bool {
+pub(super) fn is_text(assignment: &Assignment) -> bool {
     let value = assignment.value.as_str();
     let expression = |c: char| c.is_whitespace() || "()[]{}&".contains(c);
     let setting = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
@@ -299,9 +292,11 @@ pub(super) fn hidden_names(function: Node, code: &str, outer: &OuterNames) -> Ve
         return hidden;
     }
     walk_named(function, &mut |node| {
-        for name in names_without_value(node, code) {
+        for (name, value) in declared(node) {
             let name = node_text(name, code);
-            if hides(outer, name) {
+            // `n, base := parse()`, `base := base + "/v1"`
+            let is_unknown = value.is_none_or(|value| references_binding(value, code, name));
+            if is_unknown && hides(outer, name) {
                 hidden.push(name.to_string());
             }
         }
@@ -309,40 +304,23 @@ pub(super) fn hidden_names(function: Node, code: &str, outer: &OuterNames) -> Ve
     hidden
 }
 
+/// `outer`, with the texts that the file itself declares.
+pub(super) fn with_own_texts(
+    outer: &OuterNames,
+    assignments: &HashMap<AssignmentKey, Assignment>,
+) -> OuterNames {
+    let mut names = outer.clone();
+    let own = assignments.iter();
+    let own = own.filter(|(key, a)| key.scope == Scope::Global && is_text(a));
+    names.extend(own.map(|(key, a)| (key.variable_name.clone(), a.clone())));
+    names
+}
+
 /// Is `name` in `outer`, or a package that has members there?
 pub(super) fn hides(outer: &OuterNames, name: &str) -> bool {
     let member = package_member(&format!("{name}."));
-    outer.keys().any(|o| o == name || o.starts_with(&member))
-}
-
-fn names_without_value<'a>(node: Node<'a>, code: &str) -> Vec<Node<'a>> {
-    let field = |name| node.child_by_field_name(name).map(operands);
-    let names = || {
-        node.children_by_field_name("name", &mut node.walk())
-            .collect()
-    };
-    match node.kind() {
-        "parameter_declaration" | "variadic_parameter_declaration" => names(),
-        "type_switch_statement" => field("alias").unwrap_or_default(),
-        "range_clause" | "receive_statement" => field("left").unwrap_or_default(),
-        // `n, base := parse()`, `base := base + "/v1"`
-        "short_var_declaration" | "var_spec" | "const_spec" => {
-            let values = field("right")
-                .or_else(|| field("value"))
-                .unwrap_or_default();
-            let names = field("left").unwrap_or_else(names).into_iter();
-            // The field of a `var` also holds the commas.
-            let names = names.filter(Node::is_named).enumerate();
-            names
-                .filter(|(at, name)| {
-                    let own = |v: &Node| references_binding(*v, code, node_text(*name, code));
-                    values.get(*at).is_none_or(own)
-                })
-                .map(|(_, name)| name)
-                .collect()
-        }
-        _ => Vec::new(),
-    }
+    let mut members = outer.range(member.clone()..);
+    outer.contains_key(name) || members.next().is_some_and(|(o, _)| o.starts_with(&member))
 }
 
 /// A binding of `name` to itself: evaluation keeps the name.

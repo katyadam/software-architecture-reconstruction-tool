@@ -1,4 +1,6 @@
+mod block_scopes;
 mod call_statements;
+mod changed_variables;
 mod endpoint_frameworks;
 mod endpoints;
 mod evaluator;
@@ -6,7 +8,9 @@ mod files;
 mod grpc_definitions;
 mod grpc_message_edges;
 mod identify;
+mod import_suffix;
 mod imports;
+mod initializers;
 mod ir;
 mod kafka_message_edges;
 mod message_edge_project;
@@ -57,7 +61,7 @@ fn extract(text: &str, file_path: &str, outer: &OuterNames) -> Result<FileRecord
     let mut assignments = global_assignments(outer);
     let imports = imports::collect_imports(root, text);
 
-    ir::collect_global_assignments(root, text, &mut assignments);
+    ir::collect_global_assignments(root, text, outer, &mut assignments);
     let callable_lookup = ir::collect_callable_ir(
         root,
         text,

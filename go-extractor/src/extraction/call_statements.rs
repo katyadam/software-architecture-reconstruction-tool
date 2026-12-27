@@ -6,40 +6,43 @@ use models::{
     Argument, Assignment, AssignmentKey, CallStatement, Callable, Namespace, ParsedCallStatement,
     Scope, source_code::SourceSpan,
 };
-use statix::{strings::normalize_whitespace, util::node_text_without_comments};
+use statix::{
+    strings::{normalize_whitespace, unquote},
+    util::node_text_without_comments,
+};
 use tree_sitter::Node;
 
 use super::{
-    ir::{assignment_pairs, declared_pairs, references_binding},
+    block_scopes::{declared, ended_names},
+    ir::{assignment_pairs, references_binding},
     shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{assigned_value, is_literal_node, source_bindings},
 };
 
+/// The calls of `function`: a function, a method or a package variable with its value.
 pub(super) fn collect_call_statements(
-    body: Node,
+    function: Node,
     code: &str,
     callable: &Callable,
     assignments: &HashMap<AssignmentKey, Assignment>,
-    hidden: Vec<String>,
     call_statements: &mut Vec<ParsedCallStatement>,
 ) {
-    let mut scope = source_bindings(assignments, &Scope::Global);
-    scope.extend(hidden.into_iter().map(|name| (name.clone(), name)));
     let mut calls = Calls {
         code,
         callable,
-        function_span: body.parent().map(span),
-        scope,
+        function_span: Some(span(function)),
+        scope: source_bindings(assignments, &Scope::Global),
         found: call_statements,
     };
     // A stack, not recursion: function bodies nest deeply.
-    let mut pending = vec![Step::Visit(body)];
+    let mut pending = vec![Step::Visit(function)];
     while let Some(step) = pending.pop() {
         match step {
             Step::Visit(node) => calls.visit(node, &mut pending),
             Step::Assign(pairs) => calls.assign(pairs),
             Step::Call(node) => calls.call(node),
             Step::Send(node) => calls.send(node),
+            Step::Restore(values) => calls.restore(values),
         }
     }
 }
@@ -49,6 +52,8 @@ enum Step<'t> {
     Assign(Vec<(String, Node<'t>)>),
     Call(Node<'t>),
     Send(Node<'t>),
+    /// The end of a block, with the values from before it.
+    Restore(Vec<(String, Option<String>)>),
 }
 
 /// The calls found so far, with the values that names have at this place.
@@ -66,10 +71,22 @@ impl<'a> Calls<'a> {
     where
         'a: 't,
     {
+        let ended = ended_names(node, self.code).into_iter();
+        let before = ended.map(|name| (name.to_string(), self.scope.get(name).cloned()));
+        let before: Vec<_> = before.collect();
+        if !before.is_empty() {
+            pending.push(Step::Restore(before));
+        }
+        self.declare(node);
         match node.kind() {
             "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec" => {
                 let pairs = match node.kind() {
-                    "var_spec" | "const_spec" => declared_pairs(node, self.code),
+                    "var_spec" | "const_spec" => declared(node)
+                        .into_iter()
+                        .filter_map(|(name, value)| {
+                            Some((node_text(name, self.code).to_string(), value?))
+                        })
+                        .collect(),
                     _ => assignment_pairs(node, self.code),
                 };
                 pending.push(Step::Assign(pairs.clone()));
@@ -102,9 +119,28 @@ impl<'a> Calls<'a> {
             let resolved = assigned_value(value, self.code, &self.scope);
             // Do not turn assignments such as `r.Body = wrap(r.Body)` into
             // recursive scope bindings.
-            if !references_binding(value, self.code, &name) {
+            let is_text = unquote(&resolved).is_some();
+            if is_text || !references_binding(value, self.code, &name) {
                 self.scope.insert(name, resolved);
             }
+        }
+    }
+
+    /// Binds the names that `node` declares without a value to themselves, which hides others.
+    fn declare(&mut self, node: Node) {
+        for (name, _) in declared(node).iter().filter(|(_, value)| value.is_none()) {
+            let value = argument_of(*name).map(|v| assigned_value(v, self.code, &self.scope));
+            let name = node_text(*name, self.code).to_string();
+            self.scope.insert(name.clone(), value.unwrap_or(name));
+        }
+    }
+
+    fn restore(&mut self, values: Vec<(String, Option<String>)>) {
+        for (name, value) in values {
+            match value {
+                Some(value) => self.scope.insert(name, value),
+                None => self.scope.remove(&name),
+            };
         }
     }
 
@@ -173,6 +209,25 @@ impl<'a> Calls<'a> {
             function_span: self.function_span.clone(),
         });
     }
+}
+
+/// The argument for the parameter `name` in `func(url string) { .. }(next())`.
+fn argument_of(name: Node) -> Option<Node> {
+    let parameters = name.parent()?.parent()?;
+    let literal = parameters.parent()?;
+    let call = literal
+        .parent()
+        .filter(|_| literal.kind() == "func_literal")?;
+    if call.child_by_field_name("function") != Some(literal) {
+        return None;
+    }
+    let names = operands(parameters).into_iter().flat_map(declared);
+    let at = names
+        .map(|(name, _)| name)
+        .position(|other| other == name)?;
+    operands(call.child_by_field_name("arguments")?)
+        .get(at)
+        .copied()
 }
 
 fn visit_children<'t>(node: Node<'t>, pending: &mut Vec<Step<'t>>) {

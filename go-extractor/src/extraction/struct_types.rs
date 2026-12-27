@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use models::ir::syntax::DeclaredTypes;
 use tree_sitter::Node;
 
-use super::shared::{node_text, operands, walk_named};
+use super::{
+    block_scopes::declared_names,
+    shared::{node_text, operands, walk_named},
+};
 
 /// Key of the package variables: a Go type always has a name.
 pub(super) const PACKAGE_VARIABLES: &str = "";
@@ -51,19 +54,34 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
         }
     }
     types.assigned.extend(all_assigned_names(root, code));
+    types.reset.extend(assigned_package_names(root, code));
     types
 }
 
-pub(super) fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
+fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
     let mut assigned = Vec::new();
     walk_named(root, &mut |node| {
-        assigned.extend(assigned_names(node, code))
+        let names = assigned_names(node, code).into_iter();
+        assigned.extend(names.map(str::to_string));
     });
     assigned
 }
 
+/// The assigned names that are no variable of the function that assigns them.
+// ponytail: a function with a variable of that name counts as if it assigned only that one.
+pub(super) fn assigned_package_names(root: Node, code: &str) -> Vec<String> {
+    let functions = root.named_children(&mut root.walk()).collect::<Vec<_>>();
+    let names = functions.into_iter().flat_map(|function| {
+        let is_function = function.kind() != "var_declaration";
+        let own = is_function.then(|| declared_names(function, code, |_| true));
+        let assigned = all_assigned_names(function, code).into_iter();
+        assigned.filter(move |name| !own.iter().any(|own| own.contains(name.as_str())))
+    });
+    names.collect()
+}
+
 /// Targets of an assignment, and what `&name` gives away to be assigned.
-fn assigned_names(node: Node, code: &str) -> Vec<String> {
+pub(super) fn assigned_names<'a>(node: Node, code: &'a str) -> Vec<&'a str> {
     let targets = match node.kind() {
         "assignment_statement" => node.child_by_field_name("left").map(operands),
         // With `:=` these declare the names.
@@ -79,7 +97,7 @@ fn assigned_names(node: Node, code: &str) -> Vec<String> {
     };
     let named = |n: &Node| matches!(n.kind(), "identifier" | "selector_expression");
     let targets = targets.unwrap_or_default().into_iter().filter(named);
-    targets.map(|n| node_text(n, code).to_string()).collect()
+    targets.map(|n| node_text(n, code)).collect()
 }
 
 fn fields(body: Node, code: &str) -> BTreeMap<String, String> {
