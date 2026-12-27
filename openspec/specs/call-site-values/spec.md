@@ -155,4 +155,4 @@ A call of `toString`, `hashCode`, `equals` or `clone` on another object SHALL ru
 
 #### Scenario: toString of a library type
 - **WHEN** a URL ends with `id.toString()`, `id` is a `UUID` and a project class declares `toString()`
-- **THEN** the URL has a hole for the id and not with the text of the project class
+- **THEN** the URL has a hole for the id and not the text of the project class

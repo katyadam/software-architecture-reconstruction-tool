@@ -47,7 +47,8 @@ pub(super) fn text_of(node: Node, source: &str) -> Option<Expr> {
         },
         // Of a method that returns one.
         CALL if field(object, "name", source) != "append" => {
-            text(Some(&object).filter(|_| field(node, "name", source) == "append")?)
+            let is_append = field(node, "name", source) == "append";
+            is_append.then(|| text(&object))?
         }
         _ => text_of(object, source)?,
     };
