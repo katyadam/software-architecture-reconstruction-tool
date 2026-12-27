@@ -1,6 +1,9 @@
+pub(super) mod mounted_calls;
+
 use models::{AssignmentKey, CallStatement, RouteFact, Scope, ir::project::TypedFileRecord};
 
 use super::endpoint_frameworks::{closure_routers, scoped_router};
+use super::shared::PACKAGE_MEMBER;
 
 /// `child := parent.<method>(prefix, ...)<suffix>`: Gin / Echo / Fiber groups, gorilla subrouters.
 const ASSIGNED: [(&str, &str); 2] = [("Group", ""), ("PathPrefix", ".Subrouter()")];
@@ -26,7 +29,8 @@ pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
             } else {
                 &key.scope
             };
-            attach(file, scope, parent, &key.variable_name, prefix)
+            let child = key.variable_name.trim_start_matches(PACKAGE_MEMBER);
+            attach(file, scope, parent, child, prefix)
         })
     });
     let closures = closure_routers(&file.call_statements, &file.imports);
@@ -51,7 +55,7 @@ pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
             return None;
         };
         let child = child.trim();
-        // `parent.Mount(prefix, child)`: chi / Fiber mounts.
+        // `parent.Mount(prefix, child)`: chi / Fiber mounts. A call: `mounted_calls`.
         if method != "Mount" || !is_identifier(child) {
             return None;
         }

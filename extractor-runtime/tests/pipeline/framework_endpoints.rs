@@ -631,7 +631,7 @@ func startRest() {
 }
 
 #[test]
-fn chi_mount_call_result_ignored() {
+fn chi_mount_call_result() {
     let code = r#"
 package main
 
@@ -646,7 +646,10 @@ func main() {
     r.Mount("/admin", adminRouter())
 }
 "#;
-    assert_eq!(go_endpoint_uris(&[("svc/main.go", code)]), vec!["/stats"]);
+    assert_eq!(
+        go_endpoint_uris(&[("svc/main.go", code)]),
+        vec!["/admin/stats"]
+    );
 }
 
 #[test]

@@ -12,6 +12,7 @@ use super::endpoint_frameworks::{
 };
 use super::ir::callable_signature;
 use super::package_constants::{OuterNames, hides};
+use super::package_routers::makes_router;
 use super::shared::{
     SYNTHETIC_HANDLER_PREFIX, format_http_method, lookup_callable, node_text, scope_bindings,
     walk_named,
@@ -42,7 +43,7 @@ impl Names<'_> {
     /// What the file itself assigns: an outer constant named like a router is not its origin.
     fn own(&self) -> HashMap<AssignmentKey, Assignment> {
         let own = |(key, a): &(&AssignmentKey, &Assignment)| match key.scope {
-            Scope::Global => !self.outer.contains_key(&key.variable_name),
+            Scope::Global => !self.outer.contains_key(&key.variable_name) || makes_router(&a.value),
             _ => a.value != key.variable_name,
         };
         let pairs = self.assignments.iter().filter(own);

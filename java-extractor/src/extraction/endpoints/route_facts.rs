@@ -189,7 +189,8 @@ pub fn qualify_own_constants(
             | RouteFact::AttachType { parent, prefix, .. } => {
                 *prefix = qualify(prefix, parent, types)
             }
-            RouteFact::AttachModule { .. } | RouteFact::Own { .. } => {}
+            RouteFact::AttachModule { .. } | RouteFact::AttachIn { .. } | RouteFact::Own { .. } => {
+            }
         }
     }
 }

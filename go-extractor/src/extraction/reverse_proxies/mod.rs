@@ -1,7 +1,7 @@
 //! Reverse proxies of `net/http/httputil` as `models::ConfigRoute`. The target may be written
 //! where the proxy is made or come from the callers of that function, each with its own path.
 
-mod bindings;
+pub(super) mod bindings;
 mod creations;
 mod project;
 mod registrations;

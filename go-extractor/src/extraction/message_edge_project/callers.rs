@@ -22,13 +22,13 @@ enum Origin {
 }
 
 /// A call with its file and the function it is in.
-pub(super) type Call<'a> = (
+pub(crate) type Call<'a> = (
     &'a TypedFileRecord,
     &'a ParsedCallStatement,
     &'a ParsedCallable,
 );
 
-pub(super) struct Callers<'a> {
+pub(crate) struct Callers<'a> {
     packages: Packages<'a>,
     structs: Structs<'a>,
     /// By name of the called function.
@@ -41,7 +41,7 @@ pub(super) struct Callers<'a> {
 
 impl<'a> Callers<'a> {
     /// `read` gives a file's text, for `go.mod`.
-    pub(super) fn new(
+    pub(crate) fn new(
         files: &'a [TypedFileRecord],
         project: &'a ProjectFiles,
         read: impl Fn(&Path) -> Option<String>,
@@ -79,7 +79,7 @@ impl<'a> Callers<'a> {
 
     /// The calls of `target`, a function of `file`.
     /// `by_interface`: also calls through an interface, if only one method has the name.
-    pub(super) fn of(
+    pub(crate) fn of(
         &self,
         target: &ParsedCallable,
         file: &TypedFileRecord,

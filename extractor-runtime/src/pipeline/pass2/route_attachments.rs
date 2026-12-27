@@ -43,6 +43,7 @@ impl<'a> Resolver<'a> {
                 let found = self.find_module(i, paths);
                 (found.map(|f| elsewhere(f, child)), scope, parent, prefix)
             }
+            RouteFact::AttachIn { .. } => return self.record_in(i, fact),
             RouteFact::AttachType {
                 scope,
                 parent,
@@ -64,6 +65,23 @@ impl<'a> Resolver<'a> {
             }
         };
         if let Some(child) = child {
+            let site = (i, scope_key(scope), parent.as_str(), prefix.as_str());
+            self.attach.entry(child).or_default().push(site);
+        }
+    }
+
+    fn record_in(&mut self, i: usize, fact: &'a RouteFact) {
+        if let RouteFact::AttachIn {
+            scope,
+            parent,
+            file_path,
+            child_scope,
+            child,
+            prefix,
+        } = fact
+            && let Some(file) = self.by_path.get(file_path.as_str())
+        {
+            let child = (*file, scope_key(child_scope), child.clone());
             let site = (i, scope_key(scope), parent.as_str(), prefix.as_str());
             self.attach.entry(child).or_default().push(site);
         }

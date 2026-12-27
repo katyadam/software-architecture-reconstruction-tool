@@ -10,7 +10,7 @@ use models::{
     ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord},
 };
 
-mod callers;
+pub(super) mod callers;
 mod definitions;
 mod grpc_packages;
 mod grpc_provenance;

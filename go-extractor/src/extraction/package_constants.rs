@@ -17,6 +17,7 @@ use super::{
     imports::default_alias,
     ir::references_binding,
     module_imports::Packages,
+    package_routers,
     shared::{PACKAGE_MEMBER, node_text, package_member, walk_named},
     struct_types::PACKAGE_VARIABLES,
 };
@@ -35,7 +36,7 @@ pub(super) struct Source {
     pub(super) index: usize,
     text: String,
     pub(super) dir: PathBuf,
-    package: String,
+    pub(super) package: String,
     pub(super) is_test: bool,
     /// Qualifier (none for a dot import) and directory of each imported project package.
     pub(super) imports: Vec<(Option<String>, PathBuf)>,
@@ -54,14 +55,15 @@ pub(super) fn resolve(files: &mut [TypedFileRecord]) {
         .iter()
         .map(|s| changed_variables::of_file(&files[s.index], s, &changed))
         .collect();
+    let routers = package_routers::of_sources(files, &sources);
     let mut known = vec![OuterNames::new(); sources.len()];
     for _ in 0..MAX_ROUNDS {
-        let packages = declarations(files, &sources, &known, &changed);
+        let packages = declarations(files, &sources, (&known, &routers), &changed);
         let updates: Vec<(usize, OuterNames, TypedFileRecord)> = sources
             .par_iter()
             .enumerate()
             .filter_map(|(at, source)| {
-                let mut names = outer_names(source, &words[at], &packages);
+                let mut names = outer_names(source, &words[at], &packages, &known[at]);
                 let file = &files[source.index];
                 names.retain(|name, _| {
                     let own = declares(file, name) && !known[at].contains_key(name);
@@ -154,7 +156,7 @@ fn words(text: &str) -> HashSet<&str> {
         let mut dots = token.match_indices('.').map(|(at, _)| at);
         let first = dots.next().unwrap_or(token.len());
         let second = dots.next().unwrap_or(token.len());
-        words.extend([&token[..first], &token[..second]]);
+        words.extend([&token[..first], &token[..second], &token[first..second]]);
     }
     words
 }
@@ -162,11 +164,11 @@ fn words(text: &str) -> HashSet<&str> {
 fn declarations<'a>(
     files: &[TypedFileRecord],
     sources: &'a [Source],
-    known: &[OuterNames],
+    (known, routers): (&[OuterNames], &[OuterNames]),
     changed: &HashSet<(PathBuf, String)>,
 ) -> BTreeMap<PackageKey<'a>, Declared> {
     let mut packages: BTreeMap<PackageKey, Declared> = BTreeMap::new();
-    for (source, outer) in sources.iter().zip(known) {
+    for ((source, outer), routers) in sources.iter().zip(known).zip(routers) {
         let file = &files[source.index];
         let variables = file.declared_types.constants.get(PACKAGE_VARIABLES);
         let key = (
@@ -175,6 +177,9 @@ fn declarations<'a>(
             source.is_test,
         );
         let declared = packages.entry(key).or_default();
+        for (key, router) in routers {
+            declared.insert(key.clone(), Some(router.clone()));
+        }
         for (key, assignment) in &file.assignments {
             let name = &key.variable_name;
             // `cfg.URL = x` may run or not, and another file may have its own `cfg`.
@@ -223,10 +228,14 @@ fn outer_names(
     source: &Source,
     words: &HashSet<&str>,
     packages: &BTreeMap<PackageKey, Declared>,
+    known: &OuterNames,
 ) -> OuterNames {
     let mut names = HashMap::new();
+    // The routers that the groups found so far are made from.
+    let parents = known.values().filter_map(|a| a.value.split_once(".Group("));
+    let parents: Vec<_> = parents.map(|(parent, _)| parent).collect();
     let mut add = |name: String, key: String, value: &Option<Assignment>| {
-        if words.contains(name.as_str()) {
+        if words.contains(name.as_str()) || parents.contains(&name.as_str()) {
             let kept = names.entry(key).or_insert_with(|| value.clone());
             if kept != value {
                 *kept = None;
@@ -256,8 +265,9 @@ fn outer_names(
         .filter(|test| !test || source.is_test)
     {
         let key = (source.dir.as_path(), source.package.as_str(), test);
-        for (name, value) in packages.get(&key).into_iter().flatten() {
-            add(name.clone(), name.clone(), value);
+        for (key, value) in packages.get(&key).into_iter().flatten() {
+            let name = key.trim_start_matches(PACKAGE_MEMBER);
+            add(name.to_string(), key.clone(), value);
         }
     }
     let known = names.into_iter();

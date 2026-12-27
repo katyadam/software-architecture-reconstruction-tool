@@ -19,6 +19,7 @@ mod message_edges;
 pub(crate) mod module_imports;
 mod package_constants;
 mod package_resolution;
+mod package_routers;
 mod project;
 mod rabbitmq;
 pub mod restcalls;
@@ -165,10 +166,11 @@ fn distinct_edges(edges: impl Iterator<Item = models::MessageEdge>) -> Vec<model
     edges.filter(|edge| seen.insert(edge.clone())).collect()
 }
 
-/// Gives every file the constants it reads from other files. Runs before anything else
+/// Gives every file the constants and routers it reads from other files. Runs before anything else
 /// changes the records.
 pub fn resolve_package_constants(files: &mut [TypedFileRecord]) {
     package_constants::resolve(files);
+    route_facts::mounted_calls::resolve(files);
 }
 
 pub fn resolve_package_endpoint_handlers(files: &mut [TypedFileRecord]) {
