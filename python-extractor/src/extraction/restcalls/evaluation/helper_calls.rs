@@ -208,7 +208,7 @@ impl<'a> Binder<'a> {
         };
         let bound = match &replacements[..] {
             [] => (self.names.helper(name, receiver, scope))
-                .and_then(|helper| self.bound_to_class(helper, args, scope)),
+                .and_then(|helper| self.bound_to_class(helper, receiver, args, scope)),
             _ => Some(self.on_class(replacements, args, scope)),
         };
         if let Some(bound) = bound {

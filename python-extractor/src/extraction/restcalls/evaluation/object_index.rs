@@ -12,8 +12,6 @@ use models::{
 };
 use statix::{objects::Object, python::parser::parse_expression};
 
-use crate::extraction::entities::class_values::{ALL_SUBCLASSES, is_class_name};
-
 use super::{
     helpers::{Helper, simple_name},
     maker_arguments::Passed,
@@ -45,8 +43,6 @@ pub struct Objects<'a> {
     calls: OnceCell<Calls<'a>>,
     /// The names in arguments and defaults that are not called there.
     handed_on: OnceCell<HashSet<&'a str>>,
-    /// See [`class_values`].
-    named: OnceCell<HashSet<&'a str>>,
     /// See [`super::objects::Finder::made`].
     pub(super) made: RefCell<MadeBy<'a>>,
     /// `C.x` for each class that a file can name.
@@ -70,7 +66,6 @@ impl<'a> Objects<'a> {
             makers: RefCell::default(),
             calls: OnceCell::new(),
             handed_on: OnceCell::new(),
-            named: OnceCell::new(),
             made: RefCell::default(),
             class_variables: RefCell::default(),
         }
@@ -103,21 +98,11 @@ impl<'a> Objects<'a> {
     pub(super) fn retain_existing(&self, classes: &mut Vec<Class<'a>>) {
         let is_made = |class: &Class<'a>| !self.makers(*class).is_empty();
         let is_parent = |class: &Class<'a>| !self.subclasses(*class).is_empty();
-        // An abstract class: nobody makes it, but its subclasses.
+        // A framework can make a class that has no subclass, but nobody an abstract one.
         let is_complete =
             |class: &Class<'a>| has_replaced(*class) && self.names.is_complete(*class);
-        if classes.iter().any(is_made) {
-            classes.retain(|c| is_made(c) || !is_parent(c) && self.is_named(*c));
-        } else {
-            classes.retain(|c| !is_parent(c) || is_complete(c));
-        }
-    }
-
-    /// Can code that is not seen make an object of `class`, as it gets it as a value?
-    fn is_named(&self, (_, class): Class<'a>) -> bool {
-        let named = self.named.get_or_init(|| class_values(self.files));
-        let is_known = |name: &&str| named.contains(*name);
-        !is_class_name(class) || is_known(&class) || ALL_SUBCLASSES.iter().any(is_known)
+        let is_any_made = classes.iter().any(is_made);
+        classes.retain(|c| !is_parent(c) || is_made(c) || !is_any_made && is_complete(c));
     }
 
     /// The calls that run the function of `scope`, each with the class of its object.
@@ -203,21 +188,6 @@ fn names_handed_on(files: &[TypedFileRecord]) -> HashSet<&str> {
         })
     });
     words.collect()
-}
-
-/// The classes that code outside of tests hands on, by the names that they have where they are
-/// declared.
-fn class_values(files: &[TypedFileRecord]) -> HashSet<&str> {
-    let running = files.iter();
-    let running = running.filter(|file| !file.language.is_test_path(&file.file_path));
-    let values = running.flat_map(|file| {
-        let values = &file.declared_types.class_values;
-        let imports = file.imports.iter();
-        let renamed = imports.filter(|import| values.contains(&import.codeword));
-        let renamed = renamed.map(|import| &import.orig_name);
-        values.iter().chain(renamed)
-    });
-    values.map(String::as_str).collect()
 }
 
 fn calls_by_name(files: &[TypedFileRecord]) -> Calls<'_> {

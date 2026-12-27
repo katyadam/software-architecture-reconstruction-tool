@@ -4,8 +4,6 @@ use models::ir::syntax::{DeclaredClass, DeclaredTypes};
 use statix::{strings::unquote, util::named_operands};
 use tree_sitter::Node;
 
-use super::class_values::mark_value;
-
 /// Stands for every attribute of the object.
 pub const ALL_ATTRIBUTES: &str = "__dict__";
 
@@ -20,7 +18,6 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
     let text = |node: Node| code[node.byte_range()].to_string();
     let mut pending = vec![(root, false)];
     while let Some((node, is_target)) = pending.pop() {
-        mark_value(types, node, code);
         let target = match node.kind() {
             "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
                 node.child_by_field_name("left")

@@ -88,7 +88,7 @@ For a function of Java or Python that sends to or reads from one of its paramete
 - **THEN** the edge of `a` has the file `one/m.py` and that of `b` the file `two/m.py`
 
 ### Requirement: Destinations from helpers
-A destination that is the call of a project function, or a local variable or argument with such a value, SHALL take the values that the function returns, one message edge for each, if the call identifies the function and every `return` gives a known text. A method that a subclass or another implementation outside of tests replaces SHALL NOT count. In Python `None` SHALL be no destination and no unknown value. Otherwise the field SHALL stay unresolved.
+A destination that is the call of a project function, or a local variable or argument with such a value, SHALL take the values that the function returns, one message edge for each, if the call identifies the function and every `return` gives a known text. A Java method that a subclass or another implementation outside of tests replaces SHALL NOT count. In Python the class of the object SHALL say which method runs. In Python `None` SHALL be no destination and no unknown value. Otherwise the field SHALL stay unresolved.
 
 #### Scenario: Two returns
 - **WHEN** a method sends to `topicName(n)`, which returns `"orders"` or `"payments"`
@@ -99,8 +99,8 @@ A destination that is the call of a project function, or a local variable or arg
 - **THEN** the topic stays unresolved
 
 #### Scenario: Replaced helper
-- **WHEN** a Python class sends to `self.topic()` and a subclass has its own `topic`
-- **THEN** the topic stays unresolved
+- **WHEN** a Python class sends to `self.topic()`, a subclass has its own `topic`, and no code makes an object of either
+- **THEN** there is one edge for each
 
 ### Requirement: URLs of callers
 For a function of Java or Python that sends an HTTP request whose target depends on a parameter, the extractor SHALL give the request one target for each call of that function in the project that passes a known value or one known in part. The unknown part of an argument SHALL stay a hole with its name at the caller. An argument of which nothing is known SHALL leave the parameter without a value, so that a fallback in the function counts. An argument that depends on a parameter of the caller SHALL take the values of its callers, over at most four functions and not through recursion. Arguments of one call, and the object that it runs the function on, SHALL be combined only with each other. A call SHALL count only if its name, import, object or types identify the function, and not in test code. If no call passes a known value, the targets SHALL be those without callers. If some do, a call without a known value, a default and an object on which no known call runs SHALL each give the target of the function alone. The request SHALL stay in the file and function that send it.

@@ -84,8 +84,6 @@ pub struct DeclaredTypes {
     pub classes: BTreeMap<String, DeclaredClass>,
     /// Text of the file, until it is extracted again with the constants of its package. Go only.
     pub source: String,
-    /// The classes that code hands on as a value, like `return C`. Python only.
-    pub class_values: BTreeSet<String>,
     /// gRPC services that a `.proto` file, or generated code that is not extracted, defines.
     pub grpc_services: Vec<GrpcService>,
 }

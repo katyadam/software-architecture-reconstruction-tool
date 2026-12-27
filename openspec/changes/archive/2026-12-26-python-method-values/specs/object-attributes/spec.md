@@ -23,7 +23,7 @@ In a function, coroutine or lambda inside a method, `self` SHALL be the object o
 - **THEN** the target is what `find` of the class returns
 
 ### Requirement: Replaced methods
-A call `self.find()` SHALL run the nearest `find` in the class of the object. If objects of several classes can run it, there SHALL be one target or destination for each class. An abstract method, which is decorated as such, only raises `NotImplementedError` or has an empty body, SHALL give no value beside those of the subclasses. If the code makes an object of one of the classes, those of which it makes none SHALL count only if code names them as a value. A method called on a named class SHALL run on that class. Classes in tests SHALL NOT count. The same SHALL hold for properties.
+A call `self.find()` SHALL run the nearest `find` in the class of the object. If objects of several classes can run it, there SHALL be one target or destination for each class. An abstract method, which is decorated as such, raises `NotImplementedError` in any case or has an empty body, SHALL give no value beside those of the subclasses. If the code makes an object of one of the classes, a class with a subclass of its own that it never makes SHALL NOT count. A class without one SHALL count, as a framework can make it. A method called on a named class SHALL run on that class. Classes in tests SHALL NOT count. The same SHALL hold for properties.
 
 #### Scenario: Known class
 - **WHEN** `D(C)` replaces `find` and the code runs only `D().load()`, where `load` of `C` requests `self.find()`
@@ -37,8 +37,8 @@ A call `self.find()` SHALL run the nearest `find` in the class of the object. If
 - **WHEN** `find` of `C` raises `NotImplementedError` and `D(C)` returns `http://beta:8080`
 - **THEN** the only target has the base `http://beta:8080`
 
-#### Scenario: Class handed on
-- **WHEN** the code runs `C().load()`, and a function returns the subclass `D`
+#### Scenario: Subclass that no code makes
+- **WHEN** the code runs `C().load()`, and the subclass `D` is never made
 - **THEN** there are the targets of both
 
 #### Scenario: Named class

@@ -69,7 +69,11 @@ fn find_replaced<'a>(names: &Names<'a>, files: &'a [TypedFileRecord]) -> Replace
                 method.map(|(_, method)| std::ptr::from_ref(method))
             };
             let methods = called.iter().copied();
-            let methods = methods.filter(|name| method(lineage[0], name) != method(*base, name));
+            let methods = methods.filter(|name| {
+                let own = method(lineage[0], name);
+                own != method(*base, name)
+                    && (own.is_some() || !names.is_inherited(lineage[0], *base, name))
+            });
             let is_declared = |name: &str| {
                 let mut nearer = lineage[..at].iter();
                 nearer.any(|class| declared(*class).methods.contains_key(name))
@@ -134,7 +138,19 @@ impl<'a> Names<'a> {
         }
         let subclasses = self.subclasses(class, files);
         let classes = [class].into_iter().chain(subclasses.iter().copied());
-        let runs = classes.map(|class| (class, self.method(class, name)));
+        let inherited = |own| {
+            let mut helper = self.method(class, name)?;
+            helper.class = Some(own);
+            Some(helper)
+        };
+        let runs = classes.map(|own| {
+            let method = self.method(own, name);
+            let is_inherited = self.is_inherited(own, class, name);
+            (
+                own,
+                method.or_else(|| inherited(own).filter(|_| is_inherited)),
+            )
+        });
         runs.filter(|(class, _)| !self.is_abstract(*class, name))
             .collect()
     }
@@ -163,6 +179,16 @@ impl<'a> Names<'a> {
     fn is_abstract(&self, class: Class<'a>, name: &str) -> bool {
         let nearest = self.nearest(class, name);
         nearest.is_some_and(|(_, class)| class.abstract_methods.contains_key(name))
+    }
+
+    /// Does no known class between `class` and `base` have an own `name`? With a base that is not
+    /// known, `class` probably has that of `base`.
+    fn is_inherited(&self, class: Class<'a>, base: Class<'a>, name: &str) -> bool {
+        let declaring = |class| {
+            let nearest = self.nearest(class, name);
+            nearest.map(|(_, class)| std::ptr::from_ref(class))
+        };
+        declaring(class) == declaring(base)
     }
 
     /// The first class with an own `name` for an object of `class`, and its file.

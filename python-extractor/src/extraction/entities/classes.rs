@@ -51,14 +51,7 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
                 let hashes = class.methods.entry(name.to_string()).or_default();
                 hashes.push(hash);
             } else {
-                class.variables.extend(variables_in(member, code));
-                // `find = other` and methods in an `if`: no definition that is known to count.
-                for name in names_in(member, code) {
-                    if let Some(hash) = class.properties.get_mut(&name) {
-                        hash.clear();
-                    }
-                    class.methods.entry(name).or_default().push(String::new());
-                }
+                add_variables(class, member, code);
             }
         }
         if is_second {
@@ -70,6 +63,25 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
         }
     }
     classes
+}
+
+/// Adds what `statement`, no definition of a method, sets in the body of the class.
+fn add_variables(class: &mut DeclaredClass, statement: Node, code: &str) {
+    let variables = variables_in(statement, code);
+    let is_plain = variables.iter().any(|(_, source)| !source.is_empty());
+    // `find = other` and methods in an `if`: no definition that is known to count.
+    let names = match is_plain {
+        true => variables.iter().map(|(name, _)| name.clone()).collect(),
+        false if is_annotation(statement) => vec![],
+        false => names_in(statement, code),
+    };
+    for name in names {
+        if let Some(hash) = class.properties.get_mut(&name) {
+            hash.clear();
+        }
+        class.methods.entry(name).or_default().push(String::new());
+    }
+    class.variables.extend(variables);
 }
 
 /// Notes if the method `name` is a property, or abstract.
@@ -99,6 +111,12 @@ fn mark_kind(class: &mut DeclaredClass, name: &str, member: Node, code: &str) {
     if let Some(is_said) = abstract_kind(member, method, code) {
         class.abstract_methods.insert(name.to_string(), is_said);
     }
+}
+
+/// Is `statement` only `x: str`, which sets nothing?
+fn is_annotation(statement: Node) -> bool {
+    let assignment = statement.named_child(0);
+    assignment.is_some_and(|a| a.kind() == "assignment" && a.child_by_field_name("right").is_none())
 }
 
 /// The variables that a statement in the body of a class sets, with their source.

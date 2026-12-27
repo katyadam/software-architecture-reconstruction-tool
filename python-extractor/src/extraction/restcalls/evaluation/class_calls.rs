@@ -5,23 +5,41 @@ use statix::python::own_class::{OF_CLASS_CALL, ON_CLASS_CALL};
 
 use super::{
     helper_calls::{Binder, call},
-    helpers::Helper,
-    names::{Class, is_same},
+    helpers::{Helper, is_self},
+    names::Class,
     overrides::{class_text, has_replaced},
     scope::Scope,
 };
 
+/// The helper that `call` in `scope` runs, if it is bound by class.
+pub(super) fn run_for<'e>(call: &'e Expr, scope: &Scope<'_>) -> &'e Expr {
+    let Expr::Call { name, args, .. } = call else {
+        return call;
+    };
+    let runs = args.as_chunks().0;
+    let own = scope.class.map(class_text);
+    let run = match name.as_str() {
+        OF_CLASS_CALL => runs.first(),
+        ON_CLASS_CALL => runs.iter().find(|[class, _]| own.as_ref() == Some(class)),
+        _ => None,
+    };
+    run.map_or(call, |[_, run]| run)
+}
+
 impl<'a> Binder<'a> {
-    /// Like [`Binder::bound`]; `K.find()` runs on `K`, not on the class of `self`.
+    /// Like [`Binder::bound`]; with `K` as `receiver` it runs on `K`, not on the class of `self`.
     pub(super) fn bound_to_class(
         &mut self,
         helper: Helper<'a>,
+        receiver: Option<&Expr>,
         args: &[Expr],
         scope: &Scope<'a>,
     ) -> Option<Expr> {
-        let is_other =
-            |c: &Class<'a>| has_replaced(*c) && !scope.class.is_some_and(|own| is_same(own, *c));
-        let other = helper.class.filter(is_other);
+        let is_named = matches!(receiver, Some(Expr::Var(_) | Expr::Attr { .. }));
+        let is_other = is_named && !is_self(receiver);
+        let other = helper
+            .class
+            .filter(|class| is_other && has_replaced(*class));
         let bound = self.bound(helper, args, scope)?;
         Some(match other {
             Some(class) => call(OF_CLASS_CALL, vec![class_text(class), bound]),

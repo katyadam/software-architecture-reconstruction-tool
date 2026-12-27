@@ -139,12 +139,8 @@ fn the_class_of_the_object_says_which_method_runs() {
         ("", &["http://c/x", "http://d/x"] as &[_]),
         ("D().load()\n", &["http://d/x"]),
         ("def go():\n    d = D()\n    d.load()\n", &["http://d/x"]),
-        ("C().load()\n", &["http://c/x"]),
+        ("C().load()\n", &["http://c/x", "http://d/x"]),
         ("C().load()\nD().load()\n", &["http://c/x", "http://d/x"]),
-        (
-            "C().load()\nKINDS = {'d': D}\n",
-            &["http://c/x", "http://d/x"],
-        ),
         // The nearest one.
         ("class E(D):\n    pass\n\nE().load()\n", &["http://d/x"]),
         (
@@ -241,33 +237,13 @@ fn a_method_called_on_a_class_runs_on_that_one() {
     check(&format!("{named}{code}D().load()\n"), &["http://q/x"]);
 }
 
-/// Code that is not seen can make objects of a class that is handed on.
+/// A framework can make objects of a subclass, also if the code makes one of its base.
 #[test]
-fn a_subclass_that_code_hands_on() {
-    let class = |decorator: &str| {
-        format!(
-            "class C:\n    url = 'http://c/x'\n\n{LOAD}\n{decorator}class D(C):\n    url = 'http://d/x'\n\nC().load()\n"
-        )
-    };
-    let both = ["http://c/x", "http://d/x"];
-    for end in [
-        "def kind():\n    return D\n",
-        "for k in (C, D):\n    k().load()\n",
-        "KINDS = {'d': D}\n",
-        "make(D)\n",
-        "load_class('svc.m.D')\n",
-        "for k in C.__subclasses__():\n    k().load()\n",
-    ] {
-        check(&format!("{}{end}", class("")), &both);
-    }
-    check(&class("@register\n"), &both);
-    for end in [
-        "",
-        "def go(x: D):\n    return isinstance(x, D)\n",
-        "__all__ = ['C', 'D']\n",
-    ] {
-        check(&format!("{}{end}", class("@dataclass\n")), &both[..1]);
-    }
+fn a_subclass_that_no_code_makes() {
+    let code = format!(
+        "class C:\n    url = 'http://c/x'\n\n{LOAD}\nclass D(C):\n    url = 'http://d/x'\n\nC().load()\n"
+    );
+    check(&code, &["http://c/x", "http://d/x"]);
 }
 
 #[test]
@@ -328,4 +304,57 @@ fn calls_of_replaced_methods_in_each_other() {
         code += &format!("class D{i}(C):\n{method}");
     }
     check(&code, &["http://a/x"]);
+}
+
+#[test]
+fn a_class_method_that_makes_the_object() {
+    let class = |make: &str| {
+        format!(
+            "class Q:\n    def __init__(self, u):\n        self.u = u\n\n    @classmethod\n    def make(cls):\n        return cls('http://q/x')\n\n    def find(self):\n        return 1\n\n    def other(self):\n        self.find()\n\nclass Q2(Q):\n    def find(self):\n        return 2\n{make}\n"
+        )
+    };
+    check(
+        &format!("{}def go():\n    c = Q.make()\n    USE(c.u)\n", class("")),
+        &["http://q/x"],
+    );
+    let own = "\n    def load(self):\n        USE(Q.name())\n\n    @classmethod\n    def name(cls):\n        return cls.base()\n\n    @classmethod\n    def base(cls):\n        return 'http://q/x'\n\nclass Q3(Q2):\n    @classmethod\n    def base(cls):\n        return 'http://q3/x'\n\nQ3().load()\n";
+    // `Q2.name` runs on `Q2`, also from an object of `Q3`.
+    check(&class(&own.replace("Q.name", "Q2.name")), &["http://q/x"]);
+}
+
+#[test]
+fn a_class_with_a_first_base_that_is_not_known() {
+    for end in ["", "D().load()\n"] {
+        let code = REPLACED.split("class D").next().unwrap_or_default();
+        let code =
+            format!("import threading\n\n{code}class D(threading.Thread, C):\n    pass\n\n{end}");
+        check(&code, &["http://c/x"]);
+    }
+}
+
+#[test]
+fn a_property_beside_other_uses_of_its_name() {
+    let code = format!(
+        "class C:\n    timeout = settings.url\n    conf = Conf(url='zz')\n\n    @property  # noqa\n    def url(self):\n        return 'http://a/x'\n\n{LOAD}\nclass D(C):\n    url: str\n    conf = Conf(url='z')\n\nD().load()\n"
+    );
+    check(&code, &["http://a/x"]);
+}
+
+#[test]
+fn a_message_before_not_implemented() {
+    let body = "text = 'missing'\n        raise NotImplementedError(text)";
+    check(
+        &REPLACED.replacen("return 'http://c/x'", body, 1),
+        &["http://d/x"],
+    );
+}
+
+/// `find = other` in the subclass is not the method of its base.
+#[test]
+fn a_method_that_a_variable_replaces() {
+    let code = REPLACED.split("class D").next().unwrap_or_default();
+    let code = format!("{code}class D(C):\n    find = other\n\nD().load()\n");
+    let [urls, topics] = found(&code, &[]);
+    assert!(!urls.contains(&"http://c/x".to_string()), "{urls:?}");
+    assert_eq!(topics, [""; 0]);
 }
