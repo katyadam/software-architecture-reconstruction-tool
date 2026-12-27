@@ -110,18 +110,12 @@ impl ScopedEnv {
         values
     }
 
-    /// Names whose value in `lookups` and `for_file` only counts where the code has no default.
-    /// What a manifest sets is no such value.
+    /// Names whose value in `lookups` only counts where the code has no default. What a
+    /// manifest sets is no such value.
     pub fn stand_ins(&self, file: &str) -> HashSet<&str> {
-        let own = self.in_scope(file, false);
-        let real = self.entries.iter().filter(|e| !stands_in(e));
-        let real: HashSet<&str> = real.map(|e| e.name.as_str()).collect();
-        let mut names: HashSet<&str> = self.merged.keys().map(String::as_str).collect();
-        names.retain(|name| !real.contains(name));
-        names.extend(own.iter().filter(|own| own.stands_in).map(|own| own.name));
-        for (name, _) in self.deployment.of_file(file) {
-            names.remove(name.as_str());
-        }
+        let own = self.in_scope(file, false).into_iter();
+        let mut names: HashSet<&str> = own.filter(|o| o.stands_in).map(|o| o.name).collect();
+        names.retain(|name| !self.deployment.of_file(file).any(|(set, _)| set == name));
         names
     }
 
@@ -563,7 +557,7 @@ mod tests {
             names
         };
         assert_eq!(names("p/z/src/s.py"), ["EXAMPLE", "OPEN", "TEST"]);
-        assert_eq!(names("p/a/src/s.py"), ["EXAMPLE", "OPEN"]);
+        assert!(names("p/a/src/s.py").is_empty());
         assert_eq!(env.lookups("p/z/s.py")["BOTH"].as_deref(), Some("x"));
     }
 

@@ -8,10 +8,10 @@ use models::placeholders::{OPEN, closing, names_secret, without_secrets};
 use super::EnvEntry;
 use crate::discovery::OPEN_PRIORITY;
 
-/// Bounds values that repeat each other.
+/// Bounds values that repeat each other, and nested defaults.
 const MAX_LENGTH: usize = 4096;
 
-/// Values of the file, `None` while a variable in them is open. Empty ones are left out.
+/// Values of the file, `None` while a variable in them is open.
 type Known = HashMap<String, Option<String>>;
 
 /// Fills in what the other `entries` of the file say, in any order. A value that stays open is
@@ -30,16 +30,13 @@ pub fn expand_all(entries: &mut [EnvEntry], is_literal: &[bool]) {
                 true => expand(&without_secrets(value), name, &known).map(|v| without_secrets(&v)),
                 false => Some(value.clone()),
             };
-            let is_open = expanded.is_none();
-            if let Some(expanded) = expanded {
-                *value = expanded;
-                let of_name = known.entry(name.clone()).or_default();
-                of_name.get_or_insert_with(|| value.clone());
-                if value.is_empty() {
-                    known.remove(name);
-                }
-            }
-            is_open
+            let Some(expanded) = expanded else {
+                return true;
+            };
+            let of_name = known.entry(name.clone()).or_default();
+            of_name.get_or_insert_with(|| expanded.clone());
+            *value = expanded;
+            false
         });
     }
     for at in open {
@@ -49,27 +46,30 @@ pub fn expand_all(entries: &mut [EnvEntry], is_literal: &[bool]) {
 
 /// `text` in the value of `own`. `None` if a variable stays open.
 fn expand(text: &str, own: &str, known: &Known) -> Option<String> {
+    if text.len() > MAX_LENGTH {
+        return None;
+    }
     let mut out = String::new();
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('$') {
         out.push_str(before);
-        let Some((name, default, tail)) = variable_at(after) else {
-            // `$$` and `5$`.
+        let variable = variable_at(after).filter(|_| !before.ends_with('\\'));
+        let Some((name, default, tail)) = variable else {
+            // `$$`, `5$` and `\$`.
             let end = usize::from(after.starts_with('$'));
             out.push_str(&"$$"[..=end]);
             rest = &after[end..];
             continue;
         };
+        // `:-x` or `-x`; `?x` only says that there must be a value.
+        let operator = default.strip_prefix(':').unwrap_or(default);
+        let counts =
+            |v: &str| default.is_empty() || !v.is_empty() && operator.starts_with(['-', '?']);
         let value = match known.get(name) {
             _ if names_secret(name) => None,
-            Some(Some(value)) => Some(value.clone()),
             Some(None) if name != own => None,
-            // `:-x` or `-x`.
-            _ => (default
-                .strip_prefix(':')
-                .unwrap_or(default)
-                .strip_prefix('-'))
-            .and_then(|default| expand(default, own, known)),
+            Some(Some(value)) if counts(value) => Some(value.clone()),
+            _ => (operator.strip_prefix('-')).and_then(|text| expand(text, own, known)),
         };
         match value {
             Some(value) => out.push_str(&value),
@@ -82,7 +82,7 @@ fn expand(text: &str, own: &str, known: &Known) -> Option<String> {
         rest = tail;
     }
     out.push_str(rest);
-    (out.len() <= MAX_LENGTH).then_some(out)
+    (out.len() <= MAX_LENGTH && !lacks_host(&out)).then_some(out)
 }
 
 /// Name, default and end of the variable whose `$` stands before `text`. A command, or a brace
@@ -100,12 +100,18 @@ fn variable_at(text: &str) -> Option<(&str, &str, &str)> {
     Some((name, default, tail))
 }
 
+/// `http://`, `http://:80` or `http:///x`: an empty variable stood there.
+fn lacks_host(value: &str) -> bool {
+    value.ends_with("://") || value.contains("://:") || value.contains(":///")
+}
+
 /// Is what stands between `before` and `after` the port of a host other than this one?
 fn is_port(before: &str, after: &str) -> bool {
+    let url = format!("http://{}", before.rsplit("://").next().unwrap_or(before));
     before.ends_with(':')
         && (after.is_empty() || after.starts_with('/'))
-        && !host_of(before).is_empty()
-        && !is_reflexive(before, &[], &[])
+        && !host_of(&url).is_empty()
+        && !is_reflexive(&url, &[], &[])
 }
 
 #[cfg(test)]
@@ -135,6 +141,11 @@ mod tests {
             ("H=${H:-b}\nG=$H\nU=\"${G}\"", "b"),
             ("U=pa$$word", "pa$$word"),
             ("U=5$", "5$"),
+            ("U=http://b/\\$meta", "http://b/\\$meta"),
+            ("E=\nU=http://b:80$E/x", "http://b:80/x"),
+            ("H=b # c\nU=http://$H:80", "http://b:80"),
+            ("H=b\nU=${H:?no}", "b"),
+            ("U=b:${PORT}", "b:${PORT}"),
             ("U='a$H'\nH=b", "a$H"),
             ("U=http://b:${PORT}/x", "http://b:${PORT}/x"),
             ("PASSWORD=x\nU=http://me:${PASSWORD}@b:80", "http://b:80"),
@@ -155,11 +166,14 @@ mod tests {
             "$(hostname)",
             "${H:?no}",
             "${H",
+            "${B#x}",
+            "http://${E}:80",
+            "http://${E}/x",
             "$S_TOKEN",
             "http://localhost:${PORT}",
             "'http://${B}'",
         ] {
-            let text = format!("A=$C\nC=$A\nB=b\nS_TOKEN=x\nU={value}");
+            let text = format!("A=$C\nC=$A\nB=b\nE=\nS_TOKEN=x\nU={value}");
             let value = value.trim_matches('\'').to_string();
             assert_eq!(read(&text), Err(value), "{text}");
         }

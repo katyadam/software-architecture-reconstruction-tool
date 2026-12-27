@@ -5,6 +5,7 @@
 - **Two low priorities, no new kinds.** Example and test files have priority 10, open values 20. Everything up to 20 stands in: it is a value, but a default in the code wins. A marker beside the value says so, since only the lookup knows its default.
 - **Compose before example.** A compose value runs the service, an example file only shows what a value looks like. So all real sources in scope come first, also those further away. This was the order before.
 - **An open value stays in place where the code has no default.** Its known text, such as a path, still narrows the match. No value would leave only the path of the call.
+- **Text after ` #` is a comment**, unless it is inside quotes. Otherwise it would be copied into other values.
 - **An open port does not make a value open** if the host is known and is no loopback address: the host tells the service. A password does not either: user information is dropped.
 - **Repeated passes instead of recursion.** Each pass uses only finished values, so a cycle just stays open. The length of a value is bounded.
 - **A variable with the name of a secret is never filled in.**
@@ -16,6 +17,9 @@
 - A default counts as one even if it is `http://localhost:8080`: an example value no longer replaces it.
 - `os.getenv("X", DEFAULT)` with a name as default reads the example value, as before: the value of the name is not known at that place.
 - `${H}` is not filled in from other files. Values of compose files are not changed: `${H:-x}` stays open there, and an open value still replaces a default.
+- A default in a gateway configuration, `${URL:http://b}`, is still replaced by an example or open value: the forms of defaults differ there.
+- An example value that code passes to a container it launches counts as a real one in that container.
+- A compose block whose build context has a variable is treated like one without a context.
 - `sample.env` counts as a real file: projects often have no other one.
 - A folder of a service that runs from an image without a context, with code of its own, no longer reads that block.
 
@@ -27,4 +31,3 @@
 | Kinds of files | `env-scraper/src/discovery.rs` |
 | Folders in a service, stand-in names | `env-scraper/src/scoped.rs` |
 | Default against stand-in | `statix/src/env_lookup.rs`, `extractor-runtime/src/pipeline/pass3/environment/env_lookups.rs` |
-| Defaults in gateway routes | `extractor-runtime/src/pipeline/routes.rs` |

@@ -56,7 +56,7 @@ impl Parser for DotEnvParser {
             };
 
             let key = line[..eq_pos].trim();
-            let raw_val = line[eq_pos + 1..].trim();
+            let raw_val = without_comment(&line[eq_pos + 1..]).trim();
 
             if key.is_empty() {
                 debug!("dotenv: empty key at line {} in {}", line_num + 1, path_str);
@@ -79,6 +79,16 @@ impl Parser for DotEnvParser {
 
         expand_all(&mut entries, &is_literal);
         entries
+    }
+}
+
+/// `b # comment` and `"b" # comment`, but not `"b # c"`.
+fn without_comment(value: &str) -> &str {
+    let quote = value.trim_start().chars().next();
+    let quote = quote.filter(|c| matches!(c, '"' | '\''));
+    match value.split_once(" #") {
+        Some((value, _)) if quote.is_none_or(|q| value.trim_end().ends_with(q)) => value,
+        _ => value,
     }
 }
 
@@ -124,6 +134,19 @@ mod tests {
         let entries = parse(src);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "KEY");
+    }
+
+    #[test]
+    fn comment_after_a_value() {
+        for (text, value) in [
+            ("K=b # c", "b"),
+            ("K=\"b\" # c", "b"),
+            ("K=\"b # c\"", "b # c"),
+            ("K= # c", ""),
+            ("K=b#c", "b#c"),
+        ] {
+            assert_eq!(parse(text)[0].value, value, "{text}");
+        }
     }
 
     #[test]

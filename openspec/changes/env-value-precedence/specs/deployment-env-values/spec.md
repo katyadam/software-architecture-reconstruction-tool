@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Dotenv fallback
-Without a deployed value a lookup SHALL read the service's own compose or dotenv value, and files such as `.env.example`, `.env_example` and `.env-sample` after all others. Files for tests, such as `.env.test` and `test.env`, SHALL count as example files. A value of an example file, or one of a dotenv file with an open variable, SHALL NOT replace a literal default in the code or a default in a gateway configuration.
+Without a deployed value a lookup SHALL read the service's own compose or dotenv value, and files such as `.env.example`, `.env_example` and `.env-sample` after all others. Files for tests, such as `.env.test` and `test.env`, SHALL count as example files. A value of an example file, or one of a dotenv file with an open variable, SHALL NOT replace a literal default in the code.
 
 #### Scenario: Example file
 - **WHEN** only `.env.example` in the project root sets `TOPIC`
@@ -22,7 +22,7 @@ Without a deployed value a lookup SHALL read the service's own compose or dotenv
 ## ADDED Requirements
 
 ### Requirement: Variables in env files
-`$NAME`, `${NAME}` and `${NAME:-default}` in a value of a dotenv file SHALL be filled in from the same file, in any order. Text in single quotes SHALL be kept. A value SHALL stay as written and count as open if a variable in it has neither value nor default, is part of a cycle or has the name of a secret. A variable that is only the port of a known host other than the local one SHALL NOT make the value open. User information of a URL SHALL be dropped when a variable is filled in.
+`$NAME`, `${NAME}` and `${NAME:-default}` in a value of a dotenv file SHALL be filled in from the same file, in any order. Text in single quotes SHALL be kept. A value SHALL stay as written and count as open if a variable in it has neither value nor default, is part of a cycle or has the name of a secret. A variable that is only the port of a known host other than the local one SHALL NOT make the value open. A comment after a value SHALL NOT belong to it. User information of a URL SHALL be dropped when a variable is filled in.
 
 #### Scenario: Variable of the same file
 - **WHEN** `.env` has `H=b` and `B_URL=http://${H}:8080`
