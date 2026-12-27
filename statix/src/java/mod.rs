@@ -3,6 +3,7 @@ mod builders;
 pub mod imports;
 pub mod matcher;
 pub mod parser;
+mod statements;
 mod string_calls;
 
 /// Tree-sitter node kinds that carry an identifier in the Java grammar.

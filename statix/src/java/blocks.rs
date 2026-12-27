@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use models::ir::ast::{SiteKind, Stmt};
 use tree_sitter::Node;
 
-use super::parser::{parse_block, parse_stmt, parse_stmt_or_block};
+use super::statements::{parse_block, parse_stmt, parse_stmt_or_block};
 use crate::blocks::{self, declare_unknown, forget, may_run};
 use crate::call_site::either;
 use crate::util::{named_operands, node_field_text, node_text, site};
