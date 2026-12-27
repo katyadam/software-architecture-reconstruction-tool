@@ -225,6 +225,21 @@ fn python_variable_that_hides_an_import() {
 }
 
 #[test]
+fn python_object_of_a_class_with_another_name() {
+    let file = |path: &str, code: &str| (path.to_string(), code.to_string());
+    let class = "import requests\n\nclass Client:\n    def __init__(self, b):\n        self.b = b\n\n    def load(self):\n        requests.get(self.b + '/items')\n";
+    let files = [
+        file(
+            "svc/main.py",
+            "from kit import Api\n\nc = Api('http://beta')\n",
+        ),
+        file("svc/kit/__init__.py", "from .impl import Client as Api\n"),
+        file("svc/kit/impl.py", class),
+    ];
+    assert_eq!(python_targets(&files), [URL]);
+}
+
+#[test]
 fn python_name_that_a_package_changes() {
     let file = |path: &str, code: &str| (path.to_string(), code.to_string());
     for (import, url) in [

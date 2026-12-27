@@ -30,7 +30,7 @@ pub enum Expr {
 /// A reference from an outer callable to a nested callable defined in its body.
 /// Used to propagate outer-scope variables (captured closure env) into the inner
 /// callable during symbolic evaluation.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct NestedRef {
     /// Mangled key of the inner callable in the callables map.
     pub key: String,
@@ -45,7 +45,7 @@ pub struct NestedRef {
     pub captured: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Stmt {
     Declaration {
         name: String,
@@ -101,7 +101,7 @@ pub enum SiteKind {
     ForCalls,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CallableAst {
     pub statements: Vec<Stmt>,
     /// Nested callables defined inside this callable's body.

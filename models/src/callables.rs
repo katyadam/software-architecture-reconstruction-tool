@@ -97,7 +97,7 @@ impl Display for Callable {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ParsedCallable {
     pub metadata: Callable,
     pub ast: CallableAst,

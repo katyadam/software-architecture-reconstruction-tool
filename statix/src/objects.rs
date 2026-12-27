@@ -1,6 +1,9 @@
 //! What an extractor needs to find the values that the fields of an object can have.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 use models::{
     ParsedCallable,
@@ -48,7 +51,7 @@ pub trait Evaluate {
         function: &ParsedCallable,
         offset: Option<u32>,
         known: &Env,
-    ) -> Env;
+    ) -> Rc<Env>;
 
     /// The names that the module `file` itself sees.
     fn names_of(&self, file: &TypedFileRecord) -> Env;

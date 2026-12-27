@@ -214,7 +214,7 @@ mod tests {
         ];
         let env = env.map(|(name, value)| (name.to_string(), (None, value)));
         let expr = parse_expression(code).expect("an expression");
-        SymbolicEvaluator::eval_expression(&expr, &context, env.into())
+        SymbolicEvaluator::eval_expression(&expr, &context, &env.into())
     }
 
     #[test]

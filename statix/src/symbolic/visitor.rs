@@ -3,8 +3,8 @@
 use models::ir::ast::{Expr, Stmt};
 
 use super::{
-    Env, SymbolicEvaluator, VarType, calls::is_bound, each_concat, expressions::is_tuple,
-    has_effect, one_of, values::joined,
+    SymbolicEvaluator, VarType, calls::is_bound, each_concat, expressions::is_tuple, has_effect,
+    names::Names, one_of, values::joined,
 };
 use crate::{
     call_site::{finally_returns, is_for_calls, never_passed},
@@ -321,13 +321,10 @@ pub(crate) fn is_name(object: &Expr) -> bool {
     }
 }
 
-fn update_env(env: &mut Env, name: &str, new_val: Expr) -> Result<(), EvalError> {
-    if let Some((_type, old_val)) = env.get_mut(name) {
-        *old_val = new_val;
-        Ok(())
-    } else {
-        Err(EvalError::NonSenseEvaluation(format!(
-            "variable: {name} that should be updated to: {new_val:#?} by assignment, was not declared before -- env: {env:#?}"
-        )))
-    }
+fn update_env(env: &mut Names, name: &str, new_val: Expr) -> Result<(), EvalError> {
+    env.change(name, new_val).then_some(()).ok_or_else(|| {
+        EvalError::NonSenseEvaluation(format!(
+            "variable: {name} that should be updated by assignment, was not declared before"
+        ))
+    })
 }

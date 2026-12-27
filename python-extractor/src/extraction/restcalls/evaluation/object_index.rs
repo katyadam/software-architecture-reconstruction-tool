@@ -165,7 +165,9 @@ impl<'a> Objects<'a> {
 
     /// The calls of all functions with this `name` where they are declared.
     fn calls_of(&self, name: &str) -> impl Iterator<Item = Maker<'a>> {
-        let calls = self.calls.get_or_init(|| calls_by_name(self.files));
+        let calls = self
+            .calls
+            .get_or_init(|| calls_by_name(self.files, &self.names));
         calls.get(name).into_iter().flatten().copied()
     }
 }
@@ -190,7 +192,7 @@ fn names_handed_on(files: &[TypedFileRecord]) -> HashSet<&str> {
     words.collect()
 }
 
-fn calls_by_name(files: &[TypedFileRecord]) -> Calls<'_> {
+fn calls_by_name<'a>(files: &'a [TypedFileRecord], names: &Names<'a>) -> Calls<'a> {
     let mut calls = Calls::new();
     for file in files {
         for call in &file.call_statements {
@@ -198,9 +200,13 @@ fn calls_by_name(files: &[TypedFileRecord]) -> Calls<'_> {
             let mut imports = file.imports.iter();
             let name = match written.rsplit_once('.') {
                 Some((_, name)) => name,
-                None => imports
-                    .find(|import| import.codeword == written)
-                    .map_or(written, |import| &import.orig_name),
+                // A package can export it under another name.
+                None => match imports.find(|import| import.codeword == written) {
+                    Some(import) => names
+                        .imported(written, file)
+                        .map_or(&import.orig_name[..], |(_, _, name)| name),
+                    None => written,
+                },
             };
             calls.entry(name).or_default().push((file, call));
         }

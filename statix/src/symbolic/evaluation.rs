@@ -4,7 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use models::{ParsedCallable, ir::ast::Expr};
 
-use super::{AnalysisContext, AnalysisResult, Env, SymbolicEvaluator, has_text, leaves};
+use super::{
+    AnalysisContext, AnalysisResult, Env, SymbolicEvaluator, has_text, leaves, names::Names,
+};
 use crate::{
     call_site::{CallSite, path_to},
     error::EvalError,
@@ -31,7 +33,7 @@ impl<'a> SymbolicEvaluator<'a> {
         let mut visited = HashSet::new();
         visited.insert(callable_name.to_string());
         let mut evaluator = Self {
-            env,
+            env: env.into(),
             ctx,
             visited,
             own: Some(&callable.metadata),
@@ -43,22 +45,22 @@ impl<'a> SymbolicEvaluator<'a> {
 
         Ok(AnalysisResult {
             return_value: result.unwrap_or(Expr::Empty),
-            final_env: evaluator.env,
+            final_env: evaluator.env.into_set(),
         })
     }
 
     /// Same as [`eval_callable`] but seeds the environment with `initial_env` before
     /// adding parameters. Parameters always take priority over `initial_env` entries.
     ///
-    /// `initial_env` is borrowed and cloned once internally so the caller can reuse
-    /// the same constants map across multiple invocations without per-call ownership transfer.
+    /// `initial_env` is borrowed, so the caller can reuse the same constants map across multiple
+    /// invocations without per-call ownership transfer.
     ///
     /// With `site`, `final_env` is the state there instead of the one at the end, if the
     /// position is known. It also holds the values of `operands`, see [`Self::bind_operand`].
     pub fn eval_callable_with_env(
         callable_name: &str,
         ctx: &'a AnalysisContext<'a>,
-        initial_env: &Env,
+        initial_env: &'a Env,
         site: Option<CallSite>,
         operands: &[(String, Expr)],
     ) -> Result<AnalysisResult, EvalError> {
@@ -73,11 +75,25 @@ impl<'a> SymbolicEvaluator<'a> {
         callable_name: &str,
         callable: &'a ParsedCallable,
         ctx: &'a AnalysisContext<'a>,
-        initial_env: &Env,
+        initial_env: &'a Env,
         site: Option<CallSite>,
         operands: &[(String, Expr)],
     ) -> Result<AnalysisResult, EvalError> {
-        let mut env = initial_env.clone();
+        let run = Self::eval_changes(callable_name, callable, ctx, initial_env, site, operands)?;
+        Ok(run.after(initial_env.clone()))
+    }
+
+    /// [`Self::eval_function`] with only those names in `final_env` that the function sets, so that
+    /// a caller can add them to an environment that it needs no more.
+    pub fn eval_changes(
+        callable_name: &str,
+        callable: &'a ParsedCallable,
+        ctx: &'a AnalysisContext<'a>,
+        initial_env: &'a Env,
+        site: Option<CallSite>,
+        operands: &[(String, Expr)],
+    ) -> Result<AnalysisResult, EvalError> {
+        let mut env = Names::after(initial_env);
         for param in &callable.metadata.parameters {
             let inserted_expr = match ctx.exact {
                 true => text_default(param).map_or(Expr::Empty, Expr::Literal),
@@ -110,12 +126,12 @@ impl<'a> SymbolicEvaluator<'a> {
 
         Ok(AnalysisResult {
             return_value: result.unwrap_or(Expr::Empty),
-            final_env: evaluator.env,
+            final_env: evaluator.env.into_set(),
         })
     }
 
     /// Value of `expr` where the names have the values in `env`.
-    pub fn eval_expression(expr: &Expr, ctx: &AnalysisContext<'_>, env: Env) -> Expr {
+    pub fn eval_expression(expr: &Expr, ctx: &AnalysisContext<'_>, env: &Env) -> Expr {
         let mut evaluator = SymbolicEvaluator::new(env, ctx);
         let value = evaluator.visit_expr(expr);
         value.map_or(Expr::Empty, |(_, value)| evaluator.filled(&value))
