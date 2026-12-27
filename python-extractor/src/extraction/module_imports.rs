@@ -131,25 +131,27 @@ impl<'a> Modules<'a> {
         }
     }
 
-    /// Does `import` of `importer` surely lead out of these files? A service can run in a folder of
-    /// another name: `from app.urls import find` can be `urls.py`, and `from app import find` the
-    /// package around the importer.
-    pub fn leads_out(&self, import: &Import, importer: &TypedFileRecord) -> bool {
+    /// Does `import`, used to call `function`, surely lead out of these files? A package can be
+    /// installed under another name than its folder: `from app.urls import find` can be `urls.py`,
+    /// and `from app import find` any package with that name.
+    pub fn leads_out(&self, import: &Import, function: &str) -> bool {
         let Import {
             orig_module: module,
             orig_name: name,
             ..
         } = import;
         let mut parts = module.split('.').chain([name.as_str()]);
-        let packages = Path::new(&importer.file_path).ancestors().skip(1);
-        let mut packages =
-            packages.filter_map(|dir| self.by_path.get(dir.join("__init__.py").as_path()));
+        let mut packages = self
+            .by_path
+            .iter()
+            .filter(|(path, _)| path.ends_with("__init__.py"));
         let is_offered = |init: &TypedFileRecord| {
-            declares(init, name) || init.imports.iter().any(|i| i.codeword == *name)
+            let offers = |n| declares(init, n) || init.imports.iter().any(|i| i.codeword == *n);
+            offers(name) || offers(function)
         };
         !module.starts_with('.')
             && parts.all(|part| part.is_empty() || self.is_library(part))
-            && !packages.any(|init| is_offered(init))
+            && !packages.any(|(_, init)| is_offered(init))
     }
 
     /// Is the module `name` of an import surely none of these files?

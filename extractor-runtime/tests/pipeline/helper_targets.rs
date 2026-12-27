@@ -95,6 +95,16 @@ fn java_unknown_type_keeps_the_only_method() {
     assert_eq!(java_targets(&files), ["http://decoy/items"]);
 }
 
+/// Library types can extend each other, and a cast names another type.
+#[test]
+fn java_library_type_that_a_project_class_can_have() {
+    let own = r#"package p; import org.lib.Base; class Own extends Base { String get(int n) { return "http://beta/items"; } }"#;
+    for call in ["library.get(n)", "((Own) library).get(n)"] {
+        let [_, local, _] = java(call, "", &[("svc/Own.java", own)]);
+        assert_eq!(local, [URL], "{call}");
+    }
+}
+
 fn python(import: &str, send: &str, extra: &[(&str, &str)]) -> Vec<String> {
     let client = format!("import requests\n{import}\n\ndef load(n, kw):\n    {send}\n");
     let mut files = vec![
@@ -125,17 +135,12 @@ fn python_name_of_a_library_runs_no_project_function() {
     }
 }
 
+/// The project can have set the attribute.
 #[test]
-fn python_import_with_a_fallback() {
-    let urls = (
-        "svc/urls.py",
-        "def find(n, **options):\n    return 'http://beta/items'\n",
-    );
-    let import = "try:\n    from fast_urls import find\nexcept ImportError:\n    from svc.urls import find\n";
-    for call in ["find(n)", "find(n, **kw)"] {
-        let got = python(import, &format!("requests.get({call})"), &[urls]);
-        assert_eq!(got, [URL], "{call}");
-    }
+fn python_attribute_of_a_library_object() {
+    let send = "url = current_app.urls.find(n)\n    requests.get(url)";
+    let got = python("from flask import current_app", send, &[]);
+    assert_eq!(got, ["http://decoy/items"]);
 }
 
 #[test]

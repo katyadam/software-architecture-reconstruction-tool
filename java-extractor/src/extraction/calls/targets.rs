@@ -16,7 +16,7 @@ use models::{
 
 use crate::{
     extraction::{
-        calls::{object_types::declared_type, related_methods::Parents},
+        calls::{foreign_calls::Parents, object_types::declared_type},
         constants::supertypes,
         type_imports::{TypeIndex, by_type, resolve},
         type_names::enclosing,

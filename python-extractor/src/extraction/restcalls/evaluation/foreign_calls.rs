@@ -21,10 +21,9 @@ impl<'a> Names<'a> {
         let is_text_method = PythonCallableMatcher::new().text_method(name).is_some();
         let first = written.split('.').next().unwrap_or(&written);
         let file = scope.file;
-        let imports = file.imports.iter();
-        let mut imports = imports
-            .filter(|import| [first, &written].contains(&import.codeword.as_str()))
-            .peekable();
+        // Not an attribute, which the project can have set: `current_app.urls.find(n)`.
+        let imports = file.imports.iter().filter(|i| i.codeword == written);
+        let mut imports = imports.peekable();
         if imports.peek().is_none() || KEEPS_TEXT.contains(&name) || is_text_method {
             return false;
         }
@@ -42,7 +41,7 @@ impl<'a> Names<'a> {
                 || parameters.any(|parameter| parameter.name == first)
         };
         callables.contains(name)
-            && imports.all(|import| self.modules.leads_out(import, file))
+            && imports.all(|import| self.modules.leads_out(import, name))
             && !is_bound()
     }
 }

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use models::{
     ParsedCallable,
-    ir::{ast::Stmt, language::Language, project::TypedFileRecord},
+    ir::{language::Language, project::TypedFileRecord},
 };
 
 /// Index every callable by `(file_path, content-hash)`.
@@ -35,8 +35,7 @@ use statix::{
     python::matcher::python_convert_full_header_to_mangled_name,
 };
 
-/// Build a merged callable map across all files; the first definition with a body wins on
-/// collisions, so that an abstract one does not hide what runs.
+/// Build a merged callable map across all files; first definition wins on collisions.
 pub fn build_project_global_callables(
     files: &[TypedFileRecord],
 ) -> HashMap<String, ParsedCallable> {
@@ -44,18 +43,10 @@ pub fn build_project_global_callables(
     for file in files {
         for pc in &file.callables {
             let mangled = mangle_callable_name(&pc.metadata.name, file.language);
-            let known = merged.entry(mangled).or_insert_with(|| pc.clone());
-            let is_test = |c: &ParsedCallable| file.language.is_test_path(&c.metadata.file_path);
-            if !has_body(known) && has_body(pc) && (is_test(known) || !is_test(pc)) {
-                *known = pc.clone();
-            }
+            merged.entry(mangled).or_insert_with(|| pc.clone());
         }
     }
     merged
-}
-
-fn has_body(callable: &ParsedCallable) -> bool {
-    !matches!(callable.ast.statements[..], [] | [Stmt::Empty])
 }
 
 /// Mangle a callable's full-header name to the key form used in the callable map.

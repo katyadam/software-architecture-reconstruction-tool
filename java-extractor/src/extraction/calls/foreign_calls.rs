@@ -1,4 +1,4 @@
-//! The methods that a call can run by its type, where it is not sure which one it is.
+//! Calls that run no method of the project, although it has methods of that name.
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,7 +7,7 @@ use statix::java::matcher::simple_name;
 
 use super::{
     object_types::declared_type,
-    targets::{Call, Method, Targets, class_of, last_part, own_type},
+    targets::{Call, Targets, class_of, last_part, own_type},
 };
 use crate::extraction::{
     type_imports::resolve,
@@ -27,55 +27,41 @@ pub(super) fn parents(files: &[TypedFileRecord]) -> Parents<'_> {
 }
 
 impl<'a> Targets<'a> {
-    /// The methods with the name and number of arguments of `call`, written in `caller`, that are
-    /// in the type it needs, in one above or in one below. None: it runs something outside of the
-    /// project. `None` if the type is not known.
+    /// Does the code show that `call`, written in `caller`, runs none of the methods with its name
+    /// and number of arguments? Only if its type is known and none of them is in that type, one
+    /// above or one below.
     // ponytail: compares simple names, so that a namesake of the type counts as the type.
-    pub fn related(&self, call: &Call, caller: &Callable) -> Option<Vec<Method<'a>>> {
-        let named = self.by_name.get(call.name)?;
+    pub fn is_foreign(&self, call: &Call, caller: &Callable) -> bool {
+        let Some(named) = self.by_name.get(call.name) else {
+            return false;
+        };
         if self.in_anonymous.contains(call.name) {
-            return None;
+            return false;
         }
         let mut files = self.files.iter();
-        let file = files.find(|f| f.file_path == caller.file_path)?;
-        let types = self.types_of(call, caller, file)?;
-        let above: HashSet<&str> = types.iter().flat_map(|name| self.above(name)).collect();
-        let is_related = |class: &str| {
-            let is_below = |above: &&str| types.iter().any(|own| own == above);
-            above.contains(class) || self.above(class).iter().any(is_below)
+        let file = files.find(|f| f.file_path == caller.file_path);
+        let Some(types) = file.and_then(|file| self.types_of(call, caller, file)) else {
+            return false;
         };
-        let related = named.iter().copied().filter(|(_, method)| {
-            method.metadata.parameters.len() == call.arguments.len()
-                && is_related(class_of(&method.metadata))
-        });
-        Some(related.collect())
-    }
-
-    /// Is the class of `method` the only one with its simple name?
-    pub fn is_only_type(&self, method: &Method) -> bool {
-        let class = class_of(&method.1.metadata);
-        let named = self
-            .index
-            .iter()
-            .filter(|(path, _)| last_part(path) == class);
-        named.map(|(_, files)| files.len()).sum::<usize>() == 1
-    }
-
-    /// The only method that fits `call` in the class around `caller`.
-    pub fn own_method(&self, call: &Call, caller: &Callable) -> Option<Method<'a>> {
-        let mut own = self
-            .by_name
-            .get(call.name)?
-            .iter()
-            .filter(|(file, method)| {
-                file.file_path == caller.file_path
-                    && class_of(&method.metadata) == class_of(caller)
-                    && method.metadata.parameters.len() == call.arguments.len()
-            });
-        let is_sure = !self.in_anonymous.contains(call.name);
-        own.next()
-            .filter(|_| is_sure && own.next().is_none())
-            .copied()
+        // The parser drops the cast in `((Settings) object).find(n)`.
+        let cast = format!("{}).{}(", call.object.unwrap_or_default(), call.name);
+        let mut calls = file.into_iter().flat_map(|file| &file.call_statements);
+        if calls.any(|c| c.metadata.function_name.contains(&cast)) {
+            return false;
+        }
+        let above: HashSet<&str> = types.iter().flat_map(|name| self.above(name)).collect();
+        let is_project = |name: &str| self.index.keys().any(|path| last_part(path) == name);
+        let is_library = !types.iter().any(|name| is_project(name));
+        let mut named = named.iter().map(|(_, method)| &method.metadata);
+        !named.any(|method| {
+            let class = class_of(method);
+            let over = self.above(class);
+            method.parameters.len() == call.arguments.len()
+                && (above.contains(class)
+                    || over.iter().any(|t| types.iter().any(|own| own == t))
+                    // One library type can extend another.
+                    || is_library && over.iter().any(|t| !is_project(t)))
+        })
     }
 
     /// Simple names of the types that have the method; `None` if they are not sure.
@@ -101,8 +87,7 @@ impl<'a> Targets<'a> {
         let written = declared.unwrap_or_else(|| object.to_string());
         let raw = written.split('<').next().unwrap_or(&written);
         // Else it can be the name of a type parameter, or of a field of a superclass.
-        let is_known = !is_type && raw == "String"
-            || resolve(raw, file, &self.index).is_some()
+        let is_known = resolve(raw, file, &self.index).is_some()
             || match explicit_import(raw, &file.imports) {
                 // Not a field of a type of the project.
                 Some(path) => {

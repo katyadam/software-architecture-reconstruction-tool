@@ -1,16 +1,12 @@
 //! What the call of a helper runs in Python, and with which values.
 
-use std::{
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::{path::Path, rc::Rc};
 
 use models::{
     Callable, Import, Namespace, Parameter, ParsedCallable,
     ir::{ast::Expr, project::TypedFileRecord},
 };
 use statix::{
-    callees::UNSURE_CALL,
     expr::{flatten_attr_to_dot_key, text_default},
     python::parser::KEYWORD,
 };
@@ -103,9 +99,7 @@ impl<'a> Names<'a> {
         if let Some((class, _)) = own {
             return of_class((scope.file, class));
         }
-        let Some((file, import, orig_name)) = self.imported(&written, scope.file) else {
-            return self.shared_function(&written, Some(name), scope.file);
-        };
+        let (file, import, orig_name) = self.imported(&written, scope.file)?;
         if let Some((class, _)) = file.declared_types.classes.get_key_value(orig_name) {
             return of_class((file, class));
         }
@@ -182,38 +176,8 @@ impl<'a> Names<'a> {
         if file.callables.iter().any(|c| is_function(c, name)) {
             return own_function(file, name);
         }
-        match self.imported(name, file) {
-            Some((file, _, name)) => own_function(file, name),
-            None => self.shared_function(name, None, file),
-        }
-    }
-
-    /// The function that `importer` knows as `codeword`, or `of_module` in the module of that name,
-    /// in the nearest file with the path of the import: shared code can be in any directory.
-    fn shared_function(
-        &self,
-        codeword: &str,
-        of_module: Option<&str>,
-        importer: &TypedFileRecord,
-    ) -> Option<Helper<'a>> {
-        let nearness = |file: &TypedFileRecord| {
-            let pairs = file.file_path.split('/').zip(importer.file_path.split('/'));
-            pairs.take_while(|(a, b)| a == b).count()
-        };
-        let mut imports = importer.imports.iter().filter(|i| i.codeword == codeword);
-        imports.find_map(|import| {
-            let mut path = PathBuf::from(import.orig_module.trim_matches('.').replace('.', "/"));
-            if of_module.is_some() {
-                path.push(&import.orig_name);
-            }
-            let path = format!("{}.py", path.display().to_string().trim_end_matches('/'));
-            let files = self.files.iter();
-            let files = files.filter(|f| Path::new(&f.file_path).ends_with(&path));
-            let nearest = files.clone().map(nearness).max()?;
-            let mut nearest = files.filter(|f| nearness(f) == nearest);
-            let file = nearest.next().filter(|_| nearest.next().is_none())?;
-            own_function(file, of_module.unwrap_or(&import.orig_name))
-        })
+        let (file, _, name) = self.imported(name, file)?;
+        own_function(file, name)
     }
 }
 
@@ -252,7 +216,7 @@ pub(super) fn simple_name(callable: &Callable) -> &str {
 }
 
 /// The value of each of `parameters` in a call with `args`. `None` if they do not fit or are not
-/// known one by one, as those that only `*args` can pass.
+/// known one by one, as with `*args`.
 pub(super) fn passed(parameters: &[Parameter], args: &[Expr]) -> Option<Vec<Expr>> {
     let mut values: Vec<Option<Expr>> = vec![None; parameters.len()];
     let is_object = |at: usize, name: &str| at == 0 && matches!(name, "self" | "cls");
@@ -261,22 +225,16 @@ pub(super) fn passed(parameters: &[Parameter], args: &[Expr]) -> Option<Vec<Expr
     let mut positional = named
         .take_while(|(_, name)| !name.starts_with('*'))
         .filter(|(at, name)| !is_object(*at, name) && *name != "/");
-    let mut is_open = false;
     for arg in args {
         let (at, value) = match arg {
             Expr::StructLiteral { type_name, fields } if type_name.as_deref() == Some(KEYWORD) => {
                 let (name, value) = fields.first()?;
-                let is_other = |p: &Parameter| p.name.starts_with("**");
+                let is_other = |p: &Parameter| p.name.starts_with("**") && !name.is_empty();
                 match parameters.iter().position(|p| p.name == *name) {
-                    None if name.is_empty() => {
-                        is_open = true;
-                        continue;
-                    }
                     None if parameters.iter().any(is_other) => continue,
                     at => (at?, value),
                 }
             }
-            _ if is_open => return None,
             value => (positional.next()?.0, value),
         };
         values[at] = Some(value.clone());
@@ -287,12 +245,6 @@ pub(super) fn passed(parameters: &[Parameter], args: &[Expr]) -> Option<Vec<Expr
             None if is_object(at, &parameter.name) || is_marker(&parameter.name) => {
                 Some(Expr::Empty)
             }
-            // The function runs, with this value or its default.
-            None if is_open => parameter.initial_value.as_ref().map(|_| Expr::Call {
-                name: UNSURE_CALL.to_string(),
-                receiver: None,
-                args: vec![],
-            }),
             None => {
                 let default = parameter.initial_value.as_ref()?;
                 let number = default.parse::<u64>().ok().map(|n| n.to_string());

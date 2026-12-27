@@ -91,7 +91,7 @@ pub(super) fn argument_type(
 ) -> Option<String> {
     let is_text = match argument {
         Expr::Literal(text) => {
-            let is_word = text.len() > 1 && !matches!(text.as_str(), "true" | "false");
+            let is_word = text.chars().count() > 1 && !matches!(text.as_str(), "true" | "false");
             is_word && !text.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '\\'))
         }
         Expr::Concat(left, right) => [left, right]

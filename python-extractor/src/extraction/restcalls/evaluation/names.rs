@@ -205,12 +205,10 @@ impl<'a> Names<'a> {
     where
         'a: 'i,
     {
-        // `try: from fast import f`, `except ImportError: from own import f`.
-        let mut imports = importer.imports.iter().filter(|i| i.codeword == codeword);
-        imports.find_map(|import| {
-            let (file, name) = self.modules.origin_of(import, importer)?;
-            Some((file, import, name))
-        })
+        let mut imports = importer.imports.iter();
+        let import = imports.find(|import| import.codeword == codeword)?;
+        let (file, name) = self.modules.origin_of(import, importer)?;
+        Some((file, import, name))
     }
 }
 
