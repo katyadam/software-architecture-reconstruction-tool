@@ -157,7 +157,7 @@ pub struct Attribution {
     reached_by: HashMap<String, Vec<String>>,
     /// Host name -> the one service it stands for, beside the hosts of configured urls. In lower
     /// case, `-` for `_`.
-    hosts: BTreeMap<String, String>,
+    pub hosts: BTreeMap<String, String>,
 }
 
 impl Attribution {
@@ -170,14 +170,6 @@ impl Attribution {
 
     pub fn with_reached(self, reached_by: HashMap<String, Vec<String>>) -> Self {
         Self { reached_by, ..self }
-    }
-
-    pub fn with_hosts(self, hosts: BTreeMap<String, String>) -> Self {
-        Self { hosts, ..self }
-    }
-
-    pub fn hosts(&self) -> &BTreeMap<String, String> {
-        &self.hosts
     }
 
     /// Whether the service with this name owns or imports `file`.

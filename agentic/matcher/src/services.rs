@@ -10,10 +10,10 @@ pub struct Services<'a> {
     urls: BTreeMap<&'a str, Vec<String>>,
     /// Every configured url, flattened, for `is_reflexive`.
     all_urls: Vec<String>,
-    /// Host names in no url -> service, see `Attribution::hosts`.
-    hosts: BTreeMap<String, String>,
+    /// Host names beside the urls -> service, see `Attribution::hosts`.
+    pub hosts: BTreeMap<String, String>,
     /// The same names as urls, for `limiting_host`.
-    host_urls: Vec<String>,
+    pub host_urls: Vec<String>,
 }
 
 impl<'a> Services<'a> {
@@ -47,14 +47,6 @@ impl<'a> Services<'a> {
 
     pub fn all_urls(&self) -> &[String] {
         &self.all_urls
-    }
-
-    pub fn host_urls(&self) -> &[String] {
-        &self.host_urls
-    }
-
-    pub fn of_host(&self, name: &str) -> Option<&str> {
-        self.hosts.get(name).map(String::as_str)
     }
 
     /// Names of the services with a url that `fits`.

@@ -94,3 +94,34 @@ fn names_beside_the_urls() {
     assert_eq!(reached(&services, "other"), ["beta", "decoy"]);
     assert!(reached(&services, "stock.example.com").is_empty());
 }
+
+#[test]
+fn full_host_of_a_url_goes_before_a_name() {
+    let services = [
+        with_urls("alpha", &[]),
+        with_urls("stock-b", &["http://stock.b.svc.cluster.local"]),
+        with_urls("beta", &["http://stock.a.svc.cluster.local"]),
+    ];
+    let host = "stock.b.svc.cluster.local";
+    assert_eq!(reached(&services, host), ["stock-b"]);
+}
+
+/// Go code: `"http://" + stock + "/items"` gives the target `http://stock/items`.
+#[test]
+fn bare_go_variable_is_no_name() {
+    let services = ["beta", "decoy"].map(|name| with_urls(name, &[]));
+    let names = BTreeMap::from(
+        [("stock", "beta"), ("my-stock", "beta")].map(|(n, s)| (n.into(), s.into())),
+    );
+    let known = Services::new(&services).with_hosts(&names);
+    let limit = |target: &str| {
+        let data = RestCall {
+            file_path: "a.go".into(),
+            ..Default::default()
+        };
+        let call = rest_call(data, ServiceId("alpha".into()), target);
+        super::super::hosts::limit(&call, target, &known).map(|names| names.len())
+    };
+    assert_eq!(limit("http://stock/items"), None);
+    assert_eq!(limit("http://my-stock/items"), Some(1));
+}

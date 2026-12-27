@@ -41,7 +41,7 @@ pub struct Deployment {
     /// Path of the project, with `/` between and none at the end.
     root: String,
     /// Host name -> the one service it stands for.
-    hosts: BTreeMap<String, String>,
+    pub hosts: BTreeMap<String, String>,
 }
 
 impl Deployment {
@@ -72,10 +72,6 @@ impl Deployment {
         };
         deployment.hosts = host_names::owners(&blocks, services, &deployment);
         deployment
-    }
-
-    pub fn hosts(&self) -> &BTreeMap<String, String> {
-        &self.hosts
     }
 
     fn of(manifests: &Manifests, services: &[ServiceDescription]) -> Self {

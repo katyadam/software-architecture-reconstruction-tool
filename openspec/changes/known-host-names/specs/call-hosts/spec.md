@@ -14,7 +14,7 @@ In `agentic-cli`, if several services have a url with the host of a REST call, a
 - **THEN** both are linked
 
 ### Requirement: Service names and compose names are hosts
-In `agentic-cli`, these names SHALL count as hosts of a service: the last part of its configured name, and the key, `container_name`, `hostname` and network aliases of its service in a compose file. A compose service SHALL belong to the configured service whose directory holds its build context, or whose name one of its names is; if both tell a different service, to none. A build context SHALL tell nothing if another configured service lies in that directory, or if it lies below a test folder. Names SHALL be compared without case and with `_` as `-`. A name with a variable, a name of several services, a name that an unconfigured compose service has too, and the host of a configured url SHALL NOT count. A call by a name of the caller SHALL be a call to itself. `cli` SHALL NOT use these names.
+In `agentic-cli`, these names SHALL count as hosts of a service: the last part of its configured name, and the key, `container_name`, `hostname` and network aliases of its service in a compose file. A compose service SHALL belong to the configured service whose directory is its build context, or whose name one of its names is; if both tell a different service, to none. A build context SHALL tell nothing if another configured service lies in that directory. The key of a compose service that belongs to none SHALL NOT count against another service with that name; its other names SHALL. Names SHALL be compared without case and with `_` as `-`. A name with a variable and a name of several services SHALL NOT count. The host of a configured url SHALL go first. In Go code only a name with `-` SHALL count, as a bare word can be a variable. A call by a name of the caller SHALL be a call to itself. `cli` SHALL NOT use these names.
 
 #### Scenario: Service without urls
 - **WHEN** `beta` and `decoy` have no urls and serve `/items`, and a call targets `http://beta:8080/items`
@@ -31,6 +31,18 @@ In `agentic-cli`, these names SHALL count as hosts of a service: the last part o
 #### Scenario: Name of two services
 - **WHEN** `beta` and `decoy` have the alias `stock`, and a call targets `http://stock:8080/items`
 - **THEN** both are linked
+
+#### Scenario: Helper of a service
+- **WHEN** a compose file builds `auth` from `./beta/keycloak`, and a call targets `http://auth/items`
+- **THEN** `auth` is no known host
+
+#### Scenario: Full host of a url
+- **WHEN** `stock` is a name of `beta`, `decoy` has the url `http://stock.b.svc.cluster.local`, and a call targets that host
+- **THEN** only `decoy` is linked
+
+#### Scenario: Bare word in Go code
+- **WHEN** Go code calls `"http://" + server + "/items"`, and a service without urls is called `server`
+- **THEN** the name does not decide
 
 #### Scenario: Context of two services
 - **WHEN** `beta/api` lies in the directory of `beta`, and a compose file builds `stock` from `beta` with the Dockerfile `api/Dockerfile`
