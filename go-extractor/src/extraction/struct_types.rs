@@ -71,7 +71,9 @@ pub(super) fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
 pub(super) fn assigned_package_names(root: Node, code: &str) -> Vec<String> {
     let mut names = Vec::new();
     let kinds = ["function_declaration", "method_declaration"];
-    let mut pending = vec![(root, Rc::new(HashSet::new()))];
+    let assigns = |node: &Node| !all_assigned_names(*node, code).is_empty();
+    let functions = operands(root).into_iter().filter(assigns);
+    let mut pending: Vec<_> = functions.map(|n| (n, Rc::new(HashSet::new()))).collect();
     while let Some((node, mut own)) = pending.pop() {
         if is_scope(node) || kinds.contains(&node.kind()) {
             let mut inner = declared_names(node, code, |child| !is_scope(*child));

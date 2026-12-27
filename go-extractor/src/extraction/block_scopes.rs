@@ -16,13 +16,15 @@ pub(super) fn declared(node: Node<'_>) -> Vec<(Node<'_>, Option<Node<'_>>)> {
             .filter(Node::is_named)
             .collect()
     };
-    let function = node.parent().and_then(|list| list.parent());
-    let kinds = ["function_declaration", "method_declaration", "func_literal"];
-    let is_function = function.is_some_and(|function| kinds.contains(&function.kind()));
+    let is_of_function = || {
+        let function = node.parent().and_then(|list| list.parent());
+        let kinds = ["function_declaration", "method_declaration", "func_literal"];
+        function.is_some_and(|function| kinds.contains(&function.kind()))
+    };
     let has = |token| node.children(&mut node.walk()).any(|c| c.kind() == token);
     let (names, values) = match node.kind() {
         // Not those of a type, `send func(url string)`.
-        "parameter_declaration" | "variadic_parameter_declaration" if is_function => {
+        "parameter_declaration" | "variadic_parameter_declaration" if is_of_function() => {
             (named(), Vec::new())
         }
         "var_spec" | "const_spec" => (named(), field("value")),
