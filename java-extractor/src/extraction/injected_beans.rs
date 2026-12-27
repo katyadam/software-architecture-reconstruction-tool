@@ -2,13 +2,25 @@
 
 use std::collections::HashMap;
 
-use models::Scope;
 use models::ir::language_rules::ImportEdge;
 use models::ir::project::TypedFileRecord;
+use models::{Assignment, Scope};
 
 use crate::extraction::calls::targets::{Type, declared, is_same_type, last_part};
 use crate::extraction::type_imports::{TypeIndex, by_type, resolve};
-use crate::extraction::type_names::explicit_import;
+use crate::parsing::parameters::parse_callable_params;
+
+/// Starts of the annotations with which the configuration can leave out a bean.
+const OPTIONAL: &[&str] = &[
+    "Conditional",
+    "Profile",
+    "Alternative",
+    "IfBuild",
+    "UnlessBuild",
+];
+
+/// Annotations of interfaces that the framework implements itself.
+const PROXIED: &[&str] = &["FeignClient", "RegisterRestClient"];
 
 /// Each file with a bean that gets another one through a supertype -> the file of that one, if it
 /// is the only class that it can be.
@@ -22,7 +34,8 @@ pub fn bean_edges(files: &[&TypedFileRecord]) -> Vec<ImportEdge> {
                 continue;
             };
             let is_injected = field.value.is_empty()
-                && managed.iter().any(|path| last_part(path) == class.as_str());
+                && managed.iter().any(|path| last_part(path) == class.as_str())
+                && !sets_itself(file, field);
             if is_injected
                 && let Some((declaring, path)) = resolve(&field.variable_type, file, &beans.index)
                 && let Some((bean, _)) = beans.only_one(declaring, &path)
@@ -32,6 +45,25 @@ pub fn bean_edges(files: &[&TypedFileRecord]) -> Vec<ImportEdge> {
         }
     }
     edges
+}
+
+/// Does a constructor or method give `field` something else than what it gets as a parameter?
+fn sets_itself(file: &TypedFileRecord, field: &Assignment) -> bool {
+    let name = &field.variable_name;
+    file.assignments.iter().any(|(key, set)| {
+        let Scope::Function(header) = &key.scope else {
+            return false;
+        };
+        let mut words = set.value.split(|c: char| !c.is_alphanumeric() && c != '_');
+        let parameters = parse_callable_params(&header[header.find('(').unwrap_or(0)..]);
+        let is_passed = |word| {
+            let mut same = parameters.iter().filter(|p| p.name == word);
+            same.any(|p| p.datatype.as_ref() == Some(&field.variable_type))
+        };
+        (key.variable_name == *name || key.variable_name.strip_prefix("this.") == Some(name))
+            && !set.value.is_empty()
+            && !words.any(is_passed)
+    })
 }
 
 struct Beans<'a> {
@@ -85,11 +117,9 @@ impl<'a> Beans<'a> {
         // A class that is no bean itself can still be made by hand, a base class is not.
         let mut found = types.iter().filter(|t| is_bean(t) || below(**t).is_empty());
         let bean = found.next().filter(|_| found.next().is_none())?;
-        let is_sure =
-            is_bean(bean) && !names(bean.0, |n| n.starts_with("Conditional") || n == "Profile");
-        let is_other = |(file, path): &Type| {
-            names(file, |n| n == "FeignClient") || self.is_returned(last_part(path))
-        };
+        let is_sure = is_bean(bean) && !self.names(bean.0, OPTIONAL);
+        let is_other =
+            |(file, path): &Type| self.names(file, PROXIED) || self.is_returned(last_part(path));
         (is_sure && !types.iter().any(is_other)).then_some(*bean)
     }
 
@@ -102,16 +132,15 @@ impl<'a> Beans<'a> {
             !m.metadata.is_constructor && last_part(returned) == class
         })
     }
-}
 
-/// Does `file` name such an annotation of Spring?
-fn names(file: &TypedFileRecord, is_wanted: impl Fn(&str) -> bool) -> bool {
-    let mut names = file.declared_types.mentioned.iter().map(|n| last_part(n));
-    let of_spring = |n: &str| {
-        let imported = explicit_import(n, &file.imports);
-        imported.is_none_or(|name| name.starts_with("org.springframework."))
-    };
-    names.any(|name| is_wanted(name) && of_spring(name))
+    /// Does `file` name one of these annotations, and no project type of that name?
+    fn names(&self, file: &TypedFileRecord, annotations: &[&str]) -> bool {
+        let mut names = file.declared_types.mentioned.iter().map(|n| last_part(n));
+        names.any(|name| {
+            annotations.iter().any(|a| name.starts_with(a))
+                && resolve(name, file, &self.index).is_none()
+        })
+    }
 }
 
 #[cfg(test)]
@@ -139,7 +168,7 @@ mod tests {
 
     #[test]
     fn the_only_bean_counts() {
-        let profile = "import x.Profile; @Component class Impl implements Client { Profile p; }";
+        let profile = "@Component class Impl implements Client { Profile p; }";
         let base = ("Base", "abstract class Base implements Client { }");
         let below = ("Impl", "@Component class Impl extends Base { }");
         let test = (
@@ -149,7 +178,10 @@ mod tests {
         let own = ("User", USER);
         assert_eq!(beans(&[own, ("Impl", IMPL)]), ["Impl"]);
         assert_eq!(beans(&[own, base, below]), ["Impl"]);
-        assert_eq!(beans(&[own, ("Impl", profile)]), ["Impl"]);
+        let domain = ("Profile", "class Profile { }");
+        assert_eq!(beans(&[own, ("Impl", profile), domain]), ["Impl"]);
+        let user = "@Service class User { Client client; User(Client c) { this.client = c; } }";
+        assert_eq!(beans(&[("User", user), ("Impl", IMPL)]), ["Impl"]);
         assert_eq!(beans(&[own, ("Impl", IMPL), test]), ["Impl"]);
     }
 
@@ -182,6 +214,7 @@ mod tests {
             "class User { private final Client client; }",
             "@Service class User { private Client client = new Client() { }; }",
             "@Service class User { void go(Client client) { } }",
+            "@Service class User { Client client; User(Maker m) { this.client = m.make(); } }",
             "@Service class User implements Client { }",
         ] {
             assert!(

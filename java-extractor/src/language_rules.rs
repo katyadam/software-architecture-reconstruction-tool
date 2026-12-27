@@ -71,7 +71,10 @@ impl LanguageRules for JavaRules {
             .parent()
             .map_or(String::new(), |d| d.to_string_lossy().into_owned());
         caller.imports.iter().any(|i| {
-            i.orig_name == "*" && dir.ends_with(&format!("/{}", i.orig_module.replace('.', "/")))
+            let is_scoped = i.orig_module.contains('.');
+            i.orig_name == "*"
+                && is_scoped
+                && dir.ends_with(&format!("/{}", i.orig_module.replace('.', "/")))
         })
     }
 

@@ -83,7 +83,8 @@ impl<'a, 'n> Constant<'a, 'n> {
         let types = &file.declared_types;
         let written = types.supertypes.get(path)?.iter();
         let mut found = written.filter_map(|name| {
-            let own = own_type(types, name, path);
+            let around = path.rsplit_once('.').map_or("", |(around, _)| around);
+            let own = own_type(types, name, around);
             let copies = above.written(own.as_deref().unwrap_or(name), file);
             above.in_copies(&copies, Some(&types.package))
         });

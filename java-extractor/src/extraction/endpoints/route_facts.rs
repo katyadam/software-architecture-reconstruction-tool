@@ -169,32 +169,9 @@ pub fn qualify_own_constants(
     facts: &mut [RouteFact],
     types: &DeclaredTypes,
 ) {
-    spell_out(endpoints, facts, &|expr, from| qualify(expr, from, types));
-}
-
-/// The same for inherited names, once all files are known.
-pub fn qualify_inherited_constants(files: &mut [TypedFileRecord]) {
-    for i in 0..files.len() {
-        if files[i].language == Language::Java {
-            let mut endpoints = std::mem::take(&mut files[i].endpoints);
-            let mut facts = std::mem::take(&mut files[i].route_facts);
-            spell_out(&mut endpoints, &mut facts, &|expr, from| {
-                qualify_inherited(expr, from, &files[i], files)
-            });
-            (files[i].endpoints, files[i].route_facts) = (endpoints, facts);
-        }
-    }
-}
-
-/// `spell`: the expression, written in the type with this path, with its names spelled out.
-fn spell_out(
-    endpoints: &mut [Endpoint],
-    facts: &mut [RouteFact],
-    spell: &dyn Fn(&str, &str) -> String,
-) {
     for e in endpoints {
         if let (Some(expr), Some(declaring)) = (&mut e.uri_expr, &e.declaring_type) {
-            *expr = spell(expr, declaring);
+            *expr = qualify(expr, declaring, types);
         }
     }
     for fact in facts {
@@ -206,11 +183,29 @@ fn spell_out(
                 prefix,
                 ..
             } if [APPLICATION, JAX_RS_APPLICATION].contains(&parent.as_str()) => {
-                *prefix = spell(prefix, child)
+                *prefix = qualify(prefix, child, types)
             }
             RouteFact::Attach { parent, prefix, .. }
-            | RouteFact::AttachType { parent, prefix, .. } => *prefix = spell(prefix, parent),
+            | RouteFact::AttachType { parent, prefix, .. } => {
+                *prefix = qualify(prefix, parent, types)
+            }
             RouteFact::AttachModule { .. } | RouteFact::Own { .. } => {}
+        }
+    }
+}
+
+/// The same for inherited names in the paths of methods, once all files are known. An annotation
+/// on a class does not see what the class inherits.
+pub fn qualify_inherited_constants(files: &mut [TypedFileRecord]) {
+    for i in 0..files.len() {
+        if files[i].language == Language::Java {
+            let mut endpoints = std::mem::take(&mut files[i].endpoints);
+            for e in &mut endpoints {
+                if let (Some(expr), Some(declaring)) = (&mut e.uri_expr, &e.declaring_type) {
+                    *expr = qualify_inherited(expr, declaring, &files[i], files);
+                }
+            }
+            files[i].endpoints = endpoints;
         }
     }
 }
