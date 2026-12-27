@@ -23,8 +23,10 @@ pub(super) fn text_of(node: Node, source: &str) -> Option<Expr> {
         let written = arguments.first();
         let written = written.filter(|n| n.kind() != "decimal_integer_literal");
         let written = written.map_or(Expr::Literal(String::new()), text);
-        let variable = node.parent().map(|p| field(p, "name", source));
-        let is_open = variable.is_some_and(|v| only_grows(&v, node, source) == Some(false));
+        let holder = node.parent()?;
+        let is_open = ["name", "left"]
+            .into_iter()
+            .any(|side| only_grows(&field(holder, side, source), node, source) == Some(false));
         let value = if is_open { Expr::Empty } else { written };
         return Some(concat_call(vec![value]));
     }
@@ -45,14 +47,14 @@ pub(super) fn text_of(node: Node, source: &str) -> Option<Expr> {
     Some(concat_call(parts))
 }
 
-/// `builder.append(..)` as a statement: an assignment of the new text.
-pub(super) fn append(node: Node, source: &str) -> Option<Stmt> {
+/// `builder.append(..)` as a statement: an assignment of the new text. After any other call the
+/// text is unknown.
+pub(super) fn change(node: Node, source: &str) -> Option<Stmt> {
     let call = match node.kind() {
         "expression_statement" => node.named_child(0)?,
         _ => node,
     };
-    let is_append = call.kind() == CALL && field(call, "name", source) == "append";
-    let value = is_append.then(|| text_of(call, source))??;
+    let value = (call.kind() == CALL).then(|| text_of(call, source))??;
     let mut root = call;
     while let Some(object) = root.child_by_field_name("object") {
         root = object;

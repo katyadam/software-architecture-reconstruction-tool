@@ -123,7 +123,7 @@ pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseEr
 /// each level of nested blocks needs its stack frame.
 pub(super) fn parse_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
     let mut stmts = vec![site(node, SiteKind::Statement)];
-    stmts.extend(builders::append(node, source));
+    stmts.extend(builders::change(node, source));
     stmts.extend(match node.kind() {
         "return_statement" | "assignment_expression" | "local_variable_declaration" => {
             parse_value_stmt(node, source)?
