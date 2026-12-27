@@ -43,7 +43,8 @@ pub fn extract(
     let mut project = build_project_ir_of(records, services);
     context_paths::apply_application_paths(&mut project, services);
     config_routes.extend(routes::from_code(&project.files, &env, constants));
-    let attribution = attribute(&project, services);
+    let mut attribution = attribute(&project, services);
+    attribution.hosts = env.deployment().hosts.clone();
     let mut attrs = pass_attr::resolve_all(&project, constants);
     // Only drops the names the user set: no scraped value becomes a project constant.
     let env = env.layer_under(&mut constants.clone());

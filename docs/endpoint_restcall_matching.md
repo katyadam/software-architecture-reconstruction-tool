@@ -15,7 +15,7 @@
 ### Algorithm
 
 1. Method filter: only endpoints with the call's HTTP method.
-2. Host scope: reflexive call (localhost / own url) -> own service only; host owned by a configured service -> that service; unknown host -> every other service.
+2. Host scope: reflexive call (localhost / own url) -> own service only; host owned by a configured service -> that service; unknown host -> every other service. `agentic-cli` also knows the ports of a shared host, the names of services and compose files, and cluster names with an open namespace.
 3. Segment unification: same length, each segment pair equal or one side a variable (`{x}`, `:x`, `*`) -> `exact` (all literal) or `template`.
 4. Suffix: call starting with a hole (`{HOST}/a/b`) or a known host with extra leading segments (lost router prefix, e.g. `/v3`) matches the endpoint on a trailing run -> `suffix`.
 5. Evidence: drop a candidate with no aligned position literal on both sides (`{requestUrl}`, `{a}/{b}` unify with anything). With an unknown host, a version (`v1`, `v1.0`) does not count: any API can have it.

@@ -1,6 +1,7 @@
 //! HTTP adapter: REST call -> endpoint candidates by path segment unification.
 //! Copied from `synthesizer/src/sdg/matching.rs`; free to diverge.
 
+mod hosts;
 mod pattern;
 mod segments;
 
@@ -9,14 +10,14 @@ use std::collections::BTreeSet;
 use agentic_models::{Address, CodeElement, ConnectionPoint, Fact, FactId, InteractionKind};
 use agentic_tools::address_key;
 use models::HttpMethod;
-use models::interaction_kind::{
-    InteractionSignals, classify, host_of, is_reflexive, limiting_host,
-};
+use models::interaction_kind::{InteractionSignals, classify, is_reflexive};
 use models::path_variables::fits_unknown_better;
 
 use crate::services::Services;
 pub use pattern::covers;
-use segments::{has_evidence, has_word_evidence, is_var, literals, match_tag, segments};
+use segments::{
+    has_evidence, has_word_evidence, is_var, literals, match_tag, segments, tail, unifies,
+};
 
 /// How a candidate was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -63,6 +64,7 @@ pub fn candidates<'a>(
     let (scope, host_known) = scope(call, target, endpoints, services);
     let c = segments(target);
     let leading_hole = !target.contains("://") && c.first().is_some_and(|s| is_var(s));
+    let is_rooted = leading_hole && target.starts_with('/');
 
     // One endpoint per handler: several applications can serve it.
     let mut bare_seen = BTreeSet::new();
@@ -78,6 +80,10 @@ pub fn candidates<'a>(
             };
             let (tag, s, is_bare) = forms.into_iter().find_map(|(s, is_bare)| {
                 let s = s?;
+                // `/order-items-{a}/lines` starts with a word, not with the base url.
+                if is_rooted && s.len() >= c.len() && !unifies(&c, tail(&s, c.len())) {
+                    return None;
+                }
                 Some((match_tag(&c, &s, leading_hole, host_known)?, s, is_bare))
             })?;
             let handler = (&e.service, e.element.file(), e.element.function_name());
@@ -116,21 +122,12 @@ fn scope<'a>(
             // Unassigned receivers have no service to link to, as for RPC and channels.
             .filter(|e| !e.service.0.is_empty())
     };
-    let owns_host = |e: &ConnectionPoint, host: &str| {
-        e.service != *own
-            && services
-                .urls(&e.service)
-                .iter()
-                .any(|u| host_of(u).eq_ignore_ascii_case(host))
-    };
 
     if is_reflexive(target, services.urls(own), services.all_urls()) {
         (same_method().filter(|e| e.service == *own).collect(), true)
-    } else if let Some(host) = limiting_host(target, call.element.file(), services.all_urls()) {
-        (
-            same_method().filter(|e| owns_host(e, &host)).collect(),
-            true,
-        )
+    } else if let Some(limit) = hosts::limit(call, target, services) {
+        let is_in = |e: &&ConnectionPoint| limit.contains(e.service.0.as_str());
+        (same_method().filter(is_in).collect(), true)
     } else {
         (same_method().filter(|e| e.service != *own).collect(), false)
     }
@@ -211,7 +208,7 @@ pub fn request_kind(
     } else {
         endpoint_uri
     };
-    classify(
+    let kind = classify(
         &InteractionSignals {
             caller_file: call.element.file(),
             target_path,
@@ -219,7 +216,14 @@ pub fn request_kind(
         },
         services.urls(&call.service),
         services.all_urls(),
-    )
+    );
+    // A service can call itself by a name that is in no url.
+    match receiver {
+        Some(r) if r.service == call.service && kind != InteractionKind::TestOrigin => {
+            InteractionKind::Reflexive
+        }
+        _ => kind,
+    }
 }
 
 #[cfg(test)]

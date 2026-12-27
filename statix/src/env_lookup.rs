@@ -20,6 +20,7 @@ pub const ENV_READ: &str = "$env";
 pub const ENV_SHARED: &str = "$env!";
 
 const VALUE_PREFIX: &str = "$env.";
+const STAND_IN_PREFIX: &str = "$env~";
 const UNKNOWN_PREFIX: &str = "$env?";
 const FIELD_PREFIX: &str = "$env=";
 
@@ -83,7 +84,15 @@ impl EnvLookup {
         if !env.contains_key(ENV_READ) || env.contains_key(&unknown_key(&self.name)) {
             return None;
         }
-        match env.get(&key(&self.name)) {
+        // A default on this machine, like `localhost:80`, does not tell the service.
+        let tells = |text: &String| {
+            let (_, address) = text.split_once("://").unwrap_or(("", text));
+            !text.is_empty()
+                && !models::interaction_kind::is_reflexive(&format!("http://{address}"), &[], &[])
+        };
+        let is_replaced =
+            self.default.as_ref().is_some_and(tells) && env.contains_key(&stand_in_key(&self.name));
+        match env.get(&key(&self.name)).filter(|_| !is_replaced) {
             Some((_, Expr::Literal(value))) => Some(value.clone()),
             _ => self.default.clone(),
         }
@@ -110,6 +119,11 @@ impl EnvLookup {
 /// Environment key of a deployed value.
 pub fn key(name: &str) -> String {
     format!("{VALUE_PREFIX}{name}")
+}
+
+/// Environment key that marks a value that a default in the code replaces.
+pub fn stand_in_key(name: &str) -> String {
+    format!("{STAND_IN_PREFIX}{name}")
 }
 
 /// Environment key that marks a variable set to an unknown value.

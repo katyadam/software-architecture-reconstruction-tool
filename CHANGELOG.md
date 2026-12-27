@@ -41,6 +41,7 @@
 - Java: URL hosts from `LoadBalancerClient.choose` and `DiscoveryClient.getInstances`, URLs from helper methods of the same class (#170)
 - Java: fields that a constructor sets have the values that `new` passes, in URLs and in topics, queues and exchanges: through `this(..)`, `super(..)`, other objects, factory and `@Bean` methods, Lombok constructors and records, once per object and service (#308)
 - Java: the HTTP method of `exchange` and `execute` from variables, constants, fields, helpers and the arguments of callers, each with its own URL (#315)
+- `agentic`: the host of a call names its service also by the port of a shared host, by the service name without `urls`, by the key, `container_name`, `hostname` and network aliases of a compose service, and by a cluster name with an unknown namespace (#280, #281)
 
 ## Fixes
 
@@ -75,6 +76,9 @@
 - Java: a URL in a local variable keeps its known text when a field in it has no value, also through `+=` and helper methods of the same class (#206)
 - A service no longer claims a sibling directory that starts with its name (`src/frontend` and `src/frontend-proxy`), and a nested service owns its files in any configuration order (#159)
 - Env files anywhere in a service's directory (`svc/config/.env` for code in `svc/src/`) belong to that service, except example files and those for tests; another service's value no longer wins (#181)
+- Values of example and test env files (`.env.example`, `example.env`, `.env.test`) and env values with an open variable no longer replace a literal default in the code; without a default, or with one like `http://localhost:8080`, they still count (#234, #235)
+- `$H`, `${H}` and `${H:-default}` in env files are filled in from the same file, without a comment after the value (#234)
+- A folder inside a service no longer reads the values of an image-only compose service with its name (#233)
 - Java: URL variables declared or changed inside loops, lambdas, `switch`, `synchronized`, `try` with resources, `finally` or an empty `catch` are evaluated; `switch` cases and several `catch` clauses are alternatives (#244)
 - Java, Python: a REST call sees the values its variables have at the call, not at the end of the method; Kafka and RabbitMQ destinations in local variables have a value (#246)
 - Python: URL and topic variables bound inside `for`, `while`, `match`, `finally` or the `else` of a loop or `try` have a value; loop targets and `match` captures hide outer names; a URL with several possible values keeps the constants in the f-strings and `+` it was made from (#249)
@@ -111,6 +115,8 @@
 - `agentic`, Java: the calls of a shared bean belong to a service that injects it through its interface, if it is the only implementation (#197)
 - Java: URLs and topics from `StringBuilder`, `a ? b : c`, `String.valueOf`, `trim` and the like are read, and `x.toString()` no longer takes the text of an unrelated class (#207, #209, #215)
 - Java: URLs from a `switch` with values, `URI.create`, `new URI`, `new URL`, `UriComponentsBuilder`, `concat`, an assignment in the call or a variable around an anonymous class are read, and so are topics from statically imported helpers and from helpers that can return `null` (#247, #255, #285, #300)
+- Go: parameters and other names without a value hide a constant of the same file, a package variable that the code changes has no known value, constants of imported packages are found without a `go.mod`, calls in package variables count, a variable of a block ends with it, and a helper or constructor does not see the names of its caller (#229, #230, #231, #240, #270 in part)
+- `agentic`: a path segment with a hole matches only text that has its known start and end: `/order-items-{a}` no longer links `/order` (#320)
 
 # 0.6.0
 

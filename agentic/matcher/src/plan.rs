@@ -73,7 +73,7 @@ pub fn plan(
         let ctx = Ctx {
             by_protocol,
             topology: &points.topology,
-            services: &Services::new(config),
+            services: &Services::new(config).with_hosts(&attribution.hosts),
             pulled_hosts: &ir.pulled_hosts,
             substituter: &substituter,
             jev,

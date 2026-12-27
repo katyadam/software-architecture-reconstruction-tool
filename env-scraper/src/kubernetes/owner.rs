@@ -94,6 +94,6 @@ fn host_label(url: &str) -> Option<&str> {
     named.then_some(label)
 }
 
-fn normalized(name: &str) -> String {
+pub(crate) fn normalized(name: &str) -> String {
     name.to_ascii_lowercase().replace('_', "-")
 }
