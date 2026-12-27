@@ -15,7 +15,7 @@ use models::path_variables::fits_unknown_better;
 
 use crate::services::Services;
 pub use pattern::covers;
-use segments::{has_evidence, has_word_evidence, is_var, literals, match_tag, segments};
+use segments::{has_evidence, has_first, has_word_evidence, is_var, literals, match_tag, segments};
 
 /// How a candidate was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,6 +77,9 @@ pub fn candidates<'a>(
             };
             let (tag, s, is_bare) = forms.into_iter().find_map(|(s, is_bare)| {
                 let s = s?;
+                if leading_hole && target.starts_with('/') && !has_first(&c, &s) {
+                    return None;
+                }
                 Some((match_tag(&c, &s, leading_hole, host_known)?, s, is_bare))
             })?;
             let handler = (&e.service, e.element.file(), e.element.function_name());

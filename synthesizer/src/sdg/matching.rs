@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use models::path_variables::fits_unknown_better;
-use models::path_words::{shares_word, starts_with_same_word};
+use models::path_words::{can_be_equal, shares_word, starts_with_same_word};
 use serde::{Deserialize, Serialize};
 use strsim::levenshtein;
 use utoipa::ToSchema;
@@ -237,7 +237,7 @@ fn unifies(a: &[&str], b: &[&str]) -> bool {
     a.len() == b.len()
         && a.iter()
             .zip(b)
-            .all(|(x, y)| is_var(x) || is_var(y) || x == y)
+            .all(|(x, y)| x == y || (is_var(x) || is_var(y)) && can_be_equal(x, y))
 }
 
 fn tail<'s, 'a>(segs: &'s [&'a str], n: usize) -> &'s [&'a str] {
