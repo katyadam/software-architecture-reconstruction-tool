@@ -6,17 +6,16 @@ use models::{
     ir::project::TypedFileRecord,
 };
 
-use super::evaluator::evaluate_call_text;
+use super::evaluator::{Package, evaluate_call_text};
 use super::shared::{
-    evaluate_expression_text, merged_scope_bindings, merged_scope_bindings_with_globals,
-    parse_http_method_value,
+    evaluate_expression_text, merged_scope_bindings_with_globals, parse_http_method_value,
 };
 
 struct IdentifyContext<'a> {
     file: &'a TypedFileRecord,
     call: &'a CallStatement,
     resolved_scope: &'a HashMap<String, String>,
-    package_callables: &'a [ParsedCallable],
+    package: Package<'a>,
 }
 
 trait RestCallIdentificationStrategy: Sync {
@@ -45,26 +44,22 @@ static IDENTIFICATION_STRATEGIES: &[&dyn RestCallIdentificationStrategy] = &[
 pub(super) fn identify_restcall(
     file: &TypedFileRecord,
     call: &CallStatement,
-    package_globals: Option<&HashMap<String, String>>,
-    package_callables: &[ParsedCallable],
+    package: Package,
 ) -> Option<RestCall> {
     let scope = call
         .enclosing_function_name
         .as_ref()
         .map(|name| Scope::Function(name.clone()))
         .unwrap_or(Scope::Global);
-    let mut resolved_scope = package_globals
-        .map(|globals| merged_scope_bindings_with_globals(&file.assignments, &scope, globals))
-        .unwrap_or_else(|| merged_scope_bindings(&file.assignments, &scope));
-    if let Some(globals) = package_globals {
-        add_receiver_field_aliases(call, globals, &mut resolved_scope);
-    }
-    add_constructor_receiver_field_aliases(call, package_callables, &mut resolved_scope);
+    let mut resolved_scope =
+        merged_scope_bindings_with_globals(&file.assignments, &scope, package.globals);
+    add_receiver_field_aliases(call, package.globals, &mut resolved_scope);
+    add_constructor_receiver_field_aliases(call, package, &mut resolved_scope);
     let ctx = IdentifyContext {
         file,
         call,
         resolved_scope: &resolved_scope,
-        package_callables,
+        package,
     };
     IDENTIFICATION_STRATEGIES
         .iter()
@@ -77,21 +72,14 @@ impl RestCallIdentificationStrategy for ExchangeStrategy {
             return None;
         }
 
-        let service = resolve_argument_value(
-            &ctx.call.arguments[1],
-            ctx.resolved_scope,
-            ctx.package_callables,
-        );
+        let service =
+            resolve_argument_value(&ctx.call.arguments[1], ctx.resolved_scope, ctx.package);
         let method = parse_http_method_value(&resolve_argument_value(
             &ctx.call.arguments[2],
             ctx.resolved_scope,
-            ctx.package_callables,
+            ctx.package,
         ))?;
-        let path = resolve_argument_value(
-            &ctx.call.arguments[3],
-            ctx.resolved_scope,
-            ctx.package_callables,
-        );
+        let path = resolve_argument_value(&ctx.call.arguments[3], ctx.resolved_scope, ctx.package);
         let target_uri = if service.starts_with("http://") || service.starts_with("https://") {
             format!("{}{}", service.trim_end_matches('/'), path)
         } else {
@@ -131,12 +119,12 @@ impl RestCallIdentificationStrategy for NewRequestStrategy {
         let method = parse_http_method_value(&resolve_argument_value(
             &ctx.call.arguments[method_index],
             ctx.resolved_scope,
-            ctx.package_callables,
+            ctx.package,
         ))?;
         let target_uri = resolve_argument_value(
             &ctx.call.arguments[url_index],
             ctx.resolved_scope,
-            ctx.package_callables,
+            ctx.package,
         );
         Some(build_restcall(ctx.file, ctx.call, method, target_uri))
     }
@@ -152,11 +140,8 @@ impl RestCallIdentificationStrategy for DoRequestStrategy {
             return None;
         }
 
-        let request_value = resolve_argument_value(
-            &ctx.call.arguments[0],
-            ctx.resolved_scope,
-            ctx.package_callables,
-        );
+        let request_value =
+            resolve_argument_value(&ctx.call.arguments[0], ctx.resolved_scope, ctx.package);
         if request_value.starts_with("http.NewRequest(")
             || request_value.starts_with("http.NewRequestWithContext(")
         {
@@ -178,11 +163,8 @@ fn direct_http_verb(
     {
         return None;
     }
-    let target_uri = resolve_argument_value(
-        &ctx.call.arguments[0],
-        ctx.resolved_scope,
-        ctx.package_callables,
-    );
+    let target_uri =
+        resolve_argument_value(&ctx.call.arguments[0], ctx.resolved_scope, ctx.package);
     Some(build_restcall(ctx.file, ctx.call, http_method, target_uri))
 }
 
@@ -199,17 +181,14 @@ fn client_http_verb(
             ctx.call,
             &http_method,
             ctx.resolved_scope,
-            ctx.package_callables,
+            ctx.package,
         )
         || !is_http_client_receiver(&ctx.call.function_name, ctx.resolved_scope)
     {
         return None;
     }
-    let target_uri = resolve_argument_value(
-        &ctx.call.arguments[0],
-        ctx.resolved_scope,
-        ctx.package_callables,
-    );
+    let target_uri =
+        resolve_argument_value(&ctx.call.arguments[0], ctx.resolved_scope, ctx.package);
     Some(build_restcall(ctx.file, ctx.call, http_method, target_uri))
 }
 
@@ -254,13 +233,13 @@ fn is_route_registration(
     call: &CallStatement,
     method: &HttpMethod,
     scope: &HashMap<String, String>,
-    package_callables: &[ParsedCallable],
+    package: Package,
 ) -> bool {
     if call.arguments.len() != 2 {
         return false;
     }
 
-    let uri = resolve_argument_value(&call.arguments[0], scope, package_callables);
+    let uri = resolve_argument_value(&call.arguments[0], scope, package);
     file.endpoints
         .iter()
         .any(|endpoint| endpoint.http_method == *method && endpoint.uri == uri)
@@ -299,7 +278,7 @@ fn add_receiver_field_aliases(
 
 fn add_constructor_receiver_field_aliases(
     call: &CallStatement,
-    package_callables: &[ParsedCallable],
+    package: Package,
     resolved_scope: &mut HashMap<String, String>,
 ) {
     let Some(signature) = call.enclosing_function_name.as_deref() else {
@@ -312,22 +291,21 @@ fn add_constructor_receiver_field_aliases(
         return;
     };
 
-    for (field, value) in constructor_field_aliases(class_name, package_callables, resolved_scope) {
-        resolved_scope
-            .entry(format!("{receiver_name}.{field}"))
-            .or_insert(value);
+    for (field, value) in constructor_field_aliases(class_name, package) {
+        let field = format!("{receiver_name}.{field}");
+        // A parameter of the constructor is not the variable of that name here.
+        let is_name_here = resolved_scope.contains_key(&value);
+        let value = if is_name_here { field.clone() } else { value };
+        resolved_scope.entry(field).or_insert(value);
     }
 }
 
-fn constructor_field_aliases(
-    class_name: &str,
-    package_callables: &[ParsedCallable],
-    scope: &HashMap<String, String>,
-) -> Vec<(String, String)> {
-    package_callables
+fn constructor_field_aliases(class_name: &str, package: Package) -> Vec<(String, String)> {
+    package
+        .callables
         .iter()
         .filter(|callable| callable_returns_class(callable, class_name))
-        .find_map(|callable| evaluate_constructor_fields(callable, package_callables, scope))
+        .find_map(|callable| evaluate_constructor_fields(callable, package))
         .unwrap_or_default()
 }
 
@@ -355,10 +333,9 @@ fn returned_struct_matches_class(statement: &Stmt, class_name: &str) -> bool {
 
 fn evaluate_constructor_fields(
     callable: &ParsedCallable,
-    package_callables: &[ParsedCallable],
-    scope: &HashMap<String, String>,
+    package: Package,
 ) -> Option<Vec<(String, String)>> {
-    let mut env = scope.clone();
+    let mut env = package.globals.clone();
     let mut struct_bindings = HashMap::<String, Vec<(String, Expr)>>::new();
 
     for statement in &callable.ast.statements {
@@ -366,12 +343,12 @@ fn evaluate_constructor_fields(
             Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value } => {
                 if let Expr::StructLiteral { fields, .. } = value {
                     struct_bindings.insert(name.clone(), fields.clone());
-                } else if let Some(value) = resolve_expr_value(value, package_callables, &env) {
+                } else if let Some(value) = resolve_expr_value(value, package, &env) {
                     env.insert(name.clone(), value);
                 }
             }
             Stmt::Return(value) => {
-                return struct_literal_fields(value, package_callables, &env, &struct_bindings);
+                return struct_literal_fields(value, package, &env, &struct_bindings);
             }
             _ => {}
         }
@@ -382,7 +359,7 @@ fn evaluate_constructor_fields(
 
 fn struct_literal_fields(
     value: &Expr,
-    package_callables: &[ParsedCallable],
+    package: Package,
     env: &HashMap<String, String>,
     struct_bindings: &HashMap<String, Vec<(String, Expr)>>,
 ) -> Option<Vec<(String, String)>> {
@@ -391,8 +368,7 @@ fn struct_literal_fields(
             fields
                 .iter()
                 .filter_map(|(field, expr)| {
-                    resolve_expr_value(expr, package_callables, env)
-                        .map(|value| (field.clone(), value))
+                    resolve_expr_value(expr, package, env).map(|value| (field.clone(), value))
                 })
                 .collect(),
         ),
@@ -400,8 +376,7 @@ fn struct_literal_fields(
             fields
                 .iter()
                 .filter_map(|(field, expr)| {
-                    resolve_expr_value(expr, package_callables, env)
-                        .map(|value| (field.clone(), value))
+                    resolve_expr_value(expr, package, env).map(|value| (field.clone(), value))
                 })
                 .collect()
         }),
@@ -411,12 +386,12 @@ fn struct_literal_fields(
 
 fn resolve_expr_value(
     expr: &Expr,
-    package_callables: &[ParsedCallable],
+    package: Package,
     env: &HashMap<String, String>,
 ) -> Option<String> {
     let rendered = render_expr(expr)?;
     Some(
-        evaluate_call_text(&rendered, package_callables, env)
+        evaluate_call_text(&rendered, package, env)
             .unwrap_or_else(|| evaluate_expression_text(&rendered, env)),
     )
 }
@@ -497,10 +472,10 @@ fn build_restcall(
 fn resolve_argument_value(
     argument: &Argument,
     scope: &HashMap<String, String>,
-    package_callables: &[ParsedCallable],
+    package: Package,
 ) -> String {
     let resolved = evaluate_expression_text(&argument.value, scope);
-    evaluate_call_text(&resolved, package_callables, scope).unwrap_or(resolved)
+    evaluate_call_text(&resolved, package, scope).unwrap_or(resolved)
 }
 
 fn parse_request_call(

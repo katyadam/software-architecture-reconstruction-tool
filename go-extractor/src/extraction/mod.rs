@@ -1,4 +1,6 @@
+mod block_scopes;
 mod call_statements;
+mod changed_variables;
 mod endpoint_frameworks;
 mod endpoints;
 mod evaluator;
@@ -6,7 +8,9 @@ mod files;
 mod grpc_definitions;
 mod grpc_message_edges;
 mod identify;
+mod import_suffix;
 mod imports;
+mod initializers;
 mod ir;
 mod kafka_message_edges;
 mod message_edge_project;
@@ -51,13 +55,13 @@ pub fn extract_syntactic(text: &str, file_path: &str) -> Result<FileRecord, Extr
 fn extract(text: &str, file_path: &str, outer: &OuterNames) -> Result<FileRecord, ExtractionError> {
     let tree = parse_go_tree(text)?;
     let root = tree.root_node();
-
-    let mut callables = Vec::new();
-    let mut call_statements = Vec::new();
+    let declared_types = struct_types::declared_types(root, text);
+    let (mut callables, mut call_statements) = (Vec::new(), Vec::new());
     let mut assignments = global_assignments(outer);
     let imports = imports::collect_imports(root, text);
 
     ir::collect_global_assignments(root, text, &mut assignments);
+    changed_variables::forget(&declared_types.reset, outer, &mut assignments);
     let callable_lookup = ir::collect_callable_ir(
         root,
         text,
@@ -94,7 +98,7 @@ fn extract(text: &str, file_path: &str, outer: &OuterNames) -> Result<FileRecord
         enums: vec![],
         raw_message_edges: vec![],
         route_facts: vec![],
-        declared_types: struct_types::declared_types(root, text),
+        declared_types,
         raw_restcalls: vec![],
     })
 }
@@ -137,8 +141,10 @@ pub fn identify_with_package_context(
             identify::identify_restcall(
                 file,
                 &call.metadata,
-                Some(package_globals),
-                package_callables,
+                evaluator::Package {
+                    callables: package_callables,
+                    globals: package_globals,
+                },
             )
         })
         .map(Into::into)

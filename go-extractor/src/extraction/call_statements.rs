@@ -6,49 +6,55 @@ use models::{
     Argument, Assignment, AssignmentKey, CallStatement, Callable, Namespace, ParsedCallStatement,
     Scope, source_code::SourceSpan,
 };
-use statix::{strings::normalize_whitespace, util::node_text_without_comments};
+use statix::{
+    strings::{normalize_whitespace, unquote},
+    util::node_text_without_comments,
+};
 use tree_sitter::Node;
 
 use super::{
-    ir::{assignment_pairs, declared_pairs, references_binding},
+    block_scopes::{declared, is_scope},
+    ir::{assignment_pairs, references_binding},
     shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{assigned_value, is_literal_node, source_bindings},
 };
 
+/// The calls of `function`: a function, a method or a package variable with its value.
 pub(super) fn collect_call_statements(
-    body: Node,
+    function: Node,
     code: &str,
     callable: &Callable,
     assignments: &HashMap<AssignmentKey, Assignment>,
-    hidden: Vec<String>,
     call_statements: &mut Vec<ParsedCallStatement>,
 ) {
-    let mut scope = source_bindings(assignments, &Scope::Global);
-    scope.extend(hidden.into_iter().map(|name| (name.clone(), name)));
     let mut calls = Calls {
         code,
         callable,
-        function_span: body.parent().map(span),
-        scope,
+        function_span: Some(span(function)),
+        scope: source_bindings(assignments, &Scope::Global),
+        hidden: Vec::new(),
         found: call_statements,
     };
     // A stack, not recursion: function bodies nest deeply.
-    let mut pending = vec![Step::Visit(body)];
+    let mut pending = vec![Step::Visit(function)];
     while let Some(step) = pending.pop() {
         match step {
             Step::Visit(node) => calls.visit(node, &mut pending),
-            Step::Assign(pairs) => calls.assign(pairs),
+            Step::Assign(node, pairs) => calls.assign(node, pairs),
             Step::Call(node) => calls.call(node),
             Step::Send(node) => calls.send(node),
+            Step::Restore(before) => calls.restore(before),
         }
     }
 }
 
 enum Step<'t> {
     Visit(Node<'t>),
-    Assign(Vec<(String, Node<'t>)>),
+    Assign(Node<'t>, Vec<(String, Node<'t>)>),
     Call(Node<'t>),
     Send(Node<'t>),
+    /// The end of a block, with the number of names that were hidden before it.
+    Restore(usize),
 }
 
 /// The calls found so far, with the values that names have at this place.
@@ -57,6 +63,8 @@ struct Calls<'a> {
     callable: &'a Callable,
     function_span: Option<SourceSpan>,
     scope: HashMap<String, String>,
+    /// The values that names had before a block declared them again.
+    hidden: Vec<(String, Option<String>)>,
     found: &'a mut Vec<ParsedCallStatement>,
 }
 
@@ -66,13 +74,21 @@ impl<'a> Calls<'a> {
     where
         'a: 't,
     {
+        if is_scope(node) {
+            pending.push(Step::Restore(self.hidden.len()));
+        }
         match node.kind() {
+            "parameter_declaration" if takes_its_name(node, self.code) => {}
             "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec" => {
+                let text = |name| node_text(name, self.code).to_string();
                 let pairs = match node.kind() {
-                    "var_spec" | "const_spec" => declared_pairs(node, self.code),
+                    "var_spec" | "const_spec" => {
+                        let names = declared(node).into_iter();
+                        names.filter_map(|(n, v)| Some((text(n), v?))).collect()
+                    }
                     _ => assignment_pairs(node, self.code),
                 };
-                pending.push(Step::Assign(pairs.clone()));
+                pending.push(Step::Assign(node, pairs.clone()));
                 pending.extend(pairs.into_iter().rev().map(|(_, value)| Step::Visit(value)));
             }
             "call_expression" => {
@@ -87,8 +103,12 @@ impl<'a> Calls<'a> {
                 pending.push(Step::Send(node));
                 visit_children(node, pending);
             }
-            "range_clause" => self.range(node),
+            "range_clause" => {
+                self.declare(node);
+                self.range(node);
+            }
             _ => {
+                self.declare(node);
                 if is_topic_writer(node, self.code) {
                     self.writer(node);
                 }
@@ -97,14 +117,37 @@ impl<'a> Calls<'a> {
         }
     }
 
-    fn assign(&mut self, pairs: Vec<(String, Node)>) {
+    fn assign(&mut self, node: Node, pairs: Vec<(String, Node)>) {
         for (name, value) in pairs {
             let resolved = assigned_value(value, self.code, &self.scope);
             // Do not turn assignments such as `r.Body = wrap(r.Body)` into
-            // recursive scope bindings.
-            if !references_binding(value, self.code, &name) {
-                self.scope.insert(name, resolved);
+            // recursive scope bindings. `:=` makes another variable.
+            let is_new = node.kind() != "assignment_statement";
+            let is_text = is_new && unquote(&resolved).is_some();
+            if is_text || !references_binding(value, self.code, &name) {
+                let before = self.scope.insert(name.clone(), resolved);
+                self.hidden.extend(is_new.then_some((name, before)));
             }
+        }
+        self.declare(node);
+    }
+
+    /// Binds the names that `node` declares without a value to themselves, which hides others.
+    fn declare(&mut self, node: Node) {
+        let names = declared(node).into_iter().filter(|(_, v)| v.is_none());
+        let names = names.map(|(name, _)| node_text(name, self.code).to_string());
+        for name in names {
+            let before = self.scope.insert(name.clone(), name.clone());
+            self.hidden.push((name, before));
+        }
+    }
+
+    fn restore(&mut self, before: usize) {
+        for (name, value) in self.hidden.drain(before..).rev() {
+            match value {
+                Some(value) => self.scope.insert(name, value),
+                None => self.scope.remove(&name),
+            };
         }
     }
 
@@ -173,6 +216,23 @@ impl<'a> Calls<'a> {
             function_span: self.function_span.clone(),
         });
     }
+}
+
+/// `go func(url string) { .. }(url)`: the parameters keep the values from outside.
+fn takes_its_name(parameter: Node, code: &str) -> bool {
+    let literal = parameter.parent().and_then(|list| list.parent());
+    let call = literal.and_then(|literal| literal.parent());
+    let arguments = call.and_then(|call| call.child_by_field_name("arguments"));
+    let arguments = arguments.map_or(Vec::new(), operands);
+    let is_argument = |name| {
+        arguments
+            .iter()
+            .any(|a| node_text(*a, code) == node_text(name, code))
+    };
+    parameter.kind() == "parameter_declaration"
+        && declared(parameter)
+            .iter()
+            .any(|(name, _)| is_argument(*name))
 }
 
 fn visit_children<'t>(node: Node<'t>, pending: &mut Vec<Step<'t>>) {
