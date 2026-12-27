@@ -105,8 +105,18 @@ fn parse_value(
     let Some(node) = node else {
         return Ok(Expr::Empty);
     };
-    stmts.extend(may_run(parse_nested(node, source)));
-    parse_expr(node, source)
+    let value = parse_expr(node, source)?;
+    let nested = parse_nested(node, source);
+    // `a = (b = b + "/x")`: the value would be read after `b` has changed.
+    let is_changed = nested
+        .iter()
+        .any(|s| matches!(s, Stmt::Assignment { value: v, .. } if *v == value));
+    stmts.extend(may_run(nested));
+    Ok(if is_changed && !matches!(value, Expr::Literal(_)) {
+        Expr::Empty
+    } else {
+        value
+    })
 }
 
 fn parse_if(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {

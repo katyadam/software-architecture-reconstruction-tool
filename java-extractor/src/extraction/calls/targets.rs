@@ -3,7 +3,7 @@
 use std::{cell::OnceCell, collections::HashMap};
 
 use models::{
-    CallStatement, Callable, Namespace, Parameter, ParsedCallable,
+    CallStatement, Callable, Import, Namespace, Parameter, ParsedCallable,
     ir::{
         language::Language,
         language_rules::{CallIn, FindCalls},
@@ -78,40 +78,24 @@ impl<'a> Targets<'a> {
             .iter()
             .find(|f| f.file_path == caller.file_path)?;
         let own = own_type(caller, file);
+        // `import static a.T.name;`
+        let static_owner = |import: &Import| {
+            let owner = import.orig_module.rsplit_once('.')?.0;
+            let (file, path) =
+                resolve(owner, file, &self.index).filter(|_| import.codeword == call.name)?;
+            Some((file, declared(file, &path)?))
+        };
         let types: Vec<Type> = match call.object {
             // Also a method of a class around it.
             None => enclosing(own?)
                 .filter_map(|path| Some((file, declared(file, path)?)))
-                .chain(self.statically_imported(call.name, file))
+                .chain(file.imports.iter().filter_map(static_owner))
                 .collect(),
             Some("this") => vec![(file, own?)],
             Some(object) => vec![self.type_of(object, caller, file)?],
         };
         let mut found = types.into_iter().map(|class| self.method_of(class, call));
         found.find_map(Result::transpose)?.ok()
-    }
-
-    /// The types that `file` imports a static `name` from: `import static a.T.name;`.
-    fn statically_imported(
-        &self,
-        name: &str,
-        file: &'a TypedFileRecord,
-    ) -> impl Iterator<Item = Type<'a>> {
-        let mut owners: Vec<_> = file
-            .imports
-            .iter()
-            .filter_map(|i| match &*i.orig_name {
-                "*" => Some((true, i.orig_module.as_str())),
-                _ if i.codeword == name => Some((false, i.orig_module.rsplit_once('.')?.0)),
-                _ => None,
-            })
-            .collect();
-        // One that names the method comes before `a.T.*`.
-        owners.sort_by_key(|(is_wildcard, _)| *is_wildcard);
-        owners.into_iter().filter_map(|(_, owner)| {
-            let (file, path) = resolve(owner, file, &self.index)?;
-            Some((file, declared(file, &path)?))
-        })
     }
 
     /// The type of the variable or field `object`, or the type of that name.

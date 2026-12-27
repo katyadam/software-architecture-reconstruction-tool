@@ -50,6 +50,8 @@ pub(in crate::extraction) struct ServiceLookups<'a> {
     instances: HashSet<String>,
     /// Local variables that hold the `URI` of one.
     uris: HashSet<String>,
+    /// Local variables of type `URI` or `URL`.
+    addresses: HashSet<String>,
 }
 
 impl<'a> ServiceLookups<'a> {
@@ -66,15 +68,22 @@ impl<'a> ServiceLookups<'a> {
             method,
             instances: HashSet::new(),
             uris: HashSet::new(),
+            addresses: HashSet::new(),
         }
     }
 
     pub fn rewrite_statements(&mut self, statements: &mut [Stmt]) {
         for statement in statements {
             // The rest of a URL is known, but not its parts: `uri.getPath()`.
-            if let Stmt::Declaration { name, dtype, value } = statement
-                && *value != Expr::Empty
+            if let Stmt::Declaration { name, dtype, .. } = statement
                 && matches!(dtype.as_deref().map(simple_name), Some("URI" | "URL"))
+            {
+                self.addresses.insert(name.clone());
+            }
+            if let Stmt::Declaration { name, value, .. } | Stmt::Assignment { name, value } =
+                statement
+                && *value != Expr::Empty
+                && self.addresses.contains(name)
             {
                 self.uris.insert(name.clone());
             }

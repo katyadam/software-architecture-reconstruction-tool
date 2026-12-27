@@ -102,6 +102,9 @@ fn anonymous_class_reads_the_variables_around_it() {
 fn assignment_has_the_assigned_value() {
     let old = format!("String url = {D}; rest.getForObject(url = {X}, X.class);");
     assert_eq!(urls(&old), ["http://a/i"]);
+    let kept = r#"String url = "http://a"; String full = (url = url + "/i");
+        rest.getForObject(full, X.class);"#;
+    assert!(!urls(kept).contains(&"http://a/i/i".to_string()));
     let own = r#"String url = "http://a"; rest.getForObject(url = url + "/i", X.class);"#;
     assert_eq!(urls(own), ["http://a/i"]);
 }
@@ -129,12 +132,16 @@ fn addresses_and_builders_have_their_text() {
         ));
         assert!(!found[0].contains("decoy"), "{value}: {found:?}");
     }
-    let path = |url: &str| {
-        let call = format!("UriComponentsBuilder.fromHttpUrl({url}).toUriString()");
-        urls(&format!("rest.getForObject({call}, X.class);"))
-    };
-    assert_eq!(path(r#""http://a").path("i""#), ["http://a/i"]);
-    assert_eq!(path(r#""http://a/").path("/i""#), ["http://a/i"]);
+    for path in [r#""i""#, r#""items/" + id"#] {
+        let glued = format!(
+            "String url = UriComponentsBuilder.fromHttpUrl(\"http://a\").path({path}).toUriString();"
+        );
+        let found = urls(&format!("{glued} rest.getForObject(url, X.class);"));
+        assert!(!found[0].contains("ai"), "{found:?}");
+    }
+    let late = r#"URI u = null; try { u = new URI("http://decoy/i"); } catch (E e) { }
+        URI url = u.resolve("/j"); rest.getForObject(url, X.class);"#;
+    assert!(!urls(late)[0].contains("decoy"));
     let part = r#"URI u = URI.create("http://decoy/i"); rest.getForObject("http://a" + u.getPath(), X.class);"#;
     assert!(!urls(part)[0].contains("decoy"));
 }
@@ -145,16 +152,13 @@ fn text_of_a_string_variable() {
     assert_eq!(urls(&format!("String url = {X}; {call}")), ["http://a/i"]);
     let field = format!("Money url = new Money({X}); {call}");
     assert_ne!(urls(&field), ["http://a/i"]);
-    let topic = topics("", r#"String.format("ord%s", "ers")"#, "");
-    assert!(topic[0].contains("ers"), "{topic:?}");
 }
 
 #[test]
 fn topic_helpers() {
     let orders = ["orders"];
-    for import in ["import static a.T.name;", "import static a.T.*;"] {
-        assert_eq!(topics(import, "name()", ""), orders, "{import}");
-    }
+    let import = "import static a.T.name;";
+    assert_eq!(topics(import, "name()", ""), orders);
     assert_ne!(topics("import a.T;", "name()", ""), orders);
     let both = "import static a.Other.*; import static a.T.name;";
     assert_eq!(topics(both, "name()", ""), orders);

@@ -4,7 +4,10 @@ use models::ir::ast::Expr;
 use tree_sitter::Node;
 
 use super::matcher::simple_name;
-use crate::util::{named_operands, node_field_text};
+use crate::{
+    expr::CONCAT_CALL,
+    util::{named_operands, node_field_text},
+};
 
 /// `x` of `URI.create(x)`, `new URI(x)` and `new URL(x)`, also with `.toString()` or the like.
 pub(super) fn address<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
@@ -43,11 +46,14 @@ pub(super) fn built(builder: &Expr) -> Option<Vec<Expr>> {
     };
     let is_new = matches!(object, Expr::Var(class) if simple_name(class) == "UriComponentsBuilder");
     if is_new && matches!(name, "fromHttpUrl" | "fromUriString") {
-        return Some(args.clone());
+        return Some(vec![args.first()?.clone()]);
     }
     let mut parts = built(object)?;
     match name {
-        "path" => push_path(&mut parts, args.first()?)?,
+        // Without a slash, the text before it decides whether one is added.
+        "path" if first_text(args.first()?).is_none_or(|text| text.starts_with('/')) => {
+            parts.extend(args.clone());
+        }
         "build" | "encode" | "expand" | "buildAndExpand" => {}
         query if query.starts_with("query") => {}
         _ => return None,
@@ -55,21 +61,12 @@ pub(super) fn built(builder: &Expr) -> Option<Vec<Expr>> {
     Some(parts)
 }
 
-/// Adds `path` with one slash between it and a host or a slash before it. `None` if it has no slash
-/// and what is before it is not known.
-fn push_path(parts: &mut Vec<Expr>, path: &Expr) -> Option<()> {
-    if let Expr::Literal(text) = path {
-        let is_host = |url: &str| url.split_once("://").is_some_and(|(_, h)| !h.contains('/'));
-        match parts.last_mut() {
-            Some(Expr::Literal(url)) if text.starts_with('/') => {
-                url.truncate(url.trim_end_matches('/').len());
-            }
-            Some(Expr::Literal(url)) if is_host(url) => url.push('/'),
-            Some(Expr::Literal(_)) => {}
-            _ if text.starts_with('/') => {}
-            _ => return None,
-        }
+/// The literal that `path` starts with.
+fn first_text(path: &Expr) -> Option<&str> {
+    match path {
+        Expr::Literal(text) => Some(text),
+        Expr::Concat(left, _) => first_text(left),
+        Expr::Call { name, args, .. } if name == CONCAT_CALL => first_text(args.first()?),
+        _ => None,
     }
-    parts.push(path.clone());
-    Some(())
 }

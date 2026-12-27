@@ -13,9 +13,13 @@
 - An anonymous class sees the nearest method only, and a local class sees nothing. Two methods with the same text in one file see nothing.
 - A `UriComponentsBuilder` in a local variable is unknown: later calls can change it.
 - `String t = null; if (..) { t = "a"; }` stays unknown as a topic.
-- `builder.path("items")` without a slash is unknown after a URL that is not a literal. A path after a first URL with a query is dropped with the query, as before.
+- `builder.path("items")` without a slash is unknown. A path after a first URL with a query is dropped with the query, as before.
 - `x.concat(..)` with a variable or constant `x` stays unknown: the type of `x` is not known there. `url.toString()` needs a local variable or parameter `url` of type `String`, `URI` or `URL`.
-- `String.format` with a constant as argument, `t.toString()` and other nested forms directly as a topic stay unknown.
+- `String.format` with arguments, `t.toString()` and other nested forms directly as a topic stay unknown.
+- `import static a.T.*;` is not followed: a class can have methods of that name that are not static.
+- A `switch` case that yields a variable of its own block has no value.
+- A constant directly in a builder with a helper call (`fromHttpUrl(host()).path(ITEMS)`) leaves a hole for the helper. A constant path counts as one with a leading slash.
+- `var u = URI.create(..)`: `u.resolve(..)` has the text of `u`.
 - `URI` and `URL` count as those of the JDK in a file that names `java.net.` and imports no other one.
 - `UriComponentsBuilder.fromUri(..)` and `.pathSegment(..)` stay unknown.
 

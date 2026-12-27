@@ -1,10 +1,8 @@
 use models::Argument;
 use models::ir::ast::Expr;
+use statix::expr::is_text;
 use statix::java::parser::{parse_expr, parse_expression, wrapped_operand};
-use statix::{
-    expr::is_text,
-    util::{node_field_text, node_text_without_comments},
-};
+use statix::util::{node_field_text, node_text_without_comments};
 use tree_sitter::Node;
 
 use crate::extraction::restcalls::evaluation::service_lookup::{UNKNOWN, source};
@@ -51,9 +49,8 @@ fn plain_text(value: Node, code: &str) -> Option<String> {
         "method_invocation" => {
             let text = parse_expr(value, code).ok()?;
             // A format with arguments reads better as it is.
-            let is_open = |arg: &Expr| !matches!(arg, Expr::Literal(_));
             let is_format = node_field_text(value, "name", code).ok()? == "format"
-                && matches!(&text, Expr::Call { args, .. } if args.iter().any(is_open));
+                && matches!(&text, Expr::Call { args, .. } if args.len() > 2);
             let written = (is_text(&text) && !is_format).then(|| source(&text))?;
             // The evaluator runs helpers in a call that reads the same without the code around it.
             let is_whole =
