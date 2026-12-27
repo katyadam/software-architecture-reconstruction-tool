@@ -16,7 +16,9 @@ use crate::pipeline::{
     pass2::callables::mangle_callable_name,
     pass3::{
         captured::functions_around,
-        environment::{file_env::Env, settings_fields::is_replaced},
+        environment::{
+            file_env::Env, pass_module::MODULE_CALLABLE_NAME, settings_fields::is_replaced,
+        },
         language_backend::{LanguageSpecificEvaluator, evaluation_for},
     },
 };
@@ -217,6 +219,30 @@ impl<'a> FileEvaluation<'a> {
         let site = offset.map(at);
         let result = SymbolicEvaluator::eval_function(&hash, &function, &context, &env, site, &[]);
         result.map_or_else(|_| Env::new(), |result| result.final_env)
+    }
+
+    /// `at_call` for code that it can't evaluate: what the function starts with. A module goes on
+    /// where a function fails: only what fails there is unknown.
+    pub fn despite_errors(
+        &self,
+        (hash, offset): (&str, Option<u32>),
+        variant: Option<&ParsedCallable>,
+        operands: &[(String, Expr)],
+        object: &Object,
+    ) -> AnalysisResult {
+        let env = self.names_in(hash, object, variant);
+        let module = self.callables.get(hash);
+        let module = module.filter(|f| f.metadata.name == MODULE_CALLABLE_NAME);
+        let known = module.and_then(|module| {
+            let mut context = self.context(&env);
+            context.tolerant = true;
+            let site = offset.map(at);
+            SymbolicEvaluator::eval_function(hash, module, &context, &env, site, operands).ok()
+        });
+        known.unwrap_or(AnalysisResult {
+            return_value: Expr::Empty,
+            final_env: env,
+        })
     }
 
     /// See [`statix::objects::Evaluate::value`].

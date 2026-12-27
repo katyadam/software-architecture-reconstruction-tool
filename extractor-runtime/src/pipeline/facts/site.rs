@@ -16,14 +16,14 @@ pub(crate) fn source_call<'a>(
     args: &[Argument],
     calls: &'a [ParsedCallStatement],
 ) -> Option<&'a ParsedCallStatement> {
-    calls.iter().find(|c| {
-        c.metadata
-            .enclosing_function_hash
-            .as_deref()
-            .unwrap_or_default()
-            == function_hash
-            && c.metadata.arguments == args
-    })
+    let call_in = |function: Option<&str>| {
+        calls.iter().find(|c| {
+            c.metadata.enclosing_function_hash.as_deref() == function
+                && c.metadata.arguments == args
+        })
+    };
+    // The code of a module is in no function, but the module can stand for one.
+    call_in(Some(function_hash)).or_else(|| call_in(None))
 }
 
 /// Source text of `span`, read from disk on demand; `None` if unreadable.

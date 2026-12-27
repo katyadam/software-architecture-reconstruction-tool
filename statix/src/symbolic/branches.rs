@@ -9,7 +9,7 @@ use super::{
     values::{distinct, joined},
 };
 use crate::{
-    call_site::{declared, end},
+    call_site::{declared, end, is_for_calls},
     error::EvalError,
     expr::literals,
     or_value::UNSET_CALL,
@@ -240,6 +240,7 @@ fn missing(key: &str, env: &str) -> EvalError {
 /// Can `stmts` change a value or return one? If not, no need to copy the environment.
 pub fn has_effect(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
+        _ if is_for_calls(stmt) => false,
         Stmt::If {
             condition,
             then_branch,

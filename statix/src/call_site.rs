@@ -97,7 +97,7 @@ impl Search {
             false => (i, false),
         };
         let mut before = passed(&stmts[..reached], Ends::BEFORE_CALL);
-        before.extend_from_slice(&stmts[reached..i]);
+        before.extend(passed(&stmts[reached..i], Ends::NOWHERE));
         before.extend(inner.before);
         let mut later = inner.later;
         if let Some(later) = &mut later {
@@ -113,7 +113,7 @@ impl Search {
             _ => SiteKind::Statement,
         };
         Some(match kind {
-            SiteKind::Statement | SiteKind::Loop | SiteKind::Else => path,
+            SiteKind::Statement | SiteKind::Loop | SiteKind::Else | SiteKind::ForCalls => path,
             SiteKind::Finally => Path {
                 after_return: true,
                 ..path
@@ -219,6 +219,12 @@ impl Ends {
         raise: true,
         any_return: true,
     };
+    /// Keeps all branches.
+    const NOWHERE: Self = Self {
+        leave: false,
+        raise: false,
+        any_return: false,
+    };
     pub(crate) const BEFORE_NEXT_RUN: Self = Self {
         leave: false,
         raise: true,
@@ -285,6 +291,7 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
     stmts
         .iter()
         .map(|stmt| match stmt {
+            Stmt::If { then_branch, .. } if is_for_calls(stmt) => only(&then_branch[1..]),
             Stmt::If {
                 condition,
                 then_branch,
@@ -316,6 +323,14 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
             other => other.clone(),
         })
         .collect()
+}
+
+/// Is `stmt` a block that the constants of the module do not count?
+pub(crate) fn is_for_calls(stmt: &Stmt) -> bool {
+    let Stmt::If { then_branch, .. } = stmt else {
+        return false;
+    };
+    matches!(&then_branch[..], [Stmt::Site { kind, .. }, ..] if *kind == SiteKind::ForCalls)
 }
 
 /// The marker can stand behind the values of the run before.

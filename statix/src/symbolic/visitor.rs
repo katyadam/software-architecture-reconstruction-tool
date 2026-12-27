@@ -7,7 +7,7 @@ use super::{
     has_effect, one_of, values::joined,
 };
 use crate::{
-    call_site::{finally_returns, never_passed},
+    call_site::{finally_returns, is_for_calls, never_passed},
     callees::KEEPS_TEXT,
     error::EvalError,
     expr::{concat_datatype, flatten_attr_to_dot_key},
@@ -153,6 +153,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                     let last = self.value_of(e)?;
                     return Ok(self.returned(collected_returns, last));
                 }
+                _ if is_for_calls(stmt) => {}
                 Stmt::If {
                     condition,
                     then_branch,

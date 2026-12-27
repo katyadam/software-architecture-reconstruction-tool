@@ -10,7 +10,7 @@ use super::{
     helpers::{Helper, simple_name},
     names::{Class, Names, is_same},
 };
-use crate::extraction::module::MODULE_CALLABLE_NAME;
+use crate::extraction::module::module_of;
 
 /// Where an expression stands.
 #[derive(Clone, Copy)]
@@ -163,12 +163,6 @@ fn own_class<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<Class<'a>> {
     let owner = owners.next()??;
     let is_same = |other: Option<Class<'a>>| other.is_some_and(|other| is_same(other, owner));
     owners.all(is_same).then_some(owner)
-}
-
-/// The code of the module itself.
-pub(super) fn module_of(file: &TypedFileRecord) -> Option<&ParsedCallable> {
-    let mut callables = file.callables.iter();
-    callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)
 }
 
 /// Source of the value that the module `file` gives `name`.

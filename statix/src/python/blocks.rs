@@ -38,13 +38,35 @@ pub(super) fn parse_contained(
     source: &str,
     scope_vars: &mut HashSet<String>,
 ) -> Vec<Stmt> {
-    if !in_function(node) {
-        return vec![];
-    }
-    contained(parse_block(node, source, scope_vars).unwrap_or_default())
+    for_calls_in_module(node, scope_vars, |scope_vars| {
+        contained(parse_block(node, source, scope_vars).unwrap_or_default())
+    })
 }
 
-/// Module constants have one value: a block that may change it is not read.
+/// Module constants have one value: a block `node` that may change it is only read for the calls
+/// of the module. `parse` gives its statements.
+pub(super) fn for_calls_in_module(
+    node: Node,
+    scope_vars: &mut HashSet<String>,
+    parse: impl FnOnce(&mut HashSet<String>) -> Vec<Stmt>,
+) -> Vec<Stmt> {
+    let mut around = std::iter::successors(node.parent(), Node::parent);
+    let is_block = |n: Node| {
+        let kinds = ["for_statement", "while_statement", "match_statement"];
+        kinds.contains(&n.kind()) || n.kind() == "function_definition"
+    };
+    if around.any(is_block) {
+        return parse(scope_vars);
+    }
+    let mut stmts = vec![site(node, SiteKind::ForCalls)];
+    stmts.extend(parse(&mut scope_vars.clone()));
+    vec![Stmt::If {
+        condition: Expr::Literal("false".to_string()),
+        then_branch: stmts,
+        else_branch: None,
+    }]
+}
+
 pub(super) fn in_function(node: Node) -> bool {
     std::iter::successors(node.parent(), Node::parent).any(|n| n.kind() == "function_definition")
 }
