@@ -176,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn mount_call_result_ignored() {
+    fn mount_of_a_call_needs_the_project() {
         let code = "package main\n\nfunc routes() {\n\tr := chi.NewRouter()\n\tr.Mount(\"/admin\", adminRouter())\n}\n";
         assert_eq!(facts(code), vec![]);
     }
