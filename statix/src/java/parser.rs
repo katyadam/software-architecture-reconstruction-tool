@@ -1,19 +1,16 @@
 use models::{
     Parameter,
-    ir::ast::{CallableAst, Expr, SiteKind, Stmt},
+    ir::ast::{CallableAst, Expr, Stmt},
 };
 use tree_sitter::Node;
 
 use crate::{
-    blocks::{MAX_LEAVES, may_run, may_stop_after_each},
-    call_site::either,
     error::ParseError,
     java::{
-        blocks::{has_break, parse_nested, unknown},
-        builders,
-        string_calls::as_concat,
+        builders, statements::parse_block, string_calls::as_concat, switch_values::switch_values,
+        uri_calls::address,
     },
-    util::{named_operands, node_field_text, node_text, site},
+    util::{named_operands, node_field_text, node_text},
 };
 
 /// Methods and constructors, nested ones included.
@@ -82,7 +79,8 @@ pub fn without_wrappers(text: &str) -> Option<String> {
         return None;
     }
     with_expression(text, |node, code| {
-        let inner = std::iter::successors(wrapped_operand(node), |n| wrapped_operand(*n));
+        let inner =
+            std::iter::successors(wrapped_operand(node, code), |n| wrapped_operand(*n, code));
         node_text(inner.last()?, code).ok()
     })
 }
@@ -101,202 +99,37 @@ fn with_expression<T>(text: &str, read: impl FnOnce(Node, &str) -> Option<T>) ->
     read(declarator.child_by_field_name("value")?, &code)
 }
 
-/// Statements of a block, or of another node with statements in it. What stands after a
-/// `break` or `continue` may not run.
-pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
-    let mut stmts = Vec::new();
-    let mut groups = Vec::new();
-    for part in node.named_children(&mut node.walk()) {
-        stmts.extend(match node.kind() {
-            "block" => parse_stmt(part, source)?,
-            _ => parse_stmt_or_block(part, source)?,
-        });
-        if groups.len() < MAX_LEAVES && has_break(part) {
-            groups.push(std::mem::take(&mut stmts));
-        }
-    }
-    groups.push(stmts);
-    Ok(may_stop_after_each(groups))
-}
-
-/// The statement behind its position marker, after those of the lambdas and `switch` expressions in its parts. Small, as
-/// each level of nested blocks needs its stack frame.
-pub(super) fn parse_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
-    let mut stmts = vec![site(node, SiteKind::Statement)];
-    stmts.extend(builders::change(node, source));
-    stmts.extend(match node.kind() {
-        "return_statement" | "assignment_expression" | "local_variable_declaration" => {
-            parse_value_stmt(node, source)?
-        }
-        "if_statement" => parse_if(node, source)?,
-        "try_statement" | "try_with_resources_statement" => parse_try(node, source)?,
-        _ => parse_nested(node, source),
-    });
-    let is_exit = || node_text(node, source).is_ok_and(|text| text.starts_with("System.exit("));
-    if node.kind() == "throw_statement" || node.kind() == "expression_statement" && is_exit() {
-        stmts.push(Stmt::Raise);
-    }
-    Ok(stmts)
-}
-
-/// A statement that gives a value: `return`, an assignment or a declaration.
-fn parse_value_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
-    let mut stmts = Vec::new();
-    match node.kind() {
-        "return_statement" => {
-            let expr = parse_value(first_operand(node), source, &mut stmts)?;
-            stmts.push(Stmt::Return(expr));
-        }
-
-        "assignment_expression" => {
-            let name = node_field_text(node, "left", source)?;
-            let right = node.child_by_field_name("right");
-            let mut value = parse_value(right, source, &mut stmts)?;
-            match node_field_text(node, "operator", source)?.as_str() {
-                "=" => {}
-                "+=" => value = Expr::Concat(Box::new(Expr::Var(name.clone())), Box::new(value)),
-                _ => value = Expr::Empty,
-            }
-            stmts.push(Stmt::Assignment { name, value });
-        }
-        "local_variable_declaration" => {
-            let datatype = node_field_text(node, "type", source)?;
-            for declarator in node.children_by_field_name("declarator", &mut node.walk()) {
-                let name = node_field_text(declarator, "name", source)?;
-                let value = declarator.child_by_field_name("value");
-                let value = parse_value(value, source, &mut stmts)?;
-                stmts.push(Stmt::Declaration {
-                    name,
-                    dtype: Some(datatype.clone()),
-                    value,
-                });
-            }
-        }
-
-        _ => {}
-    }
-    Ok(stmts)
-}
-
-/// The value of `node`; the statements inside it go to `stmts`.
-fn parse_value(
-    node: Option<Node>,
-    source: &str,
-    stmts: &mut Vec<Stmt>,
-) -> Result<Expr, ParseError> {
-    let Some(node) = node else {
-        return Ok(Expr::Empty);
-    };
-    stmts.extend(may_run(parse_nested(node, source)));
-    parse_expr(node, source)
-}
-
-fn parse_if(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
-    let mut stmts = Vec::new();
-    let condition_node = node
-        .child_by_field_name("condition")
-        .ok_or(ParseError::FieldNotFound(
-            "if statement should have condition".to_string(),
-        ))?;
-    stmts.extend(may_run(parse_nested(condition_node, source)));
-    let condition = parse_expr(condition_node, source)?;
-
-    let then_branch_node =
-        node.child_by_field_name("consequence")
-            .ok_or(ParseError::FieldNotFound(
-                "if statement should have then block".to_string(),
-            ))?;
-    let then_branch = parse_stmt_or_block(then_branch_node, source)?;
-
-    let else_branch: Option<Vec<Stmt>> = if let Some(n) = node.child_by_field_name("alternative") {
-        let else_statements = parse_stmt_or_block(n, source)?;
-        Some(else_statements)
-    } else {
-        None
-    };
-
-    stmts.push(Stmt::If {
-        condition,
-        then_branch,
-        else_branch,
-    });
-    Ok(stmts)
-}
-
-fn parse_try(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
-    let mut try_branch = Vec::new();
-    let mut catches = Vec::new();
-    let mut last = Vec::new();
-    for child in node.named_children(&mut node.walk()) {
-        match child.kind() {
-            "resource_specification" => {
-                for resource in child.named_children(&mut child.walk()) {
-                    try_branch.extend(parse_nested(resource, source));
-                    try_branch.extend(unknown(resource, source));
-                }
-            }
-            "block" => try_branch.extend(parse_block(child, source)?),
-            "catch_clause" => {
-                if let Some(body) = child.child_by_field_name("body") {
-                    catches.push(parse_block(body, source)?);
-                }
-            }
-            "finally_clause" => {
-                last = vec![site(child, SiteKind::Finally)];
-                last.extend(parse_nested(child, source));
-                last = may_run(last);
-            }
-            _ => {}
-        }
-    }
-    let catch_branch = match catches.is_empty() {
-        // Without a handler the error goes on.
-        true => vec![Stmt::Raise],
-        false => either(catches),
-    };
-    let mut stmts = vec![Stmt::TryCatch {
-        try_branch,
-        catch_branch,
-    }];
-    stmts.extend(last);
-    Ok(stmts)
-}
-
-pub(super) fn parse_stmt_or_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
-    if node.kind() == "block" {
-        parse_block(node, source)
-    } else {
-        parse_stmt(node, source)
-    }
-}
-
 /// First named child that is not a comment.
-fn first_operand(node: Node) -> Option<Node> {
+pub(super) fn first_operand(node: Node) -> Option<Node> {
     node.named_children(&mut node.walk())
         .find(|child| !child.is_extra())
 }
 
-/// What is in the parentheses or the cast `node` and has its value. A cast to a primitive type
-/// can change it: `(char) 47`.
-fn inner_operand(node: Node) -> Option<Node> {
+/// What is in `node` and has its value: in parentheses, a cast, an assignment or `URI.create(..)`. A
+/// cast to a primitive type can change it: `(char) 47`.
+fn inner_operand<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
     let datatype = node.child_by_field_name("type").map(|t| t.kind());
     match node.kind() {
         "parenthesized_expression" => first_operand(node),
         "cast_expression" if !matches!(datatype, Some("integral_type" | "floating_point_type")) => {
             node.child_by_field_name("value")
         }
-        _ => None,
+        "assignment_expression" if node.child_by_field_name("operator")?.kind() == "=" => {
+            node.child_by_field_name("right")
+        }
+        _ => address(node, source),
     }
 }
 
 /// [`inner_operand`], but not of a choice: without its parentheses it would not read as one operand.
-pub fn wrapped_operand(node: Node) -> Option<Node> {
-    inner_operand(node).filter(|n| !matches!(n.kind(), "ternary_expression" | "switch_expression"))
+pub fn wrapped_operand<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
+    inner_operand(node, source)
+        .filter(|n| !matches!(n.kind(), "ternary_expression" | "switch_expression"))
 }
 
 /// A receiver or an argument: `this` and `this.host` keep their name.
 fn parse_operand(node: Node, source: &str) -> Result<Expr, ParseError> {
-    if let Some(inner) = wrapped_operand(node) {
+    if let Some(inner) = wrapped_operand(node, source) {
         return parse_operand(inner, source);
     }
     match node.kind() {
@@ -314,7 +147,7 @@ fn parse_field_access(node: Node, source: &str) -> Result<Expr, ParseError> {
 }
 
 pub fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
-    if let Some(inner) = inner_operand(node) {
+    if let Some(inner) = inner_operand(node, source) {
         return parse_expr(inner, source);
     }
     match node.kind() {
@@ -356,22 +189,26 @@ pub fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
 
         "method_invocation" => parse_call(node, source),
         "object_creation_expression" => Ok(builders::text_of(node, source).unwrap_or_default()),
-        "ternary_expression" => Ok(parse_choice(node, source)),
+        "ternary_expression" | "switch_expression" => Ok(parse_choice(node, source)),
 
         _ => Ok(Expr::Empty),
     }
 }
 
-/// `a ? b : c`: each of both is possible.
+/// `a ? b : c` or a `switch` with values: each of them is possible.
 fn parse_choice(node: Node, source: &str) -> Expr {
-    let sides = named_operands(node).into_iter().skip(1);
-    let sides = sides.filter(|side| side.kind() != "null_literal");
-    let vals = sides.flat_map(
-        |side| match parse_operand(side, source).unwrap_or_default() {
-            Expr::Joined { vals } => vals,
-            value => vec![value],
-        },
-    );
+    let mut sides = match node.kind() {
+        "switch_expression" => switch_values(node),
+        _ => named_operands(node).into_iter().skip(1).collect(),
+    };
+    sides.retain(|side| side.kind() != "null_literal");
+    let vals =
+        sides.into_iter().flat_map(
+            |side| match parse_operand(side, source).unwrap_or_default() {
+                Expr::Joined { vals } => vals,
+                value => vec![value],
+            },
+        );
     let vals = vals.collect();
     Expr::Joined { vals }
 }
@@ -381,8 +218,12 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
         return Ok(text);
     }
     let name = node_field_text(node, "name", source)?;
-    let receiver = node
-        .child_by_field_name("object")
+    let object = node.child_by_field_name("object");
+    // A part of an address: `URI.create(..).getPath()`.
+    if object.is_some_and(|n| address(n, source).is_some()) {
+        return Ok(Expr::Empty);
+    }
+    let receiver = object
         .and_then(|n| parse_operand(n, source).ok())
         .map(Box::new);
     let args_node = node
