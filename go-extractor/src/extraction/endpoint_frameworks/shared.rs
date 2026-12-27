@@ -5,7 +5,7 @@ use statix::strings::normalize_whitespace;
 use tree_sitter::Node;
 
 use super::ExtractParams;
-use super::receivers::{declared, declared_origin, is_hidden, is_seen};
+use super::receivers::{declared_origin, is_hidden, is_seen};
 use crate::extraction::shared::{infer_http_method_from_name, node_text, operands};
 
 pub(crate) const ROUTER_CONSTRUCTORS: &[&str] = &[
@@ -61,7 +61,7 @@ pub(super) fn is_router_parameter(
     let code = params.code;
     let Some(receiver) = function_node
         .child_by_field_name("operand")
-        .filter(|operand| operand.kind() == "identifier" && !is_hidden(*operand, code))
+        .filter(|operand| operand.kind() == "identifier" && !is_hidden(*operand, params))
     else {
         return false;
     };
@@ -185,7 +185,7 @@ pub(crate) fn scoped_router(closures: &[ClosureRouter<'_>], position: u32, name:
 pub(super) fn closure_router(function_node: Node, params: &ExtractParams<'_>) -> Option<String> {
     let receiver = function_node
         .child_by_field_name("operand")
-        .filter(|operand| operand.kind() == "identifier" && !is_hidden(*operand, params.code))?;
+        .filter(|operand| operand.kind() == "identifier" && !is_hidden(*operand, params))?;
     let receiver = node_text(receiver, params.code);
     let scoped = scoped_router(params.closures, params.node.start_byte() as u32, receiver);
     (scoped != receiver).then_some(scoped)
@@ -242,7 +242,6 @@ fn is_router_origin<'a>(
     let base_origin = assignments
         .values()
         .find(|assignment| assignment.variable_name == base && !assignment.value.is_empty())
-        .or_else(|| declared(base, assignments))
         .map_or(base, |assignment| assignment.value.as_str());
     is_router_origin(base_origin, assignments, imports, seen)
 }

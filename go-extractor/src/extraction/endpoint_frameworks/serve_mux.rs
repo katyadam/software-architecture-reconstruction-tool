@@ -1,10 +1,4 @@
-use models::HttpMethod;
-use tree_sitter::Node;
-
-use crate::extraction::shared::{
-    evaluate_expression_node, node_text, operands, parse_http_method_value, selector_name,
-    split_method_and_path,
-};
+use crate::extraction::shared::{evaluate_expression_node, selector_name, split_method_and_path};
 
 use super::shared::{
     SERVE_MUX_PARAMETER_TYPES, call_arguments, infer_method_from_handler, is_router_parameter,
@@ -73,8 +67,13 @@ impl EndpointIdentificationStrategy for ServeMuxHandleFuncStrategy {
         }
 
         let resolved = evaluate_expression_node(arguments[0], params.code, params.globals);
-        let (method, pattern) = split_method_and_path(&resolved)
-            .unwrap_or_else(|| (any_method(arguments[1], params.code), resolved.clone()));
+        let handler = normalized_handler(arguments[1], params.code);
+        let (method, pattern) = split_method_and_path(&resolved).unwrap_or_else(|| {
+            // Any method: one, as `Handle` has. The code of a closure is no name.
+            let is_closure = arguments[1].kind() == "func_literal";
+            let name = if is_closure { "" } else { &handler };
+            (infer_method_from_handler(name), resolved.clone())
+        });
         // `shop.example.com/items`; if it is no literal, an unknown first part looks the same.
         let is_literal = arguments[0].kind().ends_with("string_literal");
         let start = pattern.find('/').filter(|_| is_literal);
@@ -85,26 +84,8 @@ impl EndpointIdentificationStrategy for ServeMuxHandleFuncStrategy {
         Some(EndpointMatch {
             method,
             path,
-            handler: normalized_handler(arguments[1], params.code),
+            handler,
             router: router_variable(function_node, params),
         })
     }
-}
-
-/// One method of a route for any method, as other frameworks have: the one that the handler
-/// asks for with `r.Method != http.MethodPost`, if the file has its code, else by its name.
-fn any_method(handler: Node, code: &str) -> HttpMethod {
-    let text = node_text(handler, code).trim_end_matches(')');
-    // `logged(s.items)`; a closure has no name.
-    let is_named = handler.kind() != "func_literal";
-    let name = text.rsplit(['.', '(']).next().filter(|_| is_named);
-    let file = std::iter::successors(Some(handler), Node::parent).last();
-    let functions = file.map(operands).unwrap_or_default().into_iter();
-    let name_of = |f: &Node| Some(node_text(f.child_by_field_name("name")?, code));
-    let functions = functions.filter(|f| name.is_some() && name_of(f) == name);
-    let asked = functions.chain([handler]).find_map(|body| {
-        let (_, method) = node_text(body, code).split_once(".Method != ")?;
-        parse_http_method_value(method.split([' ', ')']).next()?)
-    });
-    asked.unwrap_or_else(|| infer_method_from_handler(name.unwrap_or_default()))
 }

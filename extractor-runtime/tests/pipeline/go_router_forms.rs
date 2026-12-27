@@ -41,14 +41,11 @@ fn check(cases: &[(&[&str], &[&str])]) {
 #[test]
 fn handle_func_without_method() {
     let main = |pattern: &str, handler: &str| {
-        let post = "func save(w http.ResponseWriter, r *http.Request) {\n\tif r.Method != http.MethodPost {\n\t\treturn\n\t}\n}";
-        let code = format!("func main() {{ http.HandleFunc({pattern}, {handler}) }}\n\n{post}");
+        let code = format!("func main() {{ http.HandleFunc({pattern}, {handler}) }}");
         endpoints(&[("a.go", &code)])
     };
     assert_eq!(main("\"/items\"", "list"), ["GET /items"]);
     assert_eq!(main("\"/items\"", "s.CreateItem"), ["POST /items"]);
-    assert_eq!(main("\"/items\"", "save"), ["POST /items"]);
-    assert_eq!(main("\"/items\"", "logged(save)"), ["POST /items"]);
     // What a closure calls is not its name.
     let closure = "func(w http.ResponseWriter, r *http.Request) { s.Create(w) }";
     assert_eq!(main("\"/items\"", closure), ["GET /items"]);
@@ -115,14 +112,49 @@ fn name_of_a_block_hides_the_router() {
     let routes = |body: &str| format!("func routes(r chi.Router) {{\n\t{body}\n}}");
     let range = routes("for _, r := range xs {\n\t\tr.Get(\"/items\", h)\n\t}");
     let switch = routes("switch r := v.(type) {\n\tcase *Cache:\n\t\tr.Get(\"/items\", h)\n\t}");
+    let case = routes("switch r := v.(type) {\n\tcase chi.Router:\n\t\tr.Get(\"/items\", h)\n\t}");
     let literal = routes("if ok {\n\t\tr := Cache{}\n\t\tr.Get(\"/items\", h)\n\t}");
     let with = routes("if ok {\n\t\tr := r.With(auth)\n\t\tr.Get(\"/items\", h)\n\t}");
+    let routers =
+        routes("for _, r := range []chi.Router{r, r.With(auth)} {\n\t\tr.Get(\"/items\", h)\n\t}");
     let after = routes("for _, r := range xs {\n\t\tuse(r)\n\t}\n\tr.Get(\"/items\", h)");
     check(&[
         (&[&range], &[]),
         (&[&switch], &[]),
         (&[&literal], &[]),
+        (&[&case], &["GET /items"]),
         (&[&with], &["GET /items"]),
+        (&[&routers], &["GET /items"]),
         (&[&after], &["GET /items"]),
     ]);
+}
+
+#[test]
+fn local_group_with_the_name_of_a_package_router() {
+    let package = "var api = gin.Default()\n\nfunc main() { api.Run() }";
+    let users = "func users() {\n\te := gin.New()\n\tbase := e.Group(\"/shop\")\n\tapi := base.Group(\"/v1\")\n\tapi.GET(\"/items\", h)\n}";
+    check(&[(&[package, users], &["GET /shop/v1/items"])]);
+}
+
+#[test]
+fn group_of_a_field() {
+    let server = "type S struct{ e *gin.Engine }";
+    let group = |parameter: &str| {
+        format!(
+            "func load(s {parameter}) {{\n\tapi := s.e.Group(\"/shop\")\n\tv1 := api.Group(\"/v1\")\n\tv1.GET(\"/items\", h)\n}}"
+        )
+    };
+    check(&[
+        (&[server, &group("*S")], &["GET /shop/v1/items"]),
+        // Its field `e` may be anything.
+        (&[server, &group("cache.Client")], &[]),
+    ]);
+}
+
+#[test]
+fn mount_in_a_test_file_serves_nothing() {
+    let sub = "func routes() http.Handler {\n\tr := chi.NewRouter()\n\tr.Get(\"/items\", h)\n\treturn r\n}";
+    let test = "func TestRoutes(t *testing.T) {\n\tr := chi.NewRouter()\n\tr.Mount(\"/test\", routes())\n}";
+    let found = endpoints(&[("a.go", sub), ("a_test.go", test)]);
+    assert_eq!(found, ["GET /items"]);
 }

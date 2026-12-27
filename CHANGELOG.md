@@ -40,6 +40,7 @@
 - Java: fields that a constructor sets have the values that `new` passes, in URLs and in topics, queues and exchanges: through `this(..)`, `super(..)`, other objects, factory and `@Bean` methods, Lombok constructors and records, once per object and service (#308)
 - Java: the HTTP method of `exchange` and `execute` from variables, constants, fields, helpers and the arguments of callers, each with its own URL (#315)
 - `agentic`: the host of a call names its service also by the port of a shared host, by the service name without `urls`, by the key, `container_name`, `hostname` and network aliases of a compose service, and by a cluster name with an unknown namespace (#280, #281)
+- Go: endpoints of `http.HandleFunc` patterns without a method, of routers in struct fields and in package variables of another file; prefixes of mounted calls, `r.Mount("/shop", sub())`; no endpoint on a loop, case or struct variable with the name of a router (#65)
 
 ## Fixes
 

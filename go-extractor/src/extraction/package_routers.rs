@@ -15,7 +15,7 @@ use super::{
 };
 
 /// Types that may have a prefix, which is not known for a field.
-const GROUPS: &[&str] = &["Group", ".IRouter", ".IRoutes", "fiber.Router"];
+const GROUPS: &[&str] = &["Group", ".IRouter", ".IRoutes"];
 const NEW_SERVE_MUX: &str = "http.NewServeMux()";
 
 /// Key of the declared type of a variable, or of a field in whatever struct, `s.router`.
@@ -56,13 +56,6 @@ pub(super) fn typed(
     sources.iter().map(of_source).collect()
 }
 
-/// Whether the package variable `declared` is a router; `text`: its type or value as written.
-pub(super) fn is_router(declared: &Assignment, text: &str, imports: &[Import]) -> bool {
-    makes_router(&declared.value)
-        || is_router_type(text, imports, ROUTER_PARAMETER_TYPES)
-        || is_router_type(text, imports, SERVE_MUX_PARAMETER_TYPES)
-}
-
 /// Whether `value` is a new router or a group: `r.Group("/shop")`.
 pub(super) fn makes_router(value: &str) -> bool {
     let mut new = ROUTER_CONSTRUCTORS.iter().chain([&NEW_SERVE_MUX]);
@@ -71,10 +64,11 @@ pub(super) fn makes_router(value: &str) -> bool {
 
 /// A value that makes a router of this type: `*gin.Engine`.
 fn new_router(datatype: &str, imports: &[Import]) -> Option<&'static str> {
-    if is_router_type(datatype, imports, SERVE_MUX_PARAMETER_TYPES) {
+    let is = |types| is_router_type(datatype, imports, types);
+    if is(SERVE_MUX_PARAMETER_TYPES) {
         return Some(NEW_SERVE_MUX);
     }
-    let is_group = GROUPS.iter().any(|group| datatype.ends_with(group));
-    let is_router = !is_group && is_router_type(datatype, imports, ROUTER_PARAMETER_TYPES);
-    is_router.then_some("chi.NewRouter()")
+    let is_group = GROUPS.iter().any(|group| datatype.ends_with(group))
+        || is(&[("github.com/gofiber/fiber", &["Router"])]);
+    (!is_group && is(ROUTER_PARAMETER_TYPES)).then_some("chi.NewRouter()")
 }

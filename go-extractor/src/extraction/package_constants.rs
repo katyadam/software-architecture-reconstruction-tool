@@ -188,8 +188,7 @@ fn declarations<'a>(
                 continue;
             }
             let written = variables.and_then(|v| v.get(name));
-            let is_router =
-                written.is_some_and(|w| package_routers::is_router(assignment, w, &file.imports));
+            let is_router = written.is_some() && package_routers::makes_router(&assignment.value);
             let value = (is_text(assignment) || is_router).then_some(assignment);
             if written.is_some()
                 && !is_router
@@ -237,10 +236,10 @@ fn outer_names(
 ) -> OuterNames {
     let mut names = HashMap::new();
     // The routers that the groups found so far are made from.
-    let groups = known.values().map(|a| a.value.split_once(".Group("));
-    let parents: Vec<_> = groups.flatten().map(|(parent, _)| parent).collect();
+    let parent = |a: &'_ Assignment| Some(a.value.split_once(".Group(")?.0.to_string());
+    let parents: Vec<_> = known.values().filter_map(parent).collect();
     let mut add = |name: String, key: String, value: &Option<Assignment>| {
-        if words.contains(name.as_str()) || parents.contains(&name.as_str()) {
+        if words.contains(name.as_str()) || parents.contains(&name) {
             let kept = names.entry(key).or_insert_with(|| value.clone());
             if kept != value {
                 *kept = None;
@@ -252,11 +251,10 @@ fn outer_names(
             .iter()
             .filter(|((d, package, test), _)| d == dir && *package != MAIN && !test);
         for (name, value) in of_dir.flat_map(|(_, declared)| declared) {
-            if !name.starts_with(char::is_uppercase) {
+            // `conf.Router` is not followed.
+            if !value.as_ref().is_none_or(is_text) || !name.starts_with(char::is_uppercase) {
                 continue;
             }
-            // `conf.Router` is not followed.
-            let value = &value.clone().filter(is_text);
             match alias {
                 Some(alias) => {
                     let name = format!("{alias}.{name}");

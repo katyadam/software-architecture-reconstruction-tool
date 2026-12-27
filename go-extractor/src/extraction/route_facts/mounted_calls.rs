@@ -15,7 +15,8 @@ use crate::extraction::{
 pub(in crate::extraction) fn resolve(files: &mut [TypedFileRecord]) {
     let go = files.iter().filter(|f| f.language == Language::Go);
     let mut mounts = Vec::new();
-    for (at, file) in files.iter().enumerate() {
+    let is_test = |file: &TypedFileRecord| file.file_path.ends_with("_test.go");
+    for (at, file) in files.iter().enumerate().filter(|(_, f)| !is_test(f)) {
         let calls = file.call_statements.iter();
         mounts.extend(calls.filter_map(|mount| Some((at, mount, mounted_call(mount, file)?))));
     }
