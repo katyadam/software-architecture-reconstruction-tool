@@ -97,7 +97,7 @@ impl Search {
             false => (i, false),
         };
         let mut before = passed(&stmts[..reached], Ends::BEFORE_CALL);
-        before.extend(opened(&stmts[reached..i]));
+        before.extend(passed(&stmts[reached..i], Ends::NOWHERE));
         before.extend(inner.before);
         let mut later = inner.later;
         if let Some(later) = &mut later {
@@ -219,6 +219,12 @@ impl Ends {
         raise: true,
         any_return: true,
     };
+    /// Keeps all branches.
+    const NOWHERE: Self = Self {
+        leave: false,
+        raise: false,
+        any_return: false,
+    };
     pub(crate) const BEFORE_NEXT_RUN: Self = Self {
         leave: false,
         raise: true,
@@ -285,7 +291,7 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
     stmts
         .iter()
         .map(|stmt| match stmt {
-            Stmt::If { then_branch, .. } if is_for_calls(then_branch) => only(&then_branch[1..]),
+            Stmt::If { then_branch, .. } if is_for_calls(stmt) => only(&then_branch[1..]),
             Stmt::If {
                 condition,
                 then_branch,
@@ -319,38 +325,12 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
         .collect()
 }
 
-/// `stmts` with the blocks of a module that only its calls read.
-fn opened(stmts: &[Stmt]) -> Vec<Stmt> {
-    let open = |stmt: &Stmt| match stmt {
-        Stmt::If { then_branch, .. } if is_for_calls(then_branch) => Stmt::If {
-            condition: Expr::Literal("true".to_string()),
-            then_branch: opened(&then_branch[1..]),
-            else_branch: None,
-        },
-        Stmt::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => Stmt::If {
-            condition: condition.clone(),
-            then_branch: opened(then_branch),
-            else_branch: else_branch.as_deref().map(opened),
-        },
-        Stmt::TryCatch {
-            try_branch,
-            catch_branch,
-        } => Stmt::TryCatch {
-            try_branch: opened(try_branch),
-            catch_branch: opened(catch_branch),
-        },
-        other => other.clone(),
+/// Is `stmt` a block that the constants of the module do not count?
+pub(crate) fn is_for_calls(stmt: &Stmt) -> bool {
+    let Stmt::If { then_branch, .. } = stmt else {
+        return false;
     };
-    stmts.iter().map(open).collect()
-}
-
-/// Is `block` one that the constants of the module do not count?
-pub(crate) fn is_for_calls(block: &[Stmt]) -> bool {
-    matches!(block, [Stmt::Site { kind, .. }, ..] if *kind == SiteKind::ForCalls)
+    matches!(&then_branch[..], [Stmt::Site { kind, .. }, ..] if *kind == SiteKind::ForCalls)
 }
 
 /// The marker can stand behind the values of the run before.

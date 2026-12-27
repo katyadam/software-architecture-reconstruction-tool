@@ -43,6 +43,8 @@ fn calls_of_a_library() {
         "s = httpx.Client(proxy=p) if p else httpx.Client()\ns.get(B + '/items')",
         "for i in range(3):\n    with requests.Session() as s:\n        s.get(B + '/items')",
         "from requests_toolbelt.sessions import BaseUrlSession\ns = BaseUrlSession(B)\ns.get(B + '/items')",
+        "s = requests.Session()\nwith s as c:\n    c.get(B + '/items')",
+        "s = requests.Session()\ns.get(B + '/items')\nnames = [s for s in ('a', 'b')]\nf = lambda s: s.x",
         "import httpx as h\nh.get(B + '/items')",
         "from requests import get as fetch, Session\nSession().get(B + '/items')",
         "from requests import get\nget(B + '/items')",
@@ -68,6 +70,7 @@ fn other_receivers() {
         "s = requests.Session()\nf = lambda s: s.get('/items')",
         "s = requests.Session()\ns = {}\ns.get('a/b')",
         "f = lambda requests: requests.get('a/b')",
+        "from app.cache import get\ndef f():\n    from requests import get\nget('/items')",
         "requests, n = load()\nrequests.get('a/b')",
         "h = httpx.Headers(raw)\nh.get('x/y')",
         "import aiohttp.web as web\nweb.get('/items', handler)",
@@ -115,6 +118,10 @@ fn values_at_the_call() {
         ),
         (
             format!("from x import f\ng = f\nurl = B\n{get}\nurl = G"),
+            &[BETA],
+        ),
+        (
+            "from x import f\ng = f\nrequests.get(B.rstrip('/') + '/items')".to_string(),
             &[BETA],
         ),
         (

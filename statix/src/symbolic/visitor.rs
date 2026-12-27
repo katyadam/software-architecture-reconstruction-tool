@@ -153,7 +153,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                     let last = self.value_of(e)?;
                     return Ok(self.returned(collected_returns, last));
                 }
-                Stmt::If { then_branch, .. } if is_for_calls(then_branch) => {}
+                _ if is_for_calls(stmt) => {}
                 Stmt::If {
                     condition,
                     then_branch,

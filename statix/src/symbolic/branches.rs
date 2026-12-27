@@ -240,7 +240,7 @@ fn missing(key: &str, env: &str) -> EvalError {
 /// Can `stmts` change a value or return one? If not, no need to copy the environment.
 pub fn has_effect(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
-        Stmt::If { then_branch, .. } if is_for_calls(then_branch) => false,
+        _ if is_for_calls(stmt) => false,
         Stmt::If {
             condition,
             then_branch,

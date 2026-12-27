@@ -10,7 +10,7 @@ use models::{
     },
 };
 use statix::{
-    bindings::values_at_calls,
+    bindings::values_at_call,
     or_value::{IF_CALL, OR_CALL},
     python::parser::{AWAIT_CALL, ENTERED, parse_expression},
     symbolic::is_none,
@@ -36,7 +36,7 @@ const LIBRARIES: [&str; 11] = [
 /// How the names of what makes a client end.
 const CLIENTS: [&str; 5] = ["Client", "Manager", "Pool", "Session", "session"];
 /// Longest chain of names that is followed.
-const MAX_STEPS: usize = 3;
+const MAX_NAMES: usize = 3;
 
 pub fn identify(file: &TypedFileRecord) -> Vec<Sited<RestCall>> {
     if !file.imports.iter().any(is_from_library) {
@@ -54,68 +54,80 @@ pub fn identify(file: &TypedFileRecord) -> Vec<Sited<RestCall>> {
             in_module.enclosing_function_name = Some(MODULE_CALLABLE_NAME.to_string());
             in_module.enclosing_function_hash = Some(module_hash(&file.file_path));
             let restcall = strategy.identify_restcall(&in_module, &file.file_path)?;
-            is_request(&in_module.function_name, file).then(|| Sited::at(call, restcall))
+            let at = call.call_span.start_byte;
+            let place = Place { file, at };
+            (place.is_request(&in_module.function_name)).then(|| Sited::at(call, restcall))
         })
         .collect()
 }
 
-/// `requests.get`, `get` from `requests`, or a method of a client.
-fn is_request(callee: &str, file: &TypedFileRecord) -> bool {
-    match parse_expression(callee) {
-        Some(Expr::Var(name)) => imported(&name, file).is_some_and(is_whole),
-        Some(Expr::Attr { object, .. }) => {
-            let is_library = |name| {
-                let import = imported(name, file).filter(|import| is_whole(import));
-                import.is_some_and(|import| import.orig_name.is_empty())
-            };
-            matches!(&*object, Expr::Var(name) if is_library(name))
-                || is_client(&object, file, MAX_STEPS)
-        }
-        _ => false,
-    }
+/// The module `file` as a call at byte `at` sees it.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    file: &'a TypedFileRecord,
+    at: u32,
 }
 
-/// Is `value` surely a client that a library makes? Not what its methods give:
-/// `requests.get(url).json()` is a dictionary.
-// ponytail: one that a function, a class or another file of the project makes is not found.
-fn is_client(value: &Expr, file: &TypedFileRecord, steps: usize) -> bool {
-    let Some(steps) = steps.checked_sub(1) else {
-        return false;
-    };
-    let is_client = |value: &Expr| is_client(value, file, steps);
-    match value {
-        Expr::Var(name) => module_of(file).is_some_and(|module| {
-            let mut values = values_at_calls(&module.ast.statements, name);
-            // `None` stands for a value that is not read, like the parameter of a lambda.
-            values.retain(|value| !value.is_some_and(is_none));
-            let mut values = values.into_iter().peekable();
-            values.peek().is_some() && values.all(|value| value.is_some_and(is_client))
-        }),
-        Expr::StructLiteral {
-            type_name: Some(name),
-            fields,
-        } if name == ENTERED => fields.iter().any(|(_, value)| is_client(value)),
-        Expr::Call { name, args, .. }
-            if [AWAIT_CALL, IF_CALL, OR_CALL].contains(&name.as_str()) =>
-        {
-            args.iter().any(is_client)
+impl<'a> Place<'a> {
+    /// `requests.get`, `get` from `requests`, or a method of a client.
+    fn is_request(self, callee: &str) -> bool {
+        let import = |name: &str| self.imported(name).filter(|import| is_whole(import));
+        match parse_expression(callee) {
+            Some(Expr::Var(name)) => import(&name).is_some(),
+            Some(Expr::Attr { object, .. }) => {
+                let is_library = |name| import(name).is_some_and(|i| i.orig_name.is_empty());
+                matches!(&*object, Expr::Var(name) if is_library(name))
+                    || self.is_client(&object, MAX_NAMES)
+            }
+            _ => false,
         }
-        Expr::Call { name, receiver, .. } => {
-            let import = match receiver.as_deref() {
-                None => imported(name, file),
-                Some(Expr::Var(module)) => imported(module, file),
-                Some(_) => None,
-            };
-            import.is_some_and(|import| {
-                let made = if receiver.is_some() {
-                    name
-                } else {
-                    &import.orig_name
+    }
+
+    /// Is `value` surely a client that a library makes? Not what its methods give:
+    /// `requests.get(url).json()` is a dictionary.
+    // ponytail: one that a function, a class or another file of the project makes is not found.
+    fn is_client(self, value: &Expr, names_left: usize) -> bool {
+        match value {
+            Expr::Var(name) => names_left.checked_sub(1).is_some_and(|left| {
+                // `None` stands for a value that is not read, like the parameter of a lambda.
+                let mut values = self.values(name);
+                values.retain(|value| !value.is_some_and(is_none));
+                let is_client = |v: &Option<&Expr>| v.is_some_and(|v| self.is_client(v, left));
+                !values.is_empty() && values.iter().all(is_client)
+            }),
+            Expr::StructLiteral {
+                type_name: Some(name),
+                fields,
+            } if name == ENTERED => fields.iter().any(|(_, v)| self.is_client(v, names_left)),
+            Expr::Call { name, args, .. }
+                if [AWAIT_CALL, IF_CALL, OR_CALL].contains(&name.as_str()) =>
+            {
+                args.iter().any(|arg| self.is_client(arg, names_left))
+            }
+            Expr::Call { name, receiver, .. } => {
+                let made = match receiver.as_deref() {
+                    None => self.imported(name).map(|import| &import.orig_name),
+                    Some(Expr::Var(module)) => self.imported(module).map(|_| name),
+                    Some(_) => None,
                 };
-                CLIENTS.iter().any(|end| made.ends_with(end))
-            })
+                made.is_some_and(|made| CLIENTS.iter().any(|end| made.ends_with(end)))
+            }
+            _ => false,
         }
-        _ => false,
+    }
+
+    /// The import from a library that `name` stands for, if nothing else has that name.
+    fn imported(self, name: &str) -> Option<&'a Import> {
+        let imports = self.file.imports.iter();
+        let imports: Vec<_> = imports.filter(|i| i.codeword == name).collect();
+        let is_only = imports.iter().all(|import| is_from_library(import))
+            && self.values(name).iter().all(|v| v.is_some_and(is_none));
+        imports.first().copied().filter(|_| is_only)
+    }
+
+    fn values(self, name: &str) -> Vec<Option<&'a Expr>> {
+        let module = module_of(self.file).map(|module| &module.ast.statements[..]);
+        values_at_call(module.unwrap_or_default(), name, self.at)
     }
 }
 
@@ -127,13 +139,4 @@ fn is_from_library(import: &Import) -> bool {
 /// Not from a part of the library: `aiohttp.web.get` declares a route.
 fn is_whole(import: &Import) -> bool {
     LIBRARIES.contains(&import.orig_module.as_str())
-}
-
-/// The import from a library that `name` stands for, if the module gives it no other value.
-fn imported<'f>(name: &str, file: &'f TypedFileRecord) -> Option<&'f Import> {
-    let mut imports = file.imports.iter().filter(|i| i.codeword == name);
-    let import = imports.find(|import| is_from_library(import))?;
-    let module = module_of(file)?;
-    let mut values = values_at_calls(&module.ast.statements, name).into_iter();
-    values.all(|v| v.is_some_and(is_none)).then_some(import)
 }

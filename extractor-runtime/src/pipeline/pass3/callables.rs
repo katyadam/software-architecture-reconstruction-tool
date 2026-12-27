@@ -221,20 +221,28 @@ impl<'a> FileEvaluation<'a> {
         result.map_or_else(|_| Env::new(), |result| result.final_env)
     }
 
-    /// `names_in` for the code that `at_call` can't evaluate. A module goes on where a function
-    /// fails: only what fails there is unknown.
-    pub fn names_despite(
+    /// `at_call` for code that it can't evaluate: what the function starts with. A module goes on
+    /// where a function fails: only what fails there is unknown.
+    pub fn despite_errors(
         &self,
-        function_hash: &str,
+        (hash, offset): (&str, Option<u32>),
         variant: Option<&ParsedCallable>,
-        offset: Option<u32>,
+        operands: &[(String, Expr)],
         object: &Object,
-    ) -> Env {
-        let mut env = self.names_in(function_hash, object, variant);
-        let module = self.callables.get(function_hash);
+    ) -> AnalysisResult {
+        let env = self.names_in(hash, object, variant);
+        let module = self.callables.get(hash);
         let module = module.filter(|f| f.metadata.name == MODULE_CALLABLE_NAME);
-        env.extend(module.map_or_else(Env::new, |m| self.names_at(m, offset, &Env::new())));
-        env
+        let known = module.and_then(|module| {
+            let mut context = self.context(&env);
+            context.tolerant = true;
+            let site = offset.map(at);
+            SymbolicEvaluator::eval_function(hash, module, &context, &env, site, operands).ok()
+        });
+        known.unwrap_or(AnalysisResult {
+            return_value: Expr::Empty,
+            final_env: env,
+        })
     }
 
     /// See [`statix::objects::Evaluate::value`].

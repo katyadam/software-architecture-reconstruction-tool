@@ -9,7 +9,7 @@ use models::{
         project::{ProjectIR, Sited, TypedFileRecord},
     },
 };
-use statix::{callables::IndexedCallables, objects::Object, symbolic::AnalysisResult};
+use statix::{callables::IndexedCallables, objects::Object};
 
 use crate::pipeline::pass3::{
     call_results::{element_of, found_on, passed_on},
@@ -211,15 +211,8 @@ fn evaluate_single_restcall(
                 "Symbolic Evaluation for REST call with target url: {} failed -- resolving literals only",
                 restcall.target_uri
             );
-            AnalysisResult {
-                return_value: Expr::Empty,
-                final_env: evaluation.names_despite(
-                    &restcall.function_hash,
-                    variant,
-                    offset,
-                    object,
-                ),
-            }
+            let at = (restcall.function_hash.as_str(), offset);
+            evaluation.despite_errors(at, variant, operands, object)
         });
     let uris = evaluation
         .evaluator
