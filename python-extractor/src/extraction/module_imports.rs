@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use models::ir::language_rules::ImportEdge;
 use models::ir::project::TypedFileRecord;
-use models::ir::syntax::DeclaredTypes;
 use models::{AssignmentKey, Callable, Import, Namespace, ParsedCallable, Scope};
 
 const PACKAGE_FILES: [&str; 3] = ["pyproject.toml", "setup.py", "setup.cfg"];
@@ -202,11 +201,12 @@ fn declares(file: &TypedFileRecord, name: &str) -> bool {
     file.assignments.contains_key(&AssignmentKey {
         scope: Scope::Global,
         variable_name: name.to_string(),
-    }) || defines(&file.callables, &file.declared_types, name)
+    }) || file.declared_types.classes.contains_key(name)
+        || defines_function(&file.callables, name)
 }
 
-/// Is `name` a class or function of the module with these elements?
-pub(crate) fn defines(callables: &[ParsedCallable], types: &DeclaredTypes, name: &str) -> bool {
+/// Is `name` one of `callables`, those of a module, and not in a function or class?
+pub(crate) fn defines_function(callables: &[ParsedCallable], name: &str) -> bool {
     let is_nested = |hash: &str| {
         let mut nested = callables.iter().flat_map(|c| &c.ast.nested);
         nested.any(|nested| nested.hash == hash)
@@ -216,7 +216,7 @@ pub(crate) fn defines(callables: &[ParsedCallable], types: &DeclaredTypes, name:
             && c.name.split('(').next() == Some(name)
             && !is_nested(&c.hash)
     };
-    types.classes.contains_key(name) || callables.iter().any(|c| is_function(&c.metadata))
+    callables.iter().any(|c| is_function(&c.metadata))
 }
 
 #[cfg(test)]

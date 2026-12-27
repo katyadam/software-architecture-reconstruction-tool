@@ -16,7 +16,10 @@ use super::{
     object_values::definitions,
     scope::Scope,
 };
-use crate::extraction::entities::attributes::rebound;
+use crate::extraction::{
+    entities::attributes::{of_module, rebound},
+    module::MODULE_CALLABLE_NAME,
+};
 
 /// `name = C(..)`, or another expression that gives an object.
 pub(super) struct Making {
@@ -37,11 +40,16 @@ impl<'a> Names<'a> {
     ) -> Vec<Making> {
         let mut bound = Vec::new();
         collect_bindings(&function.ast.statements, 0, &mut bound);
+        // A variable of a function hides an import of the module.
+        let is_hidden = |name: &str| {
+            function.metadata.name != MODULE_CALLABLE_NAME
+                && file.declared_types.assigned.contains(&of_module(name))
+        };
         let is_only = |name: &str| {
             let mut parameters = function.metadata.parameters.iter();
             bound.iter().filter(|(other, ..)| *other == name).count() == 1
                 && !parameters.any(|p| p.name == name)
-                && !file.imports.iter().any(|import| import.codeword == name)
+                && (is_hidden(name) || !file.imports.iter().any(|import| import.codeword == name))
                 && !file.declared_types.assigned.contains(&rebound(name))
         };
         let scope = LazyCell::new(|| Scope::inside(file, &function.metadata.hash));

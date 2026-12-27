@@ -212,6 +212,19 @@ fn python_stripped_name_in_an_f_string() {
 }
 
 #[test]
+fn python_variable_that_hides_an_import() {
+    let file = |path: &str, code: &str| (path.to_string(), code.to_string());
+    let api = "class Api:\n    def __init__(self, base):\n        self.base = base\n";
+    let code = "import requests\nfrom common import *\nfrom api import Api\n\ndef ping():\n    client.ping()\n\ndef load():\n    client = Api('http://beta')\n    requests.get(client.base + '/items')\n";
+    let files = [
+        file("svc/client.py", code),
+        file("svc/common.py", "client = make()\n"),
+        file("svc/api.py", api),
+    ];
+    assert_eq!(python_targets(&files), [URL]);
+}
+
+#[test]
 fn python_name_that_a_package_changes() {
     let file = |path: &str, code: &str| (path.to_string(), code.to_string());
     for (import, url) in [

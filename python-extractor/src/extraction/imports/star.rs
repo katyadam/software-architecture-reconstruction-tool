@@ -1,21 +1,21 @@
 //! `from x import *`: read as an import of each name that it gives and that is asked for.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ffi::OsStr,
     path::{Path, PathBuf},
 };
 
 use models::{
-    AssignmentKey, Import, Scope,
+    AssignmentKey, Import, ParsedCallable, Scope,
     ir::{language::Language, syntax::FileRecord},
 };
 use statix::bindings::bound_names;
 
 use crate::extraction::{
-    entities::attributes::{imported_inside, rebound},
+    entities::attributes::of_module,
     module::MODULE_CALLABLE_NAME,
-    module_imports::{defines, is_installed},
+    module_imports::{defines_function, is_installed},
 };
 
 /// The name of a star import, and its alias if nothing but the end of the module can skip it.
@@ -33,7 +33,9 @@ pub fn read_star_imports(files: &mut [FileRecord]) {
         file.imports.retain(|import| !is_star(import));
     }
     for (at, import) in named {
-        let imports = &mut files[at].imports;
+        let file = &mut files[at];
+        (file.declared_types.assigned).insert(of_module(&import.codeword));
+        let imports = &mut file.imports;
         imports.retain(|other| other.codeword != import.codeword);
         imports.push(import);
     }
@@ -55,17 +57,6 @@ fn is_star(import: &Import) -> bool {
     import.orig_name == STAR
 }
 
-/// Does the code of the module itself import `name`, not only a function?
-fn is_import_of(file: &FileRecord, name: &str) -> bool {
-    let imports = file.imports.iter().filter(|i| i.codeword == name).count();
-    let inside = usize::from(
-        file.declared_types
-            .assigned
-            .contains(&imported_inside(name)),
-    );
-    imports > inside
-}
-
 /// A star import of an unknown module can give the name.
 struct Unsure;
 
@@ -77,6 +68,9 @@ enum Origin<'a> {
     /// Of a library.
     Library(&'a Import),
 }
+
+/// What is looked for already, and whether it is unsure.
+type Seen = BTreeMap<(usize, String), bool>;
 
 /// What a name stands for, and whether a star import gives it.
 type Found<'a> = Result<Option<(Origin<'a>, bool)>, Unsure>;
@@ -117,13 +111,13 @@ impl<'a> Stars<'a> {
         for (at, name) in self.asked() {
             let file = &self.files[at];
             let is_inside = file.imports.iter().any(|i| i.codeword == name);
-            if is_inside && !is_import_of(file, &name) {
+            if is_inside && !file.declared_types.assigned.contains(&of_module(&name)) {
                 continue; // Its functions have another one.
             }
-            let Ok(Some((origin, true))) = self.origin(at, &name, &mut vec![]) else {
+            let Ok(Some((origin, true))) = self.origin(at, &name, &mut Seen::new()) else {
                 continue;
             };
-            let relative = |module: usize| relative_name(self.path(at), self.path(module));
+            let relative = |module: usize| name_in(self.path(at), self.path(module));
             let (from, orig) = match origin {
                 Origin::Library(import) => (import.orig_module.clone(), import.orig_name.clone()),
                 Origin::Name(module, orig) => (relative(module), orig),
@@ -204,21 +198,36 @@ impl<'a> Stars<'a> {
         }
     }
 
-    /// What `name` stands for in the module: the last import counts, and one that always runs
-    /// before one in a branch. `seen`: what is looked for already.
-    fn origin(&self, at: usize, name: &str, seen: &mut Vec<(usize, String)>) -> Found<'a> {
+    /// What `name` stands for in the module.
+    fn origin(&self, at: usize, name: &str, seen: &mut Seen) -> Found<'a> {
         let key = (at, name.to_string());
-        if seen.contains(&key) {
-            return Ok(None);
+        if let Some(is_unsure) = seen.get(&key) {
+            return if *is_unsure { Err(Unsure) } else { Ok(None) };
         }
-        seen.push(key);
+        seen.insert(key.clone(), false);
+        let found = match self.defines(at, name) {
+            true => Ok(Some((Origin::Name(at, name.to_string()), false))),
+            false => self.imported(at, name, seen),
+        };
+        seen.insert(key, found.is_err());
+        found
+    }
+
+    /// Does the code of the module itself set or define `name`?
+    fn defines(&self, at: usize, name: &str) -> bool {
         let file = &self.files[at];
-        let is_variable = self.variables[at].contains_key(name)
-            || file.declared_types.assigned.contains(&rebound(name));
-        if is_variable || defines(&file.callables, &file.declared_types, name) {
-            return Ok(Some((Origin::Name(at, name.to_string()), false)));
-        }
-        let is_imported = is_import_of(file, name);
+        let is_import = || file.imports.iter().any(|import| import.codeword == name);
+        self.variables[at].contains_key(name)
+            || file.declared_types.assigned.contains(&of_module(name))
+                && (file.declared_types.classes.contains_key(name) || !is_import())
+            || defines_function(&file.callables, name)
+    }
+
+    /// What `name` stands for in the imports of the module: the last one counts, and one that
+    /// always runs before one in a branch.
+    fn imported(&self, at: usize, name: &str, seen: &mut Seen) -> Found<'a> {
+        let file = &self.files[at];
+        let is_imported = file.declared_types.assigned.contains(&of_module(name));
         let mut in_branch = None;
         let mut is_sure = true;
         for import in file.imports.iter().rev() {
@@ -248,7 +257,7 @@ impl<'a> Stars<'a> {
         &self,
         import: &'a Import,
         at: usize,
-        seen: &mut Vec<(usize, String)>,
+        seen: &mut Seen,
     ) -> Result<Option<Origin<'a>>, Unsure> {
         let (from, name) = (&import.orig_module, &import.orig_name);
         let module = self.module(from, self.path(at));
@@ -275,7 +284,7 @@ impl<'a> Stars<'a> {
         star: &'a Import,
         at: usize,
         name: &str,
-        seen: &mut Vec<(usize, String)>,
+        seen: &mut Seen,
     ) -> Result<Option<Origin<'a>>, Unsure> {
         let module = self.module(&star.orig_module, self.path(at));
         let module = module.ok_or(Unsure)?;
@@ -352,14 +361,18 @@ fn module_path(file: &Path) -> &Path {
     }
 }
 
-/// The relative name of the module `file` in `importer`: `..b.c`.
-fn relative_name(importer: &Path, file: &Path) -> String {
+/// The name of the module `file` in `importer`: `..b.c`. No part of a name has a dot, so below a
+/// directory with one it is the name in an installed package.
+fn name_in(importer: &Path, file: &Path) -> String {
     let module = module_path(file);
     let mut around = importer.ancestors().skip(1).enumerate();
     let found = around.find_map(|(up, dir)| Some((up, module.strip_prefix(dir).ok()?)));
     let (up, below) = found.unwrap_or((0, module));
     let parts: Vec<_> = below.iter().map(OsStr::to_string_lossy).collect();
-    ".".repeat(up + 1) + &parts.join(".")
+    match parts.iter().rposition(|part| part.contains('.')) {
+        Some(root) => parts[root + 1..].join("."),
+        None => ".".repeat(up + 1) + &parts.join("."),
+    }
 }
 
 /// `name` in the module or package `module`.
@@ -368,9 +381,14 @@ fn inside(module: &str, name: &str) -> String {
     format!("{module}{dot}{name}")
 }
 
+fn module_of(file: &FileRecord) -> Option<&ParsedCallable> {
+    let mut callables = file.callables.iter();
+    callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)
+}
+
+/// The variables that the code of the module sets, with how often.
 fn variables(file: &FileRecord) -> HashMap<&str, usize> {
-    let mut callables = file.callables.iter().filter(|_| is_python(file));
-    let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
+    let module = module_of(file).filter(|_| is_python(file));
     let mut variables = HashMap::new();
     for name in module.map_or(vec![], |module| bound_names(&module.ast.statements)) {
         *variables.entry(name).or_default() += 1;
@@ -461,12 +479,19 @@ mod tests {
             ("def f():\n    global a\n    a = 1", ".p.a"),
             ("class C:\n    a = 1", ".q.a"),
             ("def f():\n    from x import a", ".q.a"),
+            (
+                "def f():\n    from x import a\ndef g():\n    from x import a",
+                ".q.a",
+            ),
+            ("class C:\n    class a:\n        pass", ".q.a"),
+            ("def f():\n    print(a := 1)", ".q.a"),
+            ("__all__ = ['b']\nfrom z import *\na = 1", ".q.a"),
             ("def f():\n    from x import a\nfrom y import a", "y.a"),
             ("from q import a", ".q.a"),
             ("import q as a", ".q."),
             ("import x as a", "x."),
         ] {
-            let files = [("r/p.py", code), ("r/q.py", "a = 2")];
+            let files = [("r/p.py", code), ("r/q.py", "a = 2"), ("r/z.py", "")];
             let got = imports("from q import *\nfrom p import *", &files);
             assert_eq!(got, [expected], "{code}");
         }
@@ -475,6 +500,15 @@ mod tests {
             imports("from p import *\nclass C:\n    a = 2", &files),
             [".p.a"]
         );
+    }
+
+    #[test]
+    fn names_of_modules() {
+        let name = |importer, file| name_in(Path::new(importer), Path::new(file));
+        assert_eq!(name("r/m.py", "r/p/q.py"), ".p.q");
+        assert_eq!(name("r/a/b/m.py", "r/p/__init__.py"), "...p");
+        assert_eq!(name("r/p/m.py", "r/p/__init__.py"), ".");
+        assert_eq!(name("r/m.py", "r/kit-1.2/kit/q.py"), "kit.q");
     }
 
     #[test]
@@ -491,6 +525,15 @@ mod tests {
         let files = [("r/p/__init__.py", "from .q import *"), files[1], files[2]];
         assert_eq!(imports("from p import *", &files), [".p.q.a", ".p.s.b"]);
         assert_eq!(imports("from p.s import *", &files), [".p.q.a", ".p.s.b"]);
+        // What is unsure stays so on the second way.
+        let files = [
+            ("r/a.py", "a = 1"),
+            ("r/p.py", "from s import *"),
+            ("r/q.py", "from s import *"),
+            ("r/s.py", "from library import *"),
+        ];
+        let code = "from a import *\nfrom p import *\nif x:\n    from q import *";
+        assert!(imports(code, &files).is_empty());
         let part = [("r/p/__init__.py", "__all__ = ['a']"), ("r/p/a.py", "")];
         assert_eq!(imports("from p import *", &part), [".p.a."]);
     }
