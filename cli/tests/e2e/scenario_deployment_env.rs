@@ -133,7 +133,7 @@ async fn base_decides_before_overlays_and_a_conflict_stays_open() {
     let [(_, alpha), beta] = got.topics()[..] else {
         panic!("{:?}", got.topics);
     };
-    assert!(alpha.contains("environ") || alpha == "topic", "{alpha}");
+    assert!(alpha.contains("environ") || alpha == "{topic}", "{alpha}");
     assert_eq!(beta, ("beta", "b-topic"));
 }
 
@@ -553,13 +553,8 @@ async fn constant_without_a_value_is_an_unknown_base() {
             deployed.as_str(),
             known,
         ),
-        // The name of a default is no literal, but the base is not unknown.
-        (
-            "os.getenv('BASE', DEF)",
-            plus,
-            "",
-            "os.getenv('BASE', DEF)/items",
-        ),
+        // A default that is no literal (#304).
+        ("os.getenv('BASE', DEF)", plus, "", known),
     ] {
         let code = call(value, body);
         let mut files = vec![("src/alpha/call.py", code.as_str())];

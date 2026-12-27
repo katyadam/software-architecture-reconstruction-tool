@@ -105,3 +105,105 @@ The extractor SHALL resolve a target of names and string literals without a `/`,
 #### Scenario: Unknown base
 - **WHEN** a function calls `requests.get(f"{v.base}{PATH}")` and `v.base` has no known value
 - **THEN** the REST call target is `{v.base}/items`
+
+### Requirement: Texts built by methods
+In Python `format`, `replace`, `strip`, `lstrip`, `rstrip` and `join` called on a known text, and `%` with a known text on the left, SHALL give the text that the program gets, also in the argument of a call, at module level and in a variable with a topic. A value that is not known SHALL be a hole in its place. So SHALL a field without an argument or with a format that changes the value. An object that is not known to be a text SHALL NOT be treated as one, and `%` on numbers SHALL give no text.
+
+#### Scenario: Known host
+- **WHEN** `HOST` is `http://beta` and a function calls `requests.get("{}/items".format(HOST))` or `requests.get("%s/items" % HOST)`
+- **THEN** the target is `http://beta/items`
+
+#### Scenario: Format text in a constant
+- **WHEN** `URL` is `http://{host}/items` and a function calls `requests.get(URL.format(host="beta"))`
+- **THEN** the target is `http://beta/items`
+
+#### Scenario: Unknown value
+- **WHEN** a function calls `requests.get("{}/items/{}".format(HOST, item))` and `item` is a parameter
+- **THEN** the target is `http://beta/items/{item}`, as with an f-string
+
+#### Scenario: Cache key
+- **WHEN** a function calls `cache.get("items:{}".format(item))`
+- **THEN** no REST call is reported
+
+#### Scenario: Own class with such a method
+- **WHEN** a class of the project has a method `format` and a function calls `"{}/items".format(HOST)`
+- **THEN** the method of the text counts
+
+#### Scenario: Date
+- **WHEN** a function calls `date.today().replace(day=1)`
+- **THEN** its value is unknown
+
+### Requirement: Method as an argument
+In Python a call of a function named `request` or `stream` SHALL be a REST call if its first argument, or the one named `method`, is an HTTP method in any case, and the next argument, or the one named `url`, can be a URL. The URL SHALL have every form that `requests.get` accepts. The method SHALL be evaluated like the URL, also in an expression or a helper function, and with the values that callers pass; it SHALL belong to the URL of the same caller. A known text that is no HTTP method SHALL give no REST call. A method without a known value SHALL be reported as unknown, and only with a known host: many functions that send no HTTP request have these names.
+
+#### Scenario: Literal method
+- **WHEN** a function calls `requests.request("get", HOST + "/items")` and `HOST` is `http://beta`
+- **THEN** the call is `GET http://beta/items`
+
+#### Scenario: Wrapper
+- **WHEN** `call(method, path)` calls `requests.request(method, HOST + path)` and a function calls `call("POST", "/items")`
+- **THEN** the call is `POST http://beta/items`
+
+#### Scenario: Own request method
+- **WHEN** a class has a method `request(self, method, path)` that sends the request, and another method calls `self.request("GET", "/items")`
+- **THEN** there is one REST call, the one that sends the request
+
+#### Scenario: Two possible methods
+- **WHEN** the variable with the method is `GET` or `PUT`, or the argument is `"GET" if x else "PUT"`
+- **THEN** there is a call for each of them
+
+#### Scenario: Two callers
+- **WHEN** one caller passes `POST` and a URL of `beta`, and another one `GET` and a URL of `gamma`
+- **THEN** there is no `GET` to `beta` and no `POST` to `gamma`
+
+#### Scenario: Unknown method
+- **WHEN** a parameter that no caller sets is the method and the URL is `http://beta/items`
+- **THEN** the call has an unknown method, and with the URL `/items` no REST call is reported
+
+#### Scenario: Message request
+- **WHEN** a function calls `nc.request("help.please", b"/items")`
+- **THEN** no REST call is reported
+
+### Requirement: Calls in the code of a module
+In Python a call outside of functions and classes SHALL be a REST call if it is made on a module or function of an HTTP library, or on an object that a class of one makes. This covers scripts, lambdas and arguments of decorators. Its names SHALL have the values that they have at the call. The module SHALL be the calling function. A call on another object SHALL NOT be a REST call.
+
+#### Scenario: Script
+- **WHEN** a script runs `url = "http://beta"`, `requests.get(url + "/items")` and `url = "http://gamma"`
+- **THEN** there is one GET call to `http://beta/items`
+
+#### Scenario: Loop
+- **WHEN** a script runs `for url in ["http://beta", "http://gamma"]: requests.get(url + "/items")`
+- **THEN** there is one call to each
+
+#### Scenario: Dictionary and router
+- **WHEN** a module runs `CACHE.get("/items")`, `router.get("/items")(handler)` or `requests.get(url).json().get("a/b")`
+- **THEN** none of these `get("/items")` and `get("a/b")` is a REST call
+
+### Requirement: Names of star imports
+In Python `from x import *` SHALL give the file each public name of the module `x`, also one that `x` imports, or the names in `__all__` if it is a plain list. The last import of a name SHALL count, a star import in a branch only if no other import gives the name. An own definition of the file SHALL replace it. After a later star import of a module that is not in the project the name SHALL stay unknown.
+
+#### Scenario: Two star imports
+- **WHEN** a file has `from a import *` and then `from b import *`, and both modules set `url`
+- **THEN** `url` has the value of `b`
+
+#### Scenario: Name that is not exported
+- **WHEN** `a` sets `url` and `__all__ = ["x"]`, or sets `_url`
+- **THEN** `from a import *` does not give `url` or `_url`
+
+#### Scenario: Circle
+- **WHEN** two modules have a star import of each other
+- **THEN** each gets the names that the other one defines
+
+### Requirement: Exports under another name
+A name from a package that imports it as `from .impl import Client as ApiClient` SHALL stand for `Client` of `impl`.
+
+#### Scenario: Class of the new name
+- **WHEN** `impl` has the classes `Client` and `ApiClient`
+- **THEN** `from kit import ApiClient` gives `Client`
+
+### Requirement: Stripped names in f-strings
+`strip`, `lstrip` and `rstrip` of a variable or constant in an f-string SHALL be applied to its value.
+
+#### Scenario: Path of a helper
+- **WHEN** `find(path)` returns `f"http://beta/{path.lstrip('/')}"`
+- **THEN** `requests.get(find("/items"))` calls `http://beta/items`

@@ -4,7 +4,7 @@
 use models::{
     AssignmentKey, ParsedCallStatement, ParsedCallable, Scope, ir::project::TypedFileRecord,
 };
-use statix::call_site::count_bindings;
+use statix::bindings::count_bindings;
 
 use super::{
     Class, Finder, Names,

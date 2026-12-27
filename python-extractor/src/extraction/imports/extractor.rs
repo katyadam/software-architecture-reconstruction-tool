@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 use models::Import;
-use tree_sitter::{Query, QueryCursor, StreamingIterator};
+use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
 use crate::extraction::{
     extractor::{ExtractParams, Extractor},
@@ -29,55 +29,57 @@ impl Extractor for ImportsExtractor {
         let matches = query_cursor.matches(query, params.tree.root_node(), params.code.as_bytes());
         let mut imports: Vec<Import> = vec![];
         matches.for_each(|m| {
-            let mut orig_module = String::new();
-            let mut module_alias = String::new();
-            let mut orig_name = String::new();
-            let mut name_alias = String::new();
-            let mut codeword = String::new();
-            m.captures.iter().for_each(|capture| {
-                let value =
-                    params.code[capture.node.start_byte()..capture.node.end_byte()].to_string();
-                match query.capture_names()[capture.index as usize] {
-                    "import.module" => {
-                        orig_module = value.clone();
-                        module_alias = value;
-                        codeword = orig_module.clone();
-                    }
-                    "aliased_import.module" => {
-                        let aliased_module_import: Vec<&str> =
-                            value.split(" as ").map(str::trim).collect();
-                        orig_module = aliased_module_import.first().unwrap().to_string();
-                        module_alias = aliased_module_import.get(1).unwrap().to_string();
-                        codeword = module_alias.clone();
-                    }
-                    "from_import.module" => {
-                        orig_module = value.clone();
-                        module_alias = value;
-                    }
-                    "from_import.names" => {
-                        orig_name = value.clone();
-                        name_alias = value;
-                        codeword = name_alias.clone();
-                    }
-                    "from_aliased_import.names" => {
-                        let aliased_name: Vec<&str> = value.split(" as ").map(str::trim).collect();
-                        orig_name = aliased_name.first().unwrap().to_string();
-                        name_alias = aliased_name.get(1).unwrap().to_string();
-                        codeword = name_alias.clone();
-                    }
-                    _ => {}
-                }
-            });
-            let new_import = Import {
-                orig_module,
-                module_alias,
-                orig_name,
-                name_alias,
-                codeword,
-            };
-
-            imports.push(new_import);
+            let mut import = Import::from_parts("", "", "", "", "");
+            for capture in m.captures {
+                let value = params.code[capture.node.byte_range()].to_string();
+                let kind = query.capture_names()[capture.index as usize];
+                read_part(&mut import, kind, value, capture.node);
+            }
+            imports.push(import);
         });
         imports
     }
+}
+
+/// Adds the `value` of the capture `kind`, the source of `node`.
+fn read_part(import: &mut Import, kind: &str, value: String, node: Node) {
+    match kind {
+        "import.module" => {
+            import.orig_module = value.clone();
+            import.module_alias = value.clone();
+            import.codeword = value;
+        }
+        "aliased_import.module" => {
+            (import.orig_module, import.module_alias) = with_alias(&value);
+            import.codeword = import.module_alias.clone();
+        }
+        "from_import.module" => {
+            import.orig_module = value.clone();
+            import.module_alias = value;
+        }
+        "from_import.names" => {
+            import.orig_name = value.clone();
+            import.name_alias = value.clone();
+            import.codeword = value;
+        }
+        "from_aliased_import.names" => {
+            (import.orig_name, import.name_alias) = with_alias(&value);
+            import.codeword = import.name_alias.clone();
+        }
+        "from_import.star" => {
+            let around = node.parent().and_then(|star| star.parent());
+            if around.is_some_and(|around| around.kind() == "module") {
+                import.name_alias = value.clone();
+            }
+            import.orig_name = value.clone();
+            import.codeword = value;
+        }
+        _ => {}
+    }
+}
+
+/// The two names of `x as y`.
+fn with_alias(source: &str) -> (String, String) {
+    let (name, alias) = source.split_once(" as ").unwrap_or((source, source));
+    (name.trim().to_string(), alias.trim().to_string())
 }

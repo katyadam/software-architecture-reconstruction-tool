@@ -6,7 +6,10 @@ use std::collections::{BTreeSet, HashSet};
 use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
-use super::parser::{OWN_BREAKS, bind, bind_unknown, bound_names, parse_block, parse_expr};
+use super::{
+    loop_values::loop_targets,
+    parser::{OWN_BREAKS, Side, bind_unknown, bound_before, bound_if, bound_names, parse_block},
+};
 use crate::{
     blocks::{each_value, has_break, may_repeat, may_run, unsure},
     call_site::{before_next_run, either},
@@ -35,13 +38,35 @@ pub(super) fn parse_contained(
     source: &str,
     scope_vars: &mut HashSet<String>,
 ) -> Vec<Stmt> {
-    if !in_function(node) {
-        return vec![];
-    }
-    contained(parse_block(node, source, scope_vars).unwrap_or_default())
+    for_calls_in_module(node, scope_vars, |scope_vars| {
+        contained(parse_block(node, source, scope_vars).unwrap_or_default())
+    })
 }
 
-/// Module constants have one value: a block that may change it is not read.
+/// Module constants have one value: a block `node` that may change it is only read for the calls
+/// of the module. `parse` gives its statements.
+pub(super) fn for_calls_in_module(
+    node: Node,
+    scope_vars: &mut HashSet<String>,
+    parse: impl FnOnce(&mut HashSet<String>) -> Vec<Stmt>,
+) -> Vec<Stmt> {
+    let mut around = std::iter::successors(node.parent(), Node::parent);
+    let is_block = |n: Node| {
+        let kinds = ["for_statement", "while_statement", "match_statement"];
+        kinds.contains(&n.kind()) || n.kind() == "function_definition"
+    };
+    if around.any(is_block) {
+        return parse(scope_vars);
+    }
+    let mut stmts = vec![site(node, SiteKind::ForCalls)];
+    stmts.extend(parse(&mut scope_vars.clone()));
+    vec![Stmt::If {
+        condition: Expr::Literal("false".to_string()),
+        then_branch: stmts,
+        else_branch: None,
+    }]
+}
+
 pub(super) fn in_function(node: Node) -> bool {
     std::iter::successors(node.parent(), Node::parent).any(|n| n.kind() == "function_definition")
 }
@@ -87,14 +112,18 @@ pub(super) fn keeps_old_value(assignment: Node, value: &Expr, source: &str) -> b
 }
 
 fn reads_itself(assignment: Node, source: &str) -> bool {
-    let text = |node: Node| node_text(node, source).ok();
-    let name = assignment.child_by_field_name("left").and_then(text);
-    let mut pending: Vec<Node> = assignment
-        .child_by_field_name("right")
-        .into_iter()
-        .collect();
+    let side = |field| assignment.child_by_field_name(field);
+    let name = side("left").filter(|left| left.kind() == "identifier");
+    name.zip(side("right"))
+        .is_some_and(|(name, value)| reads(value, &source[name.byte_range()], source))
+}
+
+/// Is the variable or attribute `name` read in `value`?
+pub(super) fn reads(value: Node, name: &str, source: &str) -> bool {
+    let mut pending = vec![value];
     while let Some(node) = pending.pop() {
-        if node.kind() == "identifier" && text(node) == name {
+        let is_name = matches!(node.kind(), "identifier" | "attribute");
+        if is_name && &source[node.byte_range()] == name {
             return true;
         }
         pending.extend(named_operands(node));
@@ -130,6 +159,8 @@ pub(super) fn parse_loop(node: Node, source: &str, scope_vars: &mut HashSet<Stri
     body.extend(targets.iter().cloned());
     if let Some(condition) = node.child_by_field_name("condition") {
         body.push(site(condition, SiteKind::Statement));
+        body.extend(bound_before(condition, source, scope_vars));
+        body.extend(bound_if(condition, Side::True, source, scope_vars));
     }
     let inside = block.map(|block| parse_contained(block, source, scope_vars));
     body.extend(inside.unwrap_or_default());
@@ -141,13 +172,33 @@ pub(super) fn parse_loop(node: Node, source: &str, scope_vars: &mut HashSet<Stri
     let mut stmts = Vec::new();
     if let Some(other) = other {
         stmts = unsure(&before_next_run(&body));
+        stmts.extend(bound_at_end(node, source, scope_vars));
         stmts.extend(parse_contained(other, source, scope_vars));
         stmts = may_run(stmts);
     }
     let last = block.and_then(|block| last_target(&targets, block, source));
     stmts.extend(may_repeat(body, counters(node, source), false));
     stmts.extend(last);
+    if other.is_none() {
+        let bound = bound_at_end(node, source, scope_vars);
+        stmts.extend(
+            match block.is_some_and(|block| has_break(block, &OWN_BREAKS)) {
+                true => may_run(bound),
+                false => bound,
+            },
+        );
+    }
     stmts
+}
+
+/// What the condition of the loop `node` binds when it ends the loop.
+fn bound_at_end(node: Node, source: &str, scope_vars: &mut HashSet<String>) -> Vec<Stmt> {
+    let Some(condition) = node.child_by_field_name("condition") else {
+        return vec![];
+    };
+    let mut bound = bound_before(condition, source, scope_vars);
+    bound.extend(bound_if(condition, Side::False, source, scope_vars));
+    bound
 }
 
 /// The target of a loop over literals has the last one behind it.
@@ -163,36 +214,6 @@ fn last_target(targets: &[Stmt], block: Node, source: &str) -> Option<Stmt> {
     let value = vals.last().filter(|_| !is_rebound)?.clone();
     let name = name.clone();
     Some(Stmt::Assignment { name, value })
-}
-
-/// The names that `for` binds: unknown, or each text of `for url in ["a", "b"]`.
-fn loop_targets(node: Node, source: &str, scope_vars: &mut HashSet<String>) -> Vec<Stmt> {
-    let Some(left) = node.child_by_field_name("left") else {
-        return vec![];
-    };
-    let values = node
-        .child_by_field_name("right")
-        .filter(|_| left.kind() == "identifier")
-        .and_then(|iterable| texts(iterable, source));
-    bound_names(left, true, source)
-        .into_iter()
-        .map(|name| bind(name, values.clone().unwrap_or_default(), scope_vars))
-        .collect()
-}
-
-/// The elements of a list, set or tuple; only string literals have a value.
-fn texts(node: Node, source: &str) -> Option<Expr> {
-    if !matches!(node.kind(), "list" | "set" | "tuple" | "expression_list") {
-        return None;
-    }
-    let vals = named_operands(node)
-        .into_iter()
-        .map(|element| match element.kind() {
-            "string" | "concatenated_string" => parse_expr(element, source).unwrap_or_default(),
-            _ => Expr::Empty,
-        })
-        .collect();
-    Some(Expr::Joined { vals })
 }
 
 /// Names that the loop `node` counts with.

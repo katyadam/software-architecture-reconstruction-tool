@@ -8,13 +8,14 @@ use models::{
     },
 };
 
-use statix::strings::unquote;
+use statix::{env_lookup::field_of_key, strings::unquote};
 
 use crate::language_rules::rules;
 use crate::pipeline::{
     pass2::constants::declared_constants,
     pass3::environment::{
-        constants::constants_to_env, env_lookups::resolve_constants,
+        constants::constants_to_env,
+        env_lookups::{Lookups, resolve_constants},
         pass_module::PerFileModuleConsts,
     },
 };
@@ -25,6 +26,7 @@ pub(crate) type Env = HashMap<String, (Option<String>, Expr)>;
 pub(crate) struct ConstantsEnv {
     project: Env,
     external: Env,
+    pub lookups: Lookups,
 }
 
 impl ConstantsEnv {
@@ -35,6 +37,7 @@ impl ConstantsEnv {
         Self {
             project: build_constants_env(project_constants, external_constants),
             external: build_constants_env(&HashMap::new(), external_constants),
+            lookups: Lookups::default(),
         }
     }
 }
@@ -69,7 +72,7 @@ pub(crate) fn build_file_env(
                 env.insert(name.to_string(), (Some("String".to_string()), bound));
             }
         }
-        resolve_constants(&mut env, file);
+        resolve_constants(&mut env, file, &constants_env.lookups);
         return env;
     }
 
@@ -100,7 +103,7 @@ pub(crate) fn build_file_env(
         per_file_module_consts,
         per_file_attrs,
     );
-    resolve_constants(&mut env, file);
+    resolve_constants(&mut env, file, &constants_env.lookups);
 
     env
 }
@@ -172,11 +175,12 @@ fn bind_local(env: &mut Env, constants: &HashMap<String, ConstantValue>, name: &
 /// are considered; keying by `import.codeword` preserves `from m import x as y` aliases.
 /// Scalars overwrite same-named project constants; attrs only fill gaps.
 ///
-/// Two injections per resolved import:
+/// Injections:
 /// 1. Scalar string constant: `from m import base_url` -> inject `base_url = "http://..."`.
 /// 2. Object-instance attrs: `from m import settings` -> inject `settings.as_url = "aaaa"`
 ///    for every dotted attr default in per_file_attrs for the source file.
 ///    Instances are indexed as Constant (global assignments), not Entity (class defs).
+/// 3. Constants of an imported module: `import m` -> inject `m.base_url = "http://.."`.
 fn fill_env_with_imported_constants(
     env: &mut Env,
     file: &TypedFileRecord,
@@ -205,13 +209,20 @@ fn fill_env_with_imported_constants(
         if let Some(source_attrs) = per_file_attrs.get(&resolved.source_file) {
             let prefix = format!("{}.", import.codeword);
             for (key, value) in source_attrs {
-                if key.starts_with(&prefix) {
+                if field_of_key(key).unwrap_or(key).starts_with(&prefix) {
                     env.entry(key.clone()).or_insert_with(|| {
                         (Some("String".to_string()), Expr::Literal(value.clone()))
                     });
                 }
             }
         }
+    }
+
+    let modules = &per_file_module_consts.modules;
+    for (name, value) in modules.constants(&file.file_path, per_file_module_consts, per_file_attrs)
+    {
+        let bound = (Some("String".to_string()), Expr::Literal(value));
+        env.entry(name).or_insert(bound);
     }
 }
 

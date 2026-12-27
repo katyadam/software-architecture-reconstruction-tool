@@ -37,6 +37,7 @@ impl<'a> FindObjects<'a> for Objects<'a> {
         &self,
         file: &'a TypedFileRecord,
         functions: &[&str],
+        _with_arguments: bool,
         evaluate: &dyn Evaluate,
     ) -> HashMap<String, Vec<MadeObject>> {
         let finder = Finder {

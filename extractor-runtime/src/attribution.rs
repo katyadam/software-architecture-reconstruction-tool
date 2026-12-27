@@ -10,14 +10,7 @@ use models::ir::language_rules::ProjectFiles;
 use models::ir::project::{ProjectIR, TypedFileRecord};
 use models::ir::project_root;
 
-use crate::language_rules::rules;
-
-const LANGUAGES: [Language; 4] = [
-    Language::Java,
-    Language::Python,
-    Language::Go,
-    Language::Unknown,
-];
+use crate::language_rules::{LANGUAGES, rules};
 
 pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attribution {
     let owned: Vec<(&TypedFileRecord, Option<&ServiceDescription>)> = project

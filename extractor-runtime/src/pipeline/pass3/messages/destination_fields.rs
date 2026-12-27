@@ -4,8 +4,12 @@ use models::{
     AssignmentKey, CallStatement, DestinationField, MessageDestinationKind, MessageEdge, Scope,
     ir::project::TypedFileRecord,
 };
+use statix::bindings::is_made_of;
 
-use crate::pipeline::pass3::messages::local_values::is_call;
+use crate::pipeline::pass3::{
+    captured::functions_around,
+    messages::{expressions::is_composed, local_values::is_call},
+};
 
 /// `edge` as one of the function that `origin` is in, if that is in another file: a service that
 /// only shares the file of `edge` does not send it.
@@ -51,21 +55,27 @@ pub(super) fn fields_of(edge: &MessageEdge) -> impl Iterator<Item = &str> {
     fields.filter_map(|field| edge.field(field)).map(str::trim)
 }
 
-/// Is `parameter` a destination of `edge`, or an argument of a call that gives one?
-pub(super) fn is_read(parameter: &str, edge: &MessageEdge) -> bool {
-    let is_field = |field| field == parameter || is_call(field) && mentions(field, parameter);
+/// Is `parameter` a destination of `edge`, or a part of an expression that gives one?
+pub(super) fn is_read(parameter: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
+    let is_field = |field| {
+        field == parameter
+            || mentions(field, parameter) && (is_call(field) || is_composed(field, edge, file))
+    };
     fields_of(edge).any(is_field)
 }
 
 /// Is a destination of `edge` a variable whose value is made of `parameter`?
 pub(super) fn is_source(parameter: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
-    fields_of(edge).any(|field| {
+    let is_made = |field: &str| {
         let assignment = file.assignments.get(&AssignmentKey {
             scope: Scope::Function(edge.function_name.clone()),
             variable_name: field.to_string(),
         });
         assignment.is_some_and(|a| mentions(&a.value, parameter))
-    })
+            || functions_around(&edge.function_hash, &file.callables)
+                .any(|(outer, _)| is_made_of(&outer.ast.statements, field, parameter))
+    };
+    fields_of(edge).any(is_made)
 }
 
 fn mentions(source: &str, name: &str) -> bool {

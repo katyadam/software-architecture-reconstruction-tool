@@ -6,7 +6,8 @@ use models::ir::ast::{Expr, Stmt};
 use tree_sitter::Node;
 
 use crate::{
-    call_site::{before_next_run, collect_bound, either},
+    bindings::collect_bound,
+    call_site::{before_next_run, either},
     util::named_operands,
 };
 
@@ -172,13 +173,14 @@ pub(crate) fn each_value(stmts: &mut [Stmt], change: &mut impl FnMut(Option<&str
     }
 }
 
-fn reads(expr: &Expr, name: &str) -> bool {
+pub(crate) fn reads(expr: &Expr, name: &str) -> bool {
     match expr {
         Expr::Var(read) => read == name,
         Expr::Concat(left, right) => reads(left, name) || reads(right, name),
         Expr::Call { receiver, args, .. } => {
             receiver.iter().any(|r| reads(r, name)) || args.iter().any(|arg| reads(arg, name))
         }
+        Expr::StructLiteral { fields, .. } => fields.iter().any(|(_, value)| reads(value, name)),
         Expr::Joined { vals } => vals.iter().any(|value| reads(value, name)),
         _ => false,
     }

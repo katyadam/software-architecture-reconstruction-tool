@@ -13,7 +13,7 @@ use crate::{
     error::ParseError,
     python::matcher::python_convert_full_header_to_mangled_name,
     strings,
-    util::{node_field_text, node_text},
+    util::{named_operands, node_field_text, node_text},
 };
 
 pub(crate) fn find_function_nodes(root: Node) -> Vec<Node> {
@@ -80,7 +80,7 @@ pub(crate) fn parse_callable_parameters(node: Node, source: &str) -> Vec<Paramet
         let mut initial_value = None;
 
         match param.kind() {
-            "identifier" => {
+            "identifier" | "list_splat_pattern" | "dictionary_splat_pattern" => {
                 name = match node_text(param, source) {
                     Ok(n) => n,
                     Err(_) => continue,
@@ -97,17 +97,18 @@ pub(crate) fn parse_callable_parameters(node: Node, source: &str) -> Vec<Paramet
                 };
                 datatype = node_field_text(param, "type", source).ok();
             }
-            "default_parameter" => {
+            "default_parameter" | "typed_default_parameter" => {
                 name = match node_field_text(param, "name", source) {
                     Ok(n) => n,
                     Err(_) => continue,
                 };
+                datatype = node_field_text(param, "type", source).ok();
                 initial_value = node_field_text(param, "value", source).ok();
             }
             _ => continue,
         }
         params.push(Parameter {
-            name,
+            name: name.trim_start_matches('*').to_string(),
             datatype,
             initial_value,
         });
@@ -174,6 +175,40 @@ fn make_nested_ref(
         key,
         hash,
         start: func_node.start_byte() as u32,
-        captured: outer_vars.iter().cloned().collect(),
+        captured: outer_vars
+            .difference(&names_of_modules(func_node, source))
+            .cloned()
+            .collect(),
     })
+}
+
+/// The names that `function` declares as `global` or imports.
+fn names_of_modules(function: Node, source: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let text = &source[function.byte_range()];
+    if !text.contains("global") && !text.contains("import") {
+        return names;
+    }
+    let mut pending = vec![function];
+    while let Some(node) = pending.pop() {
+        let operands = named_operands(node);
+        let mut cursor = node.walk();
+        match node.kind() {
+            "global_statement" => names.extend(operands.iter().map(|n| text_of(*n, source))),
+            "import_statement" | "import_from_statement" => {
+                let imported = node.children_by_field_name("name", &mut cursor);
+                names.extend(imported.map(|name| {
+                    let name = name.child_by_field_name("alias").unwrap_or(name);
+                    let path = text_of(name, source);
+                    path.split('.').next().unwrap_or_default().to_string()
+                }));
+            }
+            _ => pending.extend(operands),
+        }
+    }
+    names
+}
+
+fn text_of(node: Node, source: &str) -> String {
+    source[node.byte_range()].to_string()
 }

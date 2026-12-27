@@ -6,7 +6,7 @@ use std::path::Path;
 
 use agentic_models::{CodeElement, PointId};
 use anyhow::Result;
-use env_scraper::ScopedEnv;
+use env_scraper::{ScopedEnv, pulled_hosts};
 use extractor_runtime::attribution::attribute;
 use extractor_runtime::pipeline::pass3::{
     OperandBindings, env_lookups, evaluate_with_bindings, pass_attr, pass_module,
@@ -36,6 +36,7 @@ pub fn extract(
     let paths = collect_files(project)?;
     let scopes = placeholders::scopes(&paths);
     let env = ScopedEnv::scrape(project).with_deployment(project, services);
+    let pulled_hosts = pulled_hosts(project, services);
     let mut config_routes = routes::collect(&paths, &scopes, &env);
     let mut records = collect_syntactic_records(paths, false)?;
     placeholders::bind_configuration(&mut records, &scopes);
@@ -53,6 +54,7 @@ pub fn extract(
     placeholders::resolve_message_edges(&mut ir, &scopes);
     context_paths::apply_context_paths(&mut ir, &scopes);
     ir.config_routes = config_routes;
+    ir.pulled_hosts = pulled_hosts;
     let bindings = by_point(&ir.restcalls, bindings);
     Ok(Extracted {
         project,

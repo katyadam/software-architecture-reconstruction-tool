@@ -3,6 +3,7 @@ use models::ir::{
     project::{ProjectIR, TypedFileRecord},
     syntax::FileRecord,
 };
+use python_extractor::extraction::imports::star::read_star_imports;
 use statix::{class_hierarchy::build_class_hierarchy, import_graph::build_import_graph};
 
 use crate::pipeline::pass2::{
@@ -41,9 +42,10 @@ pub fn build_project_ir(file_records: Vec<FileRecord>) -> ProjectIR {
 
 /// `build_project_ir` where the build modules of one of `services` see the types of each other.
 pub fn build_project_ir_of(
-    file_records: Vec<FileRecord>,
+    mut file_records: Vec<FileRecord>,
     services: &[ServiceDescription],
 ) -> ProjectIR {
+    read_star_imports(&mut file_records);
     let import_graph = build_import_graph(&file_records);
 
     let mut files: Vec<TypedFileRecord> = file_records

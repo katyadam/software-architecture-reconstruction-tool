@@ -10,7 +10,7 @@ use models::{
         project::TypedFileRecord,
     },
 };
-use statix::{blocks::declare_unknown, call_site::count_bindings, parse_java_method};
+use statix::{bindings::count_bindings, blocks::declare_unknown, parse_java_method};
 use tree_sitter::{Node, Tree};
 
 use crate::extraction::{

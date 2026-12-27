@@ -2,30 +2,27 @@ use std::collections::HashMap;
 
 use log::info;
 use models::{
-    ParsedCallable, RestCall,
+    HttpMethod, ParsedCallable, RestCall,
     ir::{
         ast::Expr,
-        origins::{Element, Files, Found, Origin, Site, add, join_sites, merge},
+        origins::{Element, Site, join_sites},
         project::{ProjectIR, Sited, TypedFileRecord},
     },
 };
-use statix::{
-    callables::IndexedCallables,
-    objects::{MadeObject, Object},
-    symbolic::AnalysisResult,
-};
+use statix::{callables::IndexedCallables, objects::Object};
 
 use crate::pipeline::pass3::{
+    call_results::{element_of, found_on, passed_on},
     callables::{FileEvaluation, build_merged_enums},
-    callers::{argument_texts::text_of, call_sites::Callers, passed_values::PassedValues},
+    callers::{call_sites::Callers, passed_values::PassedValues},
     environment::{
         env_lookups::mark_unknown,
         file_env::{ConstantsEnv, Env, build_file_env},
         pass_module::PerFileModuleConsts,
     },
-    http_methods::{MethodArgument, UNKNOWN_METHOD, known_calls, without_methods},
+    http_methods::{MethodArgument, known_calls, without_methods},
     operand_bindings::{OperandBindings, operand_bindings},
-    values::{evaluations::Evaluations, object_origins::origins_of, path_values::PathValues},
+    values::{evaluations::Evaluations, path_values::PathValues},
 };
 
 /// A result for a call in the source.
@@ -48,7 +45,7 @@ pub(super) fn evaluate_restcalls(
     let (attrs, consts) = (per_file_attrs, per_file_module_consts);
     let env_of = |file: &TypedFileRecord| {
         let mut env = build_file_env(file, project_ir, &constants_env, attrs, consts);
-        mark_unknown(&mut env, file);
+        mark_unknown(&mut env, file, &constants_env.lookups);
         env
     };
     let sure_env = |file: &TypedFileRecord| without_methods(env_of(file));
@@ -97,26 +94,48 @@ fn evaluate_file_restcalls<'a>(
         return vec![];
     };
     let calls = file.raw_restcalls.iter().map(|call| {
-        let mut restcall = Sited {
+        let restcall = Sited {
             item: values.with_target(call),
             offset: call.offset,
         };
-        let open = evaluation.evaluator.open_method(call);
-        let open = open.and_then(|(source, mentioned)| {
-            let method = MethodArgument::new(source, call, file, sure.evaluations)?;
-            Some((method, mentioned))
-        });
-        let Some((method, mentioned)) = open else {
-            return evaluate_call(file, &restcall, passed, (&evaluation, None));
-        };
-        let by_value = (&method.evaluation, Some(&method));
-        let by_value = evaluate_call(file, &restcall, sure, by_value);
-        known_calls(by_value, mentioned, |http_method| {
-            restcall.item.http_method = http_method;
-            evaluate_call(file, &restcall, passed, (&evaluation, None))
-        })
+        match call.http_method {
+            HttpMethod::Unknown => {
+                let calls = evaluate_open_call(file, restcall, &evaluation, (passed, sure));
+                calls.unwrap_or_else(|| element_of(file, vec![], vec![]))
+            }
+            _ => evaluate_call(file, &restcall, passed, (&evaluation, None)),
+        }
     });
     calls.collect()
+}
+
+/// The results for `restcall`, which gets its HTTP method from a value; `None` if nothing gives it.
+/// `sure`: the values for a language that keeps no unknown method.
+fn evaluate_open_call<'a>(
+    file: &'a TypedFileRecord,
+    mut restcall: Sited<RestCall>,
+    evaluation: &FileEvaluation<'a>,
+    (passed, sure): (&PassedValues<'_, 'a>, &PassedValues<'_, 'a>),
+) -> Option<Element<Evaluated>> {
+    let (source, if_unknown) = evaluation.evaluator.open_method(&restcall)?;
+    let keeps_unknown = if_unknown == Some(HttpMethod::Unknown);
+    let values = if keeps_unknown { passed } else { sure };
+    let argument = (source, keeps_unknown);
+    let method = MethodArgument::new(argument, &restcall, file, values.evaluations)?;
+    // The URL has its own helpers, which need not be sure.
+    let own = if keeps_unknown {
+        evaluation
+    } else {
+        &method.evaluation
+    };
+    let by_value = evaluate_call(file, &restcall, values, (own, Some(&method)));
+    if keeps_unknown {
+        return Some(by_value);
+    }
+    Some(known_calls(by_value, if_unknown, |http_method| {
+        restcall.item.http_method = http_method;
+        evaluate_call(file, &restcall, passed, (evaluation, None))
+    }))
 }
 
 /// How a call is evaluated: in its file, with its open HTTP method.
@@ -131,99 +150,33 @@ fn evaluate_call<'a>(
 ) -> Element<Evaluated> {
     let (evaluator, enums) = (evaluation.0.evaluator, passed.enums);
     let operands = evaluator.call_operands(restcall, file, passed.evaluations.files);
-    let function = (file, restcall.function_hash.as_str());
-    let objects = passed.objects_of(function.0, function.1);
-    let evaluate = |object: &Object| {
-        let at = (restcall.offset, object, None);
-        evaluate_single_restcall(restcall, at, &operands, evaluation, enums)
-    };
-    let found = found_on(&objects, &evaluate);
+    let hash = restcall.function_hash.as_str();
+    let objects = passed.evaluations.seen_by(file, hash, false);
     let mut with_holes = restcall.item.clone();
     with_holes.target_uri = evaluator.with_holes(&restcall.target_uri);
+    // An unknown method needs a known host, and the name of a variable is none.
+    let is_open = restcall.http_method == HttpMethod::Unknown;
+    let alone = if is_open { &with_holes } else { &restcall.item };
+    let evaluate = |object: &Object| {
+        let at = (restcall.offset, object, None);
+        evaluate_single_restcall(alone, at, &operands, evaluation, enums)
+    };
+    let method = evaluation.1;
+    // Which calls with an unknown method stay.
+    let settled = |call: Evaluated| match method {
+        Some(method) => method.settled(call),
+        None => Some(call),
+    };
+    let found = found_on(&objects, &evaluate, &settled);
     let evaluate_passed = |object: &Object, function: &ParsedCallable| {
         let at = (restcall.offset, object, Some(function));
         evaluate_single_restcall(&with_holes, at, &operands, evaluation, enums)
     };
-    let passed = passed_on(function, &objects, passed, &evaluate, &evaluate_passed);
+    let sources = [Some(&restcall.target_uri), method.map(|m| &m.source)];
+    let sources: Vec<_> = sources.into_iter().flatten().cloned().collect();
+    let evaluate = (&evaluate as _, &evaluate_passed as _, &settled as _);
+    let passed = passed_on(((file, hash), &sources), &objects, passed, evaluate);
     element_of(file, passed, found)
-}
-
-/// The results with the values that callers of `function` pass, and without if they are no URL.
-fn passed_on<'a>(
-    function: (&'a TypedFileRecord, &str),
-    objects: &[MadeObject],
-    passed: &PassedValues<'_, 'a>,
-    evaluate: &dyn Fn(&Object) -> Vec<Evaluated>,
-    evaluate_passed: &dyn Fn(&Object, &ParsedCallable) -> Vec<Evaluated>,
-) -> Vec<(Evaluated, Vec<Files>)> {
-    let results = passed.follow(function, objects, &[], &|object, variant| {
-        let mut calls = variant.map_or_else(Vec::new, |f| evaluate_passed(object, f));
-        // Any other text is no URL: `cache.get(key)`.
-        calls.retain(|(call, _)| call.target_uri.contains('/'));
-        for (call, _) in &mut calls {
-            call.target_uri = text_of(&call.target_uri);
-        }
-        let is_passed = !calls.is_empty();
-        let calls = if is_passed { calls } else { evaluate(object) };
-        let calls = calls.into_iter().map(|call| (call, is_passed));
-        calls.collect()
-    });
-    let mut found = Vec::new();
-    for ((call, is_passed), routes) in results {
-        if is_passed && !call.1.contains_key(UNKNOWN_METHOD) {
-            passed.remember(&function.0.file_path, &routes);
-        }
-        let files = routes.into_iter().map(|route| route.files).collect();
-        add(&mut found, call, files);
-    }
-    found
-}
-
-/// The results on each of `objects`, with where they come from.
-fn found_on(
-    objects: &[MadeObject],
-    evaluate: &dyn Fn(&Object) -> Vec<Evaluated>,
-) -> Found<Evaluated> {
-    let mut found: Found<Evaluated> = Vec::new();
-    for made in objects {
-        let calls = evaluate(&made.0);
-        let origins = origins_of(&calls, made, objects, evaluate);
-        let before = found.len();
-        for result in calls {
-            let mut others = found[..before].iter_mut();
-            match others.find(|(other, _)| !made.0.is_empty() && *other == result) {
-                Some((_, known)) => merge(known, origins.clone()),
-                None => found.push((result, origins.clone())),
-            }
-        }
-    }
-    found
-}
-
-/// `passed`: the results for the values of callers, with the files that give them. `found`: those
-/// without them, which count if there are no others.
-fn element_of(
-    file: &TypedFileRecord,
-    passed: Vec<(Evaluated, Vec<Files>)>,
-    found: Found<Evaluated>,
-) -> Element<Evaluated> {
-    let is_new = passed
-        .iter()
-        .any(|(call, _)| !found.iter().any(|(old, _)| old == call));
-    let is_outside = |files: &Files| files.iter().any(|path| *path != file.file_path);
-    let is_shared = passed.iter().flat_map(|(_, files)| files).any(is_outside);
-    let known = |files: Files| Origin {
-        files,
-        is_known: true,
-    };
-    let origins = |files: Vec<Files>| files.into_iter().map(known).collect();
-    let passed = passed.into_iter().filter(|_| is_new);
-    Element {
-        file: file.file_path.clone(),
-        passed: passed.map(|(call, files)| (call, origins(files))).collect(),
-        found: if is_new && !is_shared { vec![] } else { found },
-        done_in: vec![],
-    }
 }
 
 fn evaluate_single_restcall(
@@ -258,10 +211,8 @@ fn evaluate_single_restcall(
                 "Symbolic Evaluation for REST call with target url: {} failed -- resolving literals only",
                 restcall.target_uri
             );
-            AnalysisResult {
-                return_value: Expr::Empty,
-                final_env: evaluation.names_in(&restcall.function_hash, object),
-            }
+            let at = (restcall.function_hash.as_str(), offset);
+            evaluation.despite_errors(at, variant, operands, object)
         });
     let uris = evaluation
         .evaluator
@@ -271,7 +222,8 @@ fn evaluate_single_restcall(
         return calls;
     };
     let at = (restcall.target_uri.as_str(), &analysis.final_env);
-    method.with_methods(calls, at, variant.is_some() || !object.is_empty())
+    let is_passed = variant.is_some() || !object.is_empty();
+    method.with_methods(calls, at, is_passed, merged_enums)
 }
 
 fn with_bindings(restcall: &RestCall, uris: Vec<String>, env: &Env) -> Vec<Evaluated> {

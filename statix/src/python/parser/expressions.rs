@@ -1,12 +1,16 @@
 //! Expressions.
 
+use std::collections::HashSet;
+
 use models::ir::ast::Expr;
 use tree_sitter::Node;
 
+use super::{bindings::lenient, choices::parse_choice};
 use crate::{
     error::ParseError,
     or_value::OR_CALL,
     python::{env_lookup::env_lookup, ts_language},
+    text_calls::TEXT_CALL,
     util::{named_operands, node_field_text, node_text, node_text_without_comments},
 };
 
@@ -17,8 +21,20 @@ pub const KEYWORD: &str = "$keyword";
 /// Callee name of `await x`: unknown, unless the reader of the call knows what `x` runs.
 pub const AWAIT_CALL: &str = "$await";
 
+/// Type name of what `with x as name` gives `name`, a struct literal with `x` in its one field:
+/// unknown, unless the reader knows what `x` is.
+pub const ENTERED: &str = "$entered";
+
 /// Parses the text of a single Python expression.
 pub fn parse_expression(text: &str) -> Option<Expr> {
+    parse_with(text, parse_expr)
+}
+
+/// The value that `read` gives for the expression `text`.
+pub(super) fn parse_with(
+    text: &str,
+    read: fn(Node, &str) -> Result<Expr, ParseError>,
+) -> Option<Expr> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&ts_language()).ok()?;
     // In parentheses it can have several lines.
@@ -28,7 +44,7 @@ pub fn parse_expression(text: &str) -> Option<Expr> {
     if root.has_error() {
         return None;
     }
-    parse_expr(root.named_child(0)?.named_child(0)?, &code).ok()
+    read(root.named_child(0)?.named_child(0)?, &code).ok()
 }
 
 pub(crate) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
@@ -50,17 +66,26 @@ pub(crate) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         "false" => Ok(Expr::Literal("False".to_string())),
         "none" => Ok(Expr::Literal("None".to_string())),
         "boolean_operator" => parse_or(node, source),
+        "conditional_expression" => parse_choice(node, source, parse_expr),
         "identifier" => Ok(Expr::Var(node_text(node, source)?)),
         "await" => parse_await(node, source),
         "attribute" => parse_attribute(node, source),
         "call" => parse_call(node, source),
         "binary_operator" => parse_binary(node, source),
+        "named_expression" => parse_walrus(node, source),
         _ => Ok(Expr::Empty),
     }
 }
 
 fn parse_env_lookup(node: Node, source: &str) -> Option<Box<Expr>> {
-    env_lookup(node, source).map(|lookup| Box::new(lookup.into_expr()))
+    let lookup = env_lookup(node, source)?;
+    let open = lookup.open_default.clone();
+    let open = open.filter(|_| lookup.default.is_none());
+    let mut lookup = Box::new(lookup.into_expr());
+    if let (Expr::Call { args, .. }, Some(open)) = (&mut *lookup, open) {
+        args.push(parse_expression(&open).unwrap_or_default());
+    }
+    Some(lookup)
 }
 
 /// `f"a" "b"`: Python joins adjacent literals. Comments between them are skipped.
@@ -156,10 +181,10 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
             .ok_or(ParseError::FieldNotFound("method receiver".to_string()))?;
         let method_name = node_field_text(function_node, "attribute", source)?;
         let receiver = parse_expr(receiver_node, source)?;
-        let mut args = Vec::new();
-        for arg in named_operands(args_node) {
-            args.push(parse_argument(arg, source)?);
-        }
+        let args = match method_name.as_str() {
+            "join" => parse_joined(args_node, source)?,
+            _ => parse_arguments(args_node, source)?,
+        };
         return Ok(Expr::Call {
             name: method_name,
             receiver: Some(Box::new(receiver)),
@@ -168,15 +193,25 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
     }
 
     let name = node_text(function_node, source)?;
-    let mut args = Vec::new();
-    for arg in named_operands(args_node) {
-        args.push(parse_argument(arg, source)?);
-    }
     Ok(Expr::Call {
         name,
         receiver: None,
-        args,
+        args: parse_arguments(args_node, source)?,
     })
+}
+
+fn parse_arguments(node: Node, source: &str) -> Result<Vec<Expr>, ParseError> {
+    let args = named_operands(node).into_iter();
+    args.map(|arg| parse_argument(arg, source)).collect()
+}
+
+/// The arguments of `"/".join([a, b])`: the list like a tuple.
+fn parse_joined(node: Node, source: &str) -> Result<Vec<Expr>, ParseError> {
+    match named_operands(node)[..] {
+        _ if node.kind() == "generator_expression" => Ok(vec![Expr::Empty]),
+        [list] if list.kind() == "list" => Ok(vec![parse_tuple(list, source)?]),
+        _ => parse_arguments(node, source),
+    }
 }
 
 fn parse_argument(node: Node, source: &str) -> Result<Expr, ParseError> {
@@ -197,6 +232,13 @@ fn parse_argument(node: Node, source: &str) -> Result<Expr, ParseError> {
     })
 }
 
+/// `(a := x)` has the value `x`, which must not fail the function if it is not known.
+fn parse_walrus(node: Node, source: &str) -> Result<Expr, ParseError> {
+    let value = node.child_by_field_name("value");
+    let value = value.map_or(Ok(Expr::Empty), |value| parse_expr(value, source))?;
+    Ok(lenient(value, &HashSet::new()))
+}
+
 fn parse_binary(node: Node, source: &str) -> Result<Expr, ParseError> {
     let left_node = node
         .child_by_field_name("left")
@@ -204,13 +246,39 @@ fn parse_binary(node: Node, source: &str) -> Result<Expr, ParseError> {
     let right_node = node
         .child_by_field_name("right")
         .ok_or(ParseError::FieldNotFound("right operand".to_string()))?;
-    let left = parse_expr(left_node, source)?;
-    let right = parse_expr(right_node, source)?;
-    let operator = node_field_text(node, "operator", source)?;
+    let left = Box::new(parse_expr(left_node, source)?);
+    Ok(match node_field_text(node, "operator", source)?.as_str() {
+        "+" => Expr::Concat(left, Box::new(parse_expr(right_node, source)?)),
+        "%" => parse_percent(*left, right_node, source)?,
+        _ => Expr::Empty,
+    })
+}
 
-    if operator == "+" {
-        Ok(Expr::Concat(Box::new(left), Box::new(right)))
-    } else {
-        Ok(Expr::Empty)
+/// `text % values`
+pub(super) fn parse_percent(text: Expr, values: Node, source: &str) -> Result<Expr, ParseError> {
+    Ok(Expr::Call {
+        name: format!("{TEXT_CALL}%"),
+        receiver: Some(Box::new(text)),
+        args: vec![match values.kind() {
+            "dictionary" => parse_dictionary(values, source)?,
+            _ => parse_expr(values, source)?,
+        }],
+    })
+}
+
+/// The entries with a text as key, like keywords.
+fn parse_dictionary(node: Node, source: &str) -> Result<Expr, ParseError> {
+    let mut fields = Vec::new();
+    for pair in named_operands(node) {
+        if let Some(key) = pair.child_by_field_name("key")
+            && let Some(value) = pair.child_by_field_name("value")
+            && let Expr::Literal(key) = parse_expr(key, source)?
+        {
+            fields.push((key, parse_expr(value, source)?));
+        }
     }
+    Ok(Expr::StructLiteral {
+        type_name: Some(KEYWORD.to_string()),
+        fields,
+    })
 }

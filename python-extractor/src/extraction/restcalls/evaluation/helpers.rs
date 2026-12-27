@@ -12,7 +12,7 @@ use statix::{
 };
 
 use super::{
-    names::{Class, Names, is_same},
+    names::{Class, HelperId, Names},
     scope::Scope,
 };
 
@@ -26,7 +26,7 @@ pub(super) struct Helper<'a> {
     pub(super) callable: &'a ParsedCallable,
 }
 
-impl Helper<'_> {
+impl<'a> Helper<'a> {
     pub(super) fn key(&self) -> String {
         let (file, class) = self
             .class
@@ -34,18 +34,34 @@ impl Helper<'_> {
         let own = &self.callable.metadata;
         format!("{KEY}{file}:{class}:{}:{}", own.file_path, own.hash)
     }
+
+    pub(super) fn runs_on_self(&self) -> bool {
+        let first = self.callable.metadata.parameters.first();
+        self.class.is_some() && first.is_some_and(|p| p.name == "self")
+    }
+
+    pub(super) fn id(&self) -> HelperId<'a> {
+        let class = self.class;
+        let class = class.map(|(file, class)| (std::ptr::from_ref(file), class));
+        (std::ptr::from_ref(self.callable), class)
+    }
 }
 
 impl<'a> Names<'a> {
-    /// What `super().name()` runs. In an inherited helper, it depends on all bases of the object.
+    /// What `super().name()` runs. In a helper that a class with several bases inherits, it
+    /// depends on all of them.
     fn inherited(&self, name: &str, scope: &Scope<'a>) -> Option<Helper<'a>> {
-        let (file, class) = scope.class?;
-        let declared = file.declared_types.classes.get(class)?;
-        let is_own = |helper: &ParsedCallable| declared.has_method(&helper.metadata.hash);
-        if !scope.helper.is_none_or(is_own) {
-            return None;
-        }
-        let ((file, _), callable) = self.super_method_of((file, class), name)?;
+        let mut lineage = self.lineage(scope.class?).into_iter();
+        let mut is_single = true;
+        let declaring = lineage.find(|(file, class)| {
+            let declared = &file.declared_types.classes[*class];
+            let is_own = |helper: &ParsedCallable| declared.has_method(&helper.metadata.hash);
+            let is_found = scope.helper.is_none_or(is_own);
+            is_single &= is_found || declared.bases.len() == 1;
+            is_found
+        });
+        let declaring = declaring.filter(|_| is_single)?;
+        let ((file, _), callable) = self.super_method_of(declaring, name)?;
         Some(Helper {
             file,
             class: scope.class,
@@ -61,6 +77,7 @@ impl<'a> Names<'a> {
         scope: &Scope<'a>,
     ) -> Option<Helper<'a>> {
         let written = match object {
+            None if scope.is_variable(name) => return None,
             None => return self.function(name, scope.file),
             _ if is_self(object) => return self.method(scope.class?, name),
             Some(Expr::Call {
@@ -82,8 +99,8 @@ impl<'a> Names<'a> {
         if let Some((class, _)) = own {
             return of_class((scope.file, class));
         }
-        let (file, import) = self.imported(&written, scope.file)?;
-        if let Some((class, _)) = file.declared_types.classes.get_key_value(&import.orig_name) {
+        let (file, import, orig_name) = self.imported(&written, scope.file)?;
+        if let Some((class, _)) = file.declared_types.classes.get_key_value(orig_name) {
             return of_class((file, class));
         }
         // Any other name is an object of that module.
@@ -118,26 +135,15 @@ impl<'a> Names<'a> {
         let mut known = self.subclasses.borrow_mut();
         let found = known.entry((std::ptr::from_ref(class.0), class.1));
         found
-            .or_insert_with(|| Rc::new(self.find_subclasses(class, files)))
+            .or_insert_with(|| {
+                let is_test = |file: &TypedFileRecord| file.language.is_test_path(&file.file_path);
+                let derived = self.derived(class, files);
+                Rc::new(derived.filter(|(file, _)| !is_test(file)).collect())
+            })
             .clone()
     }
 
-    fn find_subclasses(&self, class: Class<'a>, files: &'a [TypedFileRecord]) -> Vec<Class<'a>> {
-        let running = files
-            .iter()
-            .filter(|f| !f.language.is_test_path(&f.file_path));
-        let classes = running.flat_map(|file| {
-            let declared = file.declared_types.classes.iter();
-            let derived = declared.filter(|(_, declared)| !declared.bases.is_empty());
-            derived.map(move |(name, _)| (file, name.as_str()))
-        });
-        let is_derived = |other: &Class<'a>| {
-            !is_same(*other, class) && self.lineage(*other).iter().any(|c| is_same(*c, class))
-        };
-        classes.filter(is_derived).collect()
-    }
-
-    fn method(&self, class: Class<'a>, name: &str) -> Option<Helper<'a>> {
+    pub(super) fn method(&self, class: Class<'a>, name: &str) -> Option<Helper<'a>> {
         let ((file, _), callable) = self.method_of(class, name)?;
         Some(Helper {
             file,
@@ -146,13 +152,32 @@ impl<'a> Names<'a> {
         })
     }
 
+    /// The helper that a bound call names with `key`.
+    pub(super) fn helper_of(&self, key: &str) -> Option<Helper<'a>> {
+        let (object, own) = key.strip_prefix(KEY)?.split_once(':')?;
+        let (class, own) = own.split_once(':')?;
+        let (path, hash) = own.rsplit_once(':')?;
+        let file_at = |path: &str| self.files.iter().find(|f| f.file_path == path);
+        let file = file_at(path)?;
+        let class = file_at(object).and_then(|object| {
+            let (class, _) = object.declared_types.classes.get_key_value(class)?;
+            Some((object, class.as_str()))
+        });
+        let mut callables = file.callables.iter();
+        Some(Helper {
+            file,
+            class,
+            callable: callables.find(|c| c.metadata.hash == hash)?,
+        })
+    }
+
     /// The function that `file` calls `name`: its own, or an imported one.
     fn function(&self, name: &str, file: &'a TypedFileRecord) -> Option<Helper<'a>> {
         if file.callables.iter().any(|c| is_function(c, name)) {
             return own_function(file, name);
         }
-        let (file, import) = self.imported(name, file)?;
-        own_function(file, &import.orig_name)
+        let (file, _, name) = self.imported(name, file)?;
+        own_function(file, name)
     }
 }
 

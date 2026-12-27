@@ -88,7 +88,7 @@ For a function of Java or Python that sends to or reads from one of its paramete
 - **THEN** the edge of `a` has the file `one/m.py` and that of `b` the file `two/m.py`
 
 ### Requirement: Destinations from helpers
-A destination that is the call of a project function, or a local variable or argument with such a value, SHALL take the values that the function returns, one message edge for each, if the call identifies the function and every `return` gives a known text. A method that a subclass or another implementation outside of tests replaces SHALL NOT count. In Python `None` SHALL be no destination and no unknown value. Otherwise the field SHALL stay unresolved.
+A destination that is the call of a project function, or a local variable or argument with such a value, SHALL take the values that the function returns, one message edge for each, if the call identifies the function and every `return` gives a known text. A Java method that a subclass or another implementation outside of tests replaces SHALL NOT count. In Python the class of the object SHALL say which method runs. In Python `None` SHALL be no destination and no unknown value. Otherwise the field SHALL stay unresolved.
 
 #### Scenario: Two returns
 - **WHEN** a method sends to `topicName(n)`, which returns `"orders"` or `"payments"`
@@ -99,8 +99,8 @@ A destination that is the call of a project function, or a local variable or arg
 - **THEN** the topic stays unresolved
 
 #### Scenario: Replaced helper
-- **WHEN** a Python class sends to `self.topic()` and a subclass has its own `topic`
-- **THEN** the topic stays unresolved
+- **WHEN** a Python class sends to `self.topic()`, a subclass has its own `topic`, and no code makes an object of either
+- **THEN** there is one edge for each
 
 ### Requirement: URLs of callers
 For a function of Java or Python that sends an HTTP request whose target depends on a parameter, the extractor SHALL give the request one target for each call of that function in the project that passes a known value or one known in part. The unknown part of an argument SHALL stay a hole with its name at the caller. An argument of which nothing is known SHALL leave the parameter without a value, so that a fallback in the function counts. An argument that depends on a parameter of the caller SHALL take the values of its callers, over at most four functions and not through recursion. Arguments of one call, and the object that it runs the function on, SHALL be combined only with each other. A call SHALL count only if its name, import, object or types identify the function, and not in test code. If no call passes a known value, the targets SHALL be those without callers. If some do, a call without a known value, a default and an object on which no known call runs SHALL each give the target of the function alone. The request SHALL stay in the file and function that send it.
@@ -131,6 +131,51 @@ A call that looks like a request, such as `client.get("/items")`, SHALL be no re
 #### Scenario: Client class
 - **WHEN** `client.get("/items")` runs a project method that requests `self.base + path`
 - **THEN** there is one request, with the address of the object
+
+### Requirement: Callers through a module
+A Python call `module.function(..)` SHALL count as a caller of the function if the imports of the file lead to that module: `import a.b`, `from a import b`, with an alias, relative or inside a function. The module `b` of `from a import b` SHALL be looked up around the importing file and in installable packages, not in other directories of another service. A name that the function around the call binds to something else than `None` SHALL NOT stand for the module, nor SHALL the name of `from a import b` if the file binds it.
+
+#### Scenario: Module of a package
+- **WHEN** a file has `from alpha import http` and calls `http.fetch("http://beta/items")`, and `alpha/http.py` defines `fetch(url)`, which requests `url`
+- **THEN** the call requests `http://beta/items`
+
+#### Scenario: Topic
+- **WHEN** a file has `from . import bus` and calls `bus.emit("orders")`, and `emit(topic)` sends to `topic`
+- **THEN** the message goes to `orders`
+
+#### Scenario: Parameter with the name of the module
+- **WHEN** a function has the parameter `http` and calls `http.fetch(url)`
+- **THEN** the call is no caller of the function in the module `http`
+
+#### Scenario: Package that defines the name
+- **WHEN** `alpha/__init__.py` defines `http` or imports it from another module, and `alpha/http.py` exists
+- **THEN** `from alpha import http` does not give the submodule
+
+#### Scenario: Same module name in another service
+- **WHEN** only another service has the module `app/http.py`
+- **THEN** `from app import http` leads to no module
+
+### Requirement: Callers of the function around a nested one
+A message destination or URL in a nested Python function SHALL have the values that callers pass to each function around it, once for each call. A variable that a nearer function binds SHALL hide them.
+
+#### Scenario: Topic of the outer function
+- **WHEN** `outer("orders", v)` runs and a function nested in `outer(t, v)` sends to `t`
+- **THEN** the topic is `orders`, also if the module has a variable `t`
+
+#### Scenario: Decorator with an argument
+- **WHEN** the innermost function of a decorator sends to its argument and two functions have `@publish("a")` and `@publish("b")`
+- **THEN** there are the topics `a` and `b`
+
+#### Scenario: Parameter with the name of a constant
+- **WHEN** a nested function requests `BASE + "/items"`, `BASE` is a parameter of the function around it and a constant of the module
+- **THEN** the URL has only the address that the caller passes
+
+### Requirement: Values that a nested function sets
+After the definition of a nested Python function that assigns a `nonlocal` variable, the variable SHALL have the assigned value beside its own. One that is no literal SHALL be unknown.
+
+#### Scenario: Two values
+- **WHEN** `t = "a"`, a nested function sets `nonlocal t` to `"b"`, and the outer function sends to `t` after it
+- **THEN** there are the topics `a` and `b`
 
 ### Requirement: Texts of Java builders
 A local Java `StringBuilder` or `StringBuffer` that the code only appends to and reads SHALL have the text of its constructor and its `append` calls up to the call, in URLs and message destinations. The text of a builder that anything else can change, such as `insert`, `replace`, an alias, a method it is passed to or an inner class, and of a builder in a field SHALL be unknown.

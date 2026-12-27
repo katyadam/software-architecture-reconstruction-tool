@@ -1,12 +1,18 @@
 //! What a name stands for in a file, and which method an object of a class has.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+};
 
 use models::{
     Import, ParsedCallable,
-    ir::{project::TypedFileRecord, syntax::DeclaredClass},
+    ir::{ast::Expr, project::TypedFileRecord, syntax::DeclaredClass},
 };
 
+use super::results::Results;
 use crate::extraction::module_imports::Modules;
 
 /// Longest chain of base classes that is followed.
@@ -18,22 +24,41 @@ pub(super) type Class<'a> = (&'a TypedFileRecord, &'a str);
 pub(super) type Method<'a> = (Class<'a>, &'a ParsedCallable);
 
 pub(super) struct Names<'a> {
+    pub(super) files: &'a [TypedFileRecord],
     modules: Modules<'a>,
+    /// The lineage of each class with a base.
+    lineages: OnceCell<Vec<Vec<Class<'a>>>>,
     /// See [`Names::subclasses`].
     pub(super) subclasses: RefCell<HashMap<ClassId<'a>, Rc<Vec<Class<'a>>>>>,
+    /// See [`Names::class_in`]; by class and attribute.
+    pub(super) attributes: RefCell<HashMap<(ClassId<'a>, String), Option<Class<'a>>>>,
+    /// See [`super::object_values::Values::returned_object`]; by function, and arguments with
+    /// the object.
+    pub(super) returned_objects: Results<(HelperId<'a>, String), Option<Expr>>,
+    /// See [`Names::returned_by`].
+    pub(super) returned: Results<HelperId<'a>, Vec<Class<'a>>>,
 }
 
 /// The file, as two can have one path, and the name.
 pub(super) type ClassId<'a> = (*const TypedFileRecord, &'a str);
 
+/// A function, and the class of the object that it runs on.
+pub(super) type HelperId<'a> = (*const ParsedCallable, Option<ClassId<'a>>);
+
 /// Not sure which method it is, or if there is one.
 struct Unsure;
 
 impl<'a> Names<'a> {
-    pub fn new(files: &'a [TypedFileRecord]) -> Self {
+    /// `installed`: the import roots of installable packages, if they count.
+    pub fn new(files: &'a [TypedFileRecord], installed: Vec<PathBuf>) -> Self {
         Self {
-            modules: Modules::new(files.iter(), vec![]),
+            files,
+            modules: Modules::new(files.iter(), installed),
+            lineages: OnceCell::new(),
             subclasses: RefCell::default(),
+            attributes: RefCell::default(),
+            returned_objects: Results::default(),
+            returned: Results::default(),
         }
     }
 
@@ -116,6 +141,30 @@ impl<'a> Names<'a> {
         found
     }
 
+    /// The classes in `files`, those of the names, with `class` as a base, also of a base.
+    pub fn derived(
+        &self,
+        class: Class<'a>,
+        files: &'a [TypedFileRecord],
+    ) -> impl Iterator<Item = Class<'a>> {
+        let derived = self.lineages(files).iter().filter(move |lineage| {
+            !is_same(lineage[0], class) && lineage.iter().any(|base| is_same(*base, class))
+        });
+        derived.map(|lineage| lineage[0])
+    }
+
+    /// The lineage of each class in `files`, those of the names, that has a base.
+    pub fn lineages(&self, files: &'a [TypedFileRecord]) -> &[Vec<Class<'a>>] {
+        self.lineages.get_or_init(|| {
+            let classes = files.iter().flat_map(|file| {
+                let declared = file.declared_types.classes.iter();
+                let derived = declared.filter(|(_, declared)| !declared.bases.is_empty());
+                derived.map(move |(name, _)| (file, name.as_str()))
+            });
+            classes.map(|class| self.lineage(class)).collect()
+        })
+    }
+
     /// The class that `file` calls `written`.
     pub fn class(&self, file: &'a TypedFileRecord, written: &str) -> Option<Class<'a>> {
         let written = written.split('[').next().unwrap_or(written).trim();
@@ -130,19 +179,33 @@ impl<'a> Names<'a> {
             Some((module, name)) => (module, Some(name)),
             None => (written, None),
         };
-        let (declaring, import) = self.imported(module, file)?;
-        declared(declaring, name.unwrap_or(&import.orig_name))
+        let (declaring, _, orig_name) = self.imported(module, file)?;
+        declared(declaring, name.unwrap_or(orig_name))
     }
 
-    /// The file that `importer` gets `codeword` from, and the import.
+    /// The module that `name` stands for in `file`; `None` if its imports do not lead to one.
+    pub fn module(&self, name: &str, file: &TypedFileRecord) -> Option<&'a TypedFileRecord> {
+        let imports = file.imports.iter().filter(|i| i.codeword == name);
+        let mut found = imports.map(|import| self.modules.module_of(import, file));
+        let first = found.next()??;
+        found
+            .all(|other| other.is_some_and(|other| std::ptr::eq(other, first)))
+            .then_some(first)
+    }
+
+    /// The file that `importer` gets `codeword` from, the import, and the name in that file.
     pub fn imported<'i>(
         &self,
         codeword: &str,
         importer: &'i TypedFileRecord,
-    ) -> Option<(&'a TypedFileRecord, &'i Import)> {
+    ) -> Option<(&'a TypedFileRecord, &'i Import, &'i str)>
+    where
+        'a: 'i,
+    {
         let mut imports = importer.imports.iter();
         let import = imports.find(|import| import.codeword == codeword)?;
-        Some((self.modules.target_of(import, importer)?, import))
+        let (file, name) = self.modules.origin_of(import, importer)?;
+        Some((file, import, name))
     }
 }
 

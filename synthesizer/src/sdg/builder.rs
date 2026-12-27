@@ -9,7 +9,7 @@ use models::{
 use crate::{
     connectors::dto::Constant,
     errors::builder::BuilderError,
-    sdg::interaction_kind::{InteractionKind, InteractionSignals, classify},
+    sdg::interaction_kind::{InteractionKind, InteractionSignals, classify, is_pulled},
     sdg::matching::{MatchTag, candidates},
     sdg::message_connection_strategies,
     sdg::model::{
@@ -48,6 +48,7 @@ impl SdgBuilder for SdgBuilderImpl {
             message_edges,
             configuration,
             constants,
+            &[],
         )
         .map(|(sdg, _)| sdg)
     }
@@ -80,6 +81,7 @@ impl SdgBuilderImpl {
         message_edges: &[MessageEdge],
         configuration: &ConfigurationData,
         constants: &[Constant],
+        pulled_hosts: &[String],
     ) -> Result<(Sdg, Vec<UnmatchedCall>), BuilderError> {
         let unassigned = Unassigned::count(
             endpoints,
@@ -99,18 +101,14 @@ impl SdgBuilderImpl {
         let mut assigned_restcalls = self.get_assigned_restcalls(restcalls, &with_all_urls);
         self.substitute_constants_in_restcalls(&mut assigned_restcalls, constants)?;
 
-        // Every URL of every configured service, flattened -- lets is_reflexive
-        // tell "nobody claims this authority" (loopback fallback applies) apart
-        // from "another service owns this authority" (never reflexive), even
-        // when that other service happens to be configured on localhost.
-        let all_urls: Vec<String> = configuration
-            .service_descriptions
-            .iter()
-            .flat_map(|service| service.urls.iter().cloned())
-            .collect();
+        let all_urls = all_urls(&configuration.service_descriptions);
 
-        let (connections, unmatched) =
-            self.create_connections(assigned_endpoints, assigned_restcalls, &all_urls);
+        let (connections, unmatched) = self.create_connections(
+            assigned_endpoints,
+            assigned_restcalls,
+            &all_urls,
+            pulled_hosts,
+        );
         let assigned_message_edges =
             self.get_assigned_message_edges(message_edges, &configuration.service_descriptions);
         let message_connections = self.create_message_connections(assigned_message_edges);
@@ -223,9 +221,10 @@ impl SdgBuilderImpl {
         endpoints: Vec<AssignedEndpoint>,
         restcalls: Vec<AssignedRestCall>,
         all_urls: &[String],
+        pulled_hosts: &[String],
     ) -> (Vec<Connection>, Vec<UnmatchedCall>) {
         let (restcall_endpoint, unmatched) =
-            self.create_endpoint_restcall_pairs(endpoints, restcalls, all_urls);
+            self.create_endpoint_restcall_pairs(endpoints, restcalls, all_urls, pulled_hosts);
 
         let mut connections_map: BTreeMap<String, Connection> = BTreeMap::new();
 
@@ -276,6 +275,7 @@ impl SdgBuilderImpl {
         endpoints: Vec<AssignedEndpoint>,
         restcalls: Vec<AssignedRestCall>,
         all_urls: &[String],
+        pulled_hosts: &[String],
     ) -> (
         Vec<(AssignedRestCall, AssignedEndpoint, MatchTag)>,
         Vec<UnmatchedCall>,
@@ -283,7 +283,11 @@ impl SdgBuilderImpl {
         let mut pairs = Vec::new();
         let mut unmatched = Vec::new();
         for restcall in restcalls.into_iter().filter(|c| !c.service.name.is_empty()) {
-            let found = candidates(&restcall, &endpoints, all_urls);
+            let call = &restcall.data;
+            let found = match is_pulled(&call.target_uri, &call.file_path, pulled_hosts) {
+                true => vec![],
+                false => candidates(&restcall, &endpoints, all_urls),
+            };
             if found.is_empty() {
                 unmatched.push(UnmatchedCall {
                     source: restcall.service.name.clone(),
@@ -299,6 +303,14 @@ impl SdgBuilderImpl {
         }
         (pairs, unmatched)
     }
+}
+
+/// Every URL of every configured service, flattened -- lets is_reflexive
+/// tell "nobody claims this authority" (loopback fallback applies) apart
+/// from "another service owns this authority" (never reflexive), even
+/// when that other service happens to be configured on localhost.
+fn all_urls(entries: &[ServiceDescription]) -> Vec<String> {
+    entries.iter().flat_map(|e| e.urls.clone()).collect()
 }
 
 /// The entries, each with the urls of all entries that have its name.

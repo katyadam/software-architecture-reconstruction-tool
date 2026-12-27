@@ -5,11 +5,12 @@ use models::{Callable, ParsedCallable, ir::ast::Expr};
 use super::{Env, SymbolicEvaluator, VarType};
 use crate::{
     call_site::Ends,
-    env_lookup::{ENV_LOOKUP, EnvLookup},
+    env_lookup::{ENV_LOOKUP, ENV_READ, ENV_SHARED, EnvLookup},
     error::EvalError,
     expr::CONCAT_CALL,
     helper_text::{FILL_CALL, JOIN_CALL, has_hole},
-    or_value::OR_CALL,
+    or_value::{IF_CALL, OR_CALL, UNSET_CALL, is_flag_text},
+    python::own_class::{OF_CLASS_CALL, ON_CLASS_CALL},
     visitor::Visitor,
 };
 
@@ -18,16 +19,32 @@ impl<'a> SymbolicEvaluator<'a> {
     pub(super) fn visit_added_call(
         &mut self,
         name: &str,
+        receiver: Option<&Expr>,
         args: &[Expr],
     ) -> Result<Option<(VarType, Expr)>, EvalError> {
         if name == ENV_LOOKUP {
-            let value = EnvLookup::from_args(args).and_then(|l| l.value(self.ctx.deployed?));
-            // Any text is true as a condition, "false" too: `join` must not decide on it.
-            let value = value.filter(|v| !matches!(v.to_lowercase().as_str(), "true" | "false"));
+            let value = self.visit_lookup(args);
             return Ok(Some((None, value.map_or(Expr::Empty, Expr::Literal))));
         }
         if name == OR_CALL {
-            return Ok(Some((Some("String".to_string()), self.visit_or(args))));
+            return Ok(Some((
+                Some("String".to_string()),
+                self.visit_or(args, receiver.is_some()),
+            )));
+        }
+        if let (UNSET_CALL, [value]) = (name, args) {
+            return Ok(Some((None, self.visit_unset(value, receiver.is_some()))));
+        }
+        if name == IF_CALL {
+            return Ok(Some((Some("String".to_string()), self.visit_either(args))));
+        }
+        if let (OF_CLASS_CALL, [class, call]) = (name, args) {
+            let value = self.visit_of_class(class, call);
+            return Ok(Some((Some("String".to_string()), value)));
+        }
+        if name == ON_CLASS_CALL {
+            let value = self.visit_on_class(args);
+            return Ok(Some((Some("String".to_string()), value)));
         }
         if name == CONCAT_CALL {
             return Ok(Some((
@@ -44,8 +61,27 @@ impl<'a> SymbolicEvaluator<'a> {
         Ok(None)
     }
 
+    fn visit_lookup(&mut self, args: &[Expr]) -> Option<String> {
+        let mut lookup = EnvLookup::from_args(args)?;
+        // A default that is no literal has its value only here; the source of others tells it.
+        let open = args.get(1).filter(|_| lookup.default.is_none());
+        if let Some((_, Expr::Literal(text))) = open.and_then(|open| self.visit_expr(open).ok()) {
+            lookup.default = Some(text).filter(|text| text != "None");
+        }
+        let deployed = self.ctx.deployed;
+        let is_shared = deployed.is_some_and(|env| env.contains_key(ENV_SHARED));
+        let value = match deployed.filter(|env| env.contains_key(ENV_READ)) {
+            None if (self.ctx.env_defaults || open.is_some()) && !is_shared => {
+                lookup.default_in_code()
+            }
+            deployed => lookup.value(deployed?),
+        };
+        // Any text is true as a condition, "false" too: `join` must not decide on it.
+        value.filter(|v| !is_flag_text(v))
+    }
+
     /// Values and types of the arguments of a call; those that can't be evaluated are unknown.
-    pub(super) fn visit_args(&mut self, args: &[Expr]) -> (Vec<Expr>, Vec<VarType>) {
+    pub(crate) fn visit_args(&mut self, args: &[Expr]) -> (Vec<Expr>, Vec<VarType>) {
         let mut evaluated_args = Vec::new();
         let mut arg_types = Vec::new();
         for arg in args {
@@ -71,7 +107,7 @@ impl<'a> SymbolicEvaluator<'a> {
     }
 
     /// Value of a call of `name` that runs `parsed_callable`, whose key is `m_name`.
-    pub(super) fn run_callee(
+    pub(crate) fn run_callee(
         &self,
         name: &str,
         m_name: String,
@@ -120,7 +156,7 @@ impl<'a> SymbolicEvaluator<'a> {
             env.extend(self.fields_of_this());
         }
         let mut local_evaluator = SymbolicEvaluator {
-            env,
+            env: env.into(),
             ctx: self.ctx,
             visited,
             own: own.map(|_| &parsed_callable.metadata),

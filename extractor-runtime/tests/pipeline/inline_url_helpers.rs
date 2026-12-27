@@ -191,6 +191,83 @@ fn python_function_of_another_module_stays_out() {
     assert_eq!(files(client, &["other/urls.py", "svc/urls.py"]), [URL]);
 }
 
+#[test]
+fn python_stripped_name_in_an_f_string() {
+    let find = "BASE = 'http://beta/'\n\n\ndef find(path):\n    return f\"http://beta/{path.lstrip('/')}\"\n\n\ndef both(path):\n    return f\"{BASE.rstrip('/')}/{path.strip().lstrip('/')}\"\n";
+    for url in [
+        "find(p)",
+        "both(' /items')",
+        "f\"http://beta/{p.lstrip('/')}\"",
+        "f\"{BASE.rstrip('/')}{p}\"",
+    ] {
+        assert_eq!(python(url, find), [[URL], [URL]], "{url}");
+    }
+    // Any other method changes the text.
+    let upper = "def find(path):\n    return f\"http://beta{path.upper()}\"\n";
+    let [inline, local] = python("find(p)", upper);
+    assert_eq!(
+        (&inline, inline.contains(&URL.to_string())),
+        (&local, false)
+    );
+}
+
+#[test]
+fn python_variable_that_hides_an_import() {
+    let file = |path: &str, code: &str| (path.to_string(), code.to_string());
+    let api = "class Api:\n    def __init__(self, base):\n        self.base = base\n";
+    let code = "import requests\nfrom common import *\nfrom api import Api\n\ndef ping():\n    client.ping()\n\ndef load():\n    client = Api('http://beta')\n    requests.get(client.base + '/items')\n";
+    let files = [
+        file("svc/client.py", code),
+        file("svc/common.py", "client = make()\n"),
+        file("svc/api.py", api),
+    ];
+    assert_eq!(python_targets(&files), [URL]);
+}
+
+#[test]
+fn python_object_of_a_class_with_another_name() {
+    let file = |path: &str, code: &str| (path.to_string(), code.to_string());
+    let class = "import requests\n\nclass Client:\n    def __init__(self, b):\n        self.b = b\n\n    def load(self):\n        requests.get(self.b + '/items')\n";
+    let files = [
+        file(
+            "svc/main.py",
+            "from kit import Api\n\nc = Api('http://beta')\n",
+        ),
+        file("svc/kit/__init__.py", "from .impl import Client as Api\n"),
+        file("svc/kit/impl.py", class),
+    ];
+    assert_eq!(python_targets(&files), [URL]);
+}
+
+#[test]
+fn python_name_that_a_package_changes() {
+    let file = |path: &str, code: &str| (path.to_string(), code.to_string());
+    for (import, url) in [
+        ("from kit import find", "find()"),
+        ("from kit import Api", "Api.find()"),
+        ("from kit import *", "Api.find()"),
+        ("from kit import Again", "Again.find()"),
+    ] {
+        let code = format!("import requests\n{import}\n\ndef load():\n    requests.get({url})\n");
+        let files = [
+            file("svc/client.py", &code),
+            file(
+                "svc/kit/__init__.py",
+                "from .impl import url as find, Impl as Api\nfrom .sub import Again\n",
+            ),
+            file(
+                "svc/kit/sub/__init__.py",
+                "from ..impl import Impl as Again\n",
+            ),
+            file(
+                "svc/kit/impl.py",
+                "def url():\n    return 'http://beta/items'\n\n\ndef find():\n    return 'http://wrong/items'\n\n\nclass Impl:\n    @staticmethod\n    def find():\n        return 'http://beta/items'\n",
+            ),
+        ];
+        assert_eq!(python_targets(&files), [URL], "{import}");
+    }
+}
+
 fn python_targets(files: &[(String, String)]) -> Vec<String> {
     let records = files
         .iter()
