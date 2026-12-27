@@ -19,7 +19,7 @@ A call in a method of a Java anonymous class SHALL see the variables of the meth
 - **THEN** the call has no known target
 
 ### Requirement: Java expressions that give a URL
-`URI.create(x)`, `new URI(x)`, `new URL(x)` and `y = x` in a Java URL SHALL have the value of `x`, `a.concat(b)` that of `a + b`, and a `UriComponentsBuilder` chain that of its first URL and its paths, also if a part calls a helper method. A part of such a URL, or one that another method changed, SHALL be unknown.
+`URI.create(x)`, `new URI(x)`, `new URL(x)` and `y = x` in a Java URL SHALL have the value of `x`, `a.concat(b)` that of `a + b` if `a` is a text or a call, and a `UriComponentsBuilder` chain that of its first URL and its paths that start with a slash, also if a part calls a helper method. A part of such a URL, or one that another method changed, SHALL be unknown.
 
 #### Scenario: Address of a helper
 - **WHEN** a method calls `URI.create(find(n))` and `find` returns `http://beta/i`
