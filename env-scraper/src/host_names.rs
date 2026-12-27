@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use models::configuration::ServiceDescription;
+use models::interaction_kind::host_of;
 use serde_yaml::Value;
 
 use crate::kubernetes::Deployment;
-use crate::kubernetes::owner::{ServiceKeys, normalized, sole_owner};
+use crate::kubernetes::owner::normalized;
 use crate::parsers::docker_compose::build_context;
 
 /// A service of a compose file: its key first, then its other names on the network.
@@ -44,16 +45,18 @@ pub(crate) fn blocks(path: &Path, text: &str) -> Vec<Block> {
     blocks.collect()
 }
 
-/// Index of the service that is built from the directory `dir`. A folder in it can hold a helper,
-/// and if another service lies there, either can be built.
-fn built_from(dir: &str, services: &[ServiceDescription], deployed: &Deployment) -> Option<usize> {
-    let at = deployed.service_of(&format!("{dir}/"))?;
-    let base = |s: &ServiceDescription| s.base_dir_path.trim_start_matches(['.', '/']).to_string();
-    let own = base(&services[at]);
-    let inside = services
-        .iter()
-        .filter(|s| Path::new(&base(s)).starts_with(&own));
-    (inside.count() == 1 && deployed.service_dir(dir) == Some(dir)).then_some(at)
+/// The service that is built from the directory `dir`. A folder in it can hold a helper, and if
+/// another service lies there, either can be built.
+fn built_from<'s>(
+    dir: &str,
+    services: &'s [ServiceDescription],
+    deployed: &Deployment,
+) -> Option<&'s ServiceDescription> {
+    let found = &services[deployed.service_of(&format!("{dir}/"))?];
+    let base =
+        |s: &'s ServiceDescription| Path::new(s.base_dir_path.trim_start_matches(['.', '/']));
+    let inside = services.iter().filter(|s| base(s).starts_with(base(found)));
+    (inside.count() == 1 && deployed.service_dir(dir) == Some(dir)).then_some(found)
 }
 
 /// Host name -> the one service it stands for. A name that others have too is left out.
@@ -62,29 +65,39 @@ pub(crate) fn owners(
     services: &[ServiceDescription],
     deployed: &Deployment,
 ) -> BTreeMap<String, String> {
-    let keys = ServiceKeys::of(services);
+    // `services/beta` is `beta`.
+    let last = |s: &ServiceDescription| normalized(s.name.rsplit('/').next().unwrap_or_default());
     let mut owners: BTreeMap<String, BTreeSet<Option<&String>>> = BTreeMap::new();
-    let mut claim = |name: String, at: Option<usize>| {
-        let owner = at.map(|at| &services[at].name);
-        owners.entry(name).or_default().insert(owner);
-    };
+    for service in services {
+        let claims = owners.entry(last(service)).or_default();
+        claims.insert(Some(&service.name));
+    }
     for block in blocks {
         let context = block.context.as_deref();
         let built = context.and_then(|dir| built_from(dir, services, deployed));
-        let named = sole_owner(block.names.iter(), &keys);
-        // Two answers are none.
-        let owner = built
-            .or(named)
-            .filter(|at| named.is_none_or(|named| named == *at));
-        // The key of an unknown one can be a known service that another file or `services` tells.
-        let is_unknown = built.or(named).is_none();
-        let names = block.names.iter().skip(usize::from(is_unknown));
-        names.for_each(|name| claim(name.clone(), owner));
+        let named = services.iter().filter(|s| block.names.contains(&last(s)));
+        let found: BTreeSet<_> = built
+            .into_iter()
+            .chain(named)
+            .map(|s| Some(&s.name))
+            .collect();
+        for name in &block.names {
+            let claims = owners.entry(name.clone()).or_default();
+            claims.extend(&found);
+            // The key of an unknown one can be a known service that another file tells.
+            if found.is_empty() && *name != block.names[0] {
+                claims.insert(None);
+            }
+        }
     }
-    for (at, service) in services.iter().enumerate() {
-        // `services/beta` is `beta`.
-        let name = service.name.rsplit('/').next().unwrap_or_default();
-        claim(normalized(name), Some(at));
+    // `beta.shop.svc` can be short for a url of another service than `beta`.
+    for service in services {
+        for url in &service.urls {
+            let label = host_of(url).split('.').next().map(normalized);
+            if let Some(claims) = label.and_then(|label| owners.get_mut(&label)) {
+                claims.insert(Some(&service.name));
+            }
+        }
     }
     let sole = owners.into_iter().filter(|(_, owners)| owners.len() == 1);
     sole.filter_map(|(name, mut owners)| Some((name, owners.pop_first()??.clone())))
@@ -188,8 +201,17 @@ mod tests {
         let nested = [("web", ".", ""), ("worker", "w", "")];
         let at_root = "  jobs: {build: {context: ., dockerfile: w/Dockerfile}}\n  w: {build: .}";
         let names = hosts(&nested, &[("compose.yml", at_root)]);
-        assert_eq!(names, ["w>worker", "web>web", "worker>worker"]);
+        assert_eq!(names, ["web>web", "worker>worker"]);
         assert!(compose("  stock: {build: ./b/keycloak}").is_empty());
+        // The name of a directory is no name of its service.
+        assert!(compose("  b: {build: {context: ., dockerfile: g/Dockerfile}}").is_empty());
+    }
+
+    #[test]
+    fn name_in_a_url_of_another_service() {
+        let url = "http://beta.shop.svc.cluster.local";
+        let names = hosts(&[("beta", "b", ""), ("shop-beta", "g", url)], &[]);
+        assert_eq!(names, ["shop-beta>shop-beta"]);
     }
 
     #[test]
@@ -201,6 +223,7 @@ mod tests {
         };
         assert!(has("  stock: {image: i}"));
         assert!(!has("  stock: {build: ../g}"));
+        assert!(has("  stock: {image: i, container_name: stock}"));
         // Something else with that key.
         let edge = ("dev/compose.yml", "  stock: {image: i, hostname: edge}");
         assert_eq!(hosts(TWO, &[built, edge]).len(), 3);
@@ -209,7 +232,7 @@ mod tests {
     #[test]
     fn unknown_compose_service_keeps_the_configured_name() {
         let twice = [("beta", "b1", ""), ("beta", "b2", ""), ("x/gamma", "g", "")];
-        let text = "  beta: {image: i}\n  gamma: {build: .}";
+        let text = "  beta: {image: i}\n  gamma: {build: ., container_name: gamma}";
         let names = hosts(&twice, &[("compose.yml", text)]);
         assert_eq!(names, ["beta>beta", "gamma>x/gamma"]);
     }

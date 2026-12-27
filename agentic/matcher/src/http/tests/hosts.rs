@@ -123,5 +123,7 @@ fn bare_go_variable_is_no_name() {
         super::super::hosts::limit(&call, target, &known).map(|names| names.len())
     };
     assert_eq!(limit("http://stock/items"), None);
+    assert_eq!(limit("http://stock.my-ns.svc/items"), None);
+    assert_eq!(limit("http://my_stock/items"), None);
     assert_eq!(limit("http://my-stock/items"), Some(1));
 }

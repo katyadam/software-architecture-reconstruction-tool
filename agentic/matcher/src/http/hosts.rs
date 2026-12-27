@@ -34,10 +34,10 @@ pub(super) fn limit<'a>(
         }
     }
     // Go code can hold a bare variable there, but none with a `-`.
-    let is_name = Language::from_path(file).marks_unknown_names() || host_of(url).contains('-');
-    let name = limiting_host(&url.replace('_', "-"), file, &services.host_urls);
-    let service = name.and_then(|name| services.hosts.get(&name));
-    match service.filter(|_| is_name) {
+    let is_marked = Language::from_path(file).marks_unknown_names();
+    let name = limiting_host(&url.replace('_', "-"), file, &services.host_urls)
+        .filter(|name| is_marked || name.contains('-') && url.contains(name));
+    match name.and_then(|name| services.hosts.get(&name)) {
         Some(service) => Some([service.as_str()].into()),
         None => host.map(|_| BTreeSet::new()),
     }
