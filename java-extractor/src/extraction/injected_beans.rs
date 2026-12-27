@@ -6,11 +6,9 @@ use models::Scope;
 use models::ir::language_rules::ImportEdge;
 use models::ir::project::TypedFileRecord;
 
-use crate::extraction::calls::targets::last_part;
+use crate::extraction::calls::targets::{Type, declared, is_same_type, last_part};
 use crate::extraction::type_imports::{TypeIndex, by_type, resolve};
-
-/// A type: its file and its path there.
-type Type<'a> = (&'a TypedFileRecord, &'a str);
+use crate::extraction::type_names::explicit_import;
 
 /// Each file with a bean that gets another one through a supertype -> the file of that one, if it
 /// is the only class that it can be.
@@ -74,39 +72,46 @@ impl<'a> Beans<'a> {
             self.derived.get(&key).map_or(&[][..], Vec::as_slice)
         };
         let is_bean = |(file, path): &Type| file.declared_types.managed.contains(*path);
-        let (path, _) = file.declared_types.constants.get_key_value(path)?;
-        let mut types = vec![(file, path.as_str())];
+        let mut types = vec![(file, declared(file, path)?)];
         let mut next = 0;
         while let Some(class) = types.get(next).copied() {
             next += 1;
-            let is_new = |t: &&Type| !types.iter().any(|k| std::ptr::eq(k.0, t.0) && k.1 == t.1);
-            let new: Vec<_> = below(class).iter().filter(is_new).copied().collect();
-            types.extend(new);
+            for class in below(class) {
+                if !types.iter().any(|known| is_same_type(*known, *class)) {
+                    types.push(*class);
+                }
+            }
         }
         // A class that is no bean itself can still be made by hand, a base class is not.
-        let mut found = types
-            .into_iter()
-            .filter(|t| is_bean(t) || below(*t).is_empty());
+        let mut found = types.iter().filter(|t| is_bean(t) || below(**t).is_empty());
         let bean = found.next().filter(|_| found.next().is_none())?;
-        let is_sure = is_bean(&bean) && !is_optional(bean.0) && !self.is_returned(last_part(path));
-        is_sure.then_some(bean)
+        let is_sure =
+            is_bean(bean) && !names(bean.0, |n| n.starts_with("Conditional") || n == "Profile");
+        let is_other = |(file, path): &Type| {
+            names(file, |n| n == "FeignClient") || self.is_returned(last_part(path))
+        };
+        (is_sure && !types.iter().any(is_other)).then_some(*bean)
     }
 
     /// Does a method, like one with `@Bean`, give an object of `class`?
     fn is_returned(&self, class: &str) -> bool {
-        let methods = self.files.iter().flat_map(|f| &f.callables);
-        let mut headers = methods.map(|m| m.metadata.name.split('(').next().unwrap_or_default());
-        headers.any(|header| {
-            let returned = header.trim().rsplit_once(char::is_whitespace);
-            returned.is_some_and(|(returned, _)| last_part(returned.trim()) == class)
+        let mut methods = self.files.iter().flat_map(|f| &f.callables);
+        methods.any(|m| {
+            let header = m.metadata.name.split(['(', '<']).next().unwrap_or_default();
+            let returned = header.split_whitespace().next().unwrap_or_default();
+            !m.metadata.is_constructor && last_part(returned) == class
         })
     }
 }
 
-/// Can the configuration leave out the beans of `file`: `@ConditionalOnProperty`, `@Profile`?
-fn is_optional(file: &TypedFileRecord) -> bool {
+/// Does `file` name such an annotation of Spring?
+fn names(file: &TypedFileRecord, is_wanted: impl Fn(&str) -> bool) -> bool {
     let mut names = file.declared_types.mentioned.iter().map(|n| last_part(n));
-    names.any(|name| name.starts_with("Conditional") || name == "Profile")
+    let of_spring = |n: &str| {
+        let imported = explicit_import(n, &file.imports);
+        imported.is_none_or(|name| name.starts_with("org.springframework."))
+    };
+    names.any(|name| is_wanted(name) && of_spring(name))
 }
 
 #[cfg(test)]
@@ -134,6 +139,7 @@ mod tests {
 
     #[test]
     fn the_only_bean_counts() {
+        let profile = "import x.Profile; @Component class Impl implements Client { Profile p; }";
         let base = ("Base", "abstract class Base implements Client { }");
         let below = ("Impl", "@Component class Impl extends Base { }");
         let test = (
@@ -143,6 +149,7 @@ mod tests {
         let own = ("User", USER);
         assert_eq!(beans(&[own, ("Impl", IMPL)]), ["Impl"]);
         assert_eq!(beans(&[own, base, below]), ["Impl"]);
+        assert_eq!(beans(&[own, ("Impl", profile)]), ["Impl"]);
         assert_eq!(beans(&[own, ("Impl", IMPL), test]), ["Impl"]);
     }
 

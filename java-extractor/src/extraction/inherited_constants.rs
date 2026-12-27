@@ -4,13 +4,12 @@ use models::ir::language_rules::{ConstantName, same_dir};
 use models::ir::project::TypedFileRecord;
 use statix::import_graph::shared_components;
 
+use crate::extraction::calls::targets::Type;
+use crate::extraction::constants::can_change;
 use crate::extraction::type_names::{explicit_import, in_package, own_type, wildcard_candidates};
 
 /// Max supertypes followed one after another; copies of a class can extend each other.
 const MAX_SUPERTYPES: usize = 16;
-
-/// A type: its file and its path there.
-type Type<'a> = (&'a TypedFileRecord, &'a str);
 
 /// A constant to look up.
 #[derive(Clone, Copy)]
@@ -63,6 +62,9 @@ impl<'a, 'n> Constant<'a, 'n> {
         if heir.is_some_and(is_hidden) {
             return None;
         }
+        // A subclass can set a field.
+        let value =
+            value.filter(|_| heir.is_none() || !can_change(self.name, path, file, self.files));
         Some(
             value.map_or(ConstantName::Undeclared, |value| ConstantName::Declared {
                 file: &file.file_path,
@@ -73,18 +75,25 @@ impl<'a, 'n> Constant<'a, 'n> {
     }
 
     /// In the supertypes of the type `path` of `file`; undeclared if several give one.
-    pub fn inherited(&self, file: &'a TypedFileRecord, path: &str) -> Option<ConstantName<'a>> {
+    fn inherited(&self, file: &'a TypedFileRecord, path: &str) -> Option<ConstantName<'a>> {
         let above = Self {
             supertypes_left: self.supertypes_left.checked_sub(1)?,
             ..*self
         };
         let types = &file.declared_types;
         let written = types.supertypes.get(path)?.iter();
-        only(written.filter_map(|name| {
+        let mut found = written.filter_map(|name| {
             let own = own_type(types, name, path);
             let copies = above.written(own.as_deref().unwrap_or(name), file);
             above.in_copies(&copies, Some(&types.package))
-        }))
+        });
+        let first = found.next()?;
+        let agree = found.all(|other| other == first);
+        Some(if agree {
+            first
+        } else {
+            ConstantName::Undeclared
+        })
     }
 
     /// Copies of a type that disagree leave the constant undeclared.
@@ -147,19 +156,6 @@ fn type_in<'a>(
     }
     let (path, _) = types.constants.get_key_value(types.path_of(qualified)?)?;
     Some(path)
-}
-
-/// The declaration that all of `found` are; undeclared if they differ.
-pub(super) fn only<'a>(
-    mut found: impl Iterator<Item = ConstantName<'a>>,
-) -> Option<ConstantName<'a>> {
-    let first = found.next()?;
-    let agree = found.all(|other| other == first);
-    Some(if agree {
-        first
-    } else {
-        ConstantName::Undeclared
-    })
 }
 
 #[cfg(test)]
@@ -250,11 +246,6 @@ mod tests {
                 "{name} {user} {others:?}"
             );
         }
-        let user = "import k.*; class User extends Paths { }";
-        assert_eq!(
-            value("P", None, user, &[PATHS]).as_deref(),
-            Some("\"/items\"")
-        );
     }
 
     #[test]
@@ -268,6 +259,10 @@ mod tests {
             ],
             vec![PATHS, open],
             vec![PATHS, "class Child extends lib.Paths { }"],
+            vec![
+                "class Paths { static String P = \"/x\"; }",
+                "class Child extends Paths { void f() { P = f(); } }",
+            ],
             vec![
                 "class Paths { private static final String P = \"/x\"; }",
                 "class Child extends Paths { }",

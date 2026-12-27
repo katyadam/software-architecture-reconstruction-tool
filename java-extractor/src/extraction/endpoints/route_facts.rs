@@ -3,11 +3,14 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use models::{Endpoint, Import, RouteFact, Scope, ir::syntax::DeclaredTypes};
+use models::{
+    Endpoint, Import, RouteFact, Scope,
+    ir::{language::Language, project::TypedFileRecord, syntax::DeclaredTypes},
+};
 use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::extraction::{
-    constants::qualify,
+    constants::{qualify, qualify_inherited},
     endpoints::{
         annotations::{
             distinct_capped, get_annotations_from_modifiers, is_named, is_subresource_locator,
@@ -166,9 +169,32 @@ pub fn qualify_own_constants(
     facts: &mut [RouteFact],
     types: &DeclaredTypes,
 ) {
+    spell_out(endpoints, facts, &|expr, from| qualify(expr, from, types));
+}
+
+/// The same for inherited names, once all files are known.
+pub fn qualify_inherited_constants(files: &mut [TypedFileRecord]) {
+    for i in 0..files.len() {
+        if files[i].language == Language::Java {
+            let mut endpoints = std::mem::take(&mut files[i].endpoints);
+            let mut facts = std::mem::take(&mut files[i].route_facts);
+            spell_out(&mut endpoints, &mut facts, &|expr, from| {
+                qualify_inherited(expr, from, &files[i], files)
+            });
+            (files[i].endpoints, files[i].route_facts) = (endpoints, facts);
+        }
+    }
+}
+
+/// `spell`: the expression, written in the type with this path, with its names spelled out.
+fn spell_out(
+    endpoints: &mut [Endpoint],
+    facts: &mut [RouteFact],
+    spell: &dyn Fn(&str, &str) -> String,
+) {
     for e in endpoints {
         if let (Some(expr), Some(declaring)) = (&mut e.uri_expr, &e.declaring_type) {
-            *expr = qualify(expr, declaring, types);
+            *expr = spell(expr, declaring);
         }
     }
     for fact in facts {
@@ -180,12 +206,10 @@ pub fn qualify_own_constants(
                 prefix,
                 ..
             } if [APPLICATION, JAX_RS_APPLICATION].contains(&parent.as_str()) => {
-                *prefix = qualify(prefix, child, types)
+                *prefix = spell(prefix, child)
             }
             RouteFact::Attach { parent, prefix, .. }
-            | RouteFact::AttachType { parent, prefix, .. } => {
-                *prefix = qualify(prefix, parent, types)
-            }
+            | RouteFact::AttachType { parent, prefix, .. } => *prefix = spell(prefix, parent),
             RouteFact::AttachModule { .. } | RouteFact::Own { .. } => {}
         }
     }

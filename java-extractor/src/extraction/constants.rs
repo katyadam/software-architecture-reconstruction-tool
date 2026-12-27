@@ -9,17 +9,38 @@ use models::ir::syntax::DeclaredTypes;
 use statix::strings::{concat_text, parenthesized, split_concat};
 
 use crate::extraction::calls::http_methods;
-use crate::extraction::inherited_constants::{Constant, only};
+use crate::extraction::inherited_constants::Constant;
 use crate::extraction::type_imports::{TypeIndex, resolve};
 use crate::extraction::type_names::{enclosing, explicit_import, own_type};
 
 /// `expr`, written in type `from`, with own-file constants spelled out: `BASE` -> `C.BASE`.
 pub fn qualify(expr: &str, from: &str, types: &DeclaredTypes) -> String {
+    spelled(expr, &|name| own_constant(name, from, types))
+}
+
+/// The same for constants that `from`, or a type around it, inherits.
+pub fn qualify_inherited(
+    expr: &str,
+    from: &str,
+    file: &TypedFileRecord,
+    files: &[TypedFileRecord],
+) -> String {
+    spelled(expr, &|name| {
+        let is_name = name.chars().all(|c| c.is_alphanumeric() || c == '_');
+        let constant = Constant::new(name, files);
+        let mut around = enclosing(from).filter(|_| is_name);
+        let found = around.find_map(|path| Some((path, constant.in_type(file, path, None)?)));
+        let (path, _) = found.filter(|(_, c)| *c != ConstantName::Undeclared)?;
+        Some(format!("{path}.{name}"))
+    })
+}
+
+fn spelled(expr: &str, spell: &dyn Fn(&str) -> Option<String>) -> String {
     let operands: Vec<String> = split_concat(expr)
         .into_iter()
         .map(|operand| match parenthesized(operand) {
-            Some(inner) => format!("({})", qualify(inner, from, types)),
-            None => own_constant(operand, from, types).unwrap_or(operand.to_string()),
+            Some(inner) => format!("({})", spelled(inner, spell)),
+            None => spell(operand).unwrap_or(operand.to_string()),
         })
         .collect();
     operands.join(" + ")
@@ -49,23 +70,16 @@ pub fn declaration<'a>(
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
 ) -> ConstantName<'a> {
-    let types = &file.declared_types;
     let found = match name.rsplit_once('.') {
         Some((owner, constant)) => {
-            let own = class.and_then(|c| own_type(types, owner, c));
+            let own = class.and_then(|c| own_type(&file.declared_types, owner, c));
             Constant::new(constant, files).in_written(own.as_deref().unwrap_or(owner), file)
         }
         None => {
             let constant = Constant::new(name, files);
             let mut around = class.into_iter().flat_map(enclosing);
             let found = around.find_map(|path| constant.in_type(file, path, None));
-            found
-                .or_else(|| statically_imported(&constant, name, file))
-                .or_else(|| {
-                    // `qualify` has spelled out those that the file declares.
-                    let types = types.supertypes.keys().filter(|_| class.is_none());
-                    only(types.filter_map(|path| constant.inherited(file, path)))
-                })
+            found.or_else(|| statically_imported(&constant, name, file))
         }
     };
     found.unwrap_or(ConstantName::Undeclared)
@@ -230,7 +244,7 @@ fn types_named<'a>(
 /// Whether the field `name` of type `owner` can hold another value than the declared one.
 // ponytail: a field that is not private counts as changed if any Java file assigns a field of
 // its name on another object; compare the object's type if real projects need it.
-fn can_change(
+pub(super) fn can_change(
     name: &str,
     owner: &str,
     declaring: &TypedFileRecord,

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Constants are found through supertypes
-In routes, URLs and message destinations, a Java constant SHALL be looked up in the named type, then in its superclasses and interfaces. A constant that a type declares SHALL hide those of its supertypes, also if its value is not known. A private constant, and a package-private one of another package, SHALL NOT be inherited. A bare name SHALL be looked up in the types around it, innermost first, before static imports. A constant that several supertypes declare SHALL stay unknown.
+In routes, URLs and message destinations, a Java constant SHALL be looked up in the named type, then in its superclasses and interfaces. A constant that a type declares SHALL hide those of its supertypes, also if its value is not known. A private constant, and a package-private one of another package, SHALL NOT be inherited; the value of an inherited field that other code sets SHALL be unknown. A bare name in a route or URL SHALL be looked up in the types around it, innermost first, before static imports. A constant that several supertypes declare SHALL stay unknown.
 
 #### Scenario: Route prefix
 - **WHEN** a controller has `@RequestMapping(Child.P)`, `Child` extends `Paths` and `Paths.P` is `"/items"`
