@@ -16,7 +16,7 @@ use models::{
 
 use crate::{
     extraction::{
-        calls::{foreign_calls::Parents, object_types::declared_type},
+        calls::{object_types::declared_type, related_methods::Parents},
         constants::supertypes,
         type_imports::{TypeIndex, by_type, resolve},
         type_names::enclosing,
@@ -188,12 +188,8 @@ impl<'a> Targets<'a> {
                     call.arguments.iter().all(Option::is_some)
                         && types.eq(call.arguments.iter().copied())
                 };
-                methods
-                    .iter()
-                    .find(is_exact)
-                    .copied()
-                    .map(Some)
-                    .ok_or(Unsure)
+                let exact = methods.iter().find(is_exact);
+                exact.map(|method| Some(*method)).ok_or(Unsure)
             }
         }
     }

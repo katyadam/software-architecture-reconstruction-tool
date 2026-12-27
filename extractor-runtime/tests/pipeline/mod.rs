@@ -11,6 +11,7 @@ mod framework_endpoints;
 mod go_package_constants;
 mod go_router_forms;
 mod grpc_services;
+mod helper_targets;
 mod http_wrappers;
 mod identification;
 mod inline_url_helpers;

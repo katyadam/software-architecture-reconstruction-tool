@@ -216,7 +216,7 @@ pub(super) fn simple_name(callable: &Callable) -> &str {
 }
 
 /// The value of each of `parameters` in a call with `args`. `None` if they do not fit or are not
-/// known one by one, as with `*args`.
+/// known one by one, as those that only `*args` can pass.
 pub(super) fn passed(parameters: &[Parameter], args: &[Expr]) -> Option<Vec<Expr>> {
     let mut values: Vec<Option<Expr>> = vec![None; parameters.len()];
     let is_object = |at: usize, name: &str| at == 0 && matches!(name, "self" | "cls");
@@ -225,16 +225,22 @@ pub(super) fn passed(parameters: &[Parameter], args: &[Expr]) -> Option<Vec<Expr
     let mut positional = named
         .take_while(|(_, name)| !name.starts_with('*'))
         .filter(|(at, name)| !is_object(*at, name) && *name != "/");
+    let mut is_open = false;
     for arg in args {
         let (at, value) = match arg {
             Expr::StructLiteral { type_name, fields } if type_name.as_deref() == Some(KEYWORD) => {
                 let (name, value) = fields.first()?;
-                let is_other = |p: &Parameter| p.name.starts_with("**") && !name.is_empty();
+                let is_other = |p: &Parameter| p.name.starts_with("**");
                 match parameters.iter().position(|p| p.name == *name) {
+                    None if name.is_empty() => {
+                        is_open = true;
+                        continue;
+                    }
                     None if parameters.iter().any(is_other) => continue,
                     at => (at?, value),
                 }
             }
+            _ if is_open => return None,
             value => (positional.next()?.0, value),
         };
         values[at] = Some(value.clone());
@@ -245,6 +251,7 @@ pub(super) fn passed(parameters: &[Parameter], args: &[Expr]) -> Option<Vec<Expr
             None if is_object(at, &parameter.name) || is_marker(&parameter.name) => {
                 Some(Expr::Empty)
             }
+            None if is_open => None,
             None => {
                 let default = parameter.initial_value.as_ref()?;
                 let number = default.parse::<u64>().ok().map(|n| n.to_string());

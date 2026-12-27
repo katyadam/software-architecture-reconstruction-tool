@@ -96,7 +96,7 @@ impl<'a> FileEvaluation<'a> {
             captured: HashMap::new(),
             exact,
         };
-        evaluation.add_helpers(evaluation.evaluator.bound_helpers(file, files));
+        evaluation.add_helpers(evaluation.evaluator.bound_helpers(file, files, exact));
         let nested = file.callables.iter().flat_map(|c| &c.ast.nested);
         let captured = nested.map(|n| {
             let names = evaluation.captured_by(&n.hash, &evaluation.env, None);

@@ -1,4 +1,4 @@
-//! Calls that run no method of the project, although it has methods of that name.
+//! The methods that a call can run by its type, where it is not sure which one it is.
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,7 +7,7 @@ use statix::java::matcher::simple_name;
 
 use super::{
     object_types::declared_type,
-    targets::{Call, Targets, class_of, last_part, own_type},
+    targets::{Call, Method, Targets, class_of, last_part, own_type},
 };
 use crate::extraction::{type_imports::resolve, type_names::explicit_import};
 
@@ -24,33 +24,28 @@ pub(super) fn parents(files: &[TypedFileRecord]) -> Parents<'_> {
 }
 
 impl<'a> Targets<'a> {
-    /// Does the code show that `call`, written in `caller`, runs none of the methods with its name
-    /// and number of arguments? Only if its type is known and none of them is in that type, one
-    /// above or one below.
+    /// The methods with the name and number of arguments of `call`, written in `caller`, that are
+    /// in the type it needs, in one above or in one below. None: it runs something outside of the
+    /// project. `None` if the type is not known.
     // ponytail: compares simple names, so that a namesake of the type counts as the type.
-    pub fn is_foreign(&self, call: &Call, caller: &Callable) -> bool {
-        let Some(named) = self.by_name.get(call.name) else {
-            return false;
-        };
+    pub fn related(&self, call: &Call, caller: &Callable) -> Option<Vec<Method<'a>>> {
+        let named = self.by_name.get(call.name)?;
         if self.in_anonymous.contains(call.name) {
-            return false;
+            return None;
         }
         let mut files = self.files.iter();
-        let file = files.find(|f| f.file_path == caller.file_path);
-        let Some(types) = file.and_then(|file| self.types_of(call, caller, file)) else {
-            return false;
-        };
+        let file = files.find(|f| f.file_path == caller.file_path)?;
+        let types = self.types_of(call, caller, file)?;
         let above: HashSet<&str> = types.iter().flat_map(|name| self.above(name)).collect();
-        let mut named = named.iter().map(|(_, method)| &method.metadata);
-        !named.any(|method| {
-            let class = class_of(method);
-            method.parameters.len() == call.arguments.len()
-                && (above.contains(class)
-                    || self
-                        .above(class)
-                        .iter()
-                        .any(|t| types.iter().any(|own| own == t)))
-        })
+        let is_related = |class: &str| {
+            let is_below = |above: &&str| types.iter().any(|own| own == above);
+            above.contains(class) || self.above(class).iter().any(is_below)
+        };
+        let related = named.iter().copied().filter(|(_, method)| {
+            method.metadata.parameters.len() == call.arguments.len()
+                && is_related(class_of(&method.metadata))
+        });
+        Some(related.collect())
     }
 
     /// Simple names of the types that have the method; `None` if they are not sure.
@@ -76,7 +71,8 @@ impl<'a> Targets<'a> {
         let written = declared.unwrap_or_else(|| object.to_string());
         let raw = written.split('<').next().unwrap_or(&written);
         // Else it can be the name of a type parameter, or of a field of a superclass.
-        let is_known = resolve(raw, file, &self.index).is_some()
+        let is_known = !is_type && raw == "String"
+            || resolve(raw, file, &self.index).is_some()
             || match explicit_import(raw, &file.imports) {
                 // Not a constant of a type of the project.
                 Some(path) => {

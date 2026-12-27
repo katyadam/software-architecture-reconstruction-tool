@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use models::{
-    Callable, Import, Namespace, ParsedCallable, RestCall,
+    RestCall,
     ir::{ast::Expr, project::TypedFileRecord},
 };
 use statix::{
-    callees::Callees,
-    expr::{flatten_attr_to_dot_key, literals},
+    callees::only_bound,
+    expr::literals,
     python::{env_lookup::env_lookup_in, parser::parse_expression},
     strings::split_concat,
     symbolic::{AnalysisResult, is_none},
@@ -102,64 +102,13 @@ pub fn call_operands(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> Vec<(String, Expr)> {
-    let is_function = |c: &&ParsedCallable| matches!(c.metadata.namespace, Namespace::Module(_));
-    let callees = Callees {
-        own: file.callables.iter().filter(is_function).collect(),
-        files,
-        reaches: &|object, callee| is_visible(object, &callee.metadata, file, files),
-    };
     url_argument(call)
         .filter(|raw| raw.contains(['(', '%']))
         .and_then(parse_expression)
         .map(|url| bind_url(&url, &call.function_hash, file, files))
-        .map(|url| (URL.to_string(), callees.resolve(&as_text_calls(url))))
+        .map(|url| (URL.to_string(), only_bound(&as_text_calls(url))))
         .into_iter()
         .collect()
-}
-
-/// Is `callee` a method of the class `object`, or imported here, itself or with its module
-/// `object`?
-fn is_visible(
-    object: Option<&Expr>,
-    callee: &Callable,
-    file: &TypedFileRecord,
-    files: &[TypedFileRecord],
-) -> bool {
-    let name = match object {
-        None => callee
-            .name
-            .split('(')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_string(),
-        // `bind_url` binds those that are sure.
-        Some(Expr::Var(name)) if name == "self" || name == "cls" => return false,
-        Some(Expr::Var(name)) => name.clone(),
-        Some(Expr::Attr { object, field }) => flatten_attr_to_dot_key(object, field),
-        Some(_) => return false,
-    };
-    if callee.file_path == file.file_path {
-        return matches!(&callee.namespace, Namespace::Class(class) if *class == name);
-    }
-    // Services can have modules of the same name: the nearest one counts.
-    let nearness = |path: &str| {
-        let pairs = path.split('/').zip(file.file_path.split('/'));
-        pairs.take_while(|(a, b)| a == b).count()
-    };
-    let is_from = |import: &Import| {
-        let module = import.orig_module.trim_matches('.').replace('.', "/");
-        let module = match object.is_some() && !import.orig_name.is_empty() {
-            true => format!("{module}/{}", import.orig_name),
-            false => module,
-        };
-        let end = format!("/{}.py", module.trim_matches('/'));
-        let paths = files.iter().map(|f| f.file_path.as_str());
-        let named = paths.filter(|path| format!("/{path}").ends_with(&end));
-        named.max_by_key(|path| nearness(path)) == Some(callee.file_path.as_str())
-    };
-    let mut imports = file.imports.iter();
-    imports.any(|import| import.codeword == name && is_from(import))
 }
 
 /// `cache.get(key(n))` is no HTTP call.

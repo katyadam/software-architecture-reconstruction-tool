@@ -154,7 +154,7 @@ fn java_method_of_another_type_stays_out() {
     let expected = [
         "{base.text()}/a",
         "http://settings/b",
-        "{settings.name(1)}/c",
+        "http://settings/c",
         "http://own/d",
         "{value}http://own/e",
     ];
