@@ -21,9 +21,20 @@ pub fn starts_with_same_word(x: &str, y: &str) -> bool {
         && shares_word(x, y)
 }
 
-/// True unless the known text of two segments, one of them with a hole, shows that they differ:
+/// True if segment `x` of a call can stand at the last segment of `path`, the start of an endpoint
+/// path. A hole after a whole word can hold more path: `users{path}` for `users/all`.
+pub fn can_be_at(x: &str, path: &[&str]) -> bool {
+    let Some((last, before)) = path.split_last() else {
+        return false;
+    };
+    let word = x.split_once('{').map_or("", |(start, _)| start);
+    can_be_equal(x, last)
+        || word.ends_with(char::is_alphanumeric) && before.iter().any(|y| can_be_equal(word, y))
+}
+
+/// True unless the known text of two segments shows that they differ:
 /// `order-items-{a}` can be `order-items-5`, but not `order`, and `{a}.json` not `{b}.xml`.
-pub fn can_be_equal(x: &str, y: &str) -> bool {
+fn can_be_equal(x: &str, y: &str) -> bool {
     let known_ends = |seg| {
         let (start, end) = ends(seg);
         (known(start), known(end))
@@ -32,10 +43,11 @@ pub fn can_be_equal(x: &str, y: &str) -> bool {
     // Text of a segment without holes is all there is.
     let has_room =
         |seg, start: &str, end: &str| known(seg).is_empty() || seg.len() >= start.len() + end.len();
-    has_room(x, y1, y2)
+    let is_possible = has_room(x, y1, y2)
         && has_room(y, x1, x2)
         && x1.bytes().zip(y1.bytes()).all(is_same_letter)
-        && x2.bytes().rev().zip(y2.bytes().rev()).all(is_same_letter)
+        && x2.bytes().rev().zip(y2.bytes().rev()).all(is_same_letter);
+    is_possible || x.eq_ignore_ascii_case(y)
 }
 
 fn is_same_letter((a, b): (u8, u8)) -> bool {
@@ -77,7 +89,7 @@ fn is_version(seg: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::can_be_equal;
+    use super::{can_be_at, can_be_equal};
 
     #[test]
     fn known_text_tells_segments_apart() {
@@ -122,5 +134,15 @@ mod tests {
             assert!(can_be_equal(x, y), "{x} {y}");
             assert!(can_be_equal(y, x), "{y} {x}");
         }
+    }
+
+    #[test]
+    fn hole_after_a_word_can_hold_more_path() {
+        assert!(can_be_at("users{path}", &["users", "all"]));
+        assert!(can_be_at("v1{path}", &["{version}", "users", "all"]));
+        assert!(!can_be_at("users{path}", &["orders", "all"]));
+        // A `-` before the hole: the segment goes on.
+        assert!(!can_be_at("order-{a}", &["{tenant}", "stock"]));
+        assert!(!can_be_at("users", &["users", "all-{x}"]));
     }
 }

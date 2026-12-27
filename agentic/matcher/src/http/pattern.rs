@@ -20,5 +20,5 @@ fn covers_segments(pattern: &str, mut s: Vec<&str>) -> bool {
     {
         s.truncate(c.len());
     }
-    unifies(&c, &s) && has_evidence(&c, &s, false)
+    c.len() == s.len() && unifies(&c, &s) && has_evidence(&c, &s, false)
 }

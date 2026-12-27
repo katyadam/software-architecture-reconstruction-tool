@@ -15,7 +15,7 @@ use models::path_variables::fits_unknown_better;
 
 use crate::services::Services;
 pub use pattern::covers;
-use segments::{has_evidence, has_first, has_word_evidence, is_var, literals, match_tag, segments};
+use segments::{has_evidence, has_word_evidence, is_var, literals, match_tag, segments, unifies};
 
 /// How a candidate was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -62,6 +62,7 @@ pub fn candidates<'a>(
     let (scope, host_known) = scope(call, target, endpoints, services);
     let c = segments(target);
     let leading_hole = !target.contains("://") && c.first().is_some_and(|s| is_var(s));
+    let is_rooted = leading_hole && target.starts_with('/');
 
     // One endpoint per handler: several applications can serve it.
     let mut bare_seen = BTreeSet::new();
@@ -77,7 +78,8 @@ pub fn candidates<'a>(
             };
             let (tag, s, is_bare) = forms.into_iter().find_map(|(s, is_bare)| {
                 let s = s?;
-                if leading_hole && target.starts_with('/') && !has_first(&c, &s) {
+                // `/order-items-{a}/lines` starts with a word, not with the base url.
+                if is_rooted && s.len() >= c.len() && !unifies(&c, &s) {
                     return None;
                 }
                 Some((match_tag(&c, &s, leading_hole, host_known)?, s, is_bare))

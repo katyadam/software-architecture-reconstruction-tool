@@ -12,6 +12,8 @@ fn literal_without_the_known_text_is_no_match() {
         ("{url}/shop/order-items-{a}/lines", "/shop/order/lines"),
         ("/order-items-{a}/lines", "/order/lines"),
         ("/order-items-{a}/lines", "/v3/order/lines"),
+        ("{url}/order-items-{a}/lines", "/{tenant}/order/lines"),
+        ("{url}/shop{path}/lines", "/stock/orders/lines"),
     ] {
         assert!(!reached_by_path(target, uri), "{target} {uri}");
     }
@@ -31,6 +33,9 @@ fn segment_that_can_be_equal_is_a_match() {
         ("/order-items-{a}/lines", "/lines"),
         ("/users{path}/lines", "/users/all/lines"),
         ("/users{path}/lines", "/v3/users/all/lines"),
+        ("{url}/shop{path}/lines", "/shop/orders/lines"),
+        ("{url}/shop{path}/lines", "/shop/orders/all/lines"),
+        ("{url}/v1{path}/lines", "/app/{version}/orders/lines"),
     ] {
         assert!(reached_by_path(target, uri), "{target} {uri}");
     }

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use models::path_words::{can_be_equal, shares_word, starts_with_same_word};
+use models::path_words::{can_be_at, shares_word, starts_with_same_word};
 
 use super::MatchTag;
 
@@ -19,7 +19,7 @@ pub(super) fn match_tag(
         } else {
             Some(MatchTag::Exact)
         }
-    } else if (leading_hole && s.len() + 1 >= c.len() && unifies(&c[1..], tail(s, c.len() - 1)))
+    } else if (leading_hole && unifies(&c[1..], s))
         // Lost router prefix, e.g. `app.mount("/v3")`.
         || (host_known && s.len() < c.len() && unifies(tail(c, s.len()), s))
     {
@@ -27,13 +27,6 @@ pub(super) fn match_tag(
     } else {
         None
     }
-}
-
-/// False if no segment of `s` can be the first of `c`, in a path that starts with it:
-/// `/order-items-{a}/lines` is not `/order/lines`. Its hole can hold more path.
-pub(super) fn has_first(c: &[&str], s: &[&str]) -> bool {
-    let extra = s.len().checked_sub(c.len());
-    extra.is_none_or(|n| s[..=n].iter().any(|x| can_be_equal(c[0], x)))
 }
 
 /// True when some aligned position is literal on both sides; `{a}/{b}` unifies with anything.
@@ -68,11 +61,15 @@ pub(super) fn is_var(seg: &str) -> bool {
     seg.contains('{') || seg.starts_with(':') || seg == "*" || seg == "**"
 }
 
-pub(super) fn unifies(a: &[&str], b: &[&str]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|(x, y)| x == y || (is_var(x) || is_var(y)) && can_be_equal(x, y))
+/// True when `a` can be the end of path `s`.
+pub(super) fn unifies(a: &[&str], s: &[&str]) -> bool {
+    let Some(start) = s.len().checked_sub(a.len()) else {
+        return false;
+    };
+    a.iter().zip(start..).all(|(x, i)| {
+        let y = &s[i];
+        x == y || (is_var(x) || is_var(y)) && can_be_at(x, &s[..=i])
+    })
 }
 
 pub(super) fn tail<'s, 'a>(segs: &'s [&'a str], n: usize) -> &'s [&'a str] {
