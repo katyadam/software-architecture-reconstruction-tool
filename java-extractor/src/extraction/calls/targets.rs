@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Declaring file and path of a type there.
-type Type<'a> = (&'a TypedFileRecord, &'a str);
+pub(crate) type Type<'a> = (&'a TypedFileRecord, &'a str);
 
 pub(crate) type Method<'a> = (&'a TypedFileRecord, &'a ParsedCallable);
 

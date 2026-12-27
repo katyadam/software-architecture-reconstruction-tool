@@ -301,7 +301,7 @@ fn inheriting_the_field_itself_does_not_hide_it() {
     }
 }
 
-/// The body of an enum constant inherits from the enum, whose own field comes first.
+/// The body of an enum constant inherits from the enum: its own field, else that of its interface.
 #[test]
 fn enum_constant_body_sees_the_field_of_the_enum() {
     let marker = r#"package p; interface Marker { String base = "http://marker"; }"#;
@@ -316,7 +316,7 @@ fn enum_constant_body_sees_the_field_of_the_enum() {
             r#"static String base = "http://enum";"#,
             "http://enum/items",
         ),
-        ("", "{base}/items"),
+        ("", "http://marker/items"),
     ] {
         let code = code(field);
         let got = targets(&[("svc/Client.java", &code), ("svc/Marker.java", marker)]);

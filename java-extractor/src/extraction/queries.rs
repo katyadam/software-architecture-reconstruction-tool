@@ -53,6 +53,10 @@ pub const IMPORTS_QUERY: &str = r#"
 	(scoped_identifier) @import.scoped
     (asterisk)? @import.asterisk
 )
+(import_declaration
+	(identifier) @import.scoped
+    (asterisk) @import.asterisk
+)
 "#;
 
 pub const ENDPOINTS_QUERY: &str = r#"

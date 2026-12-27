@@ -162,7 +162,9 @@ pub(crate) fn is_local(name: &str, edge: &MessageEdge, file: &TypedFileRecord) -
         roots.contains(&key.variable_name.as_str())
             && matches!(&key.scope, Scope::Function(name) if *name == edge.function_name)
     };
+    let bound = file.declared_types.bound.get(&edge.function_hash);
     file.assignments.keys().any(assigned)
+        || bound.is_some_and(|names| roots.iter().any(|root| names.contains(*root)))
         || file.callables.iter().any(|c| {
             c.metadata.hash == edge.function_hash
                 && c.metadata

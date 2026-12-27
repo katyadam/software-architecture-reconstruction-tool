@@ -3,11 +3,14 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use models::{Endpoint, Import, RouteFact, Scope, ir::syntax::DeclaredTypes};
+use models::{
+    Endpoint, Import, RouteFact, Scope,
+    ir::{language::Language, project::TypedFileRecord, syntax::DeclaredTypes},
+};
 use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::extraction::{
-    constants::qualify,
+    constants::{qualify, qualify_inherited},
     endpoints::{
         annotations::{
             distinct_capped, get_annotations_from_modifiers, is_named, is_subresource_locator,
@@ -187,6 +190,22 @@ pub fn qualify_own_constants(
                 *prefix = qualify(prefix, parent, types)
             }
             RouteFact::AttachModule { .. } | RouteFact::Own { .. } => {}
+        }
+    }
+}
+
+/// The same for inherited names in the paths of methods, once all files are known. An annotation
+/// on a class does not see what the class inherits.
+pub fn qualify_inherited_constants(files: &mut [TypedFileRecord]) {
+    for i in 0..files.len() {
+        if files[i].language == Language::Java {
+            let mut endpoints = std::mem::take(&mut files[i].endpoints);
+            for e in &mut endpoints {
+                if let (Some(expr), Some(declaring)) = (&mut e.uri_expr, &e.declaring_type) {
+                    *expr = qualify_inherited(expr, declaring, &files[i], files);
+                }
+            }
+            files[i].endpoints = endpoints;
         }
     }
 }

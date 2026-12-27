@@ -17,7 +17,7 @@ use crate::extraction::{
     endpoints::{
         declaring_type::declared_types,
         file_endpoints,
-        route_facts::{qualify_own_constants, route_facts},
+        route_facts::{qualify_inherited_constants, qualify_own_constants, route_facts},
     },
     entities::extractor::EntitiesExtractor,
     extractor::Extractor,
@@ -44,7 +44,9 @@ mod fields;
 pub mod gateway_routes;
 mod generated_constructors;
 pub mod imports;
+mod inherited_constants;
 mod initializers;
+pub(crate) mod injected_beans;
 pub mod message_edges;
 pub mod objects;
 pub mod properties;
@@ -167,6 +169,7 @@ fn with_bodies(callables: Vec<Callable>, tree: &Tree, code: &str) -> Vec<ParsedC
 /// Takes all files: a receiver's type can be declared in another one.
 pub fn identify(files: &mut [TypedFileRecord]) {
     message_edges::grpc_names::resolve(files);
+    qualify_inherited_constants(files);
     let java: Vec<&TypedFileRecord> = files
         .iter()
         .filter(|f| f.language == Language::Java)
