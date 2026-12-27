@@ -267,7 +267,7 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: python_uris::generate_target_uris,
     call_operands: python_uris::call_operands,
     open_method: method_argument::open_method,
-    bound_helpers: python_bind_helpers,
+    bound_helpers: |file, files, _| python_bind_helpers(file, files),
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
     is_composed: python_destinations::is_composed,
     bound_destination: |source, (_, hash), file, files| {

@@ -124,6 +124,17 @@ pub struct DeclaredClass {
     /// Name -> hash of each definition in the body of the class, empty for one that is no plain
     /// method.
     pub methods: BTreeMap<String, Vec<String>>,
+    /// Name -> hash of the method that a read of the attribute runs, `@property`. Empty if that
+    /// does not tell the value.
+    pub properties: BTreeMap<String, String>,
+    /// The methods and properties that only a subclass gives a value, and whether the code says so:
+    /// an empty body can also be the whole method.
+    pub abstract_methods: BTreeMap<String, bool>,
+    /// The properties, and the methods called on `self`, of the class and its bases that a
+    /// subclass of one of them replaces. Known from Pass 2 on.
+    pub replaced: BTreeSet<String>,
+    /// Is it a base of a class outside of tests? Known from Pass 2 on.
+    pub is_extended: bool,
     /// The variables that the body of the class sets, in that order, with the source of the
     /// value, empty for one that is not a plain assignment.
     pub variables: Vec<(String, String)>,

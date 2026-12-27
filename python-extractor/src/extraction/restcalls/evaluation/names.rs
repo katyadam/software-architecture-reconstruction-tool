@@ -147,18 +147,22 @@ impl<'a> Names<'a> {
         class: Class<'a>,
         files: &'a [TypedFileRecord],
     ) -> impl Iterator<Item = Class<'a>> {
-        let lineages = self.lineages.get_or_init(|| {
+        let derived = self.lineages(files).iter().filter(move |lineage| {
+            !is_same(lineage[0], class) && lineage.iter().any(|base| is_same(*base, class))
+        });
+        derived.map(|lineage| lineage[0])
+    }
+
+    /// The lineage of each class in `files`, those of the names, that has a base.
+    pub fn lineages(&self, files: &'a [TypedFileRecord]) -> &[Vec<Class<'a>>] {
+        self.lineages.get_or_init(|| {
             let classes = files.iter().flat_map(|file| {
                 let declared = file.declared_types.classes.iter();
                 let derived = declared.filter(|(_, declared)| !declared.bases.is_empty());
                 derived.map(move |(name, _)| (file, name.as_str()))
             });
             classes.map(|class| self.lineage(class)).collect()
-        });
-        let derived = lineages.iter().filter(move |lineage| {
-            !is_same(lineage[0], class) && lineage.iter().any(|base| is_same(*base, class))
-        });
-        derived.map(|lineage| lineage[0])
+        })
     }
 
     /// The class that `file` calls `written`.

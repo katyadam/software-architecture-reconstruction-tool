@@ -48,15 +48,20 @@ impl<'a> Helper<'a> {
 }
 
 impl<'a> Names<'a> {
-    /// What `super().name()` runs. In an inherited helper, it depends on all bases of the object.
+    /// What `super().name()` runs. In a helper that a class with several bases inherits, it
+    /// depends on all of them.
     fn inherited(&self, name: &str, scope: &Scope<'a>) -> Option<Helper<'a>> {
-        let (file, class) = scope.class?;
-        let declared = file.declared_types.classes.get(class)?;
-        let is_own = |helper: &ParsedCallable| declared.has_method(&helper.metadata.hash);
-        if !scope.helper.is_none_or(is_own) {
-            return None;
-        }
-        let ((file, _), callable) = self.super_method_of((file, class), name)?;
+        let mut lineage = self.lineage(scope.class?).into_iter();
+        let mut is_single = true;
+        let declaring = lineage.find(|(file, class)| {
+            let declared = &file.declared_types.classes[*class];
+            let is_own = |helper: &ParsedCallable| declared.has_method(&helper.metadata.hash);
+            let is_found = scope.helper.is_none_or(is_own);
+            is_single &= is_found || declared.bases.len() == 1;
+            is_found
+        });
+        let declaring = declaring.filter(|_| is_single)?;
+        let ((file, _), callable) = self.super_method_of(declaring, name)?;
         Some(Helper {
             file,
             class: scope.class,

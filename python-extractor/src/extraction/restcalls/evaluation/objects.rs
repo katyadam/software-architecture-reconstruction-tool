@@ -157,10 +157,7 @@ impl<'a> Finder<'a, '_> {
             .filter(|c| self.values.runs(*c, method))
             .collect();
         classes.push(class);
-        // An abstract class: nobody makes it, but its subclasses.
-        classes.retain(|c| {
-            !self.objects.makers(*c).is_empty() || self.objects.subclasses(*c).is_empty()
-        });
+        self.objects.retain_existing(&mut classes);
         if classes.is_empty() {
             classes.push(class);
         }

@@ -10,6 +10,7 @@ use crate::{
     expr::CONCAT_CALL,
     helper_text::{FILL_CALL, JOIN_CALL, has_hole},
     or_value::{IF_CALL, OR_CALL, UNSET_CALL, is_flag_text},
+    python::own_class::{OF_CLASS_CALL, ON_CLASS_CALL},
     visitor::Visitor,
 };
 
@@ -36,6 +37,14 @@ impl<'a> SymbolicEvaluator<'a> {
         }
         if name == IF_CALL {
             return Ok(Some((Some("String".to_string()), self.visit_either(args))));
+        }
+        if let (OF_CLASS_CALL, [class, call]) = (name, args) {
+            let value = self.visit_of_class(class, call);
+            return Ok(Some((Some("String".to_string()), value)));
+        }
+        if name == ON_CLASS_CALL {
+            let value = self.visit_on_class(args);
+            return Ok(Some((Some("String".to_string()), value)));
         }
         if name == CONCAT_CALL {
             return Ok(Some((
@@ -72,7 +81,7 @@ impl<'a> SymbolicEvaluator<'a> {
     }
 
     /// Values and types of the arguments of a call; those that can't be evaluated are unknown.
-    pub(super) fn visit_args(&mut self, args: &[Expr]) -> (Vec<Expr>, Vec<VarType>) {
+    pub(crate) fn visit_args(&mut self, args: &[Expr]) -> (Vec<Expr>, Vec<VarType>) {
         let mut evaluated_args = Vec::new();
         let mut arg_types = Vec::new();
         for arg in args {
@@ -98,7 +107,7 @@ impl<'a> SymbolicEvaluator<'a> {
     }
 
     /// Value of a call of `name` that runs `parsed_callable`, whose key is `m_name`.
-    pub(super) fn run_callee(
+    pub(crate) fn run_callee(
         &self,
         name: &str,
         m_name: String,

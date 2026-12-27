@@ -25,14 +25,10 @@ pub(super) struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// Classes with textually equal methods share the hash: the call can be in either.
     pub(super) fn of_caller(file: &'a TypedFileRecord, hash: &str) -> Self {
-        let classes = file.declared_types.classes.iter();
-        let mut owners = classes.filter(|(_, class)| class.has_method(hash));
-        let owner = owners.next().filter(|_| owners.next().is_none());
         Self {
             file,
-            class: owner.map(|(name, _)| (file, name.as_str())),
+            class: own_class(file, hash),
             helper: None,
             caller: file,
         }
@@ -139,6 +135,34 @@ impl<'a> Scope<'a> {
             None => format!("{{{name}}}"),
         }
     }
+}
+
+/// The class of `self` in the function `hash`, also in one inside a method. Classes with
+/// textually equal methods share the hash: the call can be in either.
+fn own_class<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<Class<'a>> {
+    let owner_of = |hash: &str| {
+        let classes = file.declared_types.classes.iter();
+        let mut owners = classes.filter(|(_, class)| class.has_method(hash));
+        let owner = owners.next()?;
+        let is_only = owners.next().is_none();
+        is_only.then_some((file, owner.0.as_str()))
+    };
+    let own = owner_of(hash);
+    if own.is_some() || file.declared_types.classes.is_empty() {
+        return own;
+    }
+    let mut callables = file.callables.iter();
+    let inner = callables.find(|c| c.metadata.hash == hash)?;
+    let mut parameters = inner.metadata.parameters.iter();
+    if parameters.any(|p| matches!(&p.name[..], "self" | "cls")) {
+        return None;
+    }
+    let around = file.callables.iter();
+    let around = around.filter(|outer| outer.ast.nested.iter().any(|n| n.hash == hash));
+    let mut owners = around.map(|outer| own_class(file, &outer.metadata.hash));
+    let owner = owners.next()??;
+    let is_same = |other: Option<Class<'a>>| other.is_some_and(|other| is_same(other, owner));
+    owners.all(is_same).then_some(owner)
 }
 
 /// The code of the module itself.

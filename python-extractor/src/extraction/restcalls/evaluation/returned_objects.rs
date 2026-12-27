@@ -10,6 +10,7 @@ use statix::{
 };
 
 use super::{
+    class_calls::run_for,
     helpers::{Helper, KEY, is_self, simple_name},
     names::{Class, Names, is_same},
     object_arguments::{OBJECT, attributes_as},
@@ -97,6 +98,7 @@ impl<'a> Names<'a> {
     }
 
     fn runs_in(&self, call: &Expr, scope: &Scope<'a>, left: usize) -> Vec<Helper<'a>> {
+        let call = run_for(call, scope);
         let (names, own) = match call {
             Expr::Call { name, .. } if name.starts_with(KEY) => {
                 let helper = self.helper_of(name).map(|h| self.for_class(h, scope));
@@ -203,6 +205,7 @@ impl<'a> Values<'a, '_> {
             results.cut();
             return None;
         };
+        let call = run_for(call, scope);
         let runs = self.names.runs_of(call, scope);
         let objects = runs.iter().map(|helper| {
             let object = self.returned_from(helper, scope, call, names, left);
@@ -325,7 +328,7 @@ fn one_of(left: Expr, right: Expr) -> Expr {
 }
 
 /// What `stmts` return, each with a byte of its statement.
-fn returns(stmts: &[Stmt]) -> Vec<(&Expr, u32)> {
+pub(super) fn returns(stmts: &[Stmt]) -> Vec<(&Expr, u32)> {
     let (mut found, mut at) = (Vec::new(), 0);
     for stmt in stmts {
         match stmt {

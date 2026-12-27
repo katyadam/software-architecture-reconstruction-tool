@@ -9,7 +9,11 @@ use statix::{
 };
 use tree_sitter::Node;
 
-use super::{attributes::mark_assigned, environment::environment_of};
+use super::{
+    attributes::mark_assigned,
+    environment::environment_of,
+    method_kinds::{abstract_kind, is_fed_by, is_property},
+};
 
 pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
     let mut types = DeclaredTypes {
@@ -42,14 +46,12 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
         for member in body.map(named_operands).unwrap_or_default() {
             let method = member.child_by_field_name("definition").unwrap_or(member);
             if let Some(name) = name_of(method, "function_definition", code) {
+                let hash = hash_text(&code[method.byte_range()]);
+                mark_kind(class, name, member, code);
                 let hashes = class.methods.entry(name.to_string()).or_default();
-                hashes.push(hash_text(&code[method.byte_range()]));
+                hashes.push(hash);
             } else {
-                class.variables.extend(variables_in(member, code));
-                // `find = other` and methods in an `if`: no definition that is known to count.
-                for name in names_in(member, code) {
-                    class.methods.entry(name).or_default().push(String::new());
-                }
+                add_variables(class, member, code);
             }
         }
         if is_second {
@@ -61,6 +63,60 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
         }
     }
     classes
+}
+
+/// Adds what `statement`, no definition of a method, sets in the body of the class.
+fn add_variables(class: &mut DeclaredClass, statement: Node, code: &str) {
+    let variables = variables_in(statement, code);
+    let is_plain = variables.iter().any(|(_, source)| !source.is_empty());
+    // `find = other` and methods in an `if`: no definition that is known to count.
+    let names = match is_plain {
+        true => variables.iter().map(|(name, _)| name.clone()).collect(),
+        false if is_annotation(statement) => vec![],
+        false => names_in(statement, code),
+    };
+    for name in names {
+        if let Some(hash) = class.properties.get_mut(&name) {
+            hash.clear();
+        }
+        class.methods.entry(name).or_default().push(String::new());
+    }
+    class.variables.extend(variables);
+}
+
+/// Notes if the method `name` is a property, or abstract.
+fn mark_kind(class: &mut DeclaredClass, name: &str, member: Node, code: &str) {
+    let method = member.child_by_field_name("definition").unwrap_or(member);
+    let source = &code[method.byte_range()];
+    if is_property(member, code) {
+        // Of two classes of the same name, no one knows which one counts.
+        let is_first = !class.methods.contains_key(name);
+        let hash = if is_first {
+            hash_text(source)
+        } else {
+            String::new()
+        };
+        class.properties.insert(name.to_string(), hash);
+    } else if let Some(hash) = class.properties.get_mut(name) {
+        let mut before =
+            std::iter::successors(member.prev_named_sibling(), Node::prev_named_sibling);
+        let getter = before.find(|other| {
+            let method = other.child_by_field_name("definition").unwrap_or(*other);
+            hash_text(&code[method.byte_range()]) == *hash
+        });
+        if getter.is_none_or(|getter| is_fed_by(&code[getter.byte_range()], member, code)) {
+            hash.clear();
+        }
+    }
+    if let Some(is_said) = abstract_kind(member, method, code) {
+        class.abstract_methods.insert(name.to_string(), is_said);
+    }
+}
+
+/// Is `statement` only `x: str`, which sets nothing?
+fn is_annotation(statement: Node) -> bool {
+    let assignment = statement.named_child(0);
+    assignment.is_some_and(|a| a.kind() == "assignment" && a.child_by_field_name("right").is_none())
 }
 
 /// The variables that a statement in the body of a class sets, with their source.

@@ -1,5 +1,6 @@
 pub mod assignment;
 mod class_body;
+mod class_calls;
 mod generated_constructors;
 pub mod helper_calls;
 mod helpers;
@@ -15,7 +16,9 @@ mod object_arguments;
 pub mod object_index;
 mod object_values;
 pub mod objects;
+pub mod overrides;
 pub(crate) mod passed_fields;
+mod properties;
 mod results;
 mod returned_objects;
 mod scope;

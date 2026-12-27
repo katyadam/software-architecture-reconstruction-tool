@@ -17,6 +17,7 @@ use super::{
     maker_arguments::Passed,
     names::{Class, ClassId, Names, is_same},
     object_values::Made,
+    overrides::has_replaced,
     scope::Scope,
 };
 
@@ -83,12 +84,6 @@ impl<'a> Objects<'a> {
             .clone()
     }
 
-    /// All files, but tests only for a class of a test: they say nothing about the running system.
-    fn files_beside(&self, class: Class<'a>) -> impl Iterator<Item = &'a TypedFileRecord> {
-        let is_beside = is_beside(class);
-        self.files.iter().filter(move |file| is_beside(file))
-    }
-
     /// The calls that make an object of `class`.
     pub(super) fn makers(&self, class: Class<'a>) -> Rc<Vec<Maker<'a>>> {
         let (file, name) = class;
@@ -99,19 +94,29 @@ impl<'a> Objects<'a> {
             .clone()
     }
 
+    /// Drops those of `classes`, one and its subclasses, that there is probably no object of.
+    pub(super) fn retain_existing(&self, classes: &mut Vec<Class<'a>>) {
+        let is_made = |class: &Class<'a>| !self.makers(*class).is_empty();
+        let is_parent = |class: &Class<'a>| !self.subclasses(*class).is_empty();
+        // A framework can make a class that has no subclass, but nobody an abstract one.
+        let is_complete =
+            |class: &Class<'a>| has_replaced(*class) && self.names.is_complete(*class);
+        let is_any_made = classes.iter().any(is_made);
+        classes.retain(|c| !is_parent(c) || is_made(c) || !is_any_made && is_complete(c));
+    }
+
     /// The calls that run the function of `scope`, each with the class of its object.
     pub(super) fn callers(&self, scope: &Scope<'a>) -> Vec<(Maker<'a>, Option<Class<'a>>)> {
         let Some(function) = scope.helper else {
             return vec![];
         };
-        let calls = self.calls.get_or_init(|| calls_by_name(self.files));
-        let calls = calls.get(simple_name(&function.metadata)).into_iter();
         let is_beside = is_beside((scope.file, ""));
-        let calls = calls.flatten().filter(|(file, _)| is_beside(file));
+        let calls = self.calls_of(simple_name(&function.metadata));
+        let calls = calls.filter(|(file, _)| is_beside(file));
         let callers = calls.flat_map(|(file, call)| {
             let runs = self.runs(file, &call.metadata).into_iter();
             let runs = runs.filter(|helper| std::ptr::eq(helper.callable, function));
-            runs.map(|helper| ((*file, *call), helper.class))
+            runs.map(move |helper| ((file, call), helper.class))
         });
         callers.collect()
     }
@@ -139,30 +144,29 @@ impl<'a> Objects<'a> {
     }
 
     fn find_makers(&self, class: Class<'a>) -> Vec<Maker<'a>> {
-        let (_, name) = class;
-        let calls = self.files_beside(class).flat_map(|file| {
-            let aliases = file.imports.iter().filter(|i| i.orig_name == name);
-            let aliases: Vec<_> = aliases.map(|i| i.codeword.as_str()).collect();
-            let makes = move |call: &&ParsedCallStatement| {
-                let call = &call.metadata;
-                let called = call.function_name.as_str();
-                if called == "cls" {
-                    let around = call.enclosing_class_name.as_deref();
-                    // Also a method that `class` inherits.
-                    let mut lineage = self.names.lineage(class).into_iter();
-                    return around.is_some_and(|c| lineage.any(|own| is_same(own, (file, c))));
-                }
-                let last = called.rsplit('.').next().unwrap_or(called);
-                (last == name || aliases.contains(&called))
-                    && self
-                        .names
-                        .class(file, called)
-                        .is_some_and(|c| is_same(c, class))
-            };
-            let calls = file.call_statements.iter().filter(makes);
-            calls.map(move |call| (file, call))
-        });
-        calls.collect()
+        let is_beside = is_beside(class);
+        let calls = self.calls_of(class.1).chain(self.calls_of("cls"));
+        let makes = |(file, call): &Maker<'a>| {
+            let call = &call.metadata;
+            if call.function_name == "cls" {
+                let around = call.enclosing_class_name.as_deref();
+                // Also a method that `class` inherits.
+                let mut lineage = self.names.lineage(class).into_iter();
+                return around.is_some_and(|c| lineage.any(|own| is_same(own, (file, c))));
+            }
+            let made = self.names.class(file, &call.function_name);
+            made.is_some_and(|c| is_same(c, class))
+        };
+        calls
+            .filter(|(file, _)| is_beside(file))
+            .filter(makes)
+            .collect()
+    }
+
+    /// The calls of all functions with this `name` where they are declared.
+    fn calls_of(&self, name: &str) -> impl Iterator<Item = Maker<'a>> {
+        let calls = self.calls.get_or_init(|| calls_by_name(self.files));
+        calls.get(name).into_iter().flatten().copied()
     }
 }
 
@@ -204,7 +208,7 @@ fn calls_by_name(files: &[TypedFileRecord]) -> Calls<'_> {
     calls
 }
 
-/// See [`Objects::files_beside`].
+/// All files, but tests only for a class of a test: they say nothing about the running system.
 fn is_beside((declaring, _): Class<'_>) -> impl Fn(&TypedFileRecord) -> bool {
     let is_test = |file: &TypedFileRecord| file.language.is_test_path(&file.file_path);
     let with_tests = is_test(declaring);
