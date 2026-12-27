@@ -75,6 +75,13 @@ If a request in a file under no base directory gets a value from the callers of 
 - **WHEN** `theta` calls only `fetch(v.url)`
 - **THEN** `theta` keeps the unresolved target and gets no edge from the other callers
 
+### Requirement: Star imports of shared Python code
+A service SHALL own the shared modules of the names that its files use from a star import, also if a package gives them with star imports of its own, and each module other than a package that it has a star import of. It SHALL NOT own a module only because the package also exports names of it.
+
+#### Scenario: Facade
+- **WHEN** `common/__init__.py` has star imports of `api` and `bill`, and a file of `alpha` has `from common import *` and uses a name of `api` only
+- **THEN** `alpha` owns `common/api.py` and not `common/bill.py`
+
 ### Requirement: The only implementation of an injected interface counts as used
 If a Java class that the framework makes an object of has a field without a value whose type is a project type, the agentic tool SHALL treat the only bean below that type as imported by the class. It SHALL NOT do so if another class that is not test code can be that object, if a method returns the type or one below it, if the framework implements the type itself, if other code of the class sets the field, or if the bean depends on a condition or profile. The implementations of other services SHALL NOT count. The `cli` SHALL NOT attribute such a bean.
 

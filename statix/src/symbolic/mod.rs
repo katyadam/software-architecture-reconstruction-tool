@@ -4,6 +4,7 @@ mod branches;
 mod calls;
 mod evaluation;
 mod expressions;
+mod names;
 mod values;
 mod visitor;
 
@@ -19,8 +20,10 @@ use crate::{call_site::Ends, callables::CallableLookup, matcher::CallableMatcher
 
 pub use branches::has_effect;
 pub use calls::is_own_field;
+use names::Names;
 pub(crate) use values::{each_concat, one_of};
 pub use values::{has_text, is_none, leaves};
+pub(crate) use visitor::is_name;
 
 pub type VarName = String;
 
@@ -34,6 +37,17 @@ pub struct AnalysisResult {
     pub final_env: Env,
 }
 
+impl AnalysisResult {
+    /// The result for a function that started with `env`, from what it changed.
+    pub fn after(self, mut env: Env) -> Self {
+        env.extend(self.final_env);
+        Self {
+            final_env: env,
+            ..self
+        }
+    }
+}
+
 pub struct AnalysisContext<'a> {
     pub callables_map: &'a dyn CallableLookup,
     pub matcher: Arc<dyn CallableMatcher>,
@@ -42,12 +56,16 @@ pub struct AnalysisContext<'a> {
     /// Only values that are known: none for calls that no extractor bound and for names that
     /// unread code binds, and for a parameter only its text default.
     pub exact: bool,
+    /// Does `a or b` also have an unknown value if `a` is not known, not only that of `b`?
+    pub keeps_unset: bool,
     /// Of a method without partial values only the last `return` counts: for names that can hold
     /// one value.
     pub last_return: bool,
     /// A name without a value, one that unread code binds, and a call that no extractor bound are
     /// unknown and do not fail the function.
     pub tolerant: bool,
+    /// Where no deployment was read, an environment lookup has the default in the code.
+    pub env_defaults: bool,
     /// Bound helpers that can still be evaluated: methods that call each other can have very many paths.
     helpers_left: Cell<usize>,
 }
@@ -62,15 +80,17 @@ impl<'a> AnalysisContext<'a> {
             matcher,
             deployed: None,
             exact: false,
+            keeps_unset: false,
             last_return: false,
             tolerant: false,
+            env_defaults: false,
             helpers_left: Cell::new(MAX_HELPERS),
         }
     }
 }
 
 pub struct SymbolicEvaluator<'a> {
-    pub env: Env,
+    pub(crate) env: Names<'a>,
     pub ctx: &'a AnalysisContext<'a>,
     pub visited: HashSet<String>,
     /// The method, unless it is one of another object or class: those are found by name alone,
@@ -83,7 +103,7 @@ pub struct SymbolicEvaluator<'a> {
     /// is dropped. `None` for the method of the call, its variables are read at the end.
     ends: Option<Ends>,
     /// The extractor gave the holes of this method their values; those left are of the caller.
-    has_foreign_holes: bool,
+    pub(crate) has_foreign_holes: bool,
 }
 
 // TODO: Should also take class fields to environment!
@@ -91,9 +111,9 @@ pub struct SymbolicEvaluator<'a> {
 // Or getting the same type of error when assigning to a class field variable
 
 impl<'a> SymbolicEvaluator<'a> {
-    pub fn new(env: Env, ctx: &'a AnalysisContext<'a>) -> Self {
+    pub fn new(env: &'a Env, ctx: &'a AnalysisContext<'a>) -> Self {
         Self {
-            env,
+            env: Names::after(env),
             ctx,
             visited: HashSet::new(),
             own: None,

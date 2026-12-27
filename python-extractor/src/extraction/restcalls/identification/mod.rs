@@ -11,5 +11,7 @@ const HTTP_METHODS: &[&str] = &[
     "patch_stream_response",
 ];
 pub mod method_call;
+pub mod module_level;
+pub(crate) mod request;
 pub mod strategy;
 pub mod urllib;

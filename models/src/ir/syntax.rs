@@ -50,12 +50,13 @@ pub struct DeclaredTypes {
     /// Dotted type path -> types it extends or implements, as written. Java only.
     pub supertypes: BTreeMap<String, Vec<String>>,
     /// Simple names in the file that can denote a type, declared here or not. Go: only
-    /// declared ones.
+    /// declared ones. Python: only the names that a file with a star import uses.
     pub mentioned: BTreeSet<String>,
     /// Go: variables the file assigns or takes the address of, as written.
     /// Java: fields declared here (`Outer.field`) whose declaration does not give their value,
     /// and the bare name of each field of another object or type that the file assigns.
-    /// Python: only those bare names, and each module variable that a function binds as `global x`.
+    /// Python: only those bare names, `global x` for a module variable that a function binds, and
+    /// `module x` for a class or an import of the module itself.
     pub assigned: BTreeSet<String>,
     /// Fields declared here (`Outer.field`) that other files can assign. Java only.
     pub exposed: BTreeSet<String>,
@@ -137,12 +138,34 @@ pub struct DeclaredClass {
     /// Name -> hash of each definition in the body of the class, empty for one that is no plain
     /// method.
     pub methods: BTreeMap<String, Vec<String>>,
+    /// Name -> hash of the method that a read of the attribute runs, `@property`. Empty if that
+    /// does not tell the value.
+    pub properties: BTreeMap<String, String>,
+    /// The methods and properties that only a subclass gives a value, and whether the code says so:
+    /// an empty body can also be the whole method.
+    pub abstract_methods: BTreeMap<String, bool>,
+    /// The properties, and the methods called on `self`, of the class and its bases that a
+    /// subclass of one of them replaces. Known from Pass 2 on.
+    pub replaced: BTreeSet<String>,
+    /// Is it a base of a class outside of tests? Known from Pass 2 on.
+    pub is_extended: bool,
     /// The variables that the body of the class sets, in that order, with the source of the
     /// value, empty for one that is not a plain assignment.
     pub variables: Vec<(String, String)>,
     /// Attributes that a method sets in a way that its statements do not show, like
     /// `self.x += 1` or `cls.x = 1`.
     pub unread: BTreeSet<String>,
+    /// Method that makes an object -> fields that the object reads from the environment then.
+    pub environment: BTreeMap<String, Vec<EnvField>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvField {
+    pub name: String,
+    /// The variables that give the value, the first one that is set.
+    pub variables: Vec<String>,
+    /// Source of the value without them.
+    pub default: Option<String>,
 }
 
 impl DeclaredClass {

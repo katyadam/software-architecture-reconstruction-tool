@@ -17,8 +17,9 @@ use statix::{
 };
 
 use super::{
-    helpers::{Helper, KEY, is_self, passed},
-    names::Names,
+    helpers::{Helper, is_self, passed},
+    names::{Class, Names},
+    overrides::is_bound,
     scope::Scope,
 };
 use crate::extraction::restcalls::identification::method_call::url_argument;
@@ -27,13 +28,11 @@ use crate::extraction::restcalls::identification::method_call::url_argument;
 const UNSURE_CALL: &str = "$unsure";
 
 /// The functions of `file` with their helper calls bound, by hash, and the helpers, by key.
-/// `exact`: not a helper that a subclass replaces.
 pub fn bind_helpers<'a>(
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
-    exact: bool,
 ) -> Vec<(String, ParsedCallable)> {
-    let mut binder = Binder::new(files, exact);
+    let mut binder = Binder::new(files);
     let mut bound = Vec::new();
     for callable in &file.callables {
         let hash = &callable.metadata.hash;
@@ -45,7 +44,7 @@ pub fn bind_helpers<'a>(
         }
     }
     for call in &file.raw_restcalls {
-        if let Some(url) = url_argument(&call.call_arguments).and_then(parse_expression) {
+        if let Some(url) = url_argument(call).and_then(parse_expression) {
             binder.expr(&url, &Scope::of_caller(file, &call.function_hash));
         }
     }
@@ -61,9 +60,20 @@ pub fn bind_call<'a>(
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
 ) -> Option<(Expr, Vec<(String, ParsedCallable)>)> {
-    let mut binder = Binder::new(files, true);
-    let call = binder.expr(&parse_expression(source)?, &Scope::of_caller(file, hash));
-    gives_text(&call).then(|| (call, binder.helpers(file)))
+    let bound = bind_expr(&parse_expression(source)?, hash, file, files);
+    Some(bound).filter(|(call, _)| gives_text(call))
+}
+
+/// `expr`, written in the function `hash` of `file`, with its helper calls bound, and the helpers.
+pub(crate) fn bind_expr<'a>(
+    expr: &Expr,
+    hash: &str,
+    file: &'a TypedFileRecord,
+    files: &'a [TypedFileRecord],
+) -> (Expr, Vec<(String, ParsedCallable)>) {
+    let mut binder = Binder::new(files);
+    let expr = binder.expr(expr, &Scope::of_caller(file, hash));
+    (expr, binder.helpers(file))
 }
 
 /// `expr`, the URL of a call in the function `hash`, with its helper calls bound.
@@ -73,7 +83,7 @@ pub(super) fn bind_url(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> Expr {
-    Binder::new(files, false).expr(expr, &Scope::of_caller(file, hash))
+    Binder::new(files).expr(expr, &Scope::of_caller(file, hash))
 }
 
 fn with_statements(callable: &ParsedCallable, statements: Vec<Stmt>) -> ParsedCallable {
@@ -82,23 +92,24 @@ fn with_statements(callable: &ParsedCallable, statements: Vec<Stmt>) -> ParsedCa
     callable
 }
 
-struct Binder<'a> {
+pub(super) struct Binder<'a> {
     files: &'a [TypedFileRecord],
-    exact: bool,
     names: Names<'a>,
     /// The helpers of all calls that are bound so far.
     found: Vec<Helper<'a>>,
-    is_changed: bool,
+    pub(super) is_changed: bool,
+    /// The class of `self` in the arguments of a call that is bound for each class.
+    pub(super) own: Option<Class<'a>>,
 }
 
 impl<'a> Binder<'a> {
-    fn new(files: &'a [TypedFileRecord], exact: bool) -> Self {
+    fn new(files: &'a [TypedFileRecord]) -> Self {
         Self {
             files,
-            exact,
-            names: Names::new(files),
+            names: Names::new(files, vec![]),
             found: Vec::new(),
             is_changed: false,
+            own: None,
         }
     }
 
@@ -189,20 +200,19 @@ impl<'a> Binder<'a> {
         args: &[Expr],
         scope: &Scope<'a>,
     ) -> Expr {
-        let is_replaced = |class| self.names.is_replaced(name, class, self.files);
-        let is_sure = !self.exact || !is_self(receiver) || !scope.class.is_some_and(is_replaced);
-        if is_sure
-            && let Some(helper) = self.names.helper(name, receiver, scope)
-            && let Some(passed) = passed(&helper.callable.metadata.parameters, args)
-        {
-            let key = helper.key();
-            self.found.push(helper);
-            self.is_changed = true;
-            return Expr::Call {
-                name: key,
-                receiver: None,
-                args: passed.iter().map(|a| self.argument(a, scope)).collect(),
-            };
+        let class = scope.class.filter(|_| is_self(receiver));
+        let replacements = match (class, self.own) {
+            (Some(_), Some(own)) => vec![(own, self.names.method(own, name))],
+            (Some(class), None) => self.names.replacements(class, name, self.files),
+            (None, _) => vec![],
+        };
+        let bound = match &replacements[..] {
+            [] => (self.names.helper(name, receiver, scope))
+                .and_then(|helper| self.bound_to_class(helper, receiver, args, scope)),
+            _ => Some(self.on_class(replacements, args, scope)),
+        };
+        if let Some(bound) = bound {
+            return bound;
         }
         // Not the method of another class, which the evaluator would take.
         let is_unsure = is_self(receiver) && scope.class.is_some();
@@ -210,14 +220,50 @@ impl<'a> Binder<'a> {
         let name = if is_unsure { UNSURE_CALL } else { name };
         let args: Vec<_> = args.iter().map(|arg| self.expr(arg, scope)).collect();
         match &args[..] {
-            [Expr::Call { name: key, .. }] if name == AWAIT_CALL && key.starts_with(KEY) => {
-                args[0].clone()
-            }
+            [awaited] if name == AWAIT_CALL && is_bound(awaited) => awaited.clone(),
             _ => Expr::Call {
+                receiver: receiver.map(|r| match name {
+                    "format" => Box::new(self.template(r, &args, scope)),
+                    _ => Box::new(self.expr(r, scope)),
+                }),
                 name: name.to_string(),
-                receiver: receiver.map(|r| Box::new(self.expr(r, scope))),
                 args,
             },
+        }
+    }
+
+    /// The call of `helper` with `args`; `None` if they do not fit.
+    pub(super) fn bound(
+        &mut self,
+        helper: Helper<'a>,
+        args: &[Expr],
+        scope: &Scope<'a>,
+    ) -> Option<Expr> {
+        let passed = passed(&helper.callable.metadata.parameters, args)?;
+        let key = helper.key();
+        self.found.push(helper);
+        self.is_changed = true;
+        let args = passed.iter().map(|a| self.argument(a, scope)).collect();
+        Some(call(&key, args))
+    }
+
+    /// The object of `format`: a literal with the name of an argument has fields, no variables.
+    fn template(&mut self, expr: &Expr, args: &[Expr], scope: &Scope<'a>) -> Expr {
+        let has_field = |text: &str| {
+            args.iter().any(|arg| match arg {
+                Expr::StructLiteral { fields, .. } => fields
+                    .iter()
+                    .any(|(name, _)| text.contains(&format!("{{{name}}}"))),
+                _ => false,
+            })
+        };
+        match expr {
+            Expr::Literal(text) if has_field(text) => expr.clone(),
+            Expr::Concat(left, right) => Expr::Concat(
+                Box::new(self.template(left, args, scope)),
+                Box::new(self.template(right, args, scope)),
+            ),
+            expr => self.expr(expr, scope),
         }
     }
 
@@ -290,8 +336,14 @@ impl<'a> Binder<'a> {
         let first = variable.split('.').next().unwrap_or(variable);
         let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
         if !variable.chars().all(is_name) {
-            let value = self.expr(&parse_expression(hole)?, scope);
-            return gives_text(&value).then(|| (value, format!("{{{hole}}}")));
+            let written = parse_expression(hole)?;
+            let value = self.expr(&written, scope);
+            if gives_text(&value) {
+                return Some((value, format!("{{{hole}}}")));
+            }
+            let unknown = scope.stripped_hole(&written, &self.names)?;
+            self.is_changed = true;
+            return Some((value, unknown));
         }
         if scope.owner_of(first, &self.names).is_some() || scope.constant_text(variable).is_some() {
             let value = parse_expression(variable)?;
@@ -307,7 +359,7 @@ fn gives_text(expr: &Expr) -> bool {
     match expr {
         Expr::Call { name, receiver, .. } => {
             let is_kept = KEEPS_TEXT.contains(&name.as_str());
-            name.starts_with(KEY) || is_kept && receiver.as_deref().is_some_and(gives_text)
+            is_bound(expr) || is_kept && receiver.as_deref().is_some_and(gives_text)
         }
         _ => false,
     }
@@ -317,7 +369,7 @@ fn literal(text: &str) -> Expr {
     Expr::Literal(text.to_string())
 }
 
-fn call(name: &str, args: Vec<Expr>) -> Expr {
+pub(super) fn call(name: &str, args: Vec<Expr>) -> Expr {
     Expr::Call {
         name: name.to_string(),
         receiver: None,

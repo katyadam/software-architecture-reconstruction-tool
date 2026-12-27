@@ -12,7 +12,7 @@ use statix::{
     symbolic::{AnalysisResult, is_none},
 };
 
-use super::helper_calls::bind_url;
+use super::{helper_calls::bind_url, text_calls::as_text_calls};
 use crate::extraction::restcalls::identification::method_call::{
     is_call_without_path, is_dotted_name, is_text_without_path, url_argument,
 };
@@ -95,8 +95,8 @@ pub fn with_holes(template: &str) -> String {
 /// Name for the value of the URL argument; no Python name starts like this.
 const URL: &str = "$url";
 
-/// The URL of `call` if it has a call in it. From the argument itself: the template has lost
-/// quotes.
+/// The URL of `call` if it has a call or a `%` in it. From the argument itself: the template has
+/// lost quotes.
 pub fn call_operands(
     call: &RestCall,
     file: &TypedFileRecord,
@@ -108,11 +108,11 @@ pub fn call_operands(
         files,
         reaches: &|object, callee| is_visible(object, &callee.metadata, file, files),
     };
-    url_argument(&call.call_arguments)
-        .filter(|raw| raw.contains('('))
+    url_argument(call)
+        .filter(|raw| raw.contains(['(', '%']))
         .and_then(parse_expression)
         .map(|url| bind_url(&url, &call.function_hash, file, files))
-        .map(|url| (URL.to_string(), callees.resolve(&url)))
+        .map(|url| (URL.to_string(), callees.resolve(&as_text_calls(url))))
         .into_iter()
         .collect()
 }
@@ -205,7 +205,7 @@ fn path_of(uri: &str) -> Option<&str> {
 }
 
 /// Each text that has one value of every part.
-fn combine(parts: Vec<ResolvedPart>) -> Vec<String> {
+pub(super) fn combine(parts: Vec<ResolvedPart>) -> Vec<String> {
     parts.into_iter().fold(vec!["".to_string()], |acc, parts| {
         acc.iter()
             .flat_map(|base| parts.iter().map(move |part| format!("{base}{part}")))
@@ -214,7 +214,7 @@ fn combine(parts: Vec<ResolvedPart>) -> Vec<String> {
     })
 }
 
-fn get_resolved_parts(
+pub(super) fn get_resolved_parts(
     template: &str,
     analysis_result: &AnalysisResult,
     enums_map: &HashMap<String, Vec<String>>,
@@ -241,7 +241,10 @@ fn get_resolved_parts(
         match expr {
             Some((_, Expr::Literal(s))) => {
                 if s.contains('{') || s.starts_with("f\"") || s.starts_with("f'") {
-                    all_parts.extend(resolve_fstring(s, analysis_result, enums_map));
+                    // In `url = "%s/x" % url` the name is the one before, which has no value.
+                    let before = format!("{{{lookup_key}}}");
+                    let s = s.replace(&before, &format!("{{{before}}}"));
+                    all_parts.extend(resolve_fstring(&s, analysis_result, enums_map));
                 } else {
                     all_parts.push(vec![s.clone()]);
                 }

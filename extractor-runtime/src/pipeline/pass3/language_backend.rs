@@ -14,8 +14,10 @@ use models::{
     HttpMethod, ParsedCallable, RestCall,
     ir::{ast::Expr, language::Language, project::TypedFileRecord},
 };
+use python_extractor::extraction::message_edges::expressions as python_destinations;
 use python_extractor::extraction::restcalls::evaluation::{
     helper_calls::{bind_call as python_bind_call, bind_helpers as python_bind_helpers},
+    method_argument,
     object_index::Objects as PythonObjects,
     uri_generator as python_uris,
 };
@@ -25,7 +27,10 @@ use statix::{
     java::matcher::JavaCallableMatcher,
     matcher::CallableMatcher,
     objects::FindObjects,
-    python::{env_lookup::env_lookup_in, matcher::PythonCallableMatcher},
+    python::{
+        env_lookup::{env_lookup_in, mentions_env},
+        matcher::PythonCallableMatcher,
+    },
     symbolic::AnalysisResult,
 };
 
@@ -52,7 +57,7 @@ pub(crate) trait LanguageSpecificEvaluator {
         files: &[TypedFileRecord],
     ) -> Vec<(String, Expr)>;
     /// The source of the HTTP method of `call` if only its value tells it, and the method to take
-    /// if that is not known.
+    /// if that is not known: `Unknown` if such a call stays where its host is known.
     fn open_method<'c>(&self, call: &'c RestCall) -> Option<OpenMethod<'c>>;
     /// Methods of `file` with the calls of helpers bound to what they run, by hash, and those
     /// helpers. The keys in the values of `call_operands` name them too. `exact`: for the
@@ -72,6 +77,19 @@ pub(crate) trait LanguageSpecificEvaluator {
         file: &TypedFileRecord,
         files: &[TypedFileRecord],
     ) -> Option<BoundCall>;
+    /// Is `source`, a destination in `function` (name and hash) of `file`, made of other values, so
+    /// that no name in it is the destination?
+    fn is_composed(&self, source: &str, function: (&str, &str), file: &TypedFileRecord) -> bool;
+    /// `source`, a destination that is an expression, bound like `bound_call` does.
+    fn bound_destination(
+        &self,
+        source: &str,
+        function: (&str, &str),
+        file: &TypedFileRecord,
+        files: &[TypedFileRecord],
+    ) -> Option<BoundCall>;
+    /// Is the name of a variable without a value no destination? Else it stands for one.
+    fn hides_unknown_names(&self) -> bool;
     /// `template` so that a name in it without a value stays a hole.
     fn with_holes(&self, template: &str) -> String;
     /// An expression of the source.
@@ -79,10 +97,14 @@ pub(crate) trait LanguageSpecificEvaluator {
     /// Finds the objects in `files`; `None` if the language has no rule for them. `exact`: see
     /// `bound_helpers`.
     fn objects<'a>(&self, files: &'a [TypedFileRecord], exact: bool) -> Option<ObjectFinder<'a>>;
+    /// Can `expression` be an environment lookup? A cheap test before `env_lookup`.
+    fn mentions_env(&self, expression: &str) -> bool;
     /// The environment lookup an expression text stands for.
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup>;
     /// The part of an expression text that gives its value, if not the whole.
     fn value_source(&self, expression: &str) -> Option<String>;
+    /// `value_source`, if nothing is known about the other values of the expression.
+    fn last_source(&self, expression: &str) -> Option<String>;
     /// Environment facts of a source text.
     fn env_use(&self, code: &str) -> EnvUse;
 }
@@ -94,6 +116,7 @@ type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
 type CallOperands = fn(&RestCall, &TypedFileRecord, &[TypedFileRecord]) -> Vec<(String, Expr)>;
 type BoundHelpers = fn(&TypedFileRecord, &[TypedFileRecord], bool) -> Vec<(String, ParsedCallable)>;
 type BindCall = fn(&str, (&str, &str), &TypedFileRecord, &[TypedFileRecord]) -> Option<BoundCall>;
+type IsComposed = fn(&str, (&str, &str), &TypedFileRecord) -> bool;
 pub(crate) type ObjectFinder<'a> = Rc<dyn FindObjects<'a> + 'a>;
 type UriGenerator = fn(&str, &AnalysisResult, &HashMap<String, Vec<String>>) -> Vec<String>;
 
@@ -104,11 +127,16 @@ struct EvaluatorStrategy {
     open_method: fn(&RestCall) -> Option<OpenMethod<'_>>,
     bound_helpers: BoundHelpers,
     bound_call: BindCall,
+    is_composed: IsComposed,
+    bound_destination: BindCall,
+    hides_unknown_names: bool,
     with_holes: fn(&str) -> String,
     parsed: fn(&str) -> Option<Expr>,
     objects: for<'a> fn(&'a [TypedFileRecord], bool) -> Option<ObjectFinder<'a>>,
+    mentions_env: fn(&str) -> bool,
     env_lookup: fn(&str) -> Option<EnvLookup>,
     value_source: fn(&str) -> Option<String>,
+    last_source: fn(&str) -> Option<String>,
     env_use: fn(&str) -> EnvUse,
 }
 
@@ -158,6 +186,24 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.bound_call)(source, function, file, files)
     }
 
+    fn is_composed(&self, source: &str, function: (&str, &str), file: &TypedFileRecord) -> bool {
+        (self.is_composed)(source, function, file)
+    }
+
+    fn bound_destination(
+        &self,
+        source: &str,
+        function: (&str, &str),
+        file: &TypedFileRecord,
+        files: &[TypedFileRecord],
+    ) -> Option<BoundCall> {
+        (self.bound_destination)(source, function, file, files)
+    }
+
+    fn hides_unknown_names(&self) -> bool {
+        self.hides_unknown_names
+    }
+
     fn with_holes(&self, template: &str) -> String {
         (self.with_holes)(template)
     }
@@ -170,12 +216,20 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.objects)(files, exact)
     }
 
+    fn mentions_env(&self, expression: &str) -> bool {
+        (self.mentions_env)(expression)
+    }
+
     fn env_lookup(&self, expression: &str) -> Option<EnvLookup> {
         (self.env_lookup)(expression)
     }
 
     fn value_source(&self, expression: &str) -> Option<String> {
         (self.value_source)(expression)
+    }
+
+    fn last_source(&self, expression: &str) -> Option<String> {
+        (self.last_source)(expression)
     }
 
     fn env_use(&self, code: &str) -> EnvUse {
@@ -194,12 +248,17 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
         false => vec![],
     },
     bound_call: java_bind_call,
+    is_composed: |_, _, _| false,
+    bound_destination: java_bind_call,
+    hides_unknown_names: false,
     // The generator writes them itself.
     with_holes: str::to_string,
     parsed: statix::java::parser::parse_expression,
     objects: |files, exact| Some(Rc::new(JavaObjects::new(files, exact))),
+    mentions_env: |_| false,
     env_lookup: |_| None,
     value_source: |_| None,
+    last_source: |_| None,
     env_use: |_| EnvUse::default(),
 };
 
@@ -207,14 +266,21 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(PythonCallableMatcher::new()),
     uri_generator: python_uris::generate_target_uris,
     call_operands: python_uris::call_operands,
-    open_method: |_| None,
-    bound_helpers: python_bind_helpers,
+    open_method: method_argument::open_method,
+    bound_helpers: |file, files, _| python_bind_helpers(file, files),
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
+    is_composed: python_destinations::is_composed,
+    bound_destination: |source, (_, hash), file, files| {
+        python_destinations::bind_destination(source, hash, file, files)
+    },
+    hides_unknown_names: true,
     with_holes: python_uris::with_holes,
     parsed: statix::python::parser::parse_expression,
     objects: |files, _| Some(Rc::new(PythonObjects::new(files))),
+    mentions_env,
     env_lookup: env_lookup_in,
     value_source: python_extractor::extraction::message_edges::value_source,
+    last_source: python_extractor::extraction::message_edges::last_source,
     env_use: python_extractor::extraction::container_env::env_use,
 };
 
@@ -226,12 +292,17 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     open_method: |_| None,
     bound_helpers: |_, _, _| vec![],
     bound_call: |_, _, _, _| None,
+    is_composed: |_, _, _| false,
+    bound_destination: |_, _, _, _| None,
+    hides_unknown_names: false,
     with_holes: str::to_string,
     parsed: |_| None,
     objects: |_, _| None,
     // The extractor already reduces lookups to the bare name.
+    mentions_env: |_| false,
     env_lookup: |_| None,
     value_source: |_| None,
+    last_source: |_| None,
     env_use: |_| EnvUse::default(),
 };
 

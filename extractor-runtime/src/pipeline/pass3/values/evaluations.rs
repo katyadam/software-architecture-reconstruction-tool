@@ -8,11 +8,11 @@ use std::{
 
 use models::{
     ParsedCallable,
-    ir::{ast::Expr, language::Language, project::TypedFileRecord},
+    ir::{ast::Expr, language::Language, origins::Files, project::TypedFileRecord},
 };
 use statix::{
     callables::IndexedCallables,
-    objects::{Env, Evaluate, MadeObject},
+    objects::{Env, Evaluate, MadeObject, Object},
 };
 
 use crate::pipeline::pass3::{
@@ -23,6 +23,23 @@ use crate::pipeline::pass3::{
 /// How often `once` looks for something while it looks for one key: in a cycle of imports little
 /// is kept on the way.
 const MAX_FOUND: usize = 64;
+
+/// What a function sees of each object that it can run on.
+type Seen = Rc<Vec<MadeObject>>;
+
+/// For how many places `names_at` keeps its results: each holds all names of a file, and most are
+/// asked for again soon.
+const MAX_RUNS: usize = 64;
+
+/// A file, the hash of a function in it and an offset there.
+type Place = (String, String, Option<u32>);
+
+/// The names that `function` sees with those `known` before.
+struct Run {
+    function: ParsedCallable,
+    known: Env,
+    names: Rc<Env>,
+}
 
 pub(crate) struct Evaluations<'a> {
     pub files: &'a [TypedFileRecord],
@@ -35,6 +52,10 @@ pub(crate) struct Evaluations<'a> {
     found: RefCell<HashMap<(String, &'static str), Env>>,
     /// Each looks up the classes and calls of all files once.
     finders: RefCell<HashMap<Language, Option<ObjectFinder<'a>>>>,
+    /// See `seen_by`; by file, function and whether those in its calls count.
+    seen: RefCell<HashMap<(String, String, bool), Seen>>,
+    /// See `names_at`: the search for objects asks for many of them again.
+    runs: RefCell<HashMap<Place, Vec<Run>>>,
     /// The keys that are being found, the outermost first.
     pending: RefCell<Vec<(String, &'static str)>>,
     /// The outermost of them that something was missing from.
@@ -60,6 +81,8 @@ impl<'a> Evaluations<'a> {
             opened: RefCell::default(),
             found: RefCell::default(),
             finders: RefCell::default(),
+            seen: RefCell::default(),
+            runs: RefCell::default(),
             pending: RefCell::default(),
             missing: Cell::new(usize::MAX),
             left: Cell::default(),
@@ -79,11 +102,12 @@ impl<'a> Evaluations<'a> {
         evaluation
     }
 
-    /// What each of `functions`, hashes in `file`, sees of the objects that it can run on.
+    /// See [`statix::objects::FindObjects::objects_of`].
     pub fn objects_of(
         &self,
         file: &'a TypedFileRecord,
         functions: &[&str],
+        with_arguments: bool,
     ) -> HashMap<String, Vec<MadeObject>> {
         let mut finders = self.finders.borrow_mut();
         let finder = finders.entry(file.language).or_insert_with(|| {
@@ -92,7 +116,24 @@ impl<'a> Evaluations<'a> {
         });
         let finder = finder.clone();
         drop(finders);
-        finder.map_or_else(HashMap::new, |f| f.objects_of(file, functions, self))
+        finder.map_or_else(HashMap::new, |f| {
+            f.objects_of(file, functions, with_arguments, self)
+        })
+    }
+
+    /// What the function `hash` of `file` sees of each object that it can run on, at least one that
+    /// is not known. `with_calls`: also of those that it makes in its calls.
+    pub fn seen_by(&self, file: &'a TypedFileRecord, hash: &str, with_calls: bool) -> Seen {
+        let id = (file.file_path.clone(), hash.to_string(), with_calls);
+        if let Some(objects) = self.seen.borrow().get(&id) {
+            return objects.clone();
+        }
+        let mut objects = self.objects_of(file, &[hash], with_calls);
+        let objects = objects.remove(hash).filter(|objects| !objects.is_empty());
+        let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
+        let objects = Rc::new(objects);
+        self.seen.borrow_mut().insert(id, objects.clone());
+        objects
     }
 }
 
@@ -107,9 +148,33 @@ impl Evaluate for Evaluations<'_> {
         function: &ParsedCallable,
         offset: Option<u32>,
         known: &Env,
-    ) -> Env {
-        let evaluation = self.open(file);
-        evaluation.map_or_else(Env::new, |e| e.names_at(function, offset, known))
+    ) -> Rc<Env> {
+        let Some(evaluation) = self.open(file) else {
+            return Rc::default();
+        };
+        let id = (
+            file.file_path.clone(),
+            function.metadata.hash.clone(),
+            offset,
+        );
+        let is_same = |run: &&Run| run.function == *function && run.known == *known;
+        let runs = self.runs.borrow();
+        if let Some(run) = runs.get(&id).and_then(|runs| runs.iter().find(is_same)) {
+            return run.names.clone();
+        }
+        drop(runs);
+        let run = Run {
+            function: function.clone(),
+            known: known.clone(),
+            names: Rc::new(evaluation.names_at(function, offset, known)),
+        };
+        let names = run.names.clone();
+        let mut runs = self.runs.borrow_mut();
+        if runs.len() == MAX_RUNS {
+            runs.clear();
+        }
+        runs.entry(id).or_default().push(run);
+        names
     }
 
     fn names_of(&self, file: &TypedFileRecord) -> Env {
@@ -119,6 +184,10 @@ impl Evaluate for Evaluations<'_> {
     fn value(&self, file: &TypedFileRecord, expr: &Expr, names: &Env) -> Expr {
         let evaluation = self.open(file);
         evaluation.map_or(Expr::Empty, |e| e.value(expr, names))
+    }
+
+    fn is_finding(&self) -> bool {
+        !self.pending.borrow().is_empty()
     }
 
     fn once(&self, (path, what): (&str, &'static str), find: &dyn Fn() -> Env) -> Env {

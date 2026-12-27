@@ -2,6 +2,8 @@
 
 use models::ir::ast::{Expr, SiteKind, Stmt};
 
+use crate::bindings::collect_bound;
+
 /// A place in a function.
 #[derive(Clone, Copy, Debug)]
 pub struct CallSite {
@@ -95,7 +97,7 @@ impl Search {
             false => (i, false),
         };
         let mut before = passed(&stmts[..reached], Ends::BEFORE_CALL);
-        before.extend_from_slice(&stmts[reached..i]);
+        before.extend(passed(&stmts[reached..i], Ends::NOWHERE));
         before.extend(inner.before);
         let mut later = inner.later;
         if let Some(later) = &mut later {
@@ -111,7 +113,7 @@ impl Search {
             _ => SiteKind::Statement,
         };
         Some(match kind {
-            SiteKind::Statement | SiteKind::Loop | SiteKind::Else => path,
+            SiteKind::Statement | SiteKind::Loop | SiteKind::Else | SiteKind::ForCalls => path,
             SiteKind::Finally => Path {
                 after_return: true,
                 ..path
@@ -184,59 +186,11 @@ impl Search {
     }
 }
 
-/// How often `stmts` bind `name`, also in code that is not read.
-pub fn count_bindings(stmts: &[Stmt], name: &str) -> usize {
-    bound_names(stmts)
-        .into_iter()
-        .filter(|n| *n == name)
-        .count()
-}
-
-/// The name in each binding, but not in the repeated ones of loops.
-pub fn bound_names(stmts: &[Stmt]) -> Vec<&str> {
-    let mut bound = Vec::new();
-    collect_bound(stmts, &mut bound);
-    let names = bound.into_iter().filter_map(|stmt| match stmt {
-        Stmt::Declaration { name, .. } | Stmt::Assignment { name, .. } | Stmt::Unread(name) => {
-            Some(name.as_str())
-        }
-        _ => None,
-    });
-    names.collect()
-}
-
 fn optional(stmts: Vec<Stmt>) -> Stmt {
     Stmt::If {
         condition: Expr::Empty,
         then_branch: stmts,
         else_branch: None,
-    }
-}
-
-pub(crate) fn collect_bound<'a>(stmts: &'a [Stmt], bound: &mut Vec<&'a Stmt>) {
-    for stmt in stmts {
-        match stmt {
-            Stmt::Declaration { .. }
-            | Stmt::Assignment { .. }
-            | Stmt::Replay { .. }
-            | Stmt::Unread(_) => bound.push(stmt),
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                collect_bound(then_branch, bound);
-                collect_bound(else_branch.as_deref().unwrap_or_default(), bound);
-            }
-            Stmt::TryCatch {
-                try_branch,
-                catch_branch,
-            } => {
-                collect_bound(try_branch, bound);
-                collect_bound(catch_branch, bound);
-            }
-            _ => {}
-        }
     }
 }
 
@@ -264,6 +218,12 @@ impl Ends {
         leave: true,
         raise: true,
         any_return: true,
+    };
+    /// Keeps all branches.
+    const NOWHERE: Self = Self {
+        leave: false,
+        raise: false,
+        any_return: false,
     };
     pub(crate) const BEFORE_NEXT_RUN: Self = Self {
         leave: false,
@@ -331,6 +291,7 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
     stmts
         .iter()
         .map(|stmt| match stmt {
+            Stmt::If { then_branch, .. } if is_for_calls(stmt) => only(&then_branch[1..]),
             Stmt::If {
                 condition,
                 then_branch,
@@ -362,6 +323,14 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
             other => other.clone(),
         })
         .collect()
+}
+
+/// Is `stmt` a block that the constants of the module do not count?
+pub(crate) fn is_for_calls(stmt: &Stmt) -> bool {
+    let Stmt::If { then_branch, .. } = stmt else {
+        return false;
+    };
+    matches!(&then_branch[..], [Stmt::Site { kind, .. }, ..] if *kind == SiteKind::ForCalls)
 }
 
 /// The marker can stand behind the values of the run before.

@@ -40,6 +40,11 @@ impl HttpMethod {
             Self::Unknown => "UNKNOWN",
         }
     }
+
+    /// Are they the same, as far as both are known?
+    pub fn can_be(self, other: Self) -> bool {
+        self == other || self == Self::Unknown || other == Self::Unknown
+    }
 }
 
 impl FromStr for HttpMethod {

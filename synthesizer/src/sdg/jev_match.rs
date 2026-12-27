@@ -162,7 +162,7 @@ where
         let mut endpoints: Vec<&Endpoint> = target
             .endpoints
             .iter()
-            .filter(|e| e.http_method == call.restcall.http_method)
+            .filter(|e| call.restcall.http_method.can_be(e.http_method))
             .collect();
         // `none` takes the last slot.
         if endpoints.is_empty() || endpoints.len() >= MAX_CHOICE_OPTIONS {

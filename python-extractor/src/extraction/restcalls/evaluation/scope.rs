@@ -4,15 +4,18 @@ use models::{
     AssignmentKey, ParsedCallable, Scope as ModuleScope,
     ir::{ast::Expr, project::TypedFileRecord},
 };
-use statix::{call_site::count_bindings, expr::flatten_attr_to_dot_key, strings::unquote};
+use statix::{
+    bindings::count_bindings, callees::KEEPS_TEXT, expr::flatten_attr_to_dot_key, strings::unquote,
+};
 
 use super::{
-    helpers::simple_name,
+    helpers::{Helper, simple_name},
     names::{Class, Names, is_same},
 };
-use crate::extraction::module::MODULE_CALLABLE_NAME;
+use crate::extraction::module::module_of;
 
 /// Where an expression stands.
+#[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
     pub file: &'a TypedFileRecord,
     /// That of the object `self`, not the base class that a helper stands in.
@@ -24,16 +27,48 @@ pub(super) struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// Classes with textually equal methods share the hash: the call can be in either.
     pub(super) fn of_caller(file: &'a TypedFileRecord, hash: &str) -> Self {
-        let classes = file.declared_types.classes.iter();
-        let mut owners = classes.filter(|(_, class)| class.has_method(hash));
-        let owner = owners.next().filter(|_| owners.next().is_none());
         Self {
             file,
-            class: owner.map(|(name, _)| (file, name.as_str())),
+            class: own_class(file, hash),
             helper: None,
             caller: file,
+        }
+    }
+
+    /// In the function `hash` of `file`, or in the module if there is none.
+    pub(super) fn inside(file: &'a TypedFileRecord, hash: &str) -> Self {
+        let mut callables = file.callables.iter();
+        let function = callables.find(|c| c.metadata.hash == hash);
+        Self {
+            helper: function.or_else(|| module_of(file)),
+            ..Self::of_caller(file, hash)
+        }
+    }
+
+    /// In the method `hash` that `class` declares.
+    pub(super) fn of_method((file, class): Class<'a>, hash: &str) -> Self {
+        Self {
+            class: Some((file, class)),
+            ..Self::inside(file, hash)
+        }
+    }
+
+    pub(super) fn of_module(file: &'a TypedFileRecord) -> Self {
+        Self {
+            file,
+            class: None,
+            helper: module_of(file),
+            caller: file,
+        }
+    }
+
+    pub(super) fn of_helper(helper: &Helper<'a>) -> Self {
+        Self {
+            file: helper.file,
+            class: helper.class,
+            helper: Some(helper.callable),
+            caller: helper.file,
         }
     }
 
@@ -50,7 +85,7 @@ impl<'a> Scope<'a> {
     }
 
     /// Does the helper bind `name`? Its object is that of the caller.
-    fn is_variable(&self, name: &str) -> bool {
+    pub(super) fn is_variable(&self, name: &str) -> bool {
         !matches!(name, "self" | "cls")
             && self.helper.is_some_and(|helper| {
                 helper.metadata.parameters.iter().any(|p| p.name == name)
@@ -58,13 +93,39 @@ impl<'a> Scope<'a> {
             })
     }
 
+    /// Is `cls` the class of the object, not a variable?
+    pub(super) fn has_class(&self) -> bool {
+        self.helper.is_none_or(|helper| {
+            let first = helper.metadata.parameters.first();
+            first.is_some_and(|p| p.name == "cls")
+                && count_bindings(&helper.ast.statements, "cls") == 0
+        })
+    }
+
+    /// The text for `path.lstrip("/")` where the variable `path` has no value. `None` for any other
+    /// expression, or a name that the evaluator does not know.
+    pub(super) fn stripped_hole(&self, expr: &Expr, names: &Names<'a>) -> Option<String> {
+        let Expr::Call { name, receiver, .. } = expr else {
+            return None;
+        };
+        match receiver.as_deref()? {
+            _ if !KEEPS_TEXT.contains(&name.as_str()) => None,
+            variable @ Expr::Var(name) => {
+                let is_known = self.helper.is_none()
+                    || self.is_variable(name)
+                    || self.constant_text(name).is_some();
+                is_known.then(|| self.hole(variable, names))
+            }
+            inner => self.stripped_hole(inner, names),
+        }
+    }
+
     /// The text of the constant `name` in the file of the helper.
     pub(super) fn constant_text(&self, name: &str) -> Option<&str> {
         if self.helper.is_none() || self.is_variable(name) {
             return None;
         }
-        let mut callables = self.file.callables.iter();
-        let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)?;
+        let module = module_of(self.file)?;
         let text = unquote(constant(self.file, name)?)?;
         let is_sure = count_bindings(&module.ast.statements, name) == 1 && !text.contains('{');
         is_sure.then_some(text)
@@ -94,6 +155,34 @@ impl<'a> Scope<'a> {
             None => format!("{{{name}}}"),
         }
     }
+}
+
+/// The class of `self` in the function `hash`, also in one inside a method. Classes with
+/// textually equal methods share the hash: the call can be in either.
+fn own_class<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<Class<'a>> {
+    let owner_of = |hash: &str| {
+        let classes = file.declared_types.classes.iter();
+        let mut owners = classes.filter(|(_, class)| class.has_method(hash));
+        let owner = owners.next()?;
+        let is_only = owners.next().is_none();
+        is_only.then_some((file, owner.0.as_str()))
+    };
+    let own = owner_of(hash);
+    if own.is_some() || file.declared_types.classes.is_empty() {
+        return own;
+    }
+    let mut callables = file.callables.iter();
+    let inner = callables.find(|c| c.metadata.hash == hash)?;
+    let mut parameters = inner.metadata.parameters.iter();
+    if parameters.any(|p| matches!(&p.name[..], "self" | "cls")) {
+        return None;
+    }
+    let around = file.callables.iter();
+    let around = around.filter(|outer| outer.ast.nested.iter().any(|n| n.hash == hash));
+    let mut owners = around.map(|outer| own_class(file, &outer.metadata.hash));
+    let owner = owners.next()??;
+    let is_same = |other: Option<Class<'a>>| other.is_some_and(|other| is_same(other, owner));
+    owners.all(is_same).then_some(owner)
 }
 
 /// Source of the value that the module `file` gives `name`.

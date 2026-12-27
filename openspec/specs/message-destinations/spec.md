@@ -160,6 +160,85 @@ Topics of a kafka-go reader or writer configuration SHALL come only from `Topic`
 - **WHEN** one service makes a writer and another a reader with `Brokers: []string{"k:9092"}` and no common topic
 - **THEN** they are not linked
 
+### Requirement: Python destinations that are expressions
+In Python a topic, queue, exchange or routing key that is an expression SHALL have the values that the expression gives at the call: environment lookups, `or`, conditionals, f-strings, `+`, `%`, `format`, `join`, `replace`, adjacent literals and calls of project functions. Each value SHALL give an edge. If a part of it is unknown, the destination SHALL be unresolved, and no name or literal in the expression SHALL be its text. The last value of an `or` or of a conditional SHALL count alone if the others are unknown. This SHALL hold for arguments that a caller passes to a wrapper, and for a module constant that is declared as an expression once, also in the module that imports it.
+
+#### Scenario: Default of a lookup
+- **WHEN** a function calls `producer.send(os.environ.get("T", "orders"), v)` and nothing sets `T`
+- **THEN** the message goes to `orders`
+
+#### Scenario: Fallback
+- **WHEN** `go(v, topic=None)` calls `producer.send(topic or "orders", v)`
+- **THEN** the message goes to `orders`
+
+#### Scenario: Conditional constant
+- **WHEN** a module has `TOPIC = "a" if os.environ.get("X") else "b"` and consumes `TOPIC`
+- **THEN** there are consumers of `a` and of `b`
+
+#### Scenario: Unknown part
+- **WHEN** a file has `PAYMENTS = "payments"` and a function sends to `x + ".payments"` with an unknown `x`
+- **THEN** the topic is unresolved and links no consumer of `payments`
+
+### Requirement: Python variables hide module constants
+In Python a variable that the function, or a function around it, binds SHALL hide the module constant with its name, also if its value is unknown. A name that the function declares `global` SHALL be that of the module.
+
+#### Scenario: Variable of the outer function
+- **WHEN** a module has `X = "a"`, and `go` sets `X = "orders"` and defines `f`, which sends to `X`
+- **THEN** the message goes to `orders`
+
+#### Scenario: Unknown value
+- **WHEN** a module has `X = "a"`, and a function sets `X = read()` and sends to `X`
+- **THEN** the topic is unresolved and links no consumer of `a`
+
+### Requirement: Python loop variables
+In a Python function, the variable of a loop or comprehension over a list, set or tuple of string literals SHALL have each of them as value, also if the list is the only value of a variable of the function or module and no code changes it or uses its elements. A variable of another loop SHALL be unknown, and its name SHALL NOT be a destination.
+
+#### Scenario: List of topics
+- **WHEN** a function runs `for t in ["orders", "payments"]: producer.send(t, v)`
+- **THEN** there are messages to `orders` and `payments`, and none to `t`
+
+#### Scenario: Unknown list
+- **WHEN** a function runs `for t in topics: producer.send(t, v)` with an unknown `topics`
+- **THEN** the topic is unresolved and links no consumer of `t`
+
+### Requirement: Unknown Python variables are no destination
+In Python the name of a variable that a function, or one around it, binds SHALL NOT be a destination if its value is unknown, also if a constant of the module or a topic has that name. A constant whose name differs only in case, or ends in `_` and that name, still gives the value.
+
+#### Scenario: Topic with the name of a parameter
+- **WHEN** `def emit(v, t): producer.send(t, v)` has no known caller and a service consumes the topic `t`
+- **THEN** there is no edge between them
+
+#### Scenario: Constant with the name in upper case
+- **WHEN** `def emit(v, orders_topic): producer.send(orders_topic, v)` has no known caller and there is a constant `ORDERS_TOPIC = "orders"`
+- **THEN** the topic is `orders`
+
+#### Scenario: Last side of an and
+- **WHEN** a function sends to `flag and "orders"`
+- **THEN** the topic is `orders`
+
+### Requirement: Python objects of other libraries reach no Kafka topic
+A Python call with the name of a Kafka method SHALL NOT be a Kafka message edge if every value that its object can have comes from a library that is neither part of the project nor for Kafka. If the origin of one value is unknown, the edge SHALL stay.
+
+#### Scenario: Socket
+- **WHEN** a function sends with `sock.send("orders", v)`, `sock = socket.socket()`, and a service consumes the topic `orders`
+- **THEN** there is no edge between them
+
+#### Scenario: Context manager
+- **WHEN** `async with websockets.connect(url) as ws:` contains `ws.send("orders")`
+- **THEN** there is no Kafka message edge
+
+#### Scenario: Unknown object
+- **WHEN** a function sends with `self.producer.send("orders", v)` and a base class sets `self.producer`
+- **THEN** the message edge for `orders` stays
+
+#### Scenario: What a library hands out
+- **WHEN** a function sends with `p.send("orders", v)` and `p = LocalProxy(make)`, `make` being a function of the project
+- **THEN** the message edge for `orders` stays
+
+#### Scenario: Several values
+- **WHEN** one branch sets `p = socket.socket()` and another `p = KafkaProducer()` before `p.send("orders", v)`
+- **THEN** the message edge for `orders` stays
+
 ### Requirement: Callers of a Go function by package
 A call SHALL count for a Go function that sends or receives messages only if the calling file lies in the function's package or imports that package. An import SHALL be resolved through `go.mod`. If no `go.mod` explains it, for example because the module is missing from the copy, the import SHALL name the package whose last two directory parts end the import path. If several packages do, the import SHALL name the one that shares the most parts with the end of the import path; of equal ones, not one that has another import path by its own `go.mod`, and then the one nearest to the importing file, because a service imports its own packages and copies more often than those of its neighbours; and none if that leaves more than one. The importing file's own package SHALL NOT be a candidate. A method that no such call reaches SHALL keep the rule for names that the project declares once.
 
@@ -262,3 +341,14 @@ A placeholder without a value in a message destination SHALL stay in the text of
 #### Scenario: Key equal to a topic
 - **WHEN** a service sends to `${app.topic}` without a value, and another one consumes from the topic `app.topic`
 - **THEN** neither tool links them
+
+### Requirement: Attributes as arguments of a wrapper
+A message destination that a method passes to another function as an attribute of its object, as in `emit(self.topic, v)`, SHALL have the values of the objects that the method can run on, also beside a value that the caller of the method passes. Values of different objects SHALL NOT be combined.
+
+#### Scenario: Topic of the object
+- **WHEN** `C("orders").send(v)` runs `emit(self.topic, v)` and `emit(topic, v)` runs `producer.send(topic, v)`
+- **THEN** the only destination is `orders`
+
+#### Scenario: Topic of the object and the call
+- **WHEN** `producer.send(self.topic + end, v)` runs for `C("a").join("x", v)` and `make("b").join("y", v)`
+- **THEN** the destinations are `ax` and `by`, not `ay` or `bx`

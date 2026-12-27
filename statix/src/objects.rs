@@ -1,6 +1,9 @@
 //! What an extractor needs to find the values that the fields of an object can have.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 use models::{
     ParsedCallable,
@@ -17,13 +20,20 @@ pub type Object = BTreeMap<String, Vec<String>>;
 /// An object, and each set of files that makes it.
 pub type MadeObject = (Object, Vec<Files>);
 
+/// Name for the object that the argument `source` of the call at `offset` makes: `load(Conf(url))`.
+pub fn argument_name(source: &str, offset: u32) -> String {
+    format!("{source}@{offset}")
+}
+
 /// Finds the objects that the functions of a project can run on.
 pub trait FindObjects<'a> {
     /// The names that each of `functions`, hashes in `file`, sees of them: once per kind.
+    /// `with_arguments`: also of those that it makes in calls, by [`argument_name`].
     fn objects_of(
         &self,
         file: &'a TypedFileRecord,
         functions: &[&str],
+        with_arguments: bool,
         evaluate: &dyn Evaluate,
     ) -> HashMap<String, Vec<MadeObject>>;
 }
@@ -41,7 +51,7 @@ pub trait Evaluate {
         function: &ParsedCallable,
         offset: Option<u32>,
         known: &Env,
-    ) -> Env;
+    ) -> Rc<Env>;
 
     /// The names that the module `file` itself sees.
     fn names_of(&self, file: &TypedFileRecord) -> Env;
@@ -53,4 +63,7 @@ pub trait Evaluate {
     /// files. Empty while it is being found: files can need each other, and
     /// what is found from that is not kept.
     fn once(&self, key: (&str, &'static str), find: &dyn Fn() -> Env) -> Env;
+
+    /// Is `once` looking for something? What is evaluated meanwhile can lack it.
+    fn is_finding(&self) -> bool;
 }

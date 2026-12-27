@@ -21,6 +21,7 @@ use crate::{
     symbolic::{AnalysisContext, SymbolicEvaluator},
 };
 
+pub mod bindings;
 pub mod blocks;
 pub mod call_site;
 pub mod callables;
@@ -41,6 +42,7 @@ pub mod or_value;
 pub mod python;
 pub mod strings;
 pub mod symbolic;
+pub mod text_calls;
 pub mod util;
 pub mod visitor;
 

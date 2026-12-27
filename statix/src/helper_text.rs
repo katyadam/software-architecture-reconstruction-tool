@@ -70,7 +70,7 @@ pub(crate) fn has_hole(value: &Expr) -> bool {
 }
 
 /// `value` with `hole` for what is unknown in it. A name is one of the method of the call.
-fn text_or(value: Option<&Expr>, hole: &Expr) -> Expr {
+pub(crate) fn text_or(value: Option<&Expr>, hole: &Expr) -> Expr {
     match value {
         Some(Expr::Literal(text)) if text != "None" => Expr::Literal(text.clone()),
         Some(Expr::Var(name)) => Expr::Literal(format!("{{{name}}}")),

@@ -8,7 +8,7 @@ use models::{
 use statix::strings::unquote;
 use std::str::FromStr;
 
-use super::method_call::target_uri;
+use super::method_call::{target_uri, url_at};
 use crate::extraction::module::{MODULE_CALLABLE_NAME, module_hash};
 
 const REQUEST: &str = "Request";
@@ -77,7 +77,7 @@ fn rest_call(call: &CallStatement, file: &TypedFileRecord) -> Option<RestCall> {
         function_hash,
         call_arguments: call.arguments.clone(),
         http_method: http_method(&call.arguments),
-        target_uri: target_uri(&call.arguments)?,
+        target_uri: target_uri(url_at(&call.arguments, 0)?)?,
         file_path: file.file_path.clone(),
         source_span: call.source_span.clone(),
         uri_parts: vec![],

@@ -89,6 +89,72 @@ The arguments of a class without a constructor SHALL set its annotated fields, b
 - **WHEN** a dataclass has the field `base: str` and the code has `conf = Conf("http://beta:8080")`
 - **THEN** `conf.base` is `http://beta:8080`
 
+### Requirement: Objects that code hands on
+An object of a known class SHALL keep the values of its attributes where code passes it to a constructor, passes it to a function that makes a REST call, gives it another name, or binds it in the body of a class; also as a keyword, as a default and inside another object. Objects of different callers SHALL NOT be combined. An attribute without a known value SHALL stay unknown.
+
+#### Scenario: Argument of a constructor
+- **WHEN** `C(Conf("http://beta:8080"))` sets `self.conf = conf` and a method requests `self.conf.base + "/items"`
+- **THEN** the only target is `http://beta:8080/items`
+
+#### Scenario: Argument of a function
+- **WHEN** `load(conf)` requests `conf.base + "/items"` and its callers pass `Conf("http://beta:8080")` and `Conf("http://gamma:8080")`
+- **THEN** there is one target for each caller
+
+#### Scenario: Body of a class
+- **WHEN** the body of a class has `conf = Conf("http://beta:8080")`
+- **THEN** `self.conf.base` is `http://beta:8080`
+
+### Requirement: Variables made of attributes
+A variable of a module that is made of the attributes of an object SHALL have their value, also where another module imports it.
+
+#### Scenario: URL of a module
+- **WHEN** a module has `conf = Conf("http://beta:8080")` and `URL = conf.base + "/items"`, and a function requests `URL`
+- **THEN** the only target is `http://beta:8080/items`
+
+### Requirement: Passed values hide the default of a field
+If the constructor call passes a value for a field, the default of the field SHALL NOT be its value, also if the passed value is not known.
+
+#### Scenario: Unknown argument
+- **WHEN** the field has the default `http://decoy:8080` and the code has `conf = Conf(read())` and `URL = conf.base + "/items"`
+- **THEN** no target has the host `decoy`
+
+### Requirement: Conditional values
+`a if a else b`, `a if a is not None else b`, `b if not a else a` and `b if a is None else a` SHALL read like `a or b`, also `if a is None: a = b`. Any other `a if c else b` SHALL have both values. A REST target SHALL keep a hole if one of both is not known.
+
+#### Scenario: Argument passed
+- **WHEN** `C("http://beta:8080")` runs `self.base = base if base else "http://decoy:8080"`
+- **THEN** `self.base` is only `http://beta:8080`
+
+### Requirement: Objects that a call gives
+A method that runs on the result of a call SHALL see the attributes of that object. The call can be a constructor, a function, a static method, a class method that returns `cls(..)`, a method that returns `self`, or the manager of a `with` statement whose `__enter__` returns `self`; also behind a name, `await`, and functions that call each other. Objects of different calls SHALL NOT be combined.
+
+#### Scenario: New object
+- **WHEN** `C("http://beta:8080").get("/items")` runs `requests.get(self.base + p)`
+- **THEN** the only target is `http://beta:8080/items`
+
+#### Scenario: Two objects in one function
+- **WHEN** a function has `C("http://gamma:8080").get("/none")` and `C("http://beta:8080").get("/items")`
+- **THEN** the targets are `http://gamma:8080/none` and `http://beta:8080/items`, and no others
+
+#### Scenario: Factory
+- **WHEN** `make(b)` returns `C(b)` and code runs `make("http://beta:8080").load()`
+- **THEN** the only target has the base `http://beta:8080`
+
+#### Scenario: Shared library
+- **WHEN** two services call a factory of a shared library, each with its own base
+- **THEN** each service has only the edge to its own base
+
+### Requirement: Factories with several results
+A function that can return several objects SHALL have the values of each. If the attribute of one of them is not known, the target SHALL keep the hole `{self.x}`. A result that is not known SHALL NOT get the values of an object that another call makes.
+
+#### Scenario: Two values
+- **WHEN** a factory returns `C("http://beta:8080")` or `C("http://gamma:8080")`
+- **THEN** a method on its result has both targets
+
+#### Scenario: Unknown argument
+- **WHEN** the only object is made by `make(read())`
+- **THEN** its base stays unknown
+
 ### Requirement: Fields of Java objects
 In a REST target or message destination of a Java method, a field that a constructor sets SHALL have the value that the constructor gives it for the arguments of each `new` expression in the project outside of test code, also through `this(..)`, `super(..)`, other objects, factory methods, bean methods and generated constructors. Values of different objects SHALL NOT be combined. The class SHALL be the one that the file of the `new` expression sees, and the constructor the one that takes the arguments.
 
@@ -118,3 +184,52 @@ A Java field SHALL stay unknown if code outside of a constructor, a generated se
 #### Scenario: Unknown topic
 - **WHEN** the only call is `new Client(System.getenv("TOPIC"))`
 - **THEN** there is no edge, also not for a topic with the name of the field
+
+### Requirement: Properties
+A method with a decorator whose name ends in `property` SHALL give the attribute of its name the value that it returns for the object, also read on an object in a variable or attribute, and from another property. A property without a known value, or with a setter that changes what it returns, SHALL stay unknown.
+
+#### Scenario: Property of two objects
+- **WHEN** `url` is a property that returns `self.base`, and code makes `C("http://beta:8080")` and `C("http://gamma:8080")`
+- **THEN** a request of `self.url + "/items"` has one target for each
+
+#### Scenario: Object of a module
+- **WHEN** a function requests `conf.url + "/items"` and `conf = Conf()` has the property `url`
+- **THEN** the target has the value that the property returns
+
+#### Scenario: Unknown value
+- **WHEN** the property returns `self.read()` and nothing is known about that
+- **THEN** no target has the value of a property of another class
+
+### Requirement: Object of a nested function
+In a function, coroutine or lambda inside a method, `self` SHALL be the object of the method, unless it is a parameter there.
+
+#### Scenario: Helper in a nested function
+- **WHEN** `load(self)` has `def go(): requests.get(self.find())`
+- **THEN** the target is what `find` of the class returns
+
+### Requirement: Replaced methods
+A call `self.find()` SHALL run the nearest `find` in the class of the object. If objects of several classes can run it, there SHALL be one target or destination for each class. An abstract method, which is decorated as such, raises `NotImplementedError` in any case or has an empty body, SHALL give no value beside those of the subclasses. If the code makes an object of one of the classes, a class with a subclass of its own that it never makes SHALL NOT count. A class without one SHALL count, as a framework can make it. A method called on a named class SHALL run on that class. Classes in tests SHALL NOT count. The same SHALL hold for properties.
+
+#### Scenario: Known class
+- **WHEN** `D(C)` replaces `find` and the code runs only `D().load()`, where `load` of `C` requests `self.find()`
+- **THEN** the only target is that of `D`
+
+#### Scenario: No object is made
+- **WHEN** no code makes an object of `C` or `D`
+- **THEN** there are the targets of both
+
+#### Scenario: Abstract method
+- **WHEN** `find` of `C` raises `NotImplementedError` and `D(C)` returns `http://beta:8080`
+- **THEN** the only target has the base `http://beta:8080`
+
+#### Scenario: Subclass that no code makes
+- **WHEN** the code runs `C().load()`, and the subclass `D` is never made
+- **THEN** there are the targets of both
+
+#### Scenario: Named class
+- **WHEN** code requests `K.url()`, which returns `cls.base()`, and a subclass of `K` replaces `base`
+- **THEN** the only target is that of `K`
+
+#### Scenario: Shared library
+- **WHEN** two services each have their own subclass of a class in a shared library
+- **THEN** each service has only the edge of its own subclass

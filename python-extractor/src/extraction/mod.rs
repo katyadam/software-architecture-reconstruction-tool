@@ -1,3 +1,4 @@
+mod adjacent_literals;
 pub mod assignments;
 pub mod callables;
 pub mod calls;
@@ -6,6 +7,7 @@ pub mod container_env;
 pub mod endpoints;
 pub mod entities;
 pub mod enums;
+mod env_readers;
 pub mod extractor;
 pub mod imports;
 pub mod message_edges;

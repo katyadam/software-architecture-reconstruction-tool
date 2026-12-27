@@ -8,7 +8,7 @@ use models::configuration::{Attribution, ServiceDescription};
 use models::interaction_kind::host_of;
 use models::ir::evaluted::EvaluatedIR;
 use models::substitute::Substituter;
-use models::{Endpoint, MessageEdge, MessageRole, RestCall};
+use models::{Endpoint, HttpMethod, MessageEdge, MessageRole, RestCall};
 
 use crate::metrics::Metrics;
 use crate::topology::Topology;
@@ -33,7 +33,7 @@ fn point(
 pub fn rest_call(call: RestCall, service: ServiceId, target: &str) -> ConnectionPoint {
     let host = Some(host_of(target).to_string()).filter(|h| !h.is_empty());
     let address = Address::Http {
-        method: Some(call.http_method),
+        method: Some(call.http_method).filter(|m| *m != HttpMethod::Unknown),
         host,
         path: path_of(target).to_string(),
     };

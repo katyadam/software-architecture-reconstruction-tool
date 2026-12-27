@@ -6,6 +6,7 @@ mod grpc_edges;
 mod import_graph;
 mod imports;
 mod integration;
+mod kafka_receivers;
 mod message_edges;
 mod restcalls;
 mod utils;

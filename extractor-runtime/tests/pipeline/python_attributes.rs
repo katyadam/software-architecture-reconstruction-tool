@@ -139,9 +139,9 @@ fn an_attribute_that_is_set_again() {
     let class = CLASS.replace("= base\n", "= 'a'\n");
     let known = format!("{class}\n    def move(self):\n        self.base = 'b'\n");
     check(&known, &[], &["a", "b"]);
+    check(&known.replace("= 'b'", "+= 'b'"), &[], &["a", "ab"]);
     for change in [
         "    def move(self, base):\n        self.base = base\n",
-        "    def move(self):\n        self.base += 'b'\n",
         "    def move(self):\n        self.base, x = x, 1\n",
         "    @classmethod\n    def move(cls):\n        cls.base = 'b'\n",
         "\nc = C(1)\nc.base = 'b'\n",
@@ -157,10 +157,10 @@ fn unknown_values_stay_holes() {
         CLASS.to_string(),
         format!("{CLASS}\nC(*args)\n"),
         format!("{CLASS}\nC(read())\n"),
-        format!("{CLASS}\ndef make(base='b'):\n    return C(base)\n\nmake('a')\n"),
+        format!("{CLASS}\ndef make(base='b'):\n    return C(base)\n\nmake(read())\n"),
         format!("class A:\n    base = 'b'\n\n{CLASS}"),
         "class C(Library):\n    base = 'b'\n\n<USE>\nC('a')\n".to_string(),
-        "class C:\n    @property\n    def base(self):\n        return 'a'\n\n<USE>".to_string(),
+        "class C:\n    @property\n    def base(self):\n        return read()\n\n<USE>".to_string(),
     ] {
         let [urls, _] = found(&code, &[]);
         assert_eq!(urls, [UNKNOWN], "{code}");

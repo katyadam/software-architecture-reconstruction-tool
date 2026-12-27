@@ -265,7 +265,8 @@ fn helpers_that_a_subclass_replaces() {
     let same = "class Orders(Base):\n    pass\n";
     let other = "class Orders(Base):\n    def topic(self):\n        return \"orders\"\n";
     assert_eq!(known(&[("s.py", &format!("{base}{same}"))]), ["s.py: base"]);
-    assert!(known(&[("s.py", &format!("{base}{other}"))]).is_empty());
+    let both = known(&[("s.py", &format!("{base}{other}"))]);
+    assert_eq!(both, ["s.py: base", "s.py: orders"]);
 }
 
 #[test]

@@ -27,18 +27,19 @@ pub fn env_lookup(mut node: Node, code: &str) -> Option<EnvLookup> {
 }
 
 /// `env_lookup` of an expression given as text. Stored constants lack an outer quote,
-/// as in `d' if os.getenv('X') is None else os.getenv('X')`: it is put back.
+/// as in `d' if os.getenv('X') is None else os.getenv('X')` or `os.getenv('X') or 'd`: it is put
+/// back.
 pub fn env_lookup_in(expression: &str) -> Option<EnvLookup> {
     if !mentions_env(expression) {
         return None;
     }
-    ["", "'", "\""]
+    [("", ""), ("'", ""), ("\"", ""), ("", "'"), ("", "\"")]
         .iter()
-        .find_map(|quote| parse(&format!("{quote}{}", expression.trim())))?
+        .find_map(|(before, after)| parse(&format!("{before}{}{after}", expression.trim())))?
 }
 
 /// Cheap test before parsing.
-fn mentions_env(code: &str) -> bool {
+pub fn mentions_env(code: &str) -> bool {
     code.contains("environ") || code.contains("getenv")
 }
 
@@ -66,7 +67,9 @@ fn subscript_lookup(node: Node, code: &str) -> Option<EnvLookup> {
 fn with_default(mut lookup: EnvLookup, value: Node, code: &str) -> EnvLookup {
     if lookup.default.is_none() {
         lookup.default = string(value, code);
-        lookup.has_open_default |= lookup.default.is_none() && value.kind() != "none";
+        let is_open = lookup.default.is_none() && value.kind() != "none";
+        let open = || is_open.then(|| text(value, code).to_string());
+        lookup.open_default = lookup.open_default.or_else(open);
     }
     lookup
 }
@@ -98,11 +101,13 @@ fn call_lookup(node: Node, code: &str) -> Option<EnvLookup> {
         return None;
     }
     let lookup = EnvLookup::of(&string(*args.first()?, code)?);
-    Some(match args.get(1) {
-        Some(arg) => {
-            let value = field(*arg, "value").filter(|_| arg.kind() == "keyword_argument");
-            with_default(lookup, value.unwrap_or(*arg), code)
-        }
+    let default = args.iter().skip(1).find_map(|arg| match arg.kind() {
+        "keyword_argument" if text(field(*arg, "name")?, code) != "default" => None,
+        "keyword_argument" => field(*arg, "value"),
+        _ => Some(*arg),
+    });
+    Some(match default {
+        Some(default) => with_default(lookup, default, code),
         None => lookup,
     })
 }
@@ -152,6 +157,7 @@ mod tests {
             "os.getenv('X', None)",
             "os.getenv('X', '')",
             "os.getenv('X') or None",
+            "os.getenv('X', validate=check)",
         ] {
             assert_eq!(has_default(form), Some(false), "{form}");
         }
@@ -180,6 +186,7 @@ mod tests {
             "'d' if not os.getenv('X') else os.getenv('X')",
             "'d' if os.getenv('X') is None else os.getenv('X')",
             "d\" if os.getenv('X') is None else os.getenv('X')",
+            "os.getenv('X') or 'd",
         ] {
             assert_eq!(read(form), with(Some("d")), "{form}");
         }

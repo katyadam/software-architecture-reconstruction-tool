@@ -540,6 +540,18 @@ fn equal_segment_beats_a_word_beside_a_hole() {
 }
 
 #[test]
+fn unknown_method_reaches_every_endpoint_with_the_path() {
+    let eps = [
+        ep(&svc("beta", 8080), HttpMethod::GET, "/items"),
+        ep(&svc("beta", 8080), HttpMethod::POST, "/items"),
+        ep(&svc("beta", 8080), HttpMethod::GET, "/orders"),
+    ];
+    let c = call(HttpMethod::Unknown, "http://beta:8080/items");
+    let items = ("/items".to_string(), MatchTag::Exact);
+    assert_eq!(run(&c, &eps), vec![items.clone(), items]);
+}
+
+#[test]
 fn application_path_can_be_left_out() {
     let order = svc("ts-order-service", 12031);
     let e = Endpoint {

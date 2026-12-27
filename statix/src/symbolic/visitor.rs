@@ -3,14 +3,15 @@
 use models::ir::ast::{Expr, Stmt};
 
 use super::{
-    Env, SymbolicEvaluator, VarType, calls::is_bound, each_concat, expressions::is_tuple,
-    has_effect, one_of, values::joined,
+    SymbolicEvaluator, VarType, calls::is_bound, each_concat, expressions::is_tuple, has_effect,
+    names::Names, one_of, values::joined,
 };
 use crate::{
-    call_site::{finally_returns, never_passed},
+    call_site::{finally_returns, is_for_calls, never_passed},
     callees::KEEPS_TEXT,
     error::EvalError,
     expr::{concat_datatype, flatten_attr_to_dot_key},
+    text_calls::TEXT_CALL,
     visitor::Visitor,
 };
 
@@ -43,6 +44,10 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             }
             Expr::StructLiteral { .. } => Ok((None, Expr::Empty)),
             Expr::Empty => Ok((None, Expr::Empty)),
+            // The texts of a Python loop have their values, and a loop over none adds none.
+            Expr::Joined { .. } if self.ctx.matcher.assignment_declares() => {
+                Ok((None, expr.clone()))
+            }
             Expr::Joined { vals } => Ok((None, self.visit_choice(vals))),
             // The key would be the bare name of the field.
             Expr::Attr { object, .. } if self.ctx.tolerant && !is_name(object) => {
@@ -105,16 +110,27 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         receiver: Option<&Expr>,
         args: &[Expr],
     ) -> Result<Self::Out, Self::Error> {
-        if let Some(value) = self.visit_added_call(name, args)? {
+        if let Some(value) = self.visit_added_call(name, receiver, args)? {
             return Ok(value);
+        }
+        let mut object = None;
+        if let (Some(method), Some(receiver)) = (self.ctx.matcher.text_method(name), receiver) {
+            let value = self.receiver_text(receiver);
+            if let Some(text) = self.text_call(method, &value.1, args) {
+                return Ok((Some("String".to_string()), text));
+            }
+            object = Some(value);
+        }
+        if name.starts_with(TEXT_CALL) {
+            return Ok((None, Expr::Empty));
         }
         // Only the extractor is sure which method a call runs.
         if self.ctx.exact && !(is_bound(name) && self.ctx.callables_map.contains_key(name)) {
             return Ok((None, Expr::Empty));
         }
         let on_this = receiver.is_none_or(|r| matches!(r, Expr::Var(name) if name == "this"));
-        let (recv_type, recv_val) = receiver
-            .map(|r| self.visit_expr(r).unwrap_or((None, Expr::Empty)))
+        let (recv_type, recv_val) = object
+            .or_else(|| receiver.and_then(|r| self.visit_expr(r).ok()))
             .unwrap_or((None, Expr::Empty));
 
         let (evaluated_args, arg_types) = self.visit_args(args);
@@ -142,6 +158,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
                     let last = self.value_of(e)?;
                     return Ok(self.returned(collected_returns, last));
                 }
+                _ if is_for_calls(stmt) => {}
                 Stmt::If {
                     condition,
                     then_branch,
@@ -219,15 +236,24 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         }
 
         let (then_evaluator, then_ret) = self.run_block(then_b)?;
-        let (else_evaluator, else_ret) = self.run_block(else_b)?;
-
         let then_ends = self.ends(then_b);
-        let else_ends = self.ends(else_b);
-        self.leave_branches(
-            (then_evaluator, then_ends),
-            (else_evaluator, else_ends),
-            Some(&sym_cond),
-        )?;
+        let else_ret = match else_b {
+            [] if then_ends => None,
+            [] => {
+                self.merge_branch(then_evaluator, &sym_cond)?;
+                None
+            }
+            _ => {
+                let (else_evaluator, else_ret) = self.run_block(else_b)?;
+                let else_ends = self.ends(else_b);
+                self.leave_branches(
+                    (then_evaluator, then_ends),
+                    (else_evaluator, else_ends),
+                    Some(&sym_cond),
+                )?;
+                else_ret
+            }
+        };
 
         // A branch that returns nothing is no unknown value.
         if self.ctx.exact {
@@ -292,20 +318,18 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
     }
 }
 
-fn is_name(object: &Expr) -> bool {
+/// Whether `object` is a variable or a chain of fields of one.
+pub(crate) fn is_name(object: &Expr) -> bool {
     match object {
         Expr::Attr { object, .. } => is_name(object),
         object => matches!(object, Expr::Var(_)),
     }
 }
 
-fn update_env(env: &mut Env, name: &str, new_val: Expr) -> Result<(), EvalError> {
-    if let Some((_type, old_val)) = env.get_mut(name) {
-        *old_val = new_val;
-        Ok(())
-    } else {
-        Err(EvalError::NonSenseEvaluation(format!(
-            "variable: {name} that should be updated to: {new_val:#?} by assignment, was not declared before -- env: {env:#?}"
-        )))
-    }
+fn update_env(env: &mut Names, name: &str, new_val: Expr) -> Result<(), EvalError> {
+    env.change(name, new_val).then_some(()).ok_or_else(|| {
+        EvalError::NonSenseEvaluation(format!(
+            "variable: {name} that should be updated by assignment, was not declared before"
+        ))
+    })
 }

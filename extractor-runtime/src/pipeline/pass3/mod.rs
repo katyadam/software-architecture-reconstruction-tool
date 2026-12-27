@@ -1,5 +1,7 @@
+mod call_results;
 pub(crate) mod callables;
 mod callers;
+mod captured;
 mod environment;
 mod http_methods;
 pub(crate) mod language_backend;
@@ -191,6 +193,7 @@ fn assemble(
             .collect(),
         resolved_call_edges: vec![],
         config_routes: vec![],
+        pulled_hosts: vec![],
         restcall_sites: vec![],
         message_sites,
     }

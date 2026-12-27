@@ -252,7 +252,7 @@ pub const IMPORTS_QUERY: &str = r#"
     [
       name: (dotted_name) @from_import.names
           name: (aliased_import) @from_aliased_import.names
-
+          (wildcard_import) @from_import.star
       ]
   )
 ]

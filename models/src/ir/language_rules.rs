@@ -9,10 +9,25 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::project::TypedFileRecord;
+use super::syntax::{DeclaredClass, EnvField};
 use crate::{CallStatement, Callable, Entity, ParsedCallStatement, ParsedCallable};
 
 /// An import edge between project files: `(importer, imported)`.
 pub type ImportEdge = (String, String);
+
+/// A name in a file that stands for a module of the project.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ImportedModule {
+    pub importer: String,
+    /// As the code writes it before `.CONSTANT`.
+    pub name: String,
+    /// The file of the module.
+    pub module: String,
+}
+
+/// The value of an environment variable that a deployment sets for a file: `(file, variable)`.
+/// Empty if it sets it to an unknown value.
+pub type Deployed<'a> = dyn Fn(&str, &str) -> Option<String> + 'a;
 
 /// What a constant name written in a file denotes.
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +68,18 @@ pub trait FindMethods<'a> {
         name: &str,
         call: (&'a TypedFileRecord, &CallStatement),
     ) -> Option<&'a ParsedCallable>;
+
+    /// The methods `name` that the call can run on `object`, an expression that gives an object: a
+    /// function can return those of several classes.
+    fn methods_on_result(
+        &self,
+        object: &str,
+        name: &str,
+        call: (&'a TypedFileRecord, &CallStatement),
+    ) -> Vec<&'a ParsedCallable>;
+
+    /// The module that `name` stands for in `file`, as its imports say.
+    fn module_of(&self, name: &str, file: &TypedFileRecord) -> Option<&'a TypedFileRecord>;
 }
 
 pub trait LanguageRules: Sync {
@@ -121,6 +148,28 @@ pub trait LanguageRules: Sync {
         false
     }
 
+    /// The fields that an object of `class` reads from the environment if `source` makes it, where
+    /// the class is called `name`. Default: no rule.
+    fn environment_fields(
+        &self,
+        _class: &DeclaredClass,
+        _name: &str,
+        _source: &str,
+    ) -> Vec<EnvField> {
+        Vec::new()
+    }
+
+    /// The fields of a new object of `class`, declared in `file`, that do not have their default as
+    /// `made_by` passes a value: the name of the class there, and the source. Default: none.
+    fn passed_fields(
+        &self,
+        _class: &Entity,
+        _file: &TypedFileRecord,
+        _made_by: (&str, &str),
+    ) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Finds the calls in `files` that run a function. Default: no rule, names and imports decide.
     fn callers<'a>(&self, _files: &'a [TypedFileRecord]) -> Option<Box<dyn FindCalls<'a> + 'a>> {
         None
@@ -135,6 +184,16 @@ pub trait LanguageRules: Sync {
     /// to that file (same package, package import)? Default: no.
     fn sees_without_file_import(&self, _caller: &TypedFileRecord, _subject: &str) -> bool {
         false
+    }
+
+    /// The names in `files` (all of this language) whose attributes are the constants of a module.
+    /// Default: none.
+    fn imported_modules(
+        &self,
+        _files: &[&TypedFileRecord],
+        _deployed: &Deployed,
+    ) -> Vec<ImportedModule> {
+        Vec::new()
     }
 
     /// Edges from each of `files` (all of this language) to the project files

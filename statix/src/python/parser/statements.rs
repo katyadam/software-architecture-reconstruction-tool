@@ -6,15 +6,18 @@ use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
 use super::{
-    bind_unknown,
-    bindings::{is_read, parse_assignment, unread, with_aliases},
+    bindings::{bind, parse_assignment, parse_augmented, set_by_nested, unread, with_aliases},
     branches::{parse_if, parse_try},
     parse_expr,
+    walrus::{bound_before, bound_in_scope},
 };
 use crate::{
     blocks::{MAX_LEAVES, has_break, may_stop_after_each},
     error::ParseError,
-    python::blocks::{in_function, is_exit, parse_loop, parse_match, suppresses},
+    python::blocks::{
+        for_calls_in_module, in_function, is_exit, parse_loop, parse_match, suppresses,
+    },
+    python::loop_values::comprehension_targets,
     util::{named_operands, site},
 };
 
@@ -31,7 +34,7 @@ pub(crate) fn parse_block(
     let mut cursor = node.walk();
 
     for child in node.named_children(&mut cursor) {
-        enter_statement(child, source, &mut stmts);
+        enter_statement(child, source, scope_vars, &mut stmts);
         parse_statement(child, source, scope_vars, &mut stmts)?;
         if groups.len() < MAX_LEAVES && has_break(child, &OWN_BREAKS) {
             groups.push(std::mem::take(&mut stmts));
@@ -41,13 +44,19 @@ pub(crate) fn parse_block(
     Ok(may_stop_after_each(groups))
 }
 
-/// What counts before the values of a statement: its position, the names that it binds without a
-/// known value, and the scopes inside it.
-fn enter_statement(child: Node, source: &str, stmts: &mut Vec<Stmt>) {
-    if !is_read(child) {
-        stmts.extend(unread(child, source));
-    }
+/// What counts before the values of a statement: its position, the names that its expressions
+/// bind, and the scopes inside it.
+fn enter_statement(
+    child: Node,
+    source: &str,
+    scope_vars: &mut HashSet<String>,
+    stmts: &mut Vec<Stmt>,
+) {
     stmts.push(site(child, SiteKind::Statement));
+    // A loop runs its condition before each run.
+    if child.kind() != "while_statement" || !in_function(child) {
+        stmts.extend(bound_before(child, source, scope_vars));
+    }
     for scope in inner_scopes(child) {
         let kind = match scope.kind() {
             "lambda" => SiteKind::Later,
@@ -55,6 +64,8 @@ fn enter_statement(child: Node, source: &str, stmts: &mut Vec<Stmt>) {
         };
         let mut inside = vec![site(scope, kind)];
         inside.extend(unread(scope, source));
+        inside.extend(comprehension_targets(scope, source));
+        inside.extend(bound_in_scope(scope, source));
         inside.push(site(scope, SiteKind::Statement));
         // What it binds is gone after it.
         stmts.push(Stmt::If {
@@ -73,17 +84,7 @@ fn parse_statement(
     stmts: &mut Vec<Stmt>,
 ) -> Result<(), ParseError> {
     match child.kind() {
-        // Difference between Python and Java is the declaration style. For Python we are using Declare-on-Write
-        "expression_statement" => {
-            let inner = child.named_child(0).ok_or(ParseError::FieldNotFound(
-                "expression_statement inner".to_string(),
-            ))?;
-            if inner.kind() == "assignment" {
-                stmts.extend(parse_assignment(inner, source, scope_vars)?);
-            } else if is_exit(inner, source) {
-                stmts.push(Stmt::Raise);
-            }
-        }
+        "expression_statement" => stmts.extend(parse_simple(child, source, scope_vars)?),
         "if_statement" => {
             stmts.push(parse_if(child, source, scope_vars)?);
         }
@@ -101,15 +102,42 @@ fn parse_statement(
         }
         "raise_statement" => stmts.push(Stmt::Raise),
         "break_statement" | "continue_statement" => stmts.push(Stmt::Leave),
-        "for_statement" | "while_statement" if in_function(child) => {
-            stmts.extend(parse_loop(child, source, scope_vars));
+        "for_statement" | "while_statement" => {
+            stmts.extend(for_calls_in_module(child, scope_vars, |scope_vars| {
+                parse_loop(child, source, scope_vars)
+            }));
         }
-        "match_statement" if in_function(child) => {
-            stmts.extend(parse_match(child, source, scope_vars))
+        "function_definition" | "decorated_definition" | "class_definition"
+            if in_function(child) =>
+        {
+            stmts.extend(set_by_nested(child, source, scope_vars));
+        }
+        "match_statement" => {
+            stmts.extend(for_calls_in_module(child, scope_vars, |scope_vars| {
+                parse_match(child, source, scope_vars)
+            }));
         }
         _ => {}
     }
     Ok(())
+}
+
+/// An assignment or a call as a statement.
+fn parse_simple(
+    stmt: Node,
+    source: &str,
+    scope_vars: &mut HashSet<String>,
+) -> Result<Vec<Stmt>, ParseError> {
+    let inner = stmt.named_child(0).ok_or(ParseError::FieldNotFound(
+        "expression_statement inner".to_string(),
+    ))?;
+    match inner.kind() {
+        // Difference between Python and Java is the declaration style. For Python we are using Declare-on-Write
+        "assignment" => parse_assignment(inner, source, scope_vars),
+        "augmented_assignment" => parse_augmented(inner, source, scope_vars),
+        _ if is_exit(inner, source) => Ok(vec![Stmt::Raise]),
+        _ => Ok(vec![]),
+    }
 }
 
 /// `with` / `async with`: no block scope in Python, so the body joins the current scope.
@@ -122,8 +150,8 @@ fn parse_with(
         .child_by_field_name("body")
         .ok_or(ParseError::FieldNotFound("with body".to_string()))?;
     let mut stmts = Vec::new();
-    for name in with_aliases(node, source)? {
-        stmts.push(bind_unknown(name, scope_vars));
+    for (name, value) in with_aliases(node, source)? {
+        stmts.push(bind(name, value, scope_vars));
     }
     let body = parse_block(body, source, scope_vars)?;
     match suppresses(node, source) {
