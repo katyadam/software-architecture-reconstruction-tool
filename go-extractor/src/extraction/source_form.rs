@@ -44,9 +44,10 @@ pub(super) fn merged_source_bindings(
     values
 }
 
-/// The call with its arguments in source form.
+/// The call with its arguments in source form, and with its place.
 pub(super) fn source_call(call: &ParsedCallStatement) -> CallStatement {
     let mut metadata = call.metadata.clone();
+    metadata.source_span = call.call_span.clone();
     for (argument, literal) in metadata.arguments.iter_mut().zip(&call.literal_arguments) {
         argument.value = source_form(&argument.value, *literal);
     }

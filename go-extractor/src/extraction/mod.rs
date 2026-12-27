@@ -171,13 +171,16 @@ pub fn identify_with_package_context(
 fn distinct_edges(edges: impl Iterator<Item = (Place, MessageEdge)>) -> Vec<MessageEdge> {
     let (mut seen, mut of_calls) = (HashSet::new(), HashSet::new());
     let is_new = |(place, edge): &(Place, MessageEdge)| {
-        let without_arguments = MessageEdge {
-            call_arguments: vec![],
-            ..edge.clone()
-        };
-        seen.insert(edge.clone()) && of_calls.insert((*place, without_arguments))
+        seen.insert(edge.clone()) && of_calls.insert((*place, without_arguments(edge)))
     };
     edges.filter(is_new).map(|(_, edge)| edge).collect()
+}
+
+fn without_arguments(edge: &MessageEdge) -> MessageEdge {
+    MessageEdge {
+        call_arguments: vec![],
+        ..edge.clone()
+    }
 }
 
 /// First and last byte of a call.

@@ -38,7 +38,7 @@ pub(super) fn collect_call_statements(
         callable,
         function_span: Some(span(function)),
         values: Values::new(source_bindings(assignments, &Scope::Global)),
-        assigning: assigning(function),
+        assigning: assigning(function, code),
         is_again: false,
         first: call_statements.len(),
         found: call_statements,

@@ -60,8 +60,14 @@ fn is_switch(node: Node) -> bool {
 }
 
 /// The statements with branches in `function` that assign a variable.
-pub(super) fn assigning(function: Node) -> HashSet<usize> {
+pub(super) fn assigning(function: Node, code: &str) -> HashSet<usize> {
     let mut found = HashSet::new();
+    // Most functions only declare: no need to walk them.
+    let text = node_text(function, code).as_bytes();
+    let assigns = |w: &[u8]| w[1] == b'=' && w[2] != b'=' && !b":=!<>".contains(&w[0]);
+    if !text.windows(3).any(assigns) {
+        return found;
+    }
     // Each with the statement around it.
     let mut around: Vec<(usize, Option<usize>)> = Vec::new();
     let mut pending = vec![(function, None)];
@@ -94,8 +100,8 @@ pub(super) struct Leave {
 pub(super) fn leave(node: Node, code: &str) -> Option<Leave> {
     let around = || std::iter::successors(node.parent(), |node| node.parent());
     let nearest = |is_target: &dyn Fn(&Node) -> bool| around().find(is_target).map(|n| n.id());
-    let label = first_operand(node).map(|label| node_text(label, code));
     let has_label = |target: &Node| {
+        let label = first_operand(node).map(|label| node_text(label, code));
         let parent = target.parent().filter(|p| p.kind() == "labeled_statement");
         let own = parent.and_then(first_operand).map(|l| node_text(l, code));
         label.is_none() || own == label
@@ -265,12 +271,16 @@ mod tests {
         let code = "package main\n\nimport (\n\t\"net/http\"\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\n\
                     func f(ch *amqp.Channel, n bool) {\n\tbody := \"a\"\n\tif n {\n\t\tbody = \"b\"\n\t}\n\
                     \thttp.Post(\"http://beta/i\", \"text/plain\", body)\n\
-                    \tch.Publish(\"orders\", \"new\", false, false, body)\n}\n";
+                    \tch.Publish(\"orders\", \"new\", false, false, body)\n\
+                    \tsend(ch, body, \"stock\")\n}\n\n\
+                    func send(ch *amqp.Channel, body, to string) {\n\
+                    \tch.Publish(to, \"new\", false, false, body)\n}\n";
         let record = extract_syntactic(code, "p/0.go").expect("Go source parses");
         let mut files = [record.into()];
         crate::extraction::identify(&mut files[0]);
         crate::extraction::resolve_project_message_edges(&mut files);
         assert_eq!(files[0].raw_restcalls.len(), 1);
-        assert_eq!(files[0].raw_message_edges.len(), 1);
+        // One of `f`, one of `send`.
+        assert_eq!(files[0].raw_message_edges.len(), 2);
     }
 }
