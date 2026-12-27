@@ -292,9 +292,11 @@ fn add_constructor_receiver_field_aliases(
     };
 
     for (field, value) in constructor_field_aliases(class_name, package) {
-        resolved_scope
-            .entry(format!("{receiver_name}.{field}"))
-            .or_insert(value);
+        let field = format!("{receiver_name}.{field}");
+        // A parameter of the constructor is not the variable of that name here.
+        let is_name_here = resolved_scope.contains_key(&value);
+        let value = if is_name_here { field.clone() } else { value };
+        resolved_scope.entry(field).or_insert(value);
     }
 }
 

@@ -342,5 +342,8 @@ mod tests {
         assert_eq!(uris(&local), ["http://a", "http://a"]);
         let argument = "func f(base string) { http.Get(id(base)) }";
         assert_eq!(uris(argument), ["base"]);
+        let field = "func NewD(url string) *D { return &D{url: url} }\n\n\
+                     func (d *D) f() { url := d.url + \"/b\"; http.Get(url) }";
+        assert_eq!(uris(field), ["d.url/b"]);
     }
 }
