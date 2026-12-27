@@ -15,7 +15,9 @@ use models::path_variables::fits_unknown_better;
 
 use crate::services::Services;
 pub use pattern::covers;
-use segments::{has_evidence, has_word_evidence, is_var, literals, match_tag, segments, unifies};
+use segments::{
+    has_evidence, has_word_evidence, is_var, literals, match_tag, segments, tail, unifies,
+};
 
 /// How a candidate was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -79,7 +81,7 @@ pub fn candidates<'a>(
             let (tag, s, is_bare) = forms.into_iter().find_map(|(s, is_bare)| {
                 let s = s?;
                 // `/order-items-{a}/lines` starts with a word, not with the base url.
-                if is_rooted && s.len() >= c.len() && !unifies(&c, &s) {
+                if is_rooted && s.len() >= c.len() && !unifies(&c, tail(&s, c.len())) {
                     return None;
                 }
                 Some((match_tag(&c, &s, leading_hole, host_known)?, s, is_bare))

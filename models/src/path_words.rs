@@ -21,37 +21,31 @@ pub fn starts_with_same_word(x: &str, y: &str) -> bool {
         && shares_word(x, y)
 }
 
-/// True if segment `x` of a call can stand at the last segment of `path`, the start of an endpoint
-/// path. A hole after a whole word can hold more path: `users{path}` for `users/all`.
-pub fn can_be_at(x: &str, path: &[&str]) -> bool {
-    let Some((last, before)) = path.split_last() else {
-        return false;
-    };
-    let word = x.split_once('{').map_or("", |(start, _)| start);
-    can_be_equal(x, last)
-        || word.ends_with(char::is_alphanumeric) && before.iter().any(|y| can_be_equal(word, y))
-}
-
-/// True unless the known text of two segments shows that they differ:
+/// False if the known text of two segments, one of them with a hole, shows that they differ:
 /// `order-items-{a}` can be `order-items-5`, but not `order`, and `{a}.json` not `{b}.xml`.
-fn can_be_equal(x: &str, y: &str) -> bool {
-    let known_ends = |seg| {
-        let (start, end) = ends(seg);
-        (known(start), known(end))
-    };
+pub fn can_be_equal(x: &str, y: &str) -> bool {
     let ((x1, x2), (y1, y2)) = (known_ends(x), known_ends(y));
     // Text of a segment without holes is all there is.
     let has_room =
         |seg, start: &str, end: &str| known(seg).is_empty() || seg.len() >= start.len() + end.len();
-    let is_possible = has_room(x, y1, y2)
+    has_room(x, y1, y2)
         && has_room(y, x1, x2)
         && x1.bytes().zip(y1.bytes()).all(is_same_letter)
-        && x2.bytes().rev().zip(y2.bytes().rev()).all(is_same_letter);
-    is_possible || x.eq_ignore_ascii_case(y)
+        && x2.bytes().rev().zip(y2.bytes().rev()).all(is_same_letter)
 }
 
 fn is_same_letter((a, b): (u8, u8)) -> bool {
     a.eq_ignore_ascii_case(&b)
+}
+
+/// `ends` as far as they are known. A hole after a whole word or another hole can hold more path,
+/// `shop{path}` for `shop/orders`: then the start can belong to an earlier segment.
+fn known_ends(seg: &str) -> (&str, &str) {
+    let (start, end) = ends(seg);
+    let is_end = |c: char| c.is_alphanumeric() || c == '}';
+    let mut holes = seg.match_indices('{');
+    let holds_path = holes.any(|(i, _)| seg[..i].ends_with(is_end));
+    (if holds_path { "" } else { known(start) }, known(end))
 }
 
 /// `text`, or nothing if it is more than plain text: `:id`, `*`, `a%20b`, `&page=1` after a query.
@@ -89,7 +83,7 @@ fn is_version(seg: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_be_at, can_be_equal};
+    use super::can_be_equal;
 
     #[test]
     fn known_text_tells_segments_apart() {
@@ -119,6 +113,8 @@ mod tests {
             ("Order-{a}", "order-5"),
             // Nothing, a query or more path in the hole.
             ("order{path}", "order"),
+            ("order{path}", "lines"),
+            ("user-{id}{path}", "lines"),
             ("order{query}&page=1", "order"),
             // Variables and wildcards of frameworks.
             ("order-{a}", "{b}"),
@@ -134,15 +130,5 @@ mod tests {
             assert!(can_be_equal(x, y), "{x} {y}");
             assert!(can_be_equal(y, x), "{y} {x}");
         }
-    }
-
-    #[test]
-    fn hole_after_a_word_can_hold_more_path() {
-        assert!(can_be_at("users{path}", &["users", "all"]));
-        assert!(can_be_at("v1{path}", &["{version}", "users", "all"]));
-        assert!(!can_be_at("users{path}", &["orders", "all"]));
-        // A `-` before the hole: the segment goes on.
-        assert!(!can_be_at("order-{a}", &["{tenant}", "stock"]));
-        assert!(!can_be_at("users", &["users", "all-{x}"]));
     }
 }
