@@ -14,8 +14,8 @@ pub const ENV_LOOKUP: &str = "$env";
 /// Present in the environment when the deployment was read.
 pub const ENV_READ: &str = "$env";
 
-const STAND_IN_PREFIX: &str = "$env~";
 const VALUE_PREFIX: &str = "$env.";
+const STAND_IN_PREFIX: &str = "$env~";
 const UNKNOWN_PREFIX: &str = "$env?";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
