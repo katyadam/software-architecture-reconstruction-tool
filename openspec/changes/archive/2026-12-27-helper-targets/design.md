@@ -37,3 +37,5 @@ A stricter rule for targets can lose correct edges, so a call is foreign only on
 | Types of objects and arguments | `java-extractor/src/extraction/calls/object_types.rs` |
 | Foreign calls in Python | `python-extractor/src/extraction/restcalls/evaluation/foreign_calls.rs` |
 | Name of foreign calls, calls that are not told | `statix/src/callees.rs` |
+
+`Evaluations` in `extractor-runtime` holds one binder for each language, so that the methods of a project are indexed once, not for each file.

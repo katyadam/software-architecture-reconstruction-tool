@@ -1,12 +1,13 @@
 //! Binds the calls of helper methods to the ones that Java runs, and the names of HTTP methods to
 //! their text, for values that have to be sure: the evaluator finds methods by name.
 
-use std::collections::HashSet;
+use std::{cell::OnceCell, collections::HashSet};
 
 use models::{
     Callable, ParsedCallable, RestCall,
     ir::{
         ast::{Expr, Stmt},
+        language::Language,
         project::TypedFileRecord,
     },
 };
@@ -29,10 +30,22 @@ use crate::extraction::restcalls::evaluation::{
 /// Methods by the name that the evaluator calls them with.
 type Bound = Vec<(String, ParsedCallable)>;
 
-/// The methods of `file` with their helper calls bound, by hash, and the helpers, by key.
-pub fn bind_helpers(file: &TypedFileRecord, files: &[TypedFileRecord]) -> Bound {
-    let targets = Targets::new(files, &file.file_path);
-    let mut binder = Binder::new(&targets);
+/// Gives the methods of one of `files` with their helper calls bound, by hash, and the helpers, by
+/// key.
+pub fn bind_helpers(files: &[TypedFileRecord]) -> impl Fn(&TypedFileRecord) -> Bound {
+    let [running, tested] = [OnceCell::new(), OnceCell::new()];
+    move |file| {
+        let is_test = Language::Java.is_test_path(&file.file_path);
+        let targets = if is_test { &tested } else { &running };
+        bound_in(
+            file,
+            targets.get_or_init(|| Targets::new(files, &file.file_path)),
+        )
+    }
+}
+
+fn bound_in(file: &TypedFileRecord, targets: &Targets) -> Bound {
+    let mut binder = Binder::new(targets);
     let mut bound = Vec::new();
     let mut methods = file.callables.iter();
     while let Some(method) = methods.find(|m| is_in_one_class(&m.metadata.hash, file)) {
@@ -55,6 +68,9 @@ pub(crate) fn bind_operands(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> Vec<(String, Expr)> {
+    if !call.target_uri.contains('(') {
+        return vec![];
+    }
     let targets = Targets::new(files, &file.file_path);
     Binder::new(&targets).operands(call, file)
 }

@@ -17,7 +17,7 @@ use statix::{
 
 use crate::pipeline::pass3::{
     callables::FileEvaluation,
-    language_backend::{ObjectFinder, evaluation_for},
+    language_backend::{HelperBinder, ObjectFinder, evaluation_for},
 };
 
 /// How often `once` looks for something while it looks for one key: in a cycle of imports little
@@ -52,6 +52,7 @@ pub(crate) struct Evaluations<'a> {
     found: RefCell<HashMap<(String, &'static str), Env>>,
     /// Each looks up the classes and calls of all files once.
     finders: RefCell<HashMap<Language, Option<ObjectFinder<'a>>>>,
+    binders: RefCell<HashMap<Language, HelperBinder<'a>>>,
     /// See `seen_by`; by file, function and whether those in its calls count.
     seen: RefCell<HashMap<(String, String, bool), Seen>>,
     /// See `names_at`: the search for objects asks for many of them again.
@@ -81,6 +82,7 @@ impl<'a> Evaluations<'a> {
             opened: RefCell::default(),
             found: RefCell::default(),
             finders: RefCell::default(),
+            binders: RefCell::default(),
             seen: RefCell::default(),
             runs: RefCell::default(),
             pending: RefCell::default(),
@@ -95,7 +97,11 @@ impl<'a> Evaluations<'a> {
             return opened.clone();
         }
         let env = ((self.env_of)(file), self.given);
-        let evaluation = FileEvaluation::new(file, self.callables, env, self.exact, self.files);
+        let evaluator = evaluation_for(file.language)?;
+        let mut binders = self.binders.borrow_mut();
+        let binder = binders.entry(file.language);
+        let binder = binder.or_insert_with(|| evaluator.bound_helpers(self.files));
+        let evaluation = FileEvaluation::new(file, self.callables, env, self.exact, binder);
         let evaluation = evaluation.map(Rc::new);
         let mut opened = self.opened.borrow_mut();
         opened.insert(file.file_path.clone(), evaluation.clone());

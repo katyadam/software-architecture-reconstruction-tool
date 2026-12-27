@@ -57,7 +57,8 @@ impl<'a> Targets<'a> {
         let mut in_anonymous = HashSet::new();
         let java = files.iter().filter(|f| f.language == Language::Java);
         let java: Vec<_> = java.collect();
-        let running = |file: &&&TypedFileRecord| is_test(asking) || !is_test(&file.file_path);
+        let from_test = is_test(asking);
+        let running = |file: &&&TypedFileRecord| from_test || !is_test(&file.file_path);
         for file in java.iter().filter(running) {
             let anonymous = &file.declared_types.anonymous;
             for method in &file.callables {
@@ -125,6 +126,9 @@ impl<'a> Targets<'a> {
     fn method_of(&self, class: Type<'a>, call: &Call) -> Result<Option<Method<'a>>, Unsure> {
         let mut found = self.inherited(class, call, &mut Vec::new())?;
         for (file, method) in &self.by_name[call.name] {
+            if !fits(&method.metadata.parameters, &call.arguments) {
+                continue;
+            }
             for path in paths_of(&method.metadata, file) {
                 if !self.is_subtype((file, path), class) {
                     continue;

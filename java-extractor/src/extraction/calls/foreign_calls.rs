@@ -40,37 +40,45 @@ impl<'a> Targets<'a> {
         }
         let mut files = self.files.iter();
         let file = files.find(|f| f.file_path == caller.file_path);
-        let Some(types) = file.and_then(|file| self.types_of(call, caller, file)) else {
+        let Some((types, is_project)) = file.and_then(|file| self.types_of(call, caller, file))
+        else {
             return false;
         };
+        let above: HashSet<&str> = types.iter().flat_map(|name| self.above(name)).collect();
+        let fitting = named.iter().map(|(_, method)| &method.metadata);
+        let fitting = fitting.filter(|m| m.parameters.len() == call.arguments.len());
+        let classes: HashSet<&str> = fitting.map(|method| class_of(method)).collect();
+        let is_below = |class: &str| {
+            self.above(class)
+                .iter()
+                .any(|t| types.iter().any(|o| o == t))
+        };
+        if classes
+            .iter()
+            .any(|class| above.contains(class) || is_below(class))
+        {
+            return false;
+        }
+        // One library type can extend another.
+        let is_library = |name: &&str| !self.index.keys().any(|path| last_part(path) == *name);
+        let has_library_type = |class: &&str| self.above(class).iter().any(is_library);
+        if !is_project && classes.iter().any(has_library_type) {
+            return false;
+        }
         // The parser drops the cast in `((Settings) object).find(n)`.
         let cast = format!("{}).{}(", call.object.unwrap_or_default(), call.name);
         let mut calls = file.into_iter().flat_map(|file| &file.call_statements);
-        if calls.any(|c| c.metadata.function_name.contains(&cast)) {
-            return false;
-        }
-        let above: HashSet<&str> = types.iter().flat_map(|name| self.above(name)).collect();
-        let is_project = |name: &str| self.index.keys().any(|path| last_part(path) == name);
-        let is_library = !types.iter().any(|name| is_project(name));
-        let mut named = named.iter().map(|(_, method)| &method.metadata);
-        !named.any(|method| {
-            let class = class_of(method);
-            let over = self.above(class);
-            method.parameters.len() == call.arguments.len()
-                && (above.contains(class)
-                    || over.iter().any(|t| types.iter().any(|own| own == t))
-                    // One library type can extend another.
-                    || is_library && over.iter().any(|t| !is_project(t)))
-        })
+        !calls.any(|c| c.metadata.function_name.contains(&cast))
     }
 
-    /// Simple names of the types that have the method; `None` if they are not sure.
+    /// Simple names of the types that have the method, and if they are of the project; `None` if
+    /// they are not sure.
     fn types_of(
         &self,
         call: &Call,
         caller: &Callable,
         file: &'a TypedFileRecord,
-    ) -> Option<Vec<String>> {
+    ) -> Option<(Vec<String>, bool)> {
         let Some(object) = call.object.filter(|object| *object != "this") else {
             let own = own_type(caller, file)?.split('.');
             let imported = file.imports.iter().filter_map(|import| match import {
@@ -80,14 +88,15 @@ impl<'a> Targets<'a> {
                 }
                 _ => None,
             });
-            return Some(own.chain(imported).map(str::to_string).collect());
+            return Some((own.chain(imported).map(str::to_string).collect(), true));
         };
         let declared = declared_type(object, caller, file)?;
         let is_type = declared.is_none();
         let written = declared.unwrap_or_else(|| object.to_string());
         let raw = written.split('<').next().unwrap_or(&written);
         // Else it can be the name of a type parameter, or of a field of a superclass.
-        let is_known = resolve(raw, file, &self.index).is_some()
+        let is_project = resolve(raw, file, &self.index).is_some();
+        let is_known = is_project
             || match explicit_import(raw, &file.imports) {
                 // Not a field of a type of the project.
                 Some(path) => {
@@ -95,7 +104,7 @@ impl<'a> Targets<'a> {
                 }
                 None => !is_type && raw.contains('.'),
             };
-        is_known.then(|| vec![simple_name(raw).to_string()])
+        is_known.then(|| (vec![simple_name(raw).to_string()], is_project))
     }
 
     /// `name` and the types above it.
