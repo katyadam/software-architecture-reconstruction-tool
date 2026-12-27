@@ -481,7 +481,7 @@ fn evaluate_assignment(
     }
 }
 
-fn collect_local_assignments(
+pub(super) fn collect_local_assignments(
     body: Node,
     code: &str,
     function_signature: &str,

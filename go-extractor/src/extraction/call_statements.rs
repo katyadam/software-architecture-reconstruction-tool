@@ -39,7 +39,7 @@ pub(super) fn collect_call_statements(
     while let Some(step) = pending.pop() {
         match step {
             Step::Visit(node) => calls.visit(node, &mut pending),
-            Step::Assign(pairs) => calls.assign(pairs),
+            Step::Assign(node, pairs) => calls.assign(node, pairs),
             Step::Call(node) => calls.call(node),
             Step::Send(node) => calls.send(node),
             Step::Restore(values) => calls.restore(values),
@@ -49,7 +49,7 @@ pub(super) fn collect_call_statements(
 
 enum Step<'t> {
     Visit(Node<'t>),
-    Assign(Vec<(String, Node<'t>)>),
+    Assign(Node<'t>, Vec<(String, Node<'t>)>),
     Call(Node<'t>),
     Send(Node<'t>),
     /// The end of a block, with the values from before it.
@@ -72,24 +72,22 @@ impl<'a> Calls<'a> {
         'a: 't,
     {
         let ended = ended_names(node, self.code).into_iter();
-        let before = ended.map(|name| (name.to_string(), self.scope.get(name).cloned()));
-        let before: Vec<_> = before.collect();
-        if !before.is_empty() {
-            pending.push(Step::Restore(before));
-        }
-        self.declare(node);
+        let before = |name: String| (name.clone(), self.scope.get(&name).cloned());
+        pending.push(Step::Restore(ended.map(before).collect()));
         match node.kind() {
+            "parameter_list" => {
+                self.declare(&operands(node), &arguments_of(node).unwrap_or_default());
+            }
             "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec" => {
+                let text = |name| node_text(name, self.code).to_string();
                 let pairs = match node.kind() {
-                    "var_spec" | "const_spec" => declared(node)
-                        .into_iter()
-                        .filter_map(|(name, value)| {
-                            Some((node_text(name, self.code).to_string(), value?))
-                        })
-                        .collect(),
+                    "var_spec" | "const_spec" => {
+                        let names = declared(node).into_iter();
+                        names.filter_map(|(n, v)| Some((text(n), v?))).collect()
+                    }
                     _ => assignment_pairs(node, self.code),
                 };
-                pending.push(Step::Assign(pairs.clone()));
+                pending.push(Step::Assign(node, pairs.clone()));
                 pending.extend(pairs.into_iter().rev().map(|(_, value)| Step::Visit(value)));
             }
             "call_expression" => {
@@ -104,8 +102,12 @@ impl<'a> Calls<'a> {
                 pending.push(Step::Send(node));
                 visit_children(node, pending);
             }
-            "range_clause" => self.range(node),
+            "range_clause" => {
+                self.declare(&[node], &[]);
+                self.range(node);
+            }
             _ => {
+                self.declare(&[node], &[]);
                 if is_topic_writer(node, self.code) {
                     self.writer(node);
                 }
@@ -114,7 +116,7 @@ impl<'a> Calls<'a> {
         }
     }
 
-    fn assign(&mut self, pairs: Vec<(String, Node)>) {
+    fn assign(&mut self, node: Node, pairs: Vec<(String, Node)>) {
         for (name, value) in pairs {
             let resolved = assigned_value(value, self.code, &self.scope);
             // Do not turn assignments such as `r.Body = wrap(r.Body)` into
@@ -124,15 +126,22 @@ impl<'a> Calls<'a> {
                 self.scope.insert(name, resolved);
             }
         }
+        self.declare(&[node], &[]);
     }
 
-    /// Binds the names that `node` declares without a value to themselves, which hides others.
-    fn declare(&mut self, node: Node) {
-        for (name, _) in declared(node).iter().filter(|(_, value)| value.is_none()) {
-            let value = argument_of(*name).map(|v| assigned_value(v, self.code, &self.scope));
-            let name = node_text(*name, self.code).to_string();
-            self.scope.insert(name.clone(), value.unwrap_or(name));
-        }
+    /// Binds the names that `nodes` declare without a value to `arguments`, else to themselves,
+    /// which hides others.
+    fn declare(&mut self, nodes: &[Node], arguments: &[Node]) {
+        let names = nodes.iter().flat_map(|node| declared(*node)).enumerate();
+        let names = names.filter(|(_, (_, value))| value.is_none());
+        let values = names.map(|(at, (name, _))| {
+            let name = node_text(name, self.code).to_string();
+            let argument = arguments.get(at);
+            let value = argument.map(|v| assigned_value(*v, self.code, &self.scope));
+            (name.clone(), value.unwrap_or(name))
+        });
+        let values: Vec<_> = values.collect();
+        self.scope.extend(values);
     }
 
     fn restore(&mut self, values: Vec<(String, Option<String>)>) {
@@ -211,23 +220,15 @@ impl<'a> Calls<'a> {
     }
 }
 
-/// The argument for the parameter `name` in `func(url string) { .. }(next())`.
-fn argument_of(name: Node) -> Option<Node> {
-    let parameters = name.parent()?.parent()?;
+/// The arguments for `parameters` in `func(url string) { .. }(next())`.
+fn arguments_of<'t>(parameters: Node<'t>) -> Option<Vec<Node<'t>>> {
     let literal = parameters.parent()?;
-    let call = literal
-        .parent()
-        .filter(|_| literal.kind() == "func_literal")?;
-    if call.child_by_field_name("function") != Some(literal) {
-        return None;
-    }
-    let names = operands(parameters).into_iter().flat_map(declared);
-    let at = names
-        .map(|(name, _)| name)
-        .position(|other| other == name)?;
-    operands(call.child_by_field_name("arguments")?)
-        .get(at)
-        .copied()
+    let call = literal.parent()?;
+    let is_called = literal.child_by_field_name("parameters") == Some(parameters)
+        && call.child_by_field_name("function") == Some(literal);
+    let is_variadic = |p: &Node| p.kind() == "variadic_parameter_declaration";
+    let is_known = is_called && !operands(parameters).iter().any(is_variadic);
+    is_known.then(|| call.child_by_field_name("arguments").map(operands))?
 }
 
 fn visit_children<'t>(node: Node<'t>, pending: &mut Vec<Step<'t>>) {

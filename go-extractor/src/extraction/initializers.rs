@@ -9,7 +9,7 @@ use tree_sitter::Node;
 
 use super::{
     call_statements::collect_call_statements,
-    ir::build_callable,
+    ir::{build_callable, collect_local_assignments},
     package_constants::{OuterNames, hidden_names, unknown_value},
     shared::{node_text, operands},
 };
@@ -47,6 +47,7 @@ pub(super) fn collect(
         let scope = Scope::Function(callable.metadata.signature.clone());
         let hidden = hidden_names(spec, code, outer).into_iter();
         assignments.extend(hidden.map(|name| unknown_value(&scope, &name)));
+        collect_local_assignments(spec, code, &callable.metadata.signature, assignments);
         let before = call_statements.len();
         collect_call_statements(spec, code, &callable.metadata, assignments, call_statements);
         if call_statements.len() > before {

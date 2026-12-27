@@ -17,7 +17,7 @@ use super::{
     imports::default_alias,
     ir::references_binding,
     module_imports::Packages,
-    shared::{PACKAGE_MEMBER, node_text, package_member, walk_named},
+    shared::{PACKAGE_MEMBER, node_text, operands, package_member},
     struct_types::PACKAGE_VARIABLES,
 };
 
@@ -285,23 +285,30 @@ fn is_constructor_parameter(name: &str, file: &TypedFileRecord) -> bool {
 
 /// Names that hide an outer name or package and whose value no assignment tells:
 /// parameters, also of closures, and variables declared without a value of their own.
-// ponytail: such a name hides the outer one in the whole function, not only in its block.
+// ponytail: such a name hides the outer one in the whole function, not only in its block; that
+// of a closure does so only if the function around it does not mention the outer one.
 pub(super) fn hidden_names(function: Node, code: &str, outer: &OuterNames) -> Vec<String> {
     let mut hidden = Vec::new();
-    if outer.is_empty() {
-        return hidden;
-    }
-    walk_named(function, &mut |node| {
+    let mut mentioned = HashSet::new();
+    let mut pending = vec![(function, false)];
+    while let Some((node, is_inner)) = pending.pop() {
+        let is_inner = is_inner || node.kind() == "func_literal";
+        if !is_inner && node.kind() == "identifier" {
+            mentioned.insert(node_text(node, code));
+        }
         for (name, value) in declared(node) {
             let name = node_text(name, code);
             // `n, base := parse()`, `base := base + "/v1"`
             let is_unknown = value.is_none_or(|value| references_binding(value, code, name));
             if is_unknown && hides(outer, name) {
-                hidden.push(name.to_string());
+                hidden.push((name, is_inner));
             }
         }
-    });
-    hidden
+        pending.extend(operands(node).into_iter().map(|child| (child, is_inner)));
+    }
+    let hidden = hidden.into_iter();
+    let hidden = hidden.filter(|(name, is_inner)| !is_inner || !mentioned.contains(name));
+    hidden.map(|(name, _)| name.to_string()).collect()
 }
 
 /// `outer`, with the texts that the file itself declares.

@@ -19,11 +19,8 @@ pub(super) fn dir_of(import: &str, from: &Path, dirs: &BTreeSet<&Path>) -> Optio
         return None;
     }
     let shared = |dir: &Path| {
-        let parts = dir.iter().rev().map(|part| part.to_str());
-        let equal = parts.zip(import.rsplit('/'));
-        equal
-            .take_while(|(part, of_import)| *part == Some(*of_import))
-            .count()
+        let parts = dir.iter().rev().zip(import.rsplit('/'));
+        parts.take_while(|(part, end)| part == end).count()
     };
     let longest = dirs.iter().map(|dir| shared(dir)).max()?;
     let mut nearest = dirs.iter().filter(|dir| shared(dir) == longest);
@@ -33,9 +30,9 @@ pub(super) fn dir_of(import: &str, from: &Path, dirs: &BTreeSet<&Path>) -> Optio
         true => first.parent()?,
         false => first,
     };
-    // One shared part is only the package itself.
-    let is_known = longest > 1 || first != root;
-    (is_known && from.starts_with(root)).then(|| dir.to_path_buf())
+    // One shared part is only the package itself, and any module can have a `pkg`.
+    let is_known = first != root || (longest > 1 && !first.ends_with("pkg"));
+    (is_known && from.starts_with(root) && *dir != from).then(|| dir.to_path_buf())
 }
 
 #[cfg(test)]
@@ -70,5 +67,8 @@ mod tests {
         assert_eq!(got("example.com/x/conf", "p/one/x"), None);
         assert_eq!(got("net/http", "p/beta/net"), None);
         assert_eq!(got("fmt", "p/alpha"), None);
+        // The package itself, a common directory.
+        assert_eq!(got("github.com/acme/alpha/conf", "p/alpha/conf"), None);
+        assert_eq!(got("github.com/acme/pkg/conf", "p/alpha/pkg/app"), None);
     }
 }

@@ -22,33 +22,34 @@ pub(super) fn declared(node: Node<'_>) -> Vec<(Node<'_>, Option<Node<'_>>)> {
             .filter(Node::is_named)
             .collect()
     };
+    let function = node.parent().and_then(|list| list.parent());
+    let function = function.map_or("", |function| function.kind());
+    let has = |token| node.children(&mut node.walk()).any(|c| c.kind() == token);
     let (names, values) = match node.kind() {
+        // Those of a function type, `send func(url string)`.
+        "parameter_declaration" if function == "function_type" => return Vec::new(),
         "parameter_declaration" | "variadic_parameter_declaration" => (named(), Vec::new()),
         "var_spec" | "const_spec" => (named(), field("value")),
         "short_var_declaration" => (field("left"), field("right")),
         "type_switch_statement" => (field("alias"), Vec::new()),
-        "range_clause" | "receive_statement" => (field("left"), Vec::new()),
+        // With `=` these assign.
+        "range_clause" | "receive_statement" if !has("=") => (field("left"), Vec::new()),
         _ => return Vec::new(),
     };
-    let names = names.into_iter().enumerate();
-    names
-        .map(|(at, name)| (name, values.get(at).copied()))
-        .collect()
+    let value = |(at, name)| (name, values.get(at).copied());
+    names.into_iter().enumerate().map(value).collect()
 }
 
 /// Whether `node` has variables of its own.
-fn is_scope(node: Node) -> bool {
+pub(super) fn is_scope(node: Node) -> bool {
     let kind = node.kind();
-    matches!(
-        kind,
-        "block" | "func_literal" | "if_statement" | "for_statement"
-    ) || kind.ends_with("switch_statement")
-        || kind.ends_with("_case")
+    let kinds = ["block", "func_literal", "if_statement", "for_statement"];
+    kinds.contains(&kind) || kind.ends_with("switch_statement") || kind.ends_with("_case")
 }
 
 /// The names that mean after `node` what they meant before it: those declared in it, and, if
 /// control does not go on after it, those assigned in it.
-pub(super) fn ended_names<'a>(node: Node, code: &'a str) -> HashSet<&'a str> {
+pub(super) fn ended_names(node: Node, code: &str) -> HashSet<String> {
     if !is_scope(node) {
         return HashSet::new();
     }
@@ -69,15 +70,16 @@ pub(super) fn ended_names<'a>(node: Node, code: &'a str) -> HashSet<&'a str> {
 }
 
 /// The names declared in `node` and in those of the nodes below it that `enters` takes.
-pub(super) fn declared_names<'a>(
+pub(super) fn declared_names(
     node: Node,
-    code: &'a str,
+    code: &str,
     enters: impl Fn(&Node) -> bool,
-) -> HashSet<&'a str> {
+) -> HashSet<String> {
     let mut names = HashSet::new();
     let mut pending = vec![node];
     while let Some(node) = pending.pop() {
-        names.extend(declared(node).iter().map(|(n, _)| node_text(*n, code)));
+        let own = declared(node).into_iter();
+        names.extend(own.map(|(name, _)| node_text(name, code).to_string()));
         pending.extend(operands(node).into_iter().filter(&enters));
     }
     names
@@ -132,6 +134,13 @@ mod tests {
         assert_eq!(load(literal), ["url", "A"]);
         let called = "func f() { go func(n int, url string) { http.Get(url) }(1, \"B\") }";
         assert_eq!(load(called), ["B"]);
+        let swapped = "func f() { a, b := \"A\", \"B\"; func(a, b string) { http.Get(b) }(b, a) }";
+        assert_eq!(load(swapped), ["A"]);
+        let variadic = "func f() { func(url ...string) { http.Get(url) }(\"B\", \"C\") }";
+        assert_eq!(load(variadic), ["url"]);
+        assert_eq!(load("func f(g func(url string)) { http.Get(url) }"), ["A"]);
+        // The value of `:=` still has the outer one.
+        assert_eq!(load("func f() { n, url := http.Get(url) }"), ["A"]);
     }
 
     #[test]
@@ -153,6 +162,24 @@ mod tests {
                 ["A"]
             );
         }
+        let range =
+            format!("var url = \"A\"\n\n{get}\n\nfunc g() {{ for _, url = range all {{}} }}");
+        assert_eq!(targets(&[&range]), ["url"]);
+        let field = "var url = \"A\"\n\nfunc f() { c.url = \"B\"; url = g(); h() }\n\n";
+        assert_eq!(
+            targets(&[&format!("{field}func h() {{ http.Get(url) }}")]),
+            ["url"]
+        );
+        let closure = "var x = func() { url := \"B\"; url = \"C\" }";
+        assert_eq!(
+            targets(&[&format!("var url = \"A\"\n\n{closure}\n\n{get}")]),
+            ["A"]
+        );
+        // A constant that spells its own name.
+        assert_eq!(
+            targets(&["func f() { http.Get(URL) }", "const URL = \"URL\""]),
+            ["URL"]
+        );
         // Made before the change.
         let made = "var base = \"A\"\n\nvar url = base + \"/b\"\n\nfunc g() { base = \"B\" }\n\n";
         assert_eq!(targets(&[&format!("{made}{get}")]), ["A/b"]);
