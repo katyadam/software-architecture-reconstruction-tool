@@ -42,11 +42,7 @@ impl Parser for DotEnvParser {
             }
 
             // Strip optional `export ` prefix.
-            let line = if let Some(rest) = line.strip_prefix("export ") {
-                rest.trim_start()
-            } else {
-                line
-            };
+            let line = line.strip_prefix("export ").map_or(line, str::trim_start);
 
             // Split on the first `=`.
             let Some(eq_pos) = line.find('=') else {
