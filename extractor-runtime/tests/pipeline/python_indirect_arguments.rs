@@ -21,6 +21,9 @@ fn an_object_that_a_function_fills() {
     ] {
         is_unknown(&own(call), &[]);
     }
+    let fill = FILL.replace("values)", "**values)");
+    let code = format!("{CONF}\n{fill}\nconf = Conf('a')\nfill(conf, **load()){GO}");
+    is_unknown(&code, &[]);
     let local = "def go(v):\n    conf = Conf('a')\n    fill(conf, v)\n    <USE:conf.base>\n";
     is_unknown(&format!("{CONF}\n{FILL}\n{local}"), &[]);
     for body in ["s.__dict__.update(values)", "vars(s).update(values)"] {
@@ -159,6 +162,22 @@ fn arguments_in_a_list() {
             &[],
         ),
         ("fetch(*args)\n    args = ['http://a']", &[]),
+        (
+            "url = 'http://a'\n    args = [url]\n    fetch(*args)",
+            &["http://a"],
+        ),
+        (
+            "url = 'http://a'\n    args = [url]\n    url = 'http://b'\n    fetch(*args)",
+            &[],
+        ),
+        (
+            "fetch(*others)\n\ndef other():\n    others = ['http://a']",
+            &[],
+        ),
+        (
+            "pool.map(fetch, URLS)\n\ndef other():\n    URLS = ['http://c']",
+            &["http://a", "http://b"],
+        ),
         ("args = ['http://a', *x]\n    load(*args)", &[]),
     ] {
         assert_eq!(found(body), expected, "{body}");

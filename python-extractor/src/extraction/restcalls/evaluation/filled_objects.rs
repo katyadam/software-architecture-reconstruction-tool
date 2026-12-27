@@ -63,7 +63,14 @@ fn filled(files: &[TypedFileRecord]) -> Vec<(usize, Unknown)> {
     // ponytail: one step; a function that hands its own parameter to a filler is no filler.
     for (scope, function, parameter) in fillers {
         for ((file, call), _) in objects.callers(&scope) {
-            let passed = passed_arguments(&function.metadata, &call.metadata);
+            let mut known = call.metadata.clone();
+            // `fill(conf, **values)`
+            let splat = known
+                .arguments
+                .iter()
+                .position(|a| a.value.starts_with('*'));
+            known.arguments.truncate(splat.unwrap_or(usize::MAX));
+            let passed = passed_arguments(&function.metadata, &known);
             let mut passed = passed.unwrap_or_default().into_iter();
             let object = passed.find(|(name, _)| name == parameter);
             let at = files.iter().position(|other| std::ptr::eq(other, file));

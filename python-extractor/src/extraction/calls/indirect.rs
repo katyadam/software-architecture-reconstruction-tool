@@ -111,17 +111,53 @@ fn elements<'t>(list: Node<'t>, code: &str) -> Option<Vec<Node<'t>>> {
 
 /// The value of the variable `name`, if the function around it, or else the module, sets it once
 /// and does nothing with it but to read it or to pass it on.
-// ponytail: a name in the list has its value at the call, not where the list is made.
+// ponytail: a function that gets the list can change it; that needs a look at what it does.
 fn only_value<'t>(name: Node<'t>, code: &str) -> Option<Node<'t>> {
     let mut around = std::iter::successors(name.parent(), Node::parent);
     let function = around.find(|n| n.kind() == "function_definition");
-    if let Some(function) = function {
-        let value = value_in(function, name, code)?;
-        if value.is_some() {
-            return value.filter(|value| value.start_byte() < name.start_byte());
-        }
-    }
-    value_in(module_around(name)?, name, code)?
+    let own = match function {
+        Some(function) => value_in(function, name, code)?,
+        None => None,
+    };
+    let module = module_around(name)?;
+    let value = match own {
+        Some(own) => own,
+        None => value_in(module, name, code)??,
+    };
+    let is_before = function.is_some() && own.is_none() || value.start_byte() < name.start_byte();
+    // The names in the list are read where the call is.
+    let is_same = !is_bound_after(value, function.unwrap_or(module), code);
+    (is_before && is_same).then_some(value)
+}
+
+/// Does `scope` bind one of the names in `list` after it? One before the list can be in the way
+/// only if that is outside of `scope`.
+fn is_bound_after(list: Node, scope: Node, code: &str) -> bool {
+    let names: Vec<_> = identifiers(list).map(|n| node_text(n, code)).collect();
+    let is_inside = scope.byte_range().contains(&list.start_byte());
+    let is_bound = |node: &Node| {
+        let Some(parent) = node.parent() else {
+            return false;
+        };
+        let is_target = parent.child_by_field_name("left") == Some(*node)
+            || parent.kind().ends_with("pattern")
+            || parent.kind() == "pattern_list"
+            || parent.kind().ends_with("parameter")
+            || parent.kind() == "parameters";
+        is_target && !(is_inside && node.start_byte() < list.start_byte())
+    };
+    !names.is_empty()
+        && identifiers(scope).any(|n| is_bound(&n) && names.contains(&node_text(n, code)))
+}
+
+fn identifiers<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
+    let mut pending = vec![node];
+    let nodes = std::iter::from_fn(move || {
+        let node = pending.pop()?;
+        pending.extend(named_operands(node));
+        Some(node)
+    });
+    nodes.filter(|node| node.kind() == "identifier")
 }
 
 /// The value that `scope` gives the variable `name`, if it does. `None` if that is not sure.
@@ -129,6 +165,11 @@ fn value_in<'t>(scope: Node<'t>, name: Node, code: &str) -> Option<Option<Node<'
     let mut value = None;
     let mut pending = vec![scope];
     while let Some(node) = pending.pop() {
+        if node != scope && matches!(node.kind(), "function_definition" | "class_definition") {
+            // One that it sets there is another variable.
+            value_in(node, name, code)?;
+            continue;
+        }
         pending.extend(named_operands(node));
         if node.kind() != "identifier" || node_text(node, code) != node_text(name, code) {
             continue;
