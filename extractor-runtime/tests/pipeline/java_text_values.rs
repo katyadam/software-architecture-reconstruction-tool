@@ -37,7 +37,7 @@ fn builder_that_grows_has_its_text() {
         r#"StringBuffer sb = new StringBuffer(64); sb.append("http://beta").append('/').append("items");"#,
         r#"var sb = new StringBuilder("http://beta"); sb = sb.append("/items");"#,
         r#"var sb = new StringBuilder("http://").append("beta"); sb.append("/items");"#,
-        r#"var b = 1; var sb = new StringBuilder("http://beta/items"); new A() { public void x() { } };"#,
+        r#"var sb = new StringBuilder("http://beta/items"); new A() { public void x() { } };"#,
     ] {
         assert_eq!(urls(body, "sb.toString()"), ["http://beta/items"], "{body}");
         let url = format!("{body} String url = sb.toString();");

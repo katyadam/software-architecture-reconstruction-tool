@@ -356,24 +356,22 @@ pub fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
 
         "method_invocation" => parse_call(node, source),
         "object_creation_expression" => Ok(builders::text_of(node, source).unwrap_or_default()),
-        "ternary_expression" => parse_choice(node, source),
+        "ternary_expression" => Ok(parse_choice(node, source)),
 
         _ => Ok(Expr::Empty),
     }
 }
 
 /// `a ? b : c`: each of both is possible.
-fn parse_choice(node: Node, source: &str) -> Result<Expr, ParseError> {
+fn parse_choice(node: Node, source: &str) -> Expr {
     let sides = named_operands(node).into_iter().skip(1);
     let sides = sides.filter(|side| side.kind() != "null_literal");
-    let mut vals = vec![];
-    for side in sides {
-        match parse_expr(side, source)? {
-            Expr::Joined { vals: nested } => vals.extend(nested),
-            value => vals.push(value),
-        }
-    }
-    Ok(Expr::Joined { vals })
+    let vals = sides.flat_map(|side| match parse_expr(side, source).unwrap_or_default() {
+        Expr::Joined { vals } => vals,
+        value => vec![value],
+    });
+    let vals = vals.collect();
+    Expr::Joined { vals }
 }
 
 fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {

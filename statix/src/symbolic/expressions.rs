@@ -70,11 +70,8 @@ impl SymbolicEvaluator<'_> {
 
     /// The value of each of `sides`; a name not in the environment stays.
     pub(super) fn visit_choice(&mut self, sides: &[Expr]) -> Expr {
-        let value = |side| {
-            self.visit_expr(side)
-                .map_or(side.clone(), |(_, value)| value)
-        };
-        let values = sides.iter().map(value);
+        let mut value = |side| self.visit_expr(side).map(|(_, value)| value);
+        let values = sides.iter().map(|side| value(side).unwrap_or(side.clone()));
         values.reduce(|a, b| joined(&a, &b)).unwrap_or_default()
     }
 

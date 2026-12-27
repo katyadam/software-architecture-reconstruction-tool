@@ -1,10 +1,7 @@
 use models::Argument;
 use models::ir::ast::Expr;
-use statix::{
-    expr::is_text,
-    java::parser::{parse_expr, wrapped_operand},
-    util::node_text_without_comments,
-};
+use statix::java::parser::{parse_expr, wrapped_operand};
+use statix::{expr::is_text, util::node_text_without_comments};
 use tree_sitter::Node;
 
 use crate::extraction::restcalls::evaluation::service_lookup::{UNKNOWN, source};

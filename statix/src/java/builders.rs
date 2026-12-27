@@ -33,9 +33,9 @@ pub(super) fn text_of(node: Node, source: &str) -> Option<Expr> {
         while field(holder, "name", source) == "append" {
             holder = holder.parent()?;
         }
-        let is_open = ["name", "left"]
-            .into_iter()
-            .any(|side| only_grows(&field(holder, side, source), node, source) == Some(false));
+        // A declarator has the one, an assignment the other.
+        let variable = field(holder, "name", source) + &field(holder, "left", source);
+        let is_open = only_grows(&variable, node, source) == Some(false);
         let value = if is_open { Expr::Empty } else { written };
         return Some(concat_call(vec![value]));
     }
@@ -59,10 +59,9 @@ pub(super) fn text_of(node: Node, source: &str) -> Option<Expr> {
 /// `builder.append(..)` as a statement: an assignment of the new text. After any other call the
 /// text is unknown.
 pub(super) fn change(node: Node, source: &str) -> Option<Stmt> {
-    let call = match node.kind() {
-        "expression_statement" => node.named_child(0)?,
-        _ => node,
-    };
+    let inner = node.named_child(0);
+    let call = inner.filter(|_| node.kind() == "expression_statement");
+    let call = call.unwrap_or(node);
     let value = (call.kind() == CALL).then(|| text_of(call, source))??;
     let name = node_text(root_of(call), source).ok()?;
     Some(Stmt::Assignment { name, value })
@@ -81,19 +80,15 @@ fn only_grows(name: &str, node: Node, source: &str) -> Option<bool> {
     let around = std::iter::successors(Some(node), |n| n.parent());
     let is_type = |n: &Node| matches!(n.kind(), "class_body" | "interface_body" | "enum_body");
     let method = around.take_while(|n| !is_type(n)).last()?;
-    let in_class = |n| {
-        let mut around = std::iter::successors(Some(n), |n: &Node| n.parent());
-        around.find(|n| is_type(n) || *n == method) != Some(method)
-    };
     let (mut is_local, mut grows, mut is_changed) = (false, true, false);
     let mut pending = vec![method];
     while let Some(current) = pending.pop() {
+        // An inner class can change it at any time.
+        grows &= current.kind() != "class_body" || !source[current.byte_range()].contains(name);
         if current.kind() == "identifier" && node_text(current, source).is_ok_and(|t| t == name) {
             is_local |= is_declared(current, source);
-            // After a change inside of an expression, the variable has an old text, and an inner
-            // class can change it at any time.
-            let used = use_of(current, name, source);
-            let used = used.filter(|_| !is_changed && !in_class(current));
+            // After a change inside of an expression, the variable has an old text.
+            let used = use_of(current, name, source).filter(|_| !is_changed);
             grows &= used.is_some();
             is_changed = used == Some(true);
         }
