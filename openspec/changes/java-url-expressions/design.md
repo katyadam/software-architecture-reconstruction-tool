@@ -13,9 +13,11 @@
 - An anonymous class sees the nearest method only, and a local class sees nothing. Two methods with the same text in one file see nothing.
 - A `UriComponentsBuilder` in a local variable is unknown: later calls can change it.
 - `String t = null; if (..) { t = "a"; }` stays unknown as a topic.
-- `x.concat(..)` needs a `String x` somewhere in the file; `url.toString()` a local variable or parameter `url` of type `String`, `URI` or `URL`.
+- `builder.path("items")` without a slash is unknown after a URL that is not a literal. A path after a first URL with a query is dropped with the query, as before.
+- `x.concat(..)` with a variable or constant `x` stays unknown: the type of `x` is not known there. `url.toString()` needs a local variable or parameter `url` of type `String`, `URI` or `URL`.
 - `String.format` with a constant as argument, `t.toString()` and other nested forms directly as a topic stay unknown.
-- A project class with the name `URI` or `URL` is taken for the one of the JDK.
+- `URI` and `URL` count as those of the JDK in a file that names `java.net.` and imports no other one.
+- `UriComponentsBuilder.fromUri(..)` and `.pathSegment(..)` stay unknown.
 
 ## Placement
 

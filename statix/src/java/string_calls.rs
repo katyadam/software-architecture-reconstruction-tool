@@ -8,18 +8,10 @@ use crate::expr::{concat_call, is_text};
 
 /// `String.format("http://a/%s", id)` as a concatenation of literals and arguments, and `url.trim()`
 /// or `String.valueOf(url)` as one of `url` alone; `None` for any other call and for a format that
-/// is not a literal. `source`: the code around the call.
-pub(super) fn as_concat(
-    name: &str,
-    receiver: Option<&Expr>,
-    args: &[Expr],
-    source: &str,
-) -> Option<Expr> {
+/// is not a literal.
+pub(super) fn as_concat(name: &str, receiver: Option<&Expr>, args: &[Expr]) -> Option<Expr> {
     let object = receiver?;
     let is_static = matches!(object, Expr::Var(class) if class == "String");
-    // Another type can have a method `concat`.
-    // ponytail: a variable of the same name anywhere in the file counts; look up its scope if needed.
-    let is_other = |variable: &str| !source.contains(&format!("String {variable}"));
     let text = match (name, args) {
         ("format", [Expr::Literal(format), args @ ..]) if is_static => pieces(format, args)?,
         // `a + b` can be a number.
@@ -30,8 +22,8 @@ pub(super) fn as_concat(
             object => object.clone(),
         }],
         ("toString", []) if is_text(object) => vec![object.clone()],
-        ("concat", [_]) if matches!(object, Expr::Var(name) if is_other(name)) => return None,
-        ("concat", [text]) => vec![object.clone(), text.clone()],
+        // A variable can be of another type with such a method.
+        ("concat", [text]) if !matches!(object, Expr::Var(_)) => vec![object.clone(), text.clone()],
         ("toUriString" | "toUri" | "toString", []) => built(object)?,
         _ => return None,
     };

@@ -36,7 +36,12 @@ fn topics(import: &str, topic: &str, helper: &str) -> Vec<String> {
         String own(int n) {{ {helper} }} }}"
     );
     let names = "package a; public class T { public static String name() { return \"orders\"; } }";
-    let files = [("svc/Sender.java", sender.as_str()), ("svc/T.java", names)];
+    let other = names.replace("T ", "Other ").replace("orders", "decoy");
+    let files = [
+        ("svc/Sender.java", sender.as_str()),
+        ("svc/T.java", names),
+        ("svc/Other.java", &other),
+    ];
     let mut found = destinations(&files, MessageRole::Producer);
     found.sort();
     found.dedup();
@@ -111,7 +116,7 @@ fn addresses_and_builders_have_their_text() {
         "\"http://a\".concat(\"/i\")",
         "UriComponentsBuilder.fromHttpUrl(find(n)).build().toUri()",
         "UriComponentsBuilder.fromUriString(host()).path(\"/i\").toUriString()",
-        "UriComponentsBuilder.fromUri(URI.create(host())).pathSegment(\"i\").encode().toUriString()",
+        "UriComponentsBuilder.fromHttpUrl(host()).path(\"/i\").queryParam(\"q\", n).encode().toUriString()",
     ] {
         assert_eq!(url(value), ["http://a/i"], "{value}");
     }
@@ -124,6 +129,12 @@ fn addresses_and_builders_have_their_text() {
         ));
         assert!(!found[0].contains("decoy"), "{value}: {found:?}");
     }
+    let path = |url: &str| {
+        let call = format!("UriComponentsBuilder.fromHttpUrl({url}).toUriString()");
+        urls(&format!("rest.getForObject({call}, X.class);"))
+    };
+    assert_eq!(path(r#""http://a").path("i""#), ["http://a/i"]);
+    assert_eq!(path(r#""http://a/").path("/i""#), ["http://a/i"]);
     let part = r#"URI u = URI.create("http://decoy/i"); rest.getForObject("http://a" + u.getPath(), X.class);"#;
     assert!(!urls(part)[0].contains("decoy"));
 }
@@ -145,6 +156,8 @@ fn topic_helpers() {
         assert_eq!(topics(import, "name()", ""), orders, "{import}");
     }
     assert_ne!(topics("import a.T;", "name()", ""), orders);
+    let both = "import static a.Other.*; import static a.T.name;";
+    assert_eq!(topics(both, "name()", ""), orders);
     let null = r#"if (n > 0) { return "orders"; } return null;"#;
     assert_eq!(topics("", "own(n)", null), orders);
     let unknown = r#"if (n > 0) { return "orders"; } return System.getenv("T");"#;

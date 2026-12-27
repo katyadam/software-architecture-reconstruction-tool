@@ -19,10 +19,10 @@ pub(in crate::extraction) fn record(
     tree: &Tree,
     code: &str,
     types: &DeclaredTypes,
-    callables: &mut [ParsedCallable],
-) {
+    mut callables: Vec<ParsedCallable>,
+) -> Vec<ParsedCallable> {
     if types.anonymous.is_empty() {
-        return;
+        return callables;
     }
     let nodes = descendants(tree.root_node()).into_iter();
     let methods = nodes.filter(|n| METHODS.contains(&n.kind()));
@@ -50,4 +50,5 @@ pub(in crate::extraction) fn record(
             captured: captured.cloned().collect(),
         });
     }
+    callables
 }

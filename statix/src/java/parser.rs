@@ -232,7 +232,7 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
     let args = named_operands(args_node).into_iter();
     let args = args.map(|arg| parse_operand(arg, source));
     let args: Vec<Expr> = args.collect::<Result<_, _>>()?;
-    let text = as_concat(&name, receiver.as_deref(), &args, source);
+    let text = as_concat(&name, receiver.as_deref(), &args);
     Ok(text.unwrap_or(Expr::Call {
         name,
         receiver,

@@ -161,9 +161,7 @@ fn with_bodies(
         let ast = parsed.remove(&metadata.hash)?.ast;
         Some(ParsedCallable { metadata, ast })
     });
-    let mut callables = with_body.collect::<Vec<_>>();
-    captured::record(tree, code, types, &mut callables);
-    callables
+    captured::record(tree, code, types, with_body.collect())
 }
 
 /// Pass 2: identify Spring REST calls from type-resolved call statements,

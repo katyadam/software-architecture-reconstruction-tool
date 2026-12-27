@@ -3,7 +3,7 @@
 use std::{cell::OnceCell, collections::HashMap};
 
 use models::{
-    CallStatement, Callable, Import, Namespace, Parameter, ParsedCallable,
+    CallStatement, Callable, Namespace, Parameter, ParsedCallable,
     ir::{
         language::Language,
         language_rules::{CallIn, FindCalls},
@@ -97,10 +97,19 @@ impl<'a> Targets<'a> {
         name: &str,
         file: &'a TypedFileRecord,
     ) -> impl Iterator<Item = Type<'a>> {
-        let is_named = move |i: &&Import| i.codeword == name || i.orig_name == "*";
-        file.imports.iter().filter(is_named).filter_map(move |i| {
-            let owner = i.orig_module.strip_suffix(name).unwrap_or(&i.orig_module);
-            let (file, path) = resolve(owner.trim_end_matches('.'), file, &self.index)?;
+        let mut owners: Vec<_> = file
+            .imports
+            .iter()
+            .filter_map(|i| match &*i.orig_name {
+                "*" => Some((true, i.orig_module.as_str())),
+                _ if i.codeword == name => Some((false, i.orig_module.rsplit_once('.')?.0)),
+                _ => None,
+            })
+            .collect();
+        // One that names the method comes before `a.T.*`.
+        owners.sort_by_key(|(is_wildcard, _)| *is_wildcard);
+        owners.into_iter().filter_map(|(_, owner)| {
+            let (file, path) = resolve(owner, file, &self.index)?;
             Some((file, declared(file, &path)?))
         })
     }

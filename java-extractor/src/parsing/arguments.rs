@@ -44,6 +44,10 @@ fn plain_text(value: Node, code: &str) -> Option<String> {
         "ternary_expression" | "switch_expression" => {
             Some(format!("({})", node_text_without_comments(value, code)))
         }
+        // Of a choice: `url = f ? a : b`.
+        "assignment_expression" if value.child_by_field_name("operator")?.kind() == "=" => {
+            plain_text(value.child_by_field_name("right")?, code)
+        }
         "method_invocation" => {
             let text = parse_expr(value, code).ok()?;
             // A format with arguments reads better as it is.
