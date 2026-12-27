@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -155,13 +155,16 @@ pub struct Attribution {
     imported_by: HashMap<String, Vec<String>>,
     /// The same where imports lead through the files of other services too.
     reached_by: HashMap<String, Vec<String>>,
+    /// Host name -> the one service it stands for, beside the hosts of configured urls. In lower
+    /// case, `-` for `_`.
+    pub hosts: BTreeMap<String, String>,
 }
 
 impl Attribution {
     pub fn new(imported_by: HashMap<String, Vec<String>>) -> Self {
         Self {
             imported_by,
-            reached_by: HashMap::new(),
+            ..Self::default()
         }
     }
 

@@ -1,6 +1,7 @@
 //! HTTP adapter: REST call -> endpoint candidates by path segment unification.
 //! Copied from `synthesizer/src/sdg/matching.rs`; free to diverge.
 
+mod hosts;
 mod pattern;
 mod segments;
 
@@ -9,9 +10,7 @@ use std::collections::BTreeSet;
 use agentic_models::{Address, CodeElement, ConnectionPoint, Fact, FactId, InteractionKind};
 use agentic_tools::address_key;
 use models::HttpMethod;
-use models::interaction_kind::{
-    InteractionSignals, classify, host_of, is_reflexive, limiting_host,
-};
+use models::interaction_kind::{InteractionSignals, classify, is_reflexive};
 use models::path_variables::fits_unknown_better;
 
 use crate::services::Services;
@@ -116,21 +115,12 @@ fn scope<'a>(
             // Unassigned receivers have no service to link to, as for RPC and channels.
             .filter(|e| !e.service.0.is_empty())
     };
-    let owns_host = |e: &ConnectionPoint, host: &str| {
-        e.service != *own
-            && services
-                .urls(&e.service)
-                .iter()
-                .any(|u| host_of(u).eq_ignore_ascii_case(host))
-    };
 
     if is_reflexive(target, services.urls(own), services.all_urls()) {
         (same_method().filter(|e| e.service == *own).collect(), true)
-    } else if let Some(host) = limiting_host(target, call.element.file(), services.all_urls()) {
-        (
-            same_method().filter(|e| owns_host(e, &host)).collect(),
-            true,
-        )
+    } else if let Some(limit) = hosts::limit(call, target, services) {
+        let is_in = |e: &&ConnectionPoint| limit.contains(e.service.0.as_str());
+        (same_method().filter(is_in).collect(), true)
     } else {
         (same_method().filter(|e| e.service != *own).collect(), false)
     }
@@ -211,7 +201,7 @@ pub fn request_kind(
     } else {
         endpoint_uri
     };
-    classify(
+    let kind = classify(
         &InteractionSignals {
             caller_file: call.element.file(),
             target_path,
@@ -219,7 +209,14 @@ pub fn request_kind(
         },
         services.urls(&call.service),
         services.all_urls(),
-    )
+    );
+    // A service can call itself by a name that is in no url.
+    match receiver {
+        Some(r) if r.service == call.service && kind != InteractionKind::TestOrigin => {
+            InteractionKind::Reflexive
+        }
+        _ => kind,
+    }
 }
 
 #[cfg(test)]

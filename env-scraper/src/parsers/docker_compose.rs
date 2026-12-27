@@ -138,7 +138,7 @@ impl Parser for DockerComposeParser {
 
 /// Directory a service is built from, resolved against the compose file's own.
 /// `None` for an image-only service, a remote context or one set by a variable.
-fn build_context(service: &Value, compose: &Path) -> Option<String> {
+pub(crate) fn build_context(service: &Value, compose: &Path) -> Option<String> {
     let build = service.get("build")?;
     let context = match build {
         Value::String(s) => s.as_str(),

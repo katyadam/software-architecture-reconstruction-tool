@@ -1,3 +1,5 @@
+mod hosts;
+
 use super::*;
 use crate::points::{endpoint, rest_call};
 use agentic_models::{CodeElement, ServiceId};
