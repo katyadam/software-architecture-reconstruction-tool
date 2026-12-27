@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use models::ir::language_rules::ImportEdge;
 use models::ir::project::TypedFileRecord;
 use models::ir::syntax::DeclaredTypes;
-use models::{Assignment, AssignmentKey, Callable, Import, Namespace, ParsedCallable, Scope};
+use models::{AssignmentKey, Callable, Import, Namespace, ParsedCallable, Scope};
 
 const PACKAGE_FILES: [&str; 3] = ["pyproject.toml", "setup.py", "setup.cfg"];
 const MAX_REEXPORTS: usize = 8;
@@ -183,14 +183,10 @@ impl<'a> Modules<'a> {
         };
         let found = found.unwrap_or(load(init, whole));
         // What the package itself declares replaces what it imports.
-        let is_module = found.is_module
-            && !declares(
-                &init.callables,
-                &init.assignments,
-                &init.declared_types,
-                name,
-            );
-        Some(Loaded { is_module, ..found })
+        match declares(init, name) {
+            true => Some(load(found.file, false)),
+            false => Some(found),
+        }
     }
 
     fn module(&self, path: &Path) -> Option<&'a TypedFileRecord> {
@@ -202,13 +198,15 @@ impl<'a> Modules<'a> {
     }
 }
 
-/// Is `name` a variable, class or function of the module with these elements?
-pub(crate) fn declares(
-    callables: &[ParsedCallable],
-    assignments: &HashMap<AssignmentKey, Assignment>,
-    types: &DeclaredTypes,
-    name: &str,
-) -> bool {
+fn declares(file: &TypedFileRecord, name: &str) -> bool {
+    file.assignments.contains_key(&AssignmentKey {
+        scope: Scope::Global,
+        variable_name: name.to_string(),
+    }) || defines(&file.callables, &file.declared_types, name)
+}
+
+/// Is `name` a class or function of the module with these elements?
+pub(crate) fn defines(callables: &[ParsedCallable], types: &DeclaredTypes, name: &str) -> bool {
     let is_nested = |hash: &str| {
         let mut nested = callables.iter().flat_map(|c| &c.ast.nested);
         nested.any(|nested| nested.hash == hash)
@@ -218,11 +216,7 @@ pub(crate) fn declares(
             && c.name.split('(').next() == Some(name)
             && !is_nested(&c.hash)
     };
-    assignments.contains_key(&AssignmentKey {
-        scope: Scope::Global,
-        variable_name: name.to_string(),
-    }) || types.classes.contains_key(name)
-        || callables.iter().any(|c| is_function(&c.metadata))
+    types.classes.contains_key(name) || callables.iter().any(|c| is_function(&c.metadata))
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 //! `from x import *`: read as an import of each name that it gives and that is asked for.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
+    ffi::OsStr,
     path::{Path, PathBuf},
 };
 
@@ -9,34 +10,16 @@ use models::{
     AssignmentKey, Import, Scope,
     ir::{language::Language, syntax::FileRecord},
 };
-use statix::{bindings::count_bindings, util::named_operands};
-use tree_sitter::Node;
+use statix::bindings::bound_names;
 
 use crate::extraction::{
-    module::{MODULE_CALLABLE_NAME, has_star},
-    module_imports::{declares, is_installed},
+    entities::attributes::{imported_inside, rebound},
+    module::MODULE_CALLABLE_NAME,
+    module_imports::{defines, is_installed},
 };
 
 /// The name of a star import, and its alias if nothing but the end of the module can skip it.
-pub(super) const STAR: &str = "*";
-
-/// Each name that the code uses, if it has a star import. The attribute of an object is none.
-pub(crate) fn names_with_star(root: Node, code: &str) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    if !has_star(root) {
-        return names;
-    }
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        match node.kind() {
-            "identifier" => _ = names.insert(code[node.byte_range()].to_string()),
-            "attribute" => pending.extend(node.child_by_field_name("object")),
-            "import_statement" | "import_from_statement" => {}
-            _ => pending.extend(named_operands(node)),
-        }
-    }
-    names
-}
+const STAR: &str = "*";
 
 /// Puts an import of each name that is asked for in the place of the star imports.
 pub fn read_star_imports(files: &mut [FileRecord]) {
@@ -72,53 +55,81 @@ fn is_star(import: &Import) -> bool {
     import.orig_name == STAR
 }
 
+/// Does the code of the module itself import `name`, not only a function?
+fn is_import_of(file: &FileRecord, name: &str) -> bool {
+    let imports = file.imports.iter().filter(|i| i.codeword == name).count();
+    let inside = usize::from(
+        file.declared_types
+            .assigned
+            .contains(&imported_inside(name)),
+    );
+    imports > inside
+}
+
 /// A star import of an unknown module can give the name.
 struct Unsure;
 
-/// Where a module has a name from.
-struct Source<'a> {
-    /// The star import and its module, if not from the module itself.
-    star: Option<(&'a Import, usize)>,
-    /// The import from a library that it is in the end.
-    library: Option<&'a Import>,
+/// What a name stands for in the end.
+enum Origin<'a> {
+    /// The name in a file.
+    Name(usize, String),
+    Module(usize),
+    /// Of a library.
+    Library(&'a Import),
 }
+
+/// What a name stands for, and whether a star import gives it.
+type Found<'a> = Result<Option<(Origin<'a>, bool)>, Unsure>;
 
 struct Stars<'a> {
     files: &'a [FileRecord],
     by_path: HashMap<&'a Path, usize>,
+    /// By the last part of the name of the module.
+    by_name: HashMap<&'a OsStr, Vec<usize>>,
+    /// The variables that the code of each module sets, with the number of times.
+    variables: Vec<HashMap<&'a str, usize>>,
 }
 
 impl<'a> Stars<'a> {
     fn new(files: &'a [FileRecord]) -> Self {
+        let mut by_name: HashMap<_, Vec<usize>> = HashMap::new();
+        for (at, path) in python_files(files) {
+            if let Some(name) = module_path(path).file_name() {
+                by_name.entry(name).or_default().push(at);
+            }
+        }
         let by_path = python_files(files).map(|(at, path)| (path, at));
         Self {
             files,
             by_path: by_path.collect(),
+            by_name,
+            variables: files.iter().map(variables).collect(),
         }
+    }
+
+    fn path(&self, at: usize) -> &'a Path {
+        Path::new(&self.files[at].file_path)
     }
 
     /// The imports of single names, by file.
     fn named(&self) -> Vec<(usize, Import)> {
         let mut found = Vec::new();
-        let mut asked = self.asked();
-        let mut seen = HashSet::new();
-        while let Some((at, name)) = asked.pop() {
-            if !seen.insert((at, name.clone())) {
-                continue;
+        for (at, name) in self.asked() {
+            let file = &self.files[at];
+            let is_inside = file.imports.iter().any(|i| i.codeword == name);
+            if is_inside && !is_import_of(file, &name) {
+                continue; // Its functions have another one.
             }
-            let Ok(Some(Source {
-                star: Some((star, module)),
-                library,
-            })) = self.source(at, &name, &mut vec![at])
-            else {
+            let Ok(Some((origin, true))) = self.origin(at, &name, &mut vec![]) else {
                 continue;
             };
-            let (from, orig) = match library {
-                Some(import) => (&import.orig_module, &import.orig_name),
-                None => (&star.orig_module, &name),
+            let relative = |module: usize| relative_name(self.path(at), self.path(module));
+            let (from, orig) = match origin {
+                Origin::Library(import) => (import.orig_module.clone(), import.orig_name.clone()),
+                Origin::Name(module, orig) => (relative(module), orig),
+                Origin::Module(module) => (relative(module), String::new()),
             };
-            found.push((at, Import::from_parts(from, orig, from, &name, &name)));
-            asked.push((module, name));
+            found.push((at, Import::from_parts(&from, &orig, &from, &name, &name)));
         }
         found
     }
@@ -129,11 +140,11 @@ impl<'a> Stars<'a> {
         let mut found = Vec::new();
         for (at, path) in python_files(self.files) {
             for star in self.stars(at) {
-                let module = self.module(&star.orig_module, path);
-                if module.is_some_and(|m| !self.files[m].file_path.ends_with("__init__.py")) {
-                    let name = format!("{STAR}{}", star.orig_module);
-                    let module = &star.orig_module;
-                    found.push((at, Import::from_parts(module, "", module, "", &name)));
+                let from = &star.orig_module;
+                let module = self.module(from, path);
+                if module.is_some_and(|m| !self.path(m).ends_with("__init__.py")) {
+                    let name = format!("{STAR}{from}");
+                    found.push((at, Import::from_parts(from, "", from, "", &name)));
                 }
             }
         }
@@ -145,8 +156,8 @@ impl<'a> Stars<'a> {
     }
 
     /// The names that a file with a star import uses, or that others import from it.
-    fn asked(&self) -> Vec<(usize, String)> {
-        let mut asked = Vec::new();
+    fn asked(&self) -> BTreeSet<(usize, String)> {
+        let mut asked = BTreeSet::new();
         let is_starred = |at: &usize| self.stars(*at).next().is_some();
         for (at, path) in python_files(self.files) {
             let file = &self.files[at];
@@ -158,7 +169,7 @@ impl<'a> Stars<'a> {
                 let (from, name) = (&import.orig_module, &import.orig_name);
                 let module = self.module(from, path).filter(is_starred);
                 if let Some(module) = module.filter(|_| !name.is_empty()) {
-                    asked.push((module, name.clone()));
+                    asked.insert((module, name.clone()));
                 }
                 let whole = match name.is_empty() {
                     true => module,
@@ -166,7 +177,7 @@ impl<'a> Stars<'a> {
                 };
                 if let Some(whole) = whole {
                     let mut names = BTreeSet::new();
-                    self.collect_names(whole, &mut names, &mut vec![]);
+                    self.add_names(whole, &mut names, &mut vec![]);
                     asked.extend(names.into_iter().map(|name| (whole, name)));
                 }
             }
@@ -174,8 +185,8 @@ impl<'a> Stars<'a> {
         asked
     }
 
-    /// All names in the module and in those of its star imports.
-    fn collect_names(&self, at: usize, names: &mut BTreeSet<String>, seen: &mut Vec<usize>) {
+    /// Adds all names in the module and in those of its star imports.
+    fn add_names(&self, at: usize, names: &mut BTreeSet<String>, seen: &mut Vec<usize>) {
         if seen.contains(&at) {
             return;
         }
@@ -184,50 +195,43 @@ impl<'a> Stars<'a> {
         let functions = file.callables.iter().map(|c| &c.metadata.name);
         names.extend(functions.filter_map(|name| Some(name.split('(').next()?.to_string())));
         names.extend(file.declared_types.classes.keys().cloned());
-        names.extend(file.assignments.keys().map(|key| key.variable_name.clone()));
+        names.extend(self.variables[at].keys().map(|name| name.to_string()));
         names.extend(file.imports.iter().map(|import| import.codeword.clone()));
         for star in self.stars(at) {
-            if let Some(module) = self.module(&star.orig_module, Path::new(&file.file_path)) {
-                self.collect_names(module, names, seen);
+            if let Some(module) = self.module(&star.orig_module, self.path(at)) {
+                self.add_names(module, names, seen);
             }
         }
     }
 
-    /// Where the module has `name` from: the last import counts, and one that always runs before
-    /// one in a branch. `seen`: the modules that do not give it.
-    fn source(
-        &self,
-        at: usize,
-        name: &str,
-        seen: &mut Vec<usize>,
-    ) -> Result<Option<Source<'a>>, Unsure> {
-        let file = &self.files[at];
-        let mut source = Source {
-            star: None,
-            library: None,
-        };
-        if declares(
-            &file.callables,
-            &file.assignments,
-            &file.declared_types,
-            name,
-        ) {
-            return Ok(Some(source));
+    /// What `name` stands for in the module: the last import counts, and one that always runs
+    /// before one in a branch. `seen`: what is looked for already.
+    fn origin(&self, at: usize, name: &str, seen: &mut Vec<(usize, String)>) -> Found<'a> {
+        let key = (at, name.to_string());
+        if seen.contains(&key) {
+            return Ok(None);
         }
+        seen.push(key);
+        let file = &self.files[at];
+        let is_variable = self.variables[at].contains_key(name)
+            || file.declared_types.assigned.contains(&rebound(name));
+        if is_variable || defines(&file.callables, &file.declared_types, name) {
+            return Ok(Some((Origin::Name(at, name.to_string()), false)));
+        }
+        let is_imported = is_import_of(file, name);
         let mut in_branch = None;
         let mut is_sure = true;
         for import in file.imports.iter().rev() {
             if !is_star(import) {
-                if import.codeword != name {
-                    continue;
+                if is_imported && import.codeword == name {
+                    let origin = self.leads_to(import, at, seen)?;
+                    return Ok(origin.map(|origin| (origin, false)));
                 }
-                let module = &import.orig_module;
-                let is_library = !module.starts_with('.')
-                    && self.module(module, Path::new(&file.file_path)).is_none();
-                source.library = is_library.then_some(import);
-                return Ok(Some(source));
+                continue;
             }
-            match self.given(import, at, name, seen) {
+            let given = self.given(import, at, name, seen);
+            let given = given.map(|origin| origin.map(|origin| (origin, true)));
+            match given {
                 Ok(None) => {}
                 given if import.name_alias != STAR => {
                     in_branch = given.ok().flatten().or(in_branch)
@@ -239,42 +243,83 @@ impl<'a> Stars<'a> {
         is_sure.then_some(in_branch).ok_or(Unsure)
     }
 
+    /// What `import`, no star import of the module `at`, stands for.
+    fn leads_to(
+        &self,
+        import: &'a Import,
+        at: usize,
+        seen: &mut Vec<(usize, String)>,
+    ) -> Result<Option<Origin<'a>>, Unsure> {
+        let (from, name) = (&import.orig_module, &import.orig_name);
+        let module = self.module(from, self.path(at));
+        if name.is_empty() {
+            return Ok(Some(module.map_or(Origin::Library(import), Origin::Module)));
+        }
+        if let Some(module) = module
+            && let Some((origin, _)) = self.origin(module, name, seen)?
+        {
+            return Ok(Some(origin));
+        }
+        let part = self.module(&inside(from, name), self.path(at));
+        match (part, module) {
+            (Some(part), _) => Ok(Some(Origin::Module(part))),
+            (None, Some(module)) => Ok(Some(Origin::Name(module, name.clone()))),
+            (None, None) if from.starts_with('.') => Err(Unsure),
+            (None, None) => Ok(Some(Origin::Library(import))),
+        }
+    }
+
     /// What `star`, an import of the module `at`, gives for `name`.
     fn given(
         &self,
         star: &'a Import,
         at: usize,
         name: &str,
-        seen: &mut Vec<usize>,
-    ) -> Result<Option<Source<'a>>, Unsure> {
-        let importer = Path::new(&self.files[at].file_path);
-        let module = self.module(&star.orig_module, importer).ok_or(Unsure)?;
-        if seen.contains(&module) {
-            return Ok(None);
-        }
-        seen.push(module);
-        let is_listed = is_listed(&self.files[module], name);
+        seen: &mut Vec<(usize, String)>,
+    ) -> Result<Option<Origin<'a>>, Unsure> {
+        let module = self.module(&star.orig_module, self.path(at));
+        let module = module.ok_or(Unsure)?;
+        let is_listed = self.is_listed(module, name);
         if !is_listed.unwrap_or(!name.starts_with('_')) {
             return Ok(None);
         }
-        let library = match self.source(module, name, seen)? {
-            Some(source) => source.library,
-            // `__all__` can name a module of the package.
-            None if is_listed == Some(true) => {
-                let part = self.module(&inside(&star.orig_module, name), importer);
-                part.map(|_| None).ok_or(Unsure)?
-            }
-            None => return Ok(None),
-        };
-        let star = Some((star, module));
-        Ok(Some(Source { star, library }))
+        if let Some((origin, _)) = self.origin(module, name, seen)? {
+            return Ok(Some(origin));
+        }
+        // `__all__` can name a module of the package.
+        let part = || self.module(&inside(&star.orig_module, name), self.path(at));
+        Ok((is_listed == Some(true))
+            .then(part)
+            .flatten()
+            .map(Origin::Module))
+    }
+
+    /// Does `__all__` of the module have `name`? `None` if it has none or not all of it is known.
+    fn is_listed(&self, at: usize, name: &str) -> Option<bool> {
+        let file = &self.files[at];
+        const ALL: &str = "__all__";
+        let all = file.assignments.get(&AssignmentKey {
+            scope: Scope::Global,
+            variable_name: ALL.to_string(),
+        })?;
+        // Code and texts take turns.
+        let mut parts = all.value.split(['"', '\'']);
+        let (mut is_plain, mut is_found) = (true, false);
+        while let Some(code) = parts.next() {
+            is_plain &= !code.contains(char::is_alphanumeric);
+            is_found |= parts.next() == Some(name);
+        }
+        let mut calls = file.call_statements.iter();
+        let is_whole = is_plain
+            && self.variables[at].get(ALL) == Some(&1)
+            && !calls.any(|c| c.metadata.function_name.starts_with("__all__."));
+        (is_found || is_whole).then_some(is_found)
     }
 
     /// The file of the module that `importer` calls `name`, found like those of other imports.
     fn module(&self, name: &str, importer: &Path) -> Option<usize> {
         let path = PathBuf::from(name.trim_start_matches('.').replace('.', "/"));
-        let init = path.join("__init__.py");
-        let forms = [init, path.with_extension("py")];
+        let forms = [path.join("__init__.py"), path.with_extension("py")];
         let at = |path: &Path| self.by_path.get(path).copied();
         let below = |root: &Path| forms.iter().find_map(|form| at(&root.join(form)));
         let dots = name.len() - name.trim_start_matches('.').len();
@@ -282,18 +327,39 @@ impl<'a> Stars<'a> {
         if dots > 0 {
             return below(around.nth(dots - 1)?);
         }
+        let named = self.by_name.get(path.file_name()?)?;
         let is_root = |dir: &&Path| at(&dir.join("__init__.py")).is_none();
         around.filter(is_root).find_map(below).or_else(|| {
-            let paths = self.by_path.iter();
-            let mut installed = paths.filter(|(path, _)| {
-                let form = forms.iter().find(|form| path.ends_with(form));
-                form.and_then(|form| path.ancestors().nth(form.iter().count()))
-                    .is_some_and(is_installed)
+            let mut installed = named.iter().filter(|at| {
+                let file = module_path(self.path(**at));
+                let root = file.ancestors().nth(path.iter().count());
+                file.ends_with(&path) && root.is_some_and(is_installed)
             });
-            let (_, module) = installed.next()?;
+            let module = installed.next()?;
             installed.next().is_none().then_some(*module)
         })
     }
+}
+
+/// `a/b` for `a/b.py` and `a/b/__init__.py`.
+fn module_path(file: &Path) -> &Path {
+    match file.file_stem() {
+        Some(name) if name == "__init__" => file.parent().unwrap_or(file),
+        _ => file
+            .to_str()
+            .and_then(|path| path.strip_suffix(".py"))
+            .map_or(file, Path::new),
+    }
+}
+
+/// The relative name of the module `file` in `importer`: `..b.c`.
+fn relative_name(importer: &Path, file: &Path) -> String {
+    let module = module_path(file);
+    let mut around = importer.ancestors().skip(1).enumerate();
+    let found = around.find_map(|(up, dir)| Some((up, module.strip_prefix(dir).ok()?)));
+    let (up, below) = found.unwrap_or((0, module));
+    let parts: Vec<_> = below.iter().map(OsStr::to_string_lossy).collect();
+    ".".repeat(up + 1) + &parts.join(".")
 }
 
 /// `name` in the module or package `module`.
@@ -302,27 +368,14 @@ fn inside(module: &str, name: &str) -> String {
     format!("{module}{dot}{name}")
 }
 
-/// Does `__all__` of the module have `name`? `None` if it has none or not all of it is known.
-fn is_listed(file: &FileRecord, name: &str) -> Option<bool> {
-    const ALL: &str = "__all__";
-    let all = file.assignments.get(&AssignmentKey {
-        scope: Scope::Global,
-        variable_name: ALL.to_string(),
-    })?;
-    // Code and texts take turns.
-    let mut parts = all.value.split(['"', '\'']);
-    let (mut is_plain, mut is_found) = (true, false);
-    while let Some(code) = parts.next() {
-        is_plain &= !code.contains(char::is_alphanumeric);
-        is_found |= parts.next() == Some(name);
-    }
-    let mut callables = file.callables.iter();
+fn variables(file: &FileRecord) -> HashMap<&str, usize> {
+    let mut callables = file.callables.iter().filter(|_| is_python(file));
     let module = callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME);
-    let mut calls = file.call_statements.iter();
-    let is_whole = is_plain
-        && module.is_some_and(|m| count_bindings(&m.ast.statements, ALL) == 1)
-        && !calls.any(|c| c.metadata.function_name.starts_with("__all__."));
-    (is_found || is_whole).then_some(is_found)
+    let mut variables = HashMap::new();
+    for name in module.map_or(vec![], |module| bound_names(&module.ast.statements)) {
+        *variables.entry(name).or_default() += 1;
+    }
+    variables
 }
 
 #[cfg(test)]
@@ -350,22 +403,22 @@ mod tests {
     #[test]
     fn names_that_a_star_gives() {
         for (code, expected) in [
-            ("a = b = _c = other = 1", &["p.a", "p.b"][..]),
-            ("def a():\n    def b():\n        pass", &["p.a"]),
-            ("class a:\n    def b(self):\n        pass", &["p.a"]),
-            ("__all__ = ['_c', 'a']\na = b = _c = 1", &["p._c", "p.a"]),
+            ("a = b = _c = other = 1", &[".p.a", ".p.b"][..]),
+            ("def a():\n    def b():\n        pass", &[".p.a"]),
+            ("class a:\n    def b(self):\n        pass", &[".p.a"]),
+            ("__all__ = ['_c', 'a']\na = b = _c = 1", &[".p._c", ".p.a"]),
             (
                 "a = b = 1\n__all__ = ('a',)\n__all__ += ['b']",
-                &["p.a", "p.b"],
+                &[".p.a", ".p.b"],
             ),
             (
                 "a = b = 1\n__all__ = ['a']\n__all__.append('b')",
-                &["p.a", "p.b"],
+                &[".p.a", ".p.b"],
             ),
             // The library itself, so that its rules apply.
             (
                 "from requests import get as a\nfrom .q import b",
-                &["p.b", "requests.get"],
+                &[".q.b", "requests.get"],
             ),
         ] {
             let files = [("r/p.py", code), ("r/q.py", "b = 1")];
@@ -381,22 +434,47 @@ mod tests {
             ("r/z.py", "z = 1"),
         ];
         for (code, expected) in [
-            ("from p import *\nfrom q import *", &["q.a"][..]),
-            ("from p import *\nfrom z import *", &["p.a"]),
+            ("from p import *\nfrom q import *", &[".q.a"][..]),
+            ("from p import *\nfrom z import *", &[".p.a"]),
             ("from p import *\nfrom q import a", &["q.a"]),
-            ("from p import a\nfrom q import *", &["q.a"]),
+            ("from p import a\nfrom q import *", &[".q.a"]),
             ("from p import *\na = 3", &[]),
             ("from p import *\nfrom library import *", &[]),
-            ("from library import *\nfrom p import *", &["p.a"]),
+            ("from library import *\nfrom p import *", &[".p.a"]),
             ("from p import a\nfrom library import *", &["p.a"]),
             (
                 "try:\n    from p import *\nexcept ImportError:\n    from q import *",
-                &["p.a"],
+                &[".p.a"],
             ),
-            ("from p import *\nif x:\n    from q import *", &["p.a"]),
+            ("from p import *\nif x:\n    from q import *", &[".p.a"]),
         ] {
             assert_eq!(imports(code, &files), expected, "{code}");
         }
+    }
+
+    /// `q` gives `a` too, but `p` counts only if the code of the module itself has the name.
+    #[test]
+    fn names_of_the_module_itself() {
+        for (code, expected) in [
+            ("a, y = 1, 2", ".p.a"),
+            ("for a in y:\n    pass", ".p.a"),
+            ("def f():\n    global a\n    a = 1", ".p.a"),
+            ("class C:\n    a = 1", ".q.a"),
+            ("def f():\n    from x import a", ".q.a"),
+            ("def f():\n    from x import a\nfrom y import a", "y.a"),
+            ("from q import a", ".q.a"),
+            ("import q as a", ".q."),
+            ("import x as a", "x."),
+        ] {
+            let files = [("r/p.py", code), ("r/q.py", "a = 2")];
+            let got = imports("from q import *\nfrom p import *", &files);
+            assert_eq!(got, [expected], "{code}");
+        }
+        let files = [("r/p.py", "a = 1")];
+        assert_eq!(
+            imports("from p import *\nclass C:\n    a = 2", &files),
+            [".p.a"]
+        );
     }
 
     #[test]
@@ -411,9 +489,9 @@ mod tests {
             "r may hide them"
         );
         let files = [("r/p/__init__.py", "from .q import *"), files[1], files[2]];
-        assert_eq!(imports("from p import *", &files), ["p.a", "p.b"]);
-        assert_eq!(imports("from p.s import *", &files), ["p.s.a", "p.s.b"]);
+        assert_eq!(imports("from p import *", &files), [".p.q.a", ".p.s.b"]);
+        assert_eq!(imports("from p.s import *", &files), [".p.q.a", ".p.s.b"]);
         let part = [("r/p/__init__.py", "__all__ = ['a']"), ("r/p/a.py", "")];
-        assert_eq!(imports("from p import *", &part), ["p.a"]);
+        assert_eq!(imports("from p import *", &part), [".p.a."]);
     }
 }

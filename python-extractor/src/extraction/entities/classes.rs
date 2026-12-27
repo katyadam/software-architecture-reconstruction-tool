@@ -9,7 +9,7 @@ use statix::{
 };
 use tree_sitter::Node;
 
-use crate::extraction::imports::star::names_with_star;
+use crate::extraction::imports::used_names::names_with_star;
 
 use super::{
     attributes::mark_assigned,

@@ -13,6 +13,11 @@ pub fn rebound(name: &str) -> String {
     format!("global {name}")
 }
 
+/// Stands in `assigned` for a name that a function imports.
+pub fn imported_inside(name: &str) -> String {
+    format!("import {name}")
+}
+
 /// Adds those of the own object to `unread` of its class, those of other objects to `assigned`.
 pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
     let text = |node: Node| code[node.byte_range()].to_string();
@@ -32,6 +37,8 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
             let is_part = is_target && !is_inner;
             (child, is_part || Some(child) == target)
         }));
+        let imported = imported_names(node).into_iter().map(text);
+        (types.assigned).extend(imported.map(|name| imported_inside(&name)));
         if matches!(node.kind(), "global_statement" | "nonlocal_statement") {
             let names = named_operands(node).into_iter().map(text);
             types.assigned.extend(names.map(|name| rebound(&name)));
@@ -61,6 +68,19 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
             }
         }
     }
+}
+
+/// The names that `node`, an import in a function, gives.
+fn imported_names(node: Node) -> Vec<Node> {
+    let is_import = matches!(node.kind(), "import_statement" | "import_from_statement");
+    if !is_import || above(node, "function_definition").is_none() {
+        return vec![];
+    }
+    let mut cursor = node.walk();
+    let names = node.children_by_field_name("name", &mut cursor);
+    names
+        .map(|name| name.child_by_field_name("alias").unwrap_or(name))
+        .collect()
 }
 
 /// Marks the attribute `name` of `object` that `node` sets.

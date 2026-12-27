@@ -6,7 +6,7 @@
 
 ## What Changes
 
-- Before names are resolved, a star import becomes an import of each name that it gives and that the file uses or others import from it. A file without star imports costs one look at its imports.
+- Before names are resolved, a star import becomes an import of each name that it gives and that the file uses or others import from it. The import leads to the module that defines the name, or is that of the library. A project without star imports costs one look at its imports.
 - An import that a package gives another name leads to the original name.
 - `strip`, `lstrip` and `rstrip` of a variable in an f-string are evaluated.
 
@@ -26,5 +26,6 @@
 | Piece | File |
 |---|---|
 | Which names a star import gives | `python-extractor/src/extraction/imports/star.rs` |
+| Which names a file uses | `python-extractor/src/extraction/imports/used_names.rs` |
 | Original name of an export | `python-extractor/src/extraction/module_imports.rs` |
 | Stripped name in an f-string | `python-extractor/.../restcalls/evaluation/scope.rs` |
