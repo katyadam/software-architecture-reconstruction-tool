@@ -6,7 +6,7 @@ Defines which of several same-named setting values a source file reads, so that 
 ## Requirements
 
 ### Requirement: Scraped env values belong to a service
-The extractor SHALL resolve a scraped env name for a source file to the value of the nearest owner whose directory contains the file. A dotenv file SHALL own its directory. A compose service block SHALL own its build context, or the directory below that context named like the service if there is one. An image-only block SHALL own only the directory below the compose file named like the service. A match by service name SHALL NOT outrank an env file in the service's own directory. A dotenv file elsewhere in the directory of a configured service SHALL also belong to the files of that service, below the owners from the file up to the service directory and above those outside it; for a settings field the one that shares more directories with the file SHALL come first, and a prefixed name SHALL count only if no owner has the exact one; for an environment variable every file of the service SHALL read the same one. It SHALL NOT belong to files of a service nested in or around that service, and SHALL NOT count if it is an example file or for tests (`test` or `tests` as a word of a directory or file name), or for a value that contains a variable. A compose block SHALL rank above it if it names the service directory and no other configured service has that name. Without an owner the merged project-wide value SHALL be used.
+The extractor SHALL resolve a scraped env name for a source file to the value of the nearest owner whose directory contains the file. A dotenv file SHALL own its directory. A compose service block SHALL own its build context, or the directory below that context named like the service if there is one. An image-only block SHALL own only the directory below the compose file named like the service. That directory SHALL NOT lie inside the directory of a configured service. That limit SHALL NOT apply to a block whose build context is not known, such as `${DIR}/db`. A match by service name SHALL NOT outrank an env file in the service's own directory. A dotenv file elsewhere in the directory of a configured service SHALL also belong to the files of that service, below the owners from the file up to the service directory and above those outside it; for a settings field the one that shares more directories with the file SHALL come first, and a prefixed name SHALL count only if no owner has the exact one; for an environment variable every file of the service SHALL read the same one. It SHALL NOT belong to files of a service nested in or around that service, and SHALL NOT count if it is an example file or for tests (`test` or `tests` as a word of a directory or file name), or for a value with an open variable. A compose block SHALL rank above it if it names the service directory and no other configured service has that name. Without an owner the merged project-wide value SHALL be used.
 
 #### Scenario: Two services define the same name
 - **WHEN** `alpha/sample.env` sets `CDS_URL=http://cds-a:1`, `beta/sample.env` sets `CDS_URL=http://cds-b:2`, and both services call `settings.cds_url`
@@ -43,6 +43,14 @@ The extractor SHALL resolve a scraped env name for a source file to the value of
 #### Scenario: Values for tests
 - **WHEN** only `z/tests/.env` sets `B_URL` and `z/src/m.py` reads it with a default
 - **THEN** the default stays
+
+#### Scenario: Folder with the name of a compose service
+- **WHEN** `z/docker-compose.yml` sets `B_URL` for the image-only service `db`, `z/.env` sets it too, and `z/src/db/m.py` of the service `z` reads it
+- **THEN** it reads the value of `z/.env`
+
+#### Scenario: Build context inside a service
+- **WHEN** the compose service `db` has the build context `z/src/db`
+- **THEN** `z/src/db/m.py` reads the value of that block
 
 ### Requirement: Imports resolve to the nearest module
 When an imported module path matches several project files by whole trailing path components, the extractor SHALL choose the file that shares the most leading directories with the importer, then the lowest path.

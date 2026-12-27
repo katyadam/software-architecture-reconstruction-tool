@@ -3,6 +3,7 @@
 //! and which of them a source file reads, Kubernetes manifests included.
 
 pub mod discovery;
+mod host_names;
 pub mod kubernetes;
 pub mod merge;
 pub mod parsers;

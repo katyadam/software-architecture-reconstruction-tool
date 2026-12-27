@@ -7,7 +7,7 @@
 //! - Comments (`# ...`)
 //! - Blank lines
 //! - JSON-array values like `MDS_CORS_ALLOW_ORIGINS=["*"]` (kept verbatim)
-//! - `${VAR}` inside values (kept verbatim — TODO: second-pass interpolation)
+//! - `${VAR}` inside values, see `variables`
 //! - Malformed lines (no `=`) — skipped with a `debug!` log
 
 use std::path::Path;
@@ -15,7 +15,7 @@ use std::path::Path;
 use log::debug;
 use statix::strings::strip_quotes;
 
-use super::{EnvEntry, Parser, SourceKind};
+use super::{EnvEntry, Parser, SourceKind, variables::expand_all};
 
 pub struct DotEnvParser {
     priority: u8,
@@ -31,6 +31,7 @@ impl Parser for DotEnvParser {
     fn parse(&self, content: &str, path: &Path) -> Vec<EnvEntry> {
         let path_str = path.to_string_lossy();
         let mut entries = Vec::new();
+        let mut is_literal = Vec::new();
 
         for (line_num, raw_line) in content.lines().enumerate() {
             let line = raw_line.trim();
@@ -41,11 +42,7 @@ impl Parser for DotEnvParser {
             }
 
             // Strip optional `export ` prefix.
-            let line = if let Some(rest) = line.strip_prefix("export ") {
-                rest.trim_start()
-            } else {
-                line
-            };
+            let line = line.strip_prefix("export ").map_or(line, str::trim_start);
 
             // Split on the first `=`.
             let Some(eq_pos) = line.find('=') else {
@@ -59,7 +56,7 @@ impl Parser for DotEnvParser {
             };
 
             let key = line[..eq_pos].trim();
-            let raw_val = line[eq_pos + 1..].trim();
+            let raw_val = without_comment(&line[eq_pos + 1..]).trim();
 
             if key.is_empty() {
                 debug!("dotenv: empty key at line {} in {}", line_num + 1, path_str);
@@ -68,20 +65,31 @@ impl Parser for DotEnvParser {
 
             let value = strip_quotes(raw_val);
 
-            // TODO: resolve `${VAR}` references against other entries in a second pass.
-
+            is_literal.push(raw_val.starts_with('\''));
             entries.push(EnvEntry {
                 name: key.to_owned(),
                 value: value.to_owned(),
                 source_path: path_str.to_string(),
                 owner_dir: path.parent().map(|p| p.to_string_lossy().into_owned()),
                 service: None,
+                is_built: false,
                 kind: SourceKind::DotEnv,
                 priority: self.priority,
             });
         }
 
+        expand_all(&mut entries, &is_literal);
         entries
+    }
+}
+
+/// `b # comment` and `"b" # comment`, but not `"b # c"`.
+fn without_comment(value: &str) -> &str {
+    let quote = value.trim_start().chars().next();
+    let quote = quote.filter(|c| matches!(c, '"' | '\''));
+    match value.split_once(" #").or(value.split_once("\t#")) {
+        Some((value, _)) if quote.is_none_or(|q| value.trim_end().ends_with(q)) => value,
+        _ => value,
     }
 }
 
@@ -127,6 +135,20 @@ mod tests {
         let entries = parse(src);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "KEY");
+    }
+
+    #[test]
+    fn comment_after_a_value() {
+        for (text, value) in [
+            ("K=b # c", "b"),
+            ("K=b\t# c", "b"),
+            ("K=\"b\" # c", "b"),
+            ("K=\"b # c\"", "b # c"),
+            ("K= # c", ""),
+            ("K=b#c", "b#c"),
+        ] {
+            assert_eq!(parse(text)[0].value, value, "{text}");
+        }
     }
 
     #[test]

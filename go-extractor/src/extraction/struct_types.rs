@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use models::ir::syntax::DeclaredTypes;
 use tree_sitter::Node;
 
-use super::shared::{node_text, operands, walk_named};
+use super::{
+    block_scopes::{declared, is_scope},
+    shared::{node_text, operands, walk_named},
+};
 
 /// Key of the package variables: a Go type always has a name.
 pub(super) const PACKAGE_VARIABLES: &str = "";
@@ -50,7 +53,7 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
             }
         }
     }
-    types.assigned.extend(all_assigned_names(root, code));
+    collect_assigned_names(root, code, &mut types);
     types
 }
 
@@ -62,8 +65,33 @@ pub(super) fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
     assigned
 }
 
+/// Adds the assigned names, and in `reset` those that are no variable of the function around.
+fn collect_assigned_names(root: Node, code: &str, types: &mut DeclaredTypes) {
+    // The variables that the blocks around a node declare before it, and where each block ends.
+    let mut own: Vec<&str> = Vec::new();
+    let mut blocks: Vec<(usize, usize)> = Vec::new();
+    walk_named(root, &mut |node| {
+        while let Some((_, outer)) = blocks.pop_if(|(end, _)| *end <= node.start_byte()) {
+            own.truncate(outer);
+        }
+        if is_scope(node) || matches!(node.kind(), "function_declaration" | "method_declaration") {
+            blocks.push((node.end_byte(), own.len()));
+        }
+        for name in assigned_names(node, code) {
+            if !own.contains(&name.as_str()) {
+                types.reset.insert(name.clone());
+            }
+            types.assigned.insert(name);
+        }
+        if !blocks.is_empty() {
+            let names = declared(node).into_iter();
+            own.extend(names.map(|(name, _)| node_text(name, code)));
+        }
+    });
+}
+
 /// Targets of an assignment, and what `&name` gives away to be assigned.
-fn assigned_names(node: Node, code: &str) -> Vec<String> {
+pub(super) fn assigned_names(node: Node, code: &str) -> Vec<String> {
     let targets = match node.kind() {
         "assignment_statement" => node.child_by_field_name("left").map(operands),
         // With `:=` these declare the names.

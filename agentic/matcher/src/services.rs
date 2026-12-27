@@ -1,6 +1,6 @@
 //! Configured services by name, for the data points carry only as `ServiceId`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use agentic_models::ServiceId;
 use models::configuration::ServiceDescription;
@@ -10,6 +10,10 @@ pub struct Services<'a> {
     urls: BTreeMap<&'a str, Vec<String>>,
     /// Every configured url, flattened, for `is_reflexive`.
     all_urls: Vec<String>,
+    /// Host names beside the urls -> service, see `Attribution::hosts`.
+    pub hosts: BTreeMap<String, String>,
+    /// The same names as urls, for `limiting_host`.
+    pub host_urls: Vec<String>,
 }
 
 impl<'a> Services<'a> {
@@ -23,6 +27,16 @@ impl<'a> Services<'a> {
         Self {
             urls,
             all_urls: config.iter().flat_map(|sd| sd.urls.clone()).collect(),
+            hosts: BTreeMap::new(),
+            host_urls: vec![],
+        }
+    }
+
+    pub fn with_hosts(self, hosts: &BTreeMap<String, String>) -> Self {
+        Self {
+            hosts: hosts.clone(),
+            host_urls: hosts.keys().map(|name| format!("http://{name}")).collect(),
+            ..self
         }
     }
 
@@ -33,5 +47,12 @@ impl<'a> Services<'a> {
 
     pub fn all_urls(&self) -> &[String] {
         &self.all_urls
+    }
+
+    /// Names of the services with a url that `fits`.
+    pub fn with_url(&self, fits: impl Fn(&str) -> bool) -> BTreeSet<&str> {
+        let services = self.urls.iter();
+        let services = services.filter(|(_, urls)| urls.iter().any(|url| fits(url)));
+        services.map(|(name, _)| *name).collect()
     }
 }

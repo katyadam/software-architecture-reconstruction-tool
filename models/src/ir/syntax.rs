@@ -60,8 +60,8 @@ pub struct DeclaredTypes {
     pub assigned: BTreeSet<String>,
     /// Fields declared here (`Outer.field`) that other files can assign. Java only.
     pub exposed: BTreeSet<String>,
-    /// Fields declared here (`Outer.field`) that something else than a constructor can set. Java
-    /// only.
+    /// Fields declared here (`Outer.field`) that something else than a constructor can set. Java.
+    /// Go: those of `assigned` that are no variable of the function that assigns them.
     pub reset: BTreeSet<String>,
     /// Dotted type path -> the fields that each constructor sets that the code does not show, in
     /// the order of its parameters. Java only.

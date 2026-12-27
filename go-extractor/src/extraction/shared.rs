@@ -41,17 +41,6 @@ pub(super) fn scope_bindings(
         .collect()
 }
 
-pub(super) fn merged_scope_bindings(
-    assignments: &HashMap<AssignmentKey, Assignment>,
-    scope: &Scope,
-) -> HashMap<String, String> {
-    merged_scope_bindings_with_globals(
-        assignments,
-        scope,
-        &scope_bindings(assignments, &Scope::Global),
-    )
-}
-
 pub(super) fn merged_scope_bindings_with_globals(
     assignments: &HashMap<AssignmentKey, Assignment>,
     scope: &Scope,

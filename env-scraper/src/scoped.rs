@@ -2,13 +2,13 @@
 //! service reads its own value and not a same-named one of another service.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use models::configuration::ServiceDescription;
 use models::ir::language::Language;
 
-use crate::discovery::EXAMPLE_PRIORITY;
+use crate::discovery::{EXAMPLE_PRIORITY, OPEN_PRIORITY};
 use crate::kubernetes::{Deployed, Deployment};
 use crate::merge::merge;
 use crate::parsers::EnvEntry;
@@ -45,6 +45,8 @@ pub struct OwnValue<'a> {
     pub name: &'a str,
     pub value: &'a str,
     pub nearness: Nearness,
+    /// From an example or test file, or with an open variable.
+    pub stands_in: bool,
 }
 
 impl ScopedEnv {
@@ -106,6 +108,15 @@ impl ScopedEnv {
             }
         }
         values
+    }
+
+    /// Names whose value in `lookups` only counts where the code has no default. What a
+    /// manifest sets is no such value.
+    pub fn stand_ins(&self, file: &str) -> BTreeSet<&str> {
+        let own = self.in_scope(file, false).into_iter();
+        let mut names: BTreeSet<&str> = own.filter(|o| o.stands_in).map(|o| o.name).collect();
+        names.retain(|name| !self.deployment.of_file(file).any(|(set, _)| set == name));
+        names
     }
 
     /// Puts the scraped values below the user's `constants`: names the user set are
@@ -175,6 +186,7 @@ impl ScopedEnv {
             .map(components)
             .filter(|dir| dir.last().is_some_and(|n| self.deployment.is_sole_name(n)))
             .map(|dir| dir.len());
+        let service_depth = service.map(|dir| components(dir).len());
         let mut in_scope: Vec<((Nearness, Reverse<usize>), &EnvEntry)> = self
             .entries
             .iter()
@@ -182,7 +194,7 @@ impl ScopedEnv {
             .filter_map(|e| {
                 let beside = service.and_then(|service| self.beside(e, &dirs, service));
                 let beside = beside.map(|(near, up)| (near, Reverse(if nearest { up } else { 0 })));
-                let above = nearness(e, &dirs, named).map(|near| (near, Reverse(0)));
+                let above = nearness(e, &dirs, named, service_depth).map(|near| (near, Reverse(0)));
                 Some((above.max(beside)?, e))
             })
             .collect();
@@ -203,25 +215,24 @@ impl ScopedEnv {
                 name: &e.name,
                 value: &e.value,
                 nearness,
+                stands_in: stands_in(e),
             })
             .collect()
     }
 
     /// Nearness of an env file anywhere in the directory `service` to a file of that
     /// service in `dirs`, and the levels up to a directory they share. A nested service
-    /// keeps its own. Values for tests, of example files and with a variable in them are
+    /// keeps its own. Values for tests, of example files and with an open variable are
     /// no better than what the code says without them.
     fn beside(&self, entry: &EnvEntry, dirs: &[&str], service: &str) -> Option<(Nearness, usize)> {
-        let example = entry.priority == EXAMPLE_PRIORITY;
-        if entry.service.is_some() || example || has_variable(&entry.value) {
+        if entry.service.is_some() || stands_in(entry) {
             return None;
         }
         let source = entry.source_path.replace('\\', "/");
         let (at, base) = (components(parent(&source)), components(service));
         let below = at.strip_prefix(base.as_slice())?;
-        let name = source.rsplit('/').next()?;
-        // Also `.env.test` and `integration-test/`.
-        let words = format!("{}/{name}", below.join("/")).replace(['.', '-', '_'], "/");
+        // Also `integration-test/`.
+        let words = below.join("/").replace(['.', '-', '_'], "/");
         if Language::Unknown.is_test_below(&words)
             || self.deployment.service_dir(parent(&source)) != Some(service)
         {
@@ -237,8 +248,14 @@ impl ScopedEnv {
 /// a directory named like its compose service below that (below the compose file
 /// for an image). A name may be as common as `app`, so a match by name counts as
 /// one level below its base only: an env file in the service itself still wins. The
-/// first `named` of `dirs` are a service directory whose name no other service has.
-fn nearness(entry: &EnvEntry, dirs: &[&str], named: Option<usize>) -> Option<Nearness> {
+/// first `named` of `dirs` are a service directory whose name no other service has. A folder
+/// below the first `service_depth` lies in a service: it is no other one that an image has.
+fn nearness(
+    entry: &EnvEntry,
+    dirs: &[&str],
+    named: Option<usize>,
+    service_depth: Option<usize>,
+) -> Option<Nearness> {
     let source = entry.source_path.replace('\\', "/");
     let owner = entry.owner_dir.as_ref().map(|dir| dir.replace('\\', "/"));
     let base = components(owner.as_deref().unwrap_or(parent(&source)));
@@ -252,6 +269,9 @@ fn nearness(entry: &EnvEntry, dirs: &[&str], named: Option<usize>) -> Option<Nea
                 return Some((depth, Reverse((Ownership::Directory, 1))));
             }
             let at = below.iter().position(|dir| *dir == service)?;
+            if !entry.is_built && service_depth.is_some_and(|depth| base.len() + at >= depth) {
+                return None;
+            }
             let how = if at == 0 {
                 Ownership::Directory
             } else {
@@ -264,12 +284,9 @@ fn nearness(entry: &EnvEntry, dirs: &[&str], named: Option<usize>) -> Option<Nea
             .then_some((base.len(), Reverse((Ownership::Directory, 0)))))
 }
 
-/// Whether `$NAME`, `${NAME}` or `$(command)` is still open in `value`.
-fn has_variable(value: &str) -> bool {
-    let starts = |rest: &str| {
-        rest.starts_with(|c: char| matches!(c, '{' | '(' | '_') || c.is_ascii_alphabetic())
-    };
-    value.split('$').skip(1).any(starts)
+/// Whether the value of `entry` is no better than a default in the code.
+fn stands_in(entry: &EnvEntry) -> bool {
+    entry.priority <= OPEN_PRIORITY
 }
 
 fn parent(path: &str) -> &str {
@@ -520,6 +537,45 @@ mod tests {
         let got = env.lookups("p/a/s.py");
         assert_eq!(got["URL"].as_deref(), Some("root"));
         assert_eq!(got["ONLY"].as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn example_test_and_open_values_only_stand_in() {
+        let env = configured(
+            "p",
+            &["z", "a"],
+            &[
+                ("p/z/.env", "OPEN=http://${H}\nREAL=x\nBOTH=x"),
+                ("p/z/.env.example", "EXAMPLE=x\nBOTH=y"),
+                ("p/z/test.env", "TEST=x"),
+                ("p/a/.env", "TEST=x"),
+            ],
+        );
+        let names = env.stand_ins("p/z/src/s.py");
+        assert_eq!(names, BTreeSet::from(["EXAMPLE", "OPEN", "TEST"]));
+        assert!(env.stand_ins("p/a/src/s.py").is_empty());
+        assert_eq!(env.lookups("p/z/s.py")["BOTH"].as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn folder_in_a_service_is_no_compose_service() {
+        let block = |service: &str| {
+            format!("services:\n  db:\n    {service}\n    environment: {{URL: compose}}\n")
+        };
+        let own = ("p/z/.env", "URL=own");
+        for (path, service, want) in [
+            ("p/z/docker-compose.yml", "image: db", "own"),
+            ("p/docker-compose.yml", "image: db", "own"),
+            ("p/z/docker-compose.yml", "build: ./src/db", "compose"),
+            ("p/z/docker-compose.yml", "build: '${DIR}/db'", "compose"),
+        ] {
+            let env = configured("p", &["z"], &[(path, &block(service)), own]);
+            assert_eq!(value(&env, "p/z/src/db/s.py", "URL"), want, "{path}");
+            assert_eq!(value(&env, "p/z/src/s.py", "URL"), "own", "{path}");
+        }
+        let files = [("p/docker-compose.yml", &*block("image: db"))];
+        let env = configured("p", &["z/db"], &files);
+        assert_eq!(value(&env, "p/z/db/s.py", "URL"), "compose");
     }
 
     #[test]

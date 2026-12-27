@@ -20,6 +20,7 @@ pub const ENV_READ: &str = "$env";
 pub const ENV_SHARED: &str = "$env!";
 
 const VALUE_PREFIX: &str = "$env.";
+const STAND_IN_PREFIX: &str = "$env~";
 const UNKNOWN_PREFIX: &str = "$env?";
 const FIELD_PREFIX: &str = "$env=";
 
@@ -83,7 +84,10 @@ impl EnvLookup {
         if !env.contains_key(ENV_READ) || env.contains_key(&unknown_key(&self.name)) {
             return None;
         }
-        match env.get(&key(&self.name)) {
+        // A default on this machine, like `localhost:80`, does not tell the service.
+        let is_replaced =
+            self.default_in_code().is_some() && env.contains_key(&stand_in_key(&self.name));
+        match env.get(&key(&self.name)).filter(|_| !is_replaced) {
             Some((_, Expr::Literal(value))) => Some(value.clone()),
             _ => self.default.clone(),
         }
@@ -112,6 +116,11 @@ pub fn key(name: &str) -> String {
     format!("{VALUE_PREFIX}{name}")
 }
 
+/// Environment key that marks a value that a default in the code replaces.
+pub fn stand_in_key(name: &str) -> String {
+    format!("{STAND_IN_PREFIX}{name}")
+}
+
 /// Environment key that marks a variable set to an unknown value.
 pub fn unknown_key(name: &str) -> String {
     format!("{UNKNOWN_PREFIX}{name}")
@@ -119,14 +128,18 @@ pub fn unknown_key(name: &str) -> String {
 
 /// What the deployment sets the first of `variables` to that it sets, `Some(None)` if that is not
 /// known, also for a flag: as a text it would be true in a condition. A loopback address, as in
-/// the sample settings of a developer, counts as not set: it names no other service. Case does not
-/// matter.
+/// the sample settings of a developer, counts as not set: it names no other service. So does a
+/// value of an example file if there is a `default` that tells the service. Case does not matter.
 // ponytail: finds names in mixed case only as written; compare with all of `env` if that occurs.
 pub fn deployed<'e>(
     env: &'e HashMap<String, (Option<String>, Expr)>,
     variables: &[impl AsRef<str>],
+    default: Option<&(Option<String>, Expr)>,
 ) -> Option<Option<&'e str>> {
-    let of_name = |name: &str| match env.get(&key(name)) {
+    let tells =
+        matches!(default, Some((_, Expr::Literal(text))) if !text.is_empty() && !is_loopback(text));
+    let is_replaced = |name: &str| tells && env.contains_key(&stand_in_key(name));
+    let of_name = |name: &str| match env.get(&key(name)).filter(|_| !is_replaced(name)) {
         Some((_, Expr::Literal(value))) => Some(Some(value.as_str()).filter(|v| !is_flag_text(v))),
         _ => env.contains_key(&unknown_key(name)).then_some(None),
     };
@@ -198,14 +211,27 @@ mod tests {
             entry(key("HOST"), "127.0.0.1"),
             entry(unknown_key("SECRET"), ""),
         ]);
+        let deployed = |env: &_, names: &[&str]| {
+            super::deployed(env, names, None).map(|value| value.map(str::to_string))
+        };
         assert_eq!(deployed(&env, &["BASE"]), None);
         env.extend([entry(ENV_READ.to_string(), "")]);
-        assert_eq!(deployed(&env, &["base"]), Some(Some("exact")));
-        assert_eq!(deployed(&env, &["other", "Base"]), Some(Some("b")));
+        assert_eq!(deployed(&env, &["base"]), Some(Some("exact".to_string())));
+        assert_eq!(
+            deployed(&env, &["other", "Base"]),
+            Some(Some("b".to_string()))
+        );
         assert_eq!(deployed(&env, &["secret", "base"]), Some(None));
         assert_eq!(deployed(&env, &["flag"]), Some(None));
         assert_eq!(deployed(&env, &["sample"]), None);
         assert_eq!(deployed(&env, &["host"]), None);
         assert_eq!(deployed(&env, &["other"]), None);
+        env.remove(&key("base"));
+        env.extend([entry(stand_in_key("BASE"), "")]);
+        let default = |text: &str| Some((None, Expr::Literal(text.to_string())));
+        let with = |text| super::deployed(&env, &["Base"], default(text).as_ref());
+        assert_eq!(with("http://a"), None);
+        assert_eq!(with("http://localhost:81"), Some(Some("b")));
+        assert_eq!(deployed(&env, &["Base"]), Some(Some("b".to_string())));
     }
 }
