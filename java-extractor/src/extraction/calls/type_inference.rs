@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use crate::parsing::parameters::parse_callable_params;
 
+/// The type of a cast stays.
 /// Inferring starts by trying to approximate value's type.
 /// Then we look at assignments within the same function.
 /// Then we look at assignments within the same class (entity).
@@ -13,6 +14,10 @@ pub(in crate::extraction) fn infer_argument_type(
     enclosing_class_name: &Option<String>,
     assignments_map: &HashMap<AssignmentKey, Assignment>,
 ) {
+    if arg.datatype.is_some() {
+        return;
+    }
+
     if let Some(approximated_datatype) = approximate_type_for_value(&arg.value) {
         arg.datatype = Some(approximated_datatype);
         return;

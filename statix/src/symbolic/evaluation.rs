@@ -178,6 +178,7 @@ impl<'a> SymbolicEvaluator<'a> {
                     || args.iter().any(|arg| self.calls_for_text(arg))
             }
             Expr::Concat(left, right) => self.calls_for_text(left) || self.calls_for_text(right),
+            Expr::Joined { vals } => vals.iter().any(|value| self.calls_for_text(value)),
             _ => false,
         }
     }

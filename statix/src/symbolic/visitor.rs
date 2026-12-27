@@ -44,7 +44,11 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             }
             Expr::StructLiteral { .. } => Ok((None, Expr::Empty)),
             Expr::Empty => Ok((None, Expr::Empty)),
-            Expr::Joined { vals } => Ok((None, Expr::Joined { vals: vals.clone() })),
+            // The texts of a Python loop have their values, and a loop over none adds none.
+            Expr::Joined { .. } if self.ctx.matcher.assignment_declares() => {
+                Ok((None, expr.clone()))
+            }
+            Expr::Joined { vals } => Ok((None, self.visit_choice(vals))),
             // The key would be the bare name of the field.
             Expr::Attr { object, .. } if self.ctx.tolerant && !is_name(object) => {
                 Ok((None, Expr::Empty))
@@ -132,6 +136,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         let (evaluated_args, arg_types) = self.visit_args(args);
         if let Some(m_name) = self.callee(name, &arg_types)
             && let Some(parsed_callable) = self.ctx.callables_map.get(m_name.as_str())
+            && (on_this || self.ctx.matcher.can_run(name, &recv_type, parsed_callable))
         {
             Ok(self.run_callee(name, m_name, parsed_callable, on_this, evaluated_args))
         } else if self.ctx.tolerant && !KEEPS_TEXT.contains(&name) {

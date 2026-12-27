@@ -75,3 +75,15 @@ fn all_types_of_imports_test() {
 
     assert_eq!(imports, expected);
 }
+
+/// `k` is no scoped name.
+#[test]
+fn wildcard_of_a_one_segment_package() {
+    let code = "import k.*;\nimport static k.Urls.*;\nclass A {}";
+    let imports = ImportsExtractor.extract(code, &get_tree(code), "A.java");
+    let modules: Vec<_> = imports
+        .iter()
+        .map(|i| (i.orig_module.as_str(), i.orig_name.as_str()))
+        .collect();
+    assert_eq!(modules, [("k", "*"), ("k.Urls", "*")]);
+}

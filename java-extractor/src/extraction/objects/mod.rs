@@ -20,6 +20,7 @@ use crate::extraction::{
     calls::targets::Method, endpoints::spring_data_rest::module::root, spring_values::is_usable,
 };
 
+pub(super) use arguments::initializer;
 pub use index::Objects;
 
 /// The declaring file of a type and its path there.
@@ -62,7 +63,7 @@ impl<'a> Finder<'a, '_> {
     fn seen_by(&self, method: Method<'a>) -> Option<Vec<MadeObject>> {
         let class = index::class_around(method)?;
         let mut found: Vec<MadeObject> = Vec::new();
-        for (of, made, origins) in self.made(class, MAX_MAKERS).iter() {
+        for (of, made, origins) in self.objects_for(method, class, MAX_MAKERS).iter() {
             if !self.objects.runs(*of, class, method.1) {
                 continue;
             }

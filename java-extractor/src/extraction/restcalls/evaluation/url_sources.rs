@@ -9,11 +9,16 @@ use models::{
         project::{Sited, TypedFileRecord},
     },
 };
-use statix::{callees::Callees, java::parser::parse_expression, strings::split_concat};
+use statix::{
+    callees::Callees,
+    java::{matcher::simple_name, parser::parse_expression},
+    strings::split_concat,
+};
 
 use super::service_lookup::ServiceLookups;
 use crate::extraction::{
-    calls::type_inference::find_invoked_type, endpoints::annotations::strip_comments,
+    calls::type_inference::find_invoked_type,
+    initializers::{INITIALIZER, declare_unknown_names},
     type_imports::TypeIndex,
 };
 
@@ -31,6 +36,9 @@ pub(crate) fn prepare(
         let ParsedCallable { metadata, ast } = method;
         let mut lookups = ServiceLookups::new(file, files, index, metadata);
         lookups.rewrite_statements(&mut ast.statements);
+        if metadata.name == INITIALIZER {
+            declare_unknown_names(&mut ast.statements, metadata, file, &lookups);
+        }
         for call in calls
             .iter_mut()
             .filter(|c| c.function_hash == metadata.hash && is_in_one_class(&c.function_hash, file))
@@ -61,7 +69,7 @@ pub fn call_operands(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> Vec<(String, Expr)> {
-    let template = strip_comments(&call.target_uri);
+    let template = &call.target_uri;
     let is_caller = |m: &&ParsedCallable| m.metadata.hash == call.function_hash;
     let Some(caller) = file.callables.iter().find(is_caller) else {
         return vec![];
@@ -82,7 +90,7 @@ pub fn call_operands(
         files,
         reaches: &|object, callee| is_reachable(object, &callee.metadata, &caller, file, files),
     };
-    split_concat(&template)
+    split_concat(template)
         .into_iter()
         .filter(|operand| operand.contains('('))
         .filter_map(|operand| {
@@ -131,12 +139,6 @@ fn is_reachable(
 fn class_of(method: &Callable) -> &str {
     let (Namespace::Class(name) | Namespace::Module(name)) = &method.namespace;
     name
-}
-
-/// `a.Outer.Inner<T>` -> `Inner`
-fn simple_name(written: &str) -> &str {
-    let raw = written.split('<').next().unwrap_or(written);
-    raw.rsplit('.').next().unwrap_or(raw)
 }
 
 /// Type of the variable or field `name` in `method`.

@@ -22,7 +22,7 @@ use crate::{
 };
 
 pub mod bindings;
-mod blocks;
+pub mod blocks;
 pub mod call_site;
 pub mod callables;
 pub mod callees;

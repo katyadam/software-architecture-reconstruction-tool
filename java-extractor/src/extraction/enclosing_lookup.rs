@@ -18,6 +18,18 @@ pub fn get_enclosing_node_by_kind<'tree>(
     None
 }
 
+/// The type around `node` that its fields and calls are recorded with.
+pub fn get_enclosing_class(node: Node) -> Option<Node> {
+    [
+        "class_declaration",
+        "interface_declaration",
+        "record_declaration",
+        "enum_declaration",
+    ]
+    .iter()
+    .find_map(|kind| get_enclosing_node_by_kind(node, kind))
+}
+
 /// Returns the source text of the named field child `field_name` of `node`,
 /// or `None` if the field is absent.
 pub fn get_field_string_from_node<'tree>(

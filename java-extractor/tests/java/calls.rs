@@ -21,9 +21,11 @@ fn test_all_call_statements() {
         CallStatement {
             function_name: s!("CallPossibilities()"),
             arguments: vec![],
-            enclosing_function_name: None,
+            enclosing_function_name: Some(s!("<module>@230()")),
             enclosing_class_name: Some(s!("CallPossibilities")),
-            enclosing_function_hash: None,
+            enclosing_function_hash: Some(s!(
+                "bcfbfffddf2e55c309a184fcdc606ab31e1cd060aee65731ef6e3937e14431f8"
+            )),
             is_self_invoke: false,
             is_super_invoke: false,
             invoked_on: None,
@@ -792,5 +794,26 @@ class A {
     assert_eq!(
         calls[1].1,
         vec![s!("\"http://b/x//y\""), s!("'\"' + \"http://b//x\"")]
+    );
+}
+
+#[test]
+fn a_cast_gives_the_type_of_an_argument() {
+    let code = r#"class A { void f(Object o) { send((o), (String) o, ((Long) (Object) o), (int) 'a'); } }"#;
+    let tree = get_tree(code);
+    let mut calls = CallStatementsExtractor.extract(code, &tree, "A.java");
+    evaluate_invocations(&mut calls, &get_assignments_map(&tree, code));
+    let arguments = calls[0].arguments.iter();
+    let arguments: Vec<_> = arguments
+        .map(|a| (a.value.as_str(), a.datatype.as_deref()))
+        .collect();
+    assert_eq!(
+        arguments,
+        [
+            ("o", None),
+            ("o", Some("String")),
+            ("o", Some("Long")),
+            ("(int) 'a'", None),
+        ]
     );
 }

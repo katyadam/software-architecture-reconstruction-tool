@@ -2,12 +2,15 @@ use std::sync::OnceLock;
 
 use models::{Assignment, AssignmentKey, Scope};
 use statix::util::node_text_without_comments;
-use tree_sitter::{Query, QueryCursor, StreamingIterator};
+use tree_sitter::{Node, Query, QueryCursor, StreamingIterator};
 
 use crate::{
     extraction::{
-        enclosing_lookup::{get_enclosing_node_by_kind, get_field_string_from_node},
+        enclosing_lookup::{
+            get_enclosing_class, get_enclosing_node_by_kind, get_field_string_from_node,
+        },
         extractor::Extractor,
+        initializers::{initializer_around, initializer_header},
         queries::ASSINGMENTS_QUERY,
     },
     parsing::parameters::parse_callable_params,
@@ -74,15 +77,8 @@ impl Extractor<(AssignmentKey, Assignment)> for AssignmentsExtractor {
                                 function_name = Some(name);
                                 params_string = Some(params);
                             }
-                        } else if let Some(class_node) =
-                            get_enclosing_node_by_kind(capture.node, "class_declaration")
-                        {
-                            if let Some(name) = get_field_string_from_node(class_node, "name", code)
-                            {
-                                scope = Some(Scope::Class(name));
-                            }
                         } else {
-                            scope = Some(Scope::Global);
+                            scope = Some(scope_outside_methods(capture.node, code));
                         }
                     }
                     _ => {}
@@ -111,6 +107,18 @@ impl Extractor<(AssignmentKey, Assignment)> for AssignmentsExtractor {
         assignments_map
     }
 }
+
+/// The scope of what `declaration`, which is in no method, declares or assigns.
+fn scope_outside_methods(declaration: Node, code: &str) -> Scope {
+    let is_local = declaration.kind() == "local_variable_declaration";
+    if let Some(around) = initializer_around(declaration).filter(|_| is_local) {
+        return Scope::Function(initializer_header(around));
+    }
+    let class = get_enclosing_class(declaration);
+    let name = class.and_then(|class| get_field_string_from_node(class, "name", code));
+    name.map_or(Scope::Global, Scope::Class)
+}
+
 /// Creates [`Assignment`] entries for every parameter of a function so that
 /// type-inference (see [`crate::extraction::calls::type_inference`]) can resolve
 /// parameter types when they are used as call-site arguments.

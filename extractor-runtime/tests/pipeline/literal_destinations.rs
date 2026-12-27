@@ -27,7 +27,7 @@ fn edges_with(files: &[(&str, &str)], constants: &[(&str, &str)]) -> Vec<Message
     evaluate(&ir, &constants, &attrs, &module_consts).message_edges
 }
 
-fn destinations(files: &[(&str, &str)], role: MessageRole) -> Vec<String> {
+pub(crate) fn destinations(files: &[(&str, &str)], role: MessageRole) -> Vec<String> {
     edges(files)
         .into_iter()
         .filter(|edge| edge.role == role)

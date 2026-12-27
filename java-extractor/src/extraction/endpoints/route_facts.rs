@@ -3,11 +3,14 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use models::{Endpoint, Import, RouteFact, Scope, ir::syntax::DeclaredTypes};
+use models::{
+    Endpoint, Import, RouteFact, Scope,
+    ir::{language::Language, project::TypedFileRecord, syntax::DeclaredTypes},
+};
 use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::extraction::{
-    constants::qualify,
+    constants::{qualify, qualify_inherited},
     endpoints::{
         annotations::{
             distinct_capped, get_annotations_from_modifiers, is_named, is_subresource_locator,
@@ -21,6 +24,8 @@ use crate::extraction::{
 
 /// The application itself: class-level prefixes attach their type to it.
 const APPLICATION: &str = "";
+/// The JAX-RS application: root resources attach to it, see `application_paths`.
+pub(super) const JAX_RS_APPLICATION: &str = "@ApplicationPath";
 
 /// Prefixes of the types with annotated methods, and what their locators attach.
 pub fn route_facts(
@@ -71,6 +76,14 @@ pub fn route_facts(
 
 /// One fact per `@RequestMapping` / `@Path` value of a type.
 fn class_prefixes(owner: &DeclaringType) -> Vec<RouteFact> {
+    let has = |name: &str| owner.annotations.iter().any(|a| is_named(a, name));
+    // A client interface has the paths of another application.
+    let is_resource = has("@Path") && !has("@RegisterRestClient");
+    let parent = if is_resource {
+        JAX_RS_APPLICATION
+    } else {
+        APPLICATION
+    };
     let values = owner
         .annotations
         .iter()
@@ -80,7 +93,7 @@ fn class_prefixes(owner: &DeclaringType) -> Vec<RouteFact> {
         .into_iter()
         .map(|prefix| RouteFact::Attach {
             scope: Scope::Global,
-            parent: APPLICATION.to_string(),
+            parent: parent.to_string(),
             child: owner.path.clone(),
             prefix: prefix.to_string(),
         })
@@ -169,12 +182,30 @@ pub fn qualify_own_constants(
                 child,
                 prefix,
                 ..
-            } if parent == APPLICATION => *prefix = qualify(prefix, child, types),
+            } if [APPLICATION, JAX_RS_APPLICATION].contains(&parent.as_str()) => {
+                *prefix = qualify(prefix, child, types)
+            }
             RouteFact::Attach { parent, prefix, .. }
             | RouteFact::AttachType { parent, prefix, .. } => {
                 *prefix = qualify(prefix, parent, types)
             }
             RouteFact::AttachModule { .. } | RouteFact::Own { .. } => {}
+        }
+    }
+}
+
+/// The same for inherited names in the paths of methods, once all files are known. An annotation
+/// on a class does not see what the class inherits.
+pub fn qualify_inherited_constants(files: &mut [TypedFileRecord]) {
+    for i in 0..files.len() {
+        if files[i].language == Language::Java {
+            let mut endpoints = std::mem::take(&mut files[i].endpoints);
+            for e in &mut endpoints {
+                if let (Some(expr), Some(declaring)) = (&mut e.uri_expr, &e.declaring_type) {
+                    *expr = qualify_inherited(expr, declaring, &files[i], files);
+                }
+            }
+            files[i].endpoints = endpoints;
         }
     }
 }

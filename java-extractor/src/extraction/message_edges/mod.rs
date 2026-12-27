@@ -1,3 +1,4 @@
+mod choices;
 pub(crate) mod eventuate_tram;
 pub mod grpc;
 pub(crate) mod grpc_names;
@@ -62,7 +63,7 @@ pub(crate) fn identify(
         code,
         file_name,
     )));
-    edges
+    edges.into_iter().flat_map(choices::each_side).collect()
 }
 
 /// Source form of a destination: a string literal keeps its quotes, so later

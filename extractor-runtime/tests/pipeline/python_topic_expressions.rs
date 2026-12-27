@@ -119,6 +119,13 @@ fn constants_that_are_expressions() {
 }
 
 #[test]
+fn a_loop_over_a_long_list_keeps_each_text() {
+    let texts: Vec<_> = (0..5200).map(|i| format!("'t{i}'")).collect();
+    let body = format!("for t in [{}]:\n        SEND(t)", texts.join(", "));
+    assert_eq!(sent_with("", &body, &[]).len(), texts.len());
+}
+
+#[test]
 fn loops_over_known_texts() {
     for (body, expected) in [
         ("for t in ['a', 'b']:\n        SEND(t)", &["a", "b"] as &[_]),
@@ -138,6 +145,10 @@ fn loops_over_known_texts() {
         ("for t in ['a', x]:\n        SEND(t)", &["?{t}"]),
         ("for i, t in enumerate(x):\n        SEND(t)", &["?{t}"]),
         ("[SEND(t) for t in x]", &["?{t}"]),
+        (
+            "t = 'a'\n    for t in []:\n        pass\n    SEND(t)",
+            &["a"],
+        ),
         // Another list than that of the module.
         (
             "TOPICS = x\n    for t in TOPICS:\n        SEND(t)",

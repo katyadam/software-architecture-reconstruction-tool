@@ -47,8 +47,8 @@ fn should_extract_syntactic_from_spring_controller_without_evaluation() {
     );
     assert_eq!(
         record.callables.len(),
-        10,
-        "FoodController should have 10 ParsedCallables"
+        11,
+        "FoodController should have 10 methods and the initialiser of its logger"
     );
     assert!(
         !record.imports.is_empty(),

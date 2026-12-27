@@ -12,7 +12,8 @@ use extractor_runtime::pipeline::pass3::{
     OperandBindings, env_lookups, evaluate_with_bindings, pass_attr, pass_module,
 };
 use extractor_runtime::pipeline::{
-    build_project_ir, collect_files, collect_syntactic_records, context_paths, placeholders, routes,
+    build_project_ir_of, collect_files, collect_syntactic_records, context_paths, placeholders,
+    routes,
 };
 use models::RestCall;
 use models::configuration::{Attribution, ServiceDescription};
@@ -39,7 +40,8 @@ pub fn extract(
     let mut config_routes = routes::collect(&paths, &scopes, &env);
     let mut records = collect_syntactic_records(paths, false)?;
     placeholders::bind_configuration(&mut records, &scopes);
-    let project = build_project_ir(records);
+    let mut project = build_project_ir_of(records, services);
+    context_paths::apply_application_paths(&mut project, services);
     config_routes.extend(routes::from_code(&project.files, &env, constants));
     let attribution = attribute(&project, services);
     let mut attrs = pass_attr::resolve_all(&project, constants);

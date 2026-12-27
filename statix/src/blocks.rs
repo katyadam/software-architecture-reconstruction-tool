@@ -136,7 +136,7 @@ pub(crate) fn forget(stmts: &mut [Stmt], names: &BTreeSet<String>) {
     });
 }
 
-pub(crate) fn declare_unknown(name: String) -> Stmt {
+pub fn declare_unknown(name: String) -> Stmt {
     Stmt::Declaration {
         name,
         dtype: None,
@@ -181,6 +181,7 @@ pub(crate) fn reads(expr: &Expr, name: &str) -> bool {
             receiver.iter().any(|r| reads(r, name)) || args.iter().any(|arg| reads(arg, name))
         }
         Expr::StructLiteral { fields, .. } => fields.iter().any(|(_, value)| reads(value, name)),
+        Expr::Joined { vals } => vals.iter().any(|value| reads(value, name)),
         _ => false,
     }
 }

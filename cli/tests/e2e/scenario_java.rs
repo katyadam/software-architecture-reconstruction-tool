@@ -195,9 +195,8 @@ fn rest_call_in_a_constructor_is_linked() {
     }
 }
 
-/// No callable encloses these calls: the SDG has the edge, the IMCG goes without.
 #[test]
-fn rest_call_outside_every_callable_does_not_abort() {
+fn rest_call_outside_methods_is_linked() {
     let call = "rest.getForObject(\"http://beta:8080/items\", String.class)";
     let edge = vec![("alpha".to_string(), "beta".to_string())];
     for member in [
@@ -206,6 +205,6 @@ fn rest_call_outside_every_callable_does_not_abort() {
         format!("{{ {call}; }}"),
         format!("Runnable r = () -> {call};"),
     ] {
-        assert_eq!(edges_and_calls(&member), (edge.clone(), 0), "{member}");
+        assert_eq!(edges_and_calls(&member), (edge.clone(), 1), "{member}");
     }
 }
