@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use models::{interaction_kind::is_reflexive, ir::ast::Expr};
+use models::ir::ast::Expr;
 
 /// Callee name of a lookup. No source identifier starts with `$` in Python or Go.
 pub const ENV_LOOKUP: &str = "$env";
@@ -81,7 +81,8 @@ impl EnvLookup {
         // A default on this machine, like `localhost:80`, does not tell the service.
         let tells = |text: &String| {
             let (_, address) = text.split_once("://").unwrap_or(("", text));
-            !text.is_empty() && !is_reflexive(&format!("http://{address}"), &[], &[])
+            !text.is_empty()
+                && !models::interaction_kind::is_reflexive(&format!("http://{address}"), &[], &[])
         };
         let is_replaced =
             self.default.as_ref().is_some_and(tells) && env.contains_key(&stand_in_key(&self.name));
