@@ -9,15 +9,14 @@ use models::{
         project::{Sited, TypedFileRecord},
     },
 };
-use statix::{
-    callees::Callees,
-    java::{matcher::simple_name, parser::parse_expression},
-    strings::split_concat,
-};
+use statix::{callees::Callees, java::matcher::simple_name, strings::split_concat};
 
 use super::service_lookup::ServiceLookups;
 use crate::extraction::{
-    calls::type_inference::find_invoked_type,
+    calls::{
+        helper_calls::{bind_operands, caller_of},
+        type_inference::find_invoked_type,
+    },
     constants::inherits,
     initializers::{INITIALIZER, declare_unknown_names},
     type_imports::TypeIndex,
@@ -73,18 +72,9 @@ pub fn call_operands(
     file: &TypedFileRecord,
     files: &[TypedFileRecord],
 ) -> Vec<(String, Expr)> {
-    let template = &call.target_uri;
-    let is_caller = |m: &&ParsedCallable| m.metadata.hash == call.function_hash;
-    let Some(caller) = file.callables.iter().find(is_caller) else {
+    let function = (call.function_name.as_str(), call.function_hash.as_str());
+    let Some(caller) = caller_of(function, file).filter(|_| call.target_uri.contains('(')) else {
         return vec![];
-    };
-    if !template.contains('(') || !is_in_one_class(&call.function_hash, file) {
-        return vec![];
-    }
-    // As written: assignments are found by it.
-    let caller = Callable {
-        name: call.function_name.clone(),
-        ..caller.metadata.clone()
     };
     let own = file.callables.iter();
     let callees = Callees {
@@ -94,13 +84,9 @@ pub fn call_operands(
         files,
         reaches: &|object, callee| is_reachable(object, &callee.metadata, &caller, file, files),
     };
-    split_concat(template)
+    bind_operands(call, file, files)
         .into_iter()
-        .filter(|operand| operand.contains('('))
-        .filter_map(|operand| {
-            let value = callees.resolve(&parse_expression(operand)?);
-            Some((operand.to_string(), value))
-        })
+        .map(|(text, operand)| (text, callees.resolve(&operand)))
         .collect()
 }
 

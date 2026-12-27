@@ -933,10 +933,12 @@ fn text_without_names_or_path_is_not_a_restcall() {
         r#"settings.get("key")"#,
         r#"settings.get(f"key")"#,
         r#"settings.get("a" + "b")"#,
-        r#"settings.get(lookup(a) + "_key")"#,
     ] {
         assert_eq!(identified(statement), Vec::<String>::new(), "{statement}");
     }
+    // Its value decides later if it is a URL.
+    let statement = r#"settings.get(lookup(a) + "_key")"#;
+    assert_eq!(identified(statement), [r#"lookup(a) + "_key""#]);
 }
 
 /// Their values decide later if they are a URL.

@@ -63,6 +63,15 @@ pub(crate) fn is_text_without_path(template: &str) -> bool {
     !template.contains('/') && operands.any(|operand| leading_literal(operand).is_some())
 }
 
+/// Is an operand of the `+` in `raw` a call, as in `find(n) + "items"`?
+fn has_call(raw: &str) -> bool {
+    let mut operands = raw.split('+').map(str::trim);
+    operands.any(|operand| {
+        let callee = operand.strip_suffix(')').and_then(|o| o.split_once('('));
+        callee.is_some_and(|(callee, _)| is_dotted_name(callee))
+    })
+}
+
 /// Target of an HTTP call with `raw` as its URL. `None` for text that cannot be a URI.
 pub(super) fn target_uri(raw: &str) -> Option<String> {
     if env_lookup_in(raw).is_some() {
@@ -71,7 +80,7 @@ pub(super) fn target_uri(raw: &str) -> Option<String> {
     if let Some(target) = concat_target(raw) {
         return Some(target);
     }
-    if is_call_without_path(raw) {
+    if is_call_without_path(raw) || is_text_without_path(raw) && has_call(raw) {
         return Some(raw.to_string());
     }
     let uri = statix::strings::clean_python_string(raw);

@@ -1,6 +1,9 @@
 //! Which method of the project a Java call runs, if that is sure.
 
-use std::{cell::OnceCell, collections::HashMap};
+use std::{
+    cell::OnceCell,
+    collections::{HashMap, HashSet},
+};
 
 use models::{
     CallStatement, Callable, Import, Namespace, Parameter, ParsedCallable,
@@ -13,7 +16,7 @@ use models::{
 
 use crate::{
     extraction::{
-        calls::type_inference::find_invoked_type,
+        calls::{foreign_calls::Parents, object_types::declared_type},
         constants::supertypes,
         type_imports::{TypeIndex, by_type, resolve},
         type_names::enclosing,
@@ -40,7 +43,10 @@ pub(crate) struct Targets<'a> {
     pub files: &'a [TypedFileRecord],
     pub index: TypeIndex<'a>,
     /// The methods with a body, those of tests only for a test.
-    by_name: HashMap<&'a str, Vec<Method<'a>>>,
+    pub(super) by_name: HashMap<&'a str, Vec<Method<'a>>>,
+    /// The names of the methods of anonymous classes.
+    pub(super) in_anonymous: HashSet<&'a str>,
+    pub(super) parents: OnceCell<Parents<'a>>,
 }
 
 impl<'a> Targets<'a> {
@@ -48,14 +54,18 @@ impl<'a> Targets<'a> {
     pub fn new(files: &'a [TypedFileRecord], asking: &str) -> Self {
         let is_test = |path: &str| Language::Java.is_test_path(path);
         let mut by_name: HashMap<&str, Vec<Method>> = HashMap::new();
+        let mut in_anonymous = HashSet::new();
         let java = files.iter().filter(|f| f.language == Language::Java);
         let java: Vec<_> = java.collect();
-        let running = |file: &&&TypedFileRecord| is_test(asking) || !is_test(&file.file_path);
+        let from_test = is_test(asking);
+        let running = |file: &&&TypedFileRecord| from_test || !is_test(&file.file_path);
         for file in java.iter().filter(running) {
             let anonymous = &file.declared_types.anonymous;
             for method in &file.callables {
                 let Callable { name, hash, .. } = &method.metadata;
-                if !method.ast.statements.is_empty() && !anonymous.contains_key(hash) {
+                if anonymous.contains_key(hash) {
+                    in_anonymous.insert(simple_name(name));
+                } else if !method.ast.statements.is_empty() {
                     let methods = by_name.entry(simple_name(name)).or_default();
                     methods.push((*file, method));
                 }
@@ -65,6 +75,8 @@ impl<'a> Targets<'a> {
             files,
             index: by_type(&java),
             by_name,
+            in_anonymous,
+            parents: OnceCell::new(),
         }
     }
 
@@ -105,22 +117,7 @@ impl<'a> Targets<'a> {
         caller: &Callable,
         file: &'a TypedFileRecord,
     ) -> Option<Type<'a>> {
-        let (Namespace::Class(class) | Namespace::Module(class)) = &caller.namespace;
-        let bound = file.declared_types.bound.get(&caller.hash);
-        let is_local = bound.is_some_and(|names| names.contains(object));
-        let name = object.strip_prefix("this.").unwrap_or(object);
-        let (function, class) = match is_local {
-            true => (Some(caller.name.clone()), None),
-            false => (None, Some(class.clone())),
-        };
-        let parameter = caller.parameters.iter().find(|p| p.name == object);
-        let written = match parameter {
-            Some(parameter) => parameter.datatype.clone(),
-            None => find_invoked_type(name, &function, &class, &file.assignments),
-        };
-        if written.is_none() && is_local {
-            return None;
-        }
+        let written = declared_type(object, caller, file)?;
         let (file, path) = resolve(written.as_deref().unwrap_or(object), file, &self.index)?;
         Some((file, declared(file, &path)?))
     }
@@ -129,6 +126,9 @@ impl<'a> Targets<'a> {
     fn method_of(&self, class: Type<'a>, call: &Call) -> Result<Option<Method<'a>>, Unsure> {
         let mut found = self.inherited(class, call, &mut Vec::new())?;
         for (file, method) in &self.by_name[call.name] {
+            if !fits(&method.metadata.parameters, &call.arguments) {
+                continue;
+            }
             for path in paths_of(&method.metadata, file) {
                 if !self.is_subtype((file, path), class) {
                     continue;
@@ -183,8 +183,20 @@ impl<'a> Targets<'a> {
         match &methods[..] {
             [] => Ok(None),
             // A method does not tell which of two types of that name it is in.
-            [method] if paths_of(&method.1.metadata, file).count() == 1 => Ok(Some(*method)),
-            _ => Err(Unsure),
+            [method, ..] if paths_of(&method.1.metadata, file).count() != 1 => Err(Unsure),
+            [method] => Ok(Some(*method)),
+            // `URI.create(text)` stands as `text` in the arguments.
+            _ if methods.iter().any(|(_, m)| takes_uri(&m.metadata)) => Err(Unsure),
+            // Java takes the one with exactly these types.
+            _ => {
+                let is_exact = |(_, m): &&Method| {
+                    let types = m.metadata.parameters.iter().map(|p| p.datatype.as_deref());
+                    call.arguments.iter().all(Option::is_some)
+                        && types.eq(call.arguments.iter().copied())
+                };
+                let exact = methods.iter().find(is_exact);
+                exact.map(|method| Some(*method)).ok_or(Unsure)
+            }
         }
     }
 
@@ -300,7 +312,7 @@ fn caller_of(call: &CallStatement, file: &TypedFileRecord) -> Option<Callable> {
 
 /// The type around `method`. `None` in an anonymous class, which can have the called method
 /// itself, and if two types have that name.
-fn own_type<'a>(method: &Callable, file: &'a TypedFileRecord) -> Option<&'a str> {
+pub(super) fn own_type<'a>(method: &Callable, file: &'a TypedFileRecord) -> Option<&'a str> {
     if (file.declared_types.anonymous).contains_key(&method.hash) {
         return None;
     }
@@ -367,4 +379,9 @@ pub(crate) fn last_part(path: &str) -> &str {
 pub(crate) fn simple_name(header: &str) -> &str {
     let before = header.split('(').next().unwrap_or(header);
     before.split_whitespace().next_back().unwrap_or(before)
+}
+
+fn takes_uri(method: &Callable) -> bool {
+    let mut types = method.parameters.iter().map(|p| p.datatype.as_deref());
+    types.any(|datatype| matches!(datatype, Some("URI" | "URL")))
 }
