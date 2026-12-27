@@ -3,13 +3,25 @@
 
 use models::ir::ast::Expr;
 
+use super::{matcher::simple_name, uri_calls::built};
 use crate::expr::{concat_call, is_text};
 
 /// `String.format("http://a/%s", id)` as a concatenation of literals and arguments, and `url.trim()`
 /// or `String.valueOf(url)` as one of `url` alone; `None` for any other call and for a format that
-/// is not a literal.
-pub(super) fn as_concat(name: &str, receiver: Option<&Expr>, args: &[Expr]) -> Option<Expr> {
+/// is not a literal. `type_of`: the type of a variable.
+pub(super) fn as_concat(
+    name: &str,
+    receiver: Option<&Expr>,
+    args: &[Expr],
+    type_of: impl Fn(&str) -> Option<String>,
+) -> Option<Expr> {
     let object = receiver?;
+    let is_string = || match object {
+        Expr::Var(variable) => {
+            type_of(variable).is_some_and(|t| matches!(simple_name(&t), "String" | "URI" | "URL"))
+        }
+        object => is_text(object),
+    };
     let is_static = matches!(object, Expr::Var(class) if class == "String");
     let text = match (name, args) {
         ("format", [Expr::Literal(format), args @ ..]) if is_static => pieces(format, args)?,
@@ -20,7 +32,11 @@ pub(super) fn as_concat(name: &str, receiver: Option<&Expr>, args: &[Expr]) -> O
             Expr::Literal(text) => Expr::Literal(text.trim().to_string()),
             object => object.clone(),
         }],
-        ("toString", []) if is_text(object) => vec![object.clone()],
+        ("toString", []) if is_string() => vec![object.clone()],
+        ("concat", [text]) if matches!(object, Expr::Call { .. }) || is_string() => {
+            vec![object.clone(), text.clone()]
+        }
+        ("toUriString" | "toUri" | "toString", []) => built(object)?,
         _ => return None,
     };
     Some(concat_call(text))

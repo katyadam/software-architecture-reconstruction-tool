@@ -82,12 +82,31 @@ impl<'a> Targets<'a> {
             // Also a method of a class around it.
             None => enclosing(own?)
                 .filter_map(|path| Some((file, declared(file, path)?)))
+                .chain(self.statically_imported(call.name, file))
                 .collect(),
             Some("this") => vec![(file, own?)],
             Some(object) => vec![self.type_of(object, caller, file)?],
         };
         let mut found = types.into_iter().map(|class| self.method_of(class, call));
         found.find_map(Result::transpose)?.ok()
+    }
+
+    /// The types that `file` imports a static `name` from: `import static a.T.name;`.
+    fn statically_imported(
+        &self,
+        name: &str,
+        file: &'a TypedFileRecord,
+    ) -> impl Iterator<Item = Type<'a>> {
+        let imports = file.imports.iter();
+        let owners = imports.filter_map(move |import| match import.orig_name.as_str() {
+            "*" => Some(import.orig_module.as_str()),
+            _ if import.codeword == name => Some(import.orig_module.rsplit_once('.')?.0),
+            _ => None,
+        });
+        owners.filter_map(|owner| {
+            let (file, path) = resolve(owner, file, &self.index)?;
+            Some((file, declared(file, &path)?))
+        })
     }
 
     /// The type of the variable or field `object`, or the type of that name.

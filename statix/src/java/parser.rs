@@ -6,7 +6,10 @@ use tree_sitter::Node;
 
 use crate::{
     error::ParseError,
-    java::{builders, statements::parse_block, string_calls::as_concat},
+    java::{
+        builders, statements::parse_block, string_calls::as_concat, switch_values::switch_values,
+        uri_calls::address, variables::declared_type,
+    },
     util::{named_operands, node_field_text, node_text},
 };
 
@@ -76,7 +79,8 @@ pub fn without_wrappers(text: &str) -> Option<String> {
         return None;
     }
     with_expression(text, |node, code| {
-        let inner = std::iter::successors(wrapped_operand(node), |n| wrapped_operand(*n));
+        let inner =
+            std::iter::successors(wrapped_operand(node, code), |n| wrapped_operand(*n, code));
         node_text(inner.last()?, code).ok()
     })
 }
@@ -101,27 +105,31 @@ pub(super) fn first_operand(node: Node) -> Option<Node> {
         .find(|child| !child.is_extra())
 }
 
-/// What is in the parentheses or the cast `node` and has its value. A cast to a primitive type
-/// can change it: `(char) 47`.
-fn inner_operand(node: Node) -> Option<Node> {
+/// What is in `node` and has its value: in parentheses, a cast, an assignment or `URI.create(..)`. A
+/// cast to a primitive type can change it: `(char) 47`.
+fn inner_operand<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
     let datatype = node.child_by_field_name("type").map(|t| t.kind());
     match node.kind() {
         "parenthesized_expression" => first_operand(node),
         "cast_expression" if !matches!(datatype, Some("integral_type" | "floating_point_type")) => {
             node.child_by_field_name("value")
         }
-        _ => None,
+        "assignment_expression" if node.child_by_field_name("operator")?.kind() == "=" => {
+            node.child_by_field_name("right")
+        }
+        _ => address(node, source),
     }
 }
 
 /// [`inner_operand`], but not of a choice: without its parentheses it would not read as one operand.
-pub fn wrapped_operand(node: Node) -> Option<Node> {
-    inner_operand(node).filter(|n| !matches!(n.kind(), "ternary_expression" | "switch_expression"))
+pub fn wrapped_operand<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
+    inner_operand(node, source)
+        .filter(|n| !matches!(n.kind(), "ternary_expression" | "switch_expression"))
 }
 
 /// A receiver or an argument: `this` and `this.host` keep their name.
 fn parse_operand(node: Node, source: &str) -> Result<Expr, ParseError> {
-    if let Some(inner) = wrapped_operand(node) {
+    if let Some(inner) = wrapped_operand(node, source) {
         return parse_operand(inner, source);
     }
     match node.kind() {
@@ -139,7 +147,7 @@ fn parse_field_access(node: Node, source: &str) -> Result<Expr, ParseError> {
 }
 
 pub fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
-    if let Some(inner) = inner_operand(node) {
+    if let Some(inner) = inner_operand(node, source) {
         return parse_expr(inner, source);
     }
     match node.kind() {
@@ -181,16 +189,21 @@ pub fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
 
         "method_invocation" => parse_call(node, source),
         "object_creation_expression" => Ok(builders::text_of(node, source).unwrap_or_default()),
-        "ternary_expression" => Ok(parse_choice(node, source)),
+        "ternary_expression" | "switch_expression" => Ok(parse_choice(node, source)),
 
         _ => Ok(Expr::Empty),
     }
 }
 
-/// `a ? b : c`: each of both is possible.
+/// `a ? b : c` or a `switch` with values: each of them is possible.
 fn parse_choice(node: Node, source: &str) -> Expr {
-    let sides = named_operands(node).into_iter().skip(1);
-    let sides = sides.filter(|side| side.kind() != "null_literal");
+    let sides = match node.kind() {
+        "switch_expression" => switch_values(node),
+        _ => named_operands(node).into_iter().skip(1).collect(),
+    };
+    let sides = sides
+        .into_iter()
+        .filter(|side| side.kind() != "null_literal");
     let vals = sides.flat_map(
         |side| match parse_operand(side, source).unwrap_or_default() {
             Expr::Joined { vals } => vals,
@@ -206,8 +219,12 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
         return Ok(text);
     }
     let name = node_field_text(node, "name", source)?;
-    let receiver = node
-        .child_by_field_name("object")
+    let object = node.child_by_field_name("object");
+    // A part of an address: `URI.create(..).getPath()`.
+    if object.is_some_and(|n| address(n, source).is_some()) {
+        return Ok(Expr::Empty);
+    }
+    let receiver = object
         .and_then(|n| parse_operand(n, source).ok())
         .map(Box::new);
     let args_node = node
@@ -216,7 +233,9 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
     let args = named_operands(args_node).into_iter();
     let args = args.map(|arg| parse_operand(arg, source));
     let args: Vec<Expr> = args.collect::<Result<_, _>>()?;
-    let text = as_concat(&name, receiver.as_deref(), &args);
+    let text = as_concat(&name, receiver.as_deref(), &args, |variable| {
+        declared_type(variable, node, source)
+    });
     Ok(text.unwrap_or(Expr::Call {
         name,
         receiver,

@@ -13,7 +13,7 @@ use models::{
 };
 use statix::{
     expr::{CONCAT_CALL, concat_call},
-    java::parser::parse_expression,
+    java::{matcher::simple_name, parser::parse_expression},
     strings::{is_number, split_concat},
 };
 
@@ -71,6 +71,13 @@ impl<'a> ServiceLookups<'a> {
 
     pub fn rewrite_statements(&mut self, statements: &mut [Stmt]) {
         for statement in statements {
+            // The rest of a URL is known, but not its parts: `uri.getPath()`.
+            if let Stmt::Declaration { name, dtype, value } = statement
+                && *value != Expr::Empty
+                && matches!(dtype.as_deref().map(simple_name), Some("URI" | "URL"))
+            {
+                self.uris.insert(name.clone());
+            }
             match statement {
                 Stmt::Declaration { name, value, .. }
                 | Stmt::Assignment { name, value }

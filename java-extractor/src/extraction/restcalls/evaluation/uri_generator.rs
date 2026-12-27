@@ -108,7 +108,7 @@ fn resolve_part(part: &str, analysis: &AnalysisResult) -> ResolvedPart {
 
 /// The texts that `String.format(..)`, `String.valueOf(..)` or `(a ? b : c)` consists of.
 fn text_of(part: &str) -> Option<Expr> {
-    let expr = part.ends_with(')').then(|| parse_expression(part))?;
+    let expr = part.ends_with([')', '}']).then(|| parse_expression(part))?;
     expr.filter(expr::is_text)
 }
 

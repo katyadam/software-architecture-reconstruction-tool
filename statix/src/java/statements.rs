@@ -58,7 +58,11 @@ fn parse_value_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
     let mut stmts = Vec::new();
     match node.kind() {
         "return_statement" => {
-            let expr = parse_value(first_operand(node), source, &mut stmts)?;
+            let expr = match first_operand(node) {
+                // Known to be no text, unlike a value that is not known.
+                Some(value) if value.kind() == "null_literal" => Expr::Joined { vals: vec![] },
+                value => parse_value(value, source, &mut stmts)?,
+            };
             stmts.push(Stmt::Return(expr));
         }
 

@@ -12,7 +12,7 @@ use tree_sitter::{Node, Parser, Tree};
 
 use crate::extraction::{
     assignments::map::get_assignments_map,
-    callables::extractor::CallablesExtractor,
+    callables::{captured, extractor::CallablesExtractor},
     calls::{declared_names, extractor::CallStatementsExtractor},
     endpoints::{
         declaring_type::declared_types,
@@ -122,6 +122,12 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     qualify_own_constants(&mut endpoints, &mut route_facts, &declared_types);
 
     let mut parsed_callables = with_bodies(callables, &tree, code);
+    captured::record(
+        tree.root_node(),
+        code,
+        &declared_types,
+        &mut parsed_callables,
+    );
     parsed_callables.extend(initializers::initializers(&calls, &tree, code, file_name));
 
     let raw_message_edges = message_edges::identify(&calls, &assignments, code, &tree, file_name);

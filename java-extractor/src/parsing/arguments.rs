@@ -1,7 +1,10 @@
 use models::Argument;
 use models::ir::ast::Expr;
-use statix::java::parser::{parse_expr, wrapped_operand};
-use statix::{expr::is_text, util::node_text_without_comments};
+use statix::java::parser::{parse_expr, parse_expression, wrapped_operand};
+use statix::{
+    expr::is_text,
+    util::{node_field_text, node_text_without_comments},
+};
 use tree_sitter::Node;
 
 use crate::extraction::restcalls::evaluation::service_lookup::{UNKNOWN, source};
@@ -18,7 +21,7 @@ pub fn parse_call_arguments(args_node: Node, code: &str) -> Vec<Argument> {
 fn parse_argument(arg: Node, code: &str) -> Argument {
     let mut value = arg;
     let mut datatype = None;
-    while let Some(inner) = wrapped_operand(value) {
+    while let Some(inner) = wrapped_operand(value, code) {
         let cast = value.child_by_field_name("type");
         datatype = datatype.or(cast.map(|t| node_text_without_comments(t, code)));
         value = inner;
@@ -38,13 +41,21 @@ fn parse_argument(arg: Node, code: &str) -> Argument {
 /// parentheses that make it one operand. `None` for all else.
 fn plain_text(value: Node, code: &str) -> Option<String> {
     match value.kind() {
-        "ternary_expression" => Some(format!("({})", node_text_without_comments(value, code))),
+        "ternary_expression" | "switch_expression" => {
+            Some(format!("({})", node_text_without_comments(value, code)))
+        }
         "method_invocation" => {
             let text = parse_expr(value, code).ok()?;
             // A format with arguments reads better as it is.
-            let is_format = matches!(&text, Expr::Call { args, .. } if args.len() > 2);
-            let text = (is_text(&text) && !is_format).then(|| source(&text))?;
-            (text != UNKNOWN).then_some(text)
+            let is_open = |arg: &Expr| !matches!(arg, Expr::Literal(_));
+            let is_format = node_field_text(value, "name", code).ok()? == "format"
+                && matches!(&text, Expr::Call { args, .. } if args.iter().any(is_open));
+            let written = (is_text(&text) && !is_format).then(|| source(&text))?;
+            // The evaluator runs helpers in a call that reads the same without the code around it.
+            let is_whole =
+                || parse_expression(&node_text_without_comments(value, code)) == Some(text);
+            let is_partial = written.contains(UNKNOWN);
+            (written != UNKNOWN && !(is_partial && is_whole())).then_some(written)
         }
         _ => None,
     }
