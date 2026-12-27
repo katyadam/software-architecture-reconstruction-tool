@@ -95,6 +95,9 @@
 - Python: a constant from an environment variable without a known value is an unknown base, so its calls match by path (#327)
 - Go: third-party modules that `go mod vendor` copied into `vendor` are not analysed; own modules there still are
 - `agentic`: Java REST calls in field initialisers, `static { }` and `{ }` blocks, lambdas in fields and compact constructors give an edge (#237); there, `cli` too evaluates constants, fields and local variables, and Kafka sends get their topic from a local variable. Fields of enums, records and interfaces belong to their type (#238)
+- Java: an inherited constant (`Child.P`, or `P` in a subclass) has its value in routes, URLs, topics and queues, in Java's lookup order; one that several types give stays unknown (#192)
+- Java: `import k.*;` is read for a package of one segment too (#227)
+- `agentic`, Java: the calls of a shared bean belong to a service that injects it through its interface, if it is the only implementation (#197)
 
 # 0.6.0
 
