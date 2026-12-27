@@ -4,7 +4,8 @@ use super::python_attributes::evaluated;
 
 /// Targets of the calls in `code`, sorted. `B` is the address of a service, `G` of another one.
 fn targets(code: &str) -> Vec<String> {
-    let code = format!("import requests\n\nB = 'http://beta'\nG = 'http://gamma'\n{code}\n");
+    let code =
+        format!("import httpx\nimport requests\n\nB = 'http://beta'\nG = 'http://gamma'\n{code}\n");
     let calls = evaluated(&[("svc/m.py", &code)]).restcalls.into_iter();
     let mut targets: Vec<_> = calls.map(|call| call.target_uri).collect();
     targets.sort();
@@ -39,6 +40,9 @@ fn calls_of_a_library() {
         "with requests.session() as s:\n    s.get(B + '/items')",
         "s = None\ns = s or requests.Session()\ns.get(B + '/items')",
         "requests.Session().get(B + '/items')",
+        "s = httpx.Client(proxy=p) if p else httpx.Client()\ns.get(B + '/items')",
+        "for i in range(3):\n    with requests.Session() as s:\n        s.get(B + '/items')",
+        "from requests_toolbelt.sessions import BaseUrlSession\ns = BaseUrlSession(B)\ns.get(B + '/items')",
         "import httpx as h\nh.get(B + '/items')",
         "from requests import get as fetch, Session\nSession().get(B + '/items')",
         "from requests import get\nget(B + '/items')",
@@ -61,6 +65,12 @@ fn other_receivers() {
         "import requests_mock\nrequests_mock.Mocker().get(B + '/items')",
         "requests = {}\nrequests.get('/items')",
         "f = lambda s: s.get('/items')",
+        "s = requests.Session()\nf = lambda s: s.get('/items')",
+        "s = requests.Session()\ns = {}\ns.get('a/b')",
+        "f = lambda requests: requests.get('a/b')",
+        "requests, n = load()\nrequests.get('a/b')",
+        "h = httpx.Headers(raw)\nh.get('x/y')",
+        "import aiohttp.web as web\nweb.get('/items', handler)",
     ] {
         assert!(targets(code).is_empty(), "{code}");
     }
@@ -98,6 +108,16 @@ fn values_at_the_call() {
             &[BETA],
         ),
         (
+            format!(
+                "url = G\ntry:\n    while True:\n        url = B\n        break\nfinally:\n    {get}"
+            ),
+            &[BETA, GAMMA],
+        ),
+        (
+            format!("from x import f\ng = f\nurl = B\n{get}\nurl = G"),
+            &[BETA],
+        ),
+        (
             format!("if os.x:\n    url = B\nelse:\n    url = G\n{get}"),
             &[BETA, GAMMA],
         ),
@@ -110,6 +130,15 @@ fn values_at_the_call() {
 fn loops_do_not_change_constants() {
     let code = "url = B\nfor url in ['http://gamma']:\n    pass\n\ndef go():\n    requests.get(url + '/items')";
     assert_eq!(targets(code), [BETA]);
+    let user = "import requests\nimport conf\n\ndef go():\n    requests.get(conf.url + '/items')\n";
+    for change in [
+        "for url in ['http://gamma']:\n    pass",
+        "try:\n    x = 1\nexcept E:\n    for i in x:\n        url = 'http://gamma'",
+    ] {
+        let conf = format!("url = 'http://beta'\n{change}\n");
+        let ir = evaluated(&[("svc/m.py", user), ("svc/conf.py", &conf)]);
+        assert_eq!(ir.restcalls[0].target_uri, BETA, "{change}");
+    }
 }
 
 #[test]

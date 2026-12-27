@@ -16,7 +16,9 @@ use crate::pipeline::{
     pass2::callables::mangle_callable_name,
     pass3::{
         captured::functions_around,
-        environment::{file_env::Env, settings_fields::is_replaced},
+        environment::{
+            file_env::Env, pass_module::MODULE_CALLABLE_NAME, settings_fields::is_replaced,
+        },
         language_backend::{LanguageSpecificEvaluator, evaluation_for},
     },
 };
@@ -217,6 +219,22 @@ impl<'a> FileEvaluation<'a> {
         let site = offset.map(at);
         let result = SymbolicEvaluator::eval_function(&hash, &function, &context, &env, site, &[]);
         result.map_or_else(|_| Env::new(), |result| result.final_env)
+    }
+
+    /// `names_in` for the code that `at_call` can't evaluate. A module goes on where a function
+    /// fails: only what fails there is unknown.
+    pub fn names_despite(
+        &self,
+        function_hash: &str,
+        variant: Option<&ParsedCallable>,
+        offset: Option<u32>,
+        object: &Object,
+    ) -> Env {
+        let mut env = self.names_in(function_hash, object, variant);
+        let module = self.callables.get(function_hash);
+        let module = module.filter(|f| f.metadata.name == MODULE_CALLABLE_NAME);
+        env.extend(module.map_or_else(Env::new, |m| self.names_at(m, offset, &Env::new())));
+        env
     }
 
     /// See [`statix::objects::Evaluate::value`].

@@ -97,7 +97,7 @@ impl Search {
             false => (i, false),
         };
         let mut before = passed(&stmts[..reached], Ends::BEFORE_CALL);
-        before.extend_from_slice(&stmts[reached..i]);
+        before.extend(opened(&stmts[reached..i]));
         before.extend(inner.before);
         let mut later = inner.later;
         if let Some(later) = &mut later {
@@ -317,6 +317,35 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
             other => other.clone(),
         })
         .collect()
+}
+
+/// `stmts` with the blocks of a module that only its calls read.
+fn opened(stmts: &[Stmt]) -> Vec<Stmt> {
+    let open = |stmt: &Stmt| match stmt {
+        Stmt::If { then_branch, .. } if is_for_calls(then_branch) => Stmt::If {
+            condition: Expr::Literal("true".to_string()),
+            then_branch: opened(&then_branch[1..]),
+            else_branch: None,
+        },
+        Stmt::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => Stmt::If {
+            condition: condition.clone(),
+            then_branch: opened(then_branch),
+            else_branch: else_branch.as_deref().map(opened),
+        },
+        Stmt::TryCatch {
+            try_branch,
+            catch_branch,
+        } => Stmt::TryCatch {
+            try_branch: opened(try_branch),
+            catch_branch: opened(catch_branch),
+        },
+        other => other.clone(),
+    };
+    stmts.iter().map(open).collect()
 }
 
 /// Is `block` one that the constants of the module do not count?

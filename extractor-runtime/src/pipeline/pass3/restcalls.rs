@@ -213,7 +213,12 @@ fn evaluate_single_restcall(
             );
             AnalysisResult {
                 return_value: Expr::Empty,
-                final_env: evaluation.names_in(&restcall.function_hash, object, variant),
+                final_env: evaluation.names_despite(
+                    &restcall.function_hash,
+                    variant,
+                    offset,
+                    object,
+                ),
             }
         });
     let uris = evaluation
