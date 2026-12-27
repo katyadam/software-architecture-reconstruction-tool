@@ -1,15 +1,11 @@
 //! Package variables that the code changes after their declaration: they have no known value.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use models::{Assignment, AssignmentKey, Scope, ir::project::TypedFileRecord};
-use tree_sitter::Node;
 
-use super::{
-    package_constants::{OuterNames, Source, is_text, unknown_value},
-    struct_types::assigned_package_names,
-};
+use super::package_constants::{OuterNames, Source, is_text, unknown_value};
 
 /// Package variables that code outside tests assigns or takes the address of.
 pub(super) fn find(files: &[TypedFileRecord], sources: &[Source]) -> HashSet<(PathBuf, String)> {
@@ -42,21 +38,18 @@ pub(super) fn of_file(
         .collect()
 }
 
-/// Binds the variables that the file changes, or another one by `outer`, to themselves. The
+/// Binds the variables that the file changes, the `assigned` ones, or another one by `outer`, to themselves. The
 /// values of the other variables were made with their first values, as in Go.
 pub(super) fn forget(
-    root: Node,
-    code: &str,
+    assigned: &BTreeSet<String>,
     outer: &OuterNames,
     assignments: &mut HashMap<AssignmentKey, Assignment>,
 ) {
     let of_others = outer
         .iter()
         .filter(|(name, a)| a.value == **name && !a.literal);
-    let mut changed = assigned_package_names(root, code);
-    changed.extend(of_others.map(|(name, _)| name.clone()));
-    for name in changed {
-        let (key, unknown) = unknown_value(&Scope::Global, &name);
+    for name in assigned.iter().chain(of_others.map(|(name, _)| name)) {
+        let (key, unknown) = unknown_value(&Scope::Global, name);
         if assignments.get(&key).is_some_and(is_url_or_text) {
             assignments.insert(key, unknown);
         }

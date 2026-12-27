@@ -228,3 +228,14 @@ A call in the value of a Go package variable, also in a function literal there, 
 #### Scenario: Function in a variable
 - **WHEN** a file has `var load = func() { http.Get("http://beta/i") }`
 - **THEN** there is an edge to the endpoint `/i` of `beta`
+
+### Requirement: Names in Go helpers and constructors
+The text of a Go helper function or constructor SHALL be read with the package-level names and its own parameters and variables. A parameter or variable of the calling function SHALL NOT hide or replace them.
+
+#### Scenario: Caller with a parameter of that name
+- **WHEN** a file has `const base = "http://beta"`, `func u() string { return base + "/i" }` and `func load(base string) { http.Get(u()) }`
+- **THEN** the call targets `http://beta/i`
+
+#### Scenario: Caller with a variable of that name
+- **WHEN** the caller of `u()` has `base := "http://decoy"`
+- **THEN** the call targets `http://beta/i`

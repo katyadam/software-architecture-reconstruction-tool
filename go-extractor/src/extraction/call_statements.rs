@@ -13,7 +13,7 @@ use statix::{
 use tree_sitter::Node;
 
 use super::{
-    block_scopes::{declared, declared_names, is_scope},
+    block_scopes::{declared, is_scope},
     ir::{assignment_pairs, references_binding},
     shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{assigned_value, is_literal_node, source_bindings},
@@ -32,6 +32,7 @@ pub(super) fn collect_call_statements(
         callable,
         function_span: Some(span(function)),
         scope: source_bindings(assignments, &Scope::Global),
+        hidden: Vec::new(),
         found: call_statements,
     };
     // A stack, not recursion: function bodies nest deeply.
@@ -42,7 +43,7 @@ pub(super) fn collect_call_statements(
             Step::Assign(node, pairs) => calls.assign(node, pairs),
             Step::Call(node) => calls.call(node),
             Step::Send(node) => calls.send(node),
-            Step::Restore(values) => calls.restore(values),
+            Step::Restore(before) => calls.restore(before),
         }
     }
 }
@@ -52,8 +53,8 @@ enum Step<'t> {
     Assign(Node<'t>, Vec<(String, Node<'t>)>),
     Call(Node<'t>),
     Send(Node<'t>),
-    /// The end of a block, with the values from before it.
-    Restore(Vec<(String, Option<String>)>),
+    /// The end of a block, with the number of names that were hidden before it.
+    Restore(usize),
 }
 
 /// The calls found so far, with the values that names have at this place.
@@ -62,6 +63,8 @@ struct Calls<'a> {
     callable: &'a Callable,
     function_span: Option<SourceSpan>,
     scope: HashMap<String, String>,
+    /// The values that names had before a block declared them again.
+    hidden: Vec<(String, Option<String>)>,
     found: &'a mut Vec<ParsedCallStatement>,
 }
 
@@ -72,9 +75,7 @@ impl<'a> Calls<'a> {
         'a: 't,
     {
         if is_scope(node) {
-            let ended = declared_names(node, self.code, |child| !is_scope(*child)).into_iter();
-            let before = |name: String| (name.clone(), self.scope.get(&name).cloned());
-            pending.push(Step::Restore(ended.map(before).collect()));
+            pending.push(Step::Restore(self.hidden.len()));
         }
         match node.kind() {
             "parameter_declaration" if takes_its_name(node, self.code) => {}
@@ -121,9 +122,11 @@ impl<'a> Calls<'a> {
             let resolved = assigned_value(value, self.code, &self.scope);
             // Do not turn assignments such as `r.Body = wrap(r.Body)` into
             // recursive scope bindings. `:=` makes another variable.
-            let is_new = node.kind() != "assignment_statement" && unquote(&resolved).is_some();
-            if is_new || !references_binding(value, self.code, &name) {
-                self.scope.insert(name, resolved);
+            let is_new = node.kind() != "assignment_statement";
+            let is_text = is_new && unquote(&resolved).is_some();
+            if is_text || !references_binding(value, self.code, &name) {
+                let before = self.scope.insert(name.clone(), resolved);
+                self.hidden.extend(is_new.then_some((name, before)));
             }
         }
         self.declare(node);
@@ -133,11 +136,14 @@ impl<'a> Calls<'a> {
     fn declare(&mut self, node: Node) {
         let names = declared(node).into_iter().filter(|(_, v)| v.is_none());
         let names = names.map(|(name, _)| node_text(name, self.code).to_string());
-        self.scope.extend(names.map(|name| (name.clone(), name)));
+        for name in names {
+            let before = self.scope.insert(name.clone(), name.clone());
+            self.hidden.push((name, before));
+        }
     }
 
-    fn restore(&mut self, values: Vec<(String, Option<String>)>) {
-        for (name, value) in values {
+    fn restore(&mut self, before: usize) {
+        for (name, value) in self.hidden.drain(before..).rev() {
             match value {
                 Some(value) => self.scope.insert(name, value),
                 None => self.scope.remove(&name),

@@ -100,7 +100,7 @@
 - `agentic`, Java: the calls of a shared bean belong to a service that injects it through its interface, if it is the only implementation (#197)
 - Java: URLs and topics from `StringBuilder`, `a ? b : c`, `String.valueOf`, `trim` and the like are read, and `x.toString()` no longer takes the text of an unrelated class (#207, #209, #215)
 - Java: URLs from a `switch` with values, `URI.create`, `new URI`, `new URL`, `UriComponentsBuilder`, `concat`, an assignment in the call or a variable around an anonymous class are read, and so are topics from statically imported helpers and from helpers that can return `null` (#247, #255, #285, #300)
-- Go: parameters and other names without a value hide a constant of the same file, a package variable that the code changes has no known value, constants of imported packages are found without a `go.mod`, calls in package variables count, and a variable of a block ends with it (#229, #230, #231, #240, #270 in part)
+- Go: parameters and other names without a value hide a constant of the same file, a package variable that the code changes has no known value, constants of imported packages are found without a `go.mod`, calls in package variables count, a variable of a block ends with it, and a helper or constructor does not see the names of its caller (#229, #230, #231, #240, #270 in part)
 
 # 0.6.0
 

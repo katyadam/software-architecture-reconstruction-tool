@@ -1,7 +1,7 @@
 //! Package variables: the calls in their values run before `main`, those in function literals
 //! later. Each variable with a call is a function without a name (#240).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use models::{Assignment, AssignmentKey, Callable, ParsedCallStatement, ParsedCallable, Scope};
 use statix::strings::hash_text;
@@ -15,11 +15,11 @@ use super::{
 };
 
 /// The function and the calls of each package variable. `outer`: names of other
-/// files.
+/// files, `own`: names with a text in this one.
 pub(super) fn collect(
     root: Node,
     (code, file_path): (&str, &str),
-    outer: &OuterNames,
+    (outer, own): (&OuterNames, &HashSet<String>),
     assignments: &mut HashMap<AssignmentKey, Assignment>,
     callables: &mut Vec<ParsedCallable>,
     call_statements: &mut Vec<ParsedCallStatement>,
@@ -33,6 +33,8 @@ pub(super) fn collect(
             "var_spec_list" => operands(node),
             _ => vec![node],
         });
+    // Only a call or a composite literal can be one.
+    let specs = specs.filter(|spec| node_text(*spec, code).contains(['(', '{']));
     for spec in specs {
         let at = spec.start_byte();
         let mut callable = build_callable(spec, code, file_path);
@@ -45,7 +47,7 @@ pub(super) fn collect(
             ..callable.metadata
         };
         let scope = Scope::Function(callable.metadata.signature.clone());
-        let hidden = hidden_names(spec, code, outer, assignments).into_iter();
+        let hidden = hidden_names(spec, code, outer, own).into_iter();
         assignments.extend(hidden.map(|name| unknown_value(&scope, &name)));
         collect_local_assignments(spec, code, &callable.metadata.signature, assignments);
         let before = call_statements.len();

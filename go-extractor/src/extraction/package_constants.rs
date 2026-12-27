@@ -291,22 +291,31 @@ pub(super) fn hidden_names(
     function: Node,
     code: &str,
     outer: &OuterNames,
-    assignments: &HashMap<AssignmentKey, Assignment>,
+    own: &HashSet<String>,
 ) -> Vec<String> {
     let mut hidden = Vec::new();
+    if outer.is_empty() && own.is_empty() {
+        return hidden;
+    }
     walk_named(function, &mut |node| {
         for (name, value) in declared(node) {
             let name = node_text(name, code);
             // `n, base := parse()`, `base := base + "/v1"`
             let is_unknown = value.is_none_or(|value| references_binding(value, code, name));
-            let own = assignments.get(&unknown_value(&Scope::Global, name).0);
-            let is_own = || own.is_some_and(is_text) && !reads_outer(function, code, name);
+            let is_own = || own.contains(name) && !reads_outer(function, code, name);
             if is_unknown && (hides(outer, name) || is_own()) {
                 hidden.push(name.to_string());
             }
         }
     });
     hidden
+}
+
+/// The names to which the file itself gives a text.
+pub(super) fn own_texts(assignments: &HashMap<AssignmentKey, Assignment>) -> HashSet<String> {
+    let own = assignments.iter();
+    let own = own.filter(|(key, a)| key.scope == Scope::Global && is_text(a));
+    own.map(|(key, _)| key.variable_name.clone()).collect()
 }
 
 /// Is `name` in `outer`, or a package that has members there?

@@ -1,7 +1,5 @@
 //! Where the variables of a Go function are visible.
 
-use std::collections::HashSet;
-
 use tree_sitter::Node;
 
 use super::shared::{node_text, operands};
@@ -45,22 +43,6 @@ pub(super) fn is_scope(node: Node) -> bool {
     kinds.contains(&kind) || kind.ends_with("switch_statement") || kind.ends_with("_case")
 }
 
-/// The names declared in `node` and in those of the nodes below it that `enters` takes.
-pub(super) fn declared_names(
-    node: Node,
-    code: &str,
-    enters: impl Fn(&Node) -> bool,
-) -> HashSet<String> {
-    let mut names = HashSet::new();
-    let mut pending = vec![node];
-    while let Some(node) = pending.pop() {
-        let own = declared(node).into_iter();
-        names.extend(own.map(|(name, _)| node_text(name, code).to_string()));
-        pending.extend(operands(node).into_iter().filter(&enters));
-    }
-    names
-}
-
 /// Whether `function` has `name` outside of the blocks that declare it.
 pub(super) fn reads_outer(function: Node, code: &str, name: &str) -> bool {
     let mut pending = vec![function];
@@ -69,9 +51,24 @@ pub(super) fn reads_outer(function: Node, code: &str, name: &str) -> bool {
             return true;
         }
         let is_block = node == function || is_scope(node);
-        if !is_block || !declared_names(node, code, |child| !is_scope(*child)).contains(name) {
+        if !is_block || !declares(node, code, name) {
             pending.extend(operands(node));
         }
+    }
+    false
+}
+
+/// Whether `block` declares `name`, not only a block in it.
+fn declares(block: Node, code: &str, name: &str) -> bool {
+    let mut pending = vec![block];
+    while let Some(node) = pending.pop() {
+        if declared(node)
+            .iter()
+            .any(|(n, _)| node_text(*n, code) == name)
+        {
+            return true;
+        }
+        pending.extend(operands(node).into_iter().filter(|child| !is_scope(*child)));
     }
     false
 }

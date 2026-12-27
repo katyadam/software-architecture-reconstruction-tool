@@ -1,13 +1,12 @@
 //! Struct types and typed package variables of a Go file.
 
-use std::collections::{BTreeMap, HashSet};
-use std::rc::Rc;
+use std::collections::BTreeMap;
 
 use models::ir::syntax::DeclaredTypes;
 use tree_sitter::Node;
 
 use super::{
-    block_scopes::{declared_names, is_scope},
+    block_scopes::{declared, is_scope},
     shared::{node_text, operands, walk_named},
 };
 
@@ -54,8 +53,7 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
             }
         }
     }
-    types.assigned.extend(all_assigned_names(root, code));
-    types.reset.extend(assigned_package_names(root, code));
+    collect_assigned_names(root, code, &mut types);
     types
 }
 
@@ -67,28 +65,29 @@ pub(super) fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
     assigned
 }
 
-/// The assigned names that are no variable of the function that assigns them.
-pub(super) fn assigned_package_names(root: Node, code: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let kinds = ["function_declaration", "method_declaration"];
-    let assigns = |node: &Node| !all_assigned_names(*node, code).is_empty();
-    let functions = operands(root).into_iter().filter(assigns);
-    let mut pending: Vec<_> = functions.map(|n| (n, Rc::new(HashSet::new()))).collect();
-    while let Some((node, mut own)) = pending.pop() {
-        if is_scope(node) || kinds.contains(&node.kind()) {
-            let mut inner = declared_names(node, code, |child| !is_scope(*child));
-            inner.extend(own.iter().cloned());
-            own = Rc::new(inner);
+/// Adds the assigned names, and in `reset` those that are no variable of the function around.
+fn collect_assigned_names(root: Node, code: &str, types: &mut DeclaredTypes) {
+    // The variables that the blocks around a node declare before it, and where each block ends.
+    let mut own: Vec<&str> = Vec::new();
+    let mut blocks: Vec<(usize, usize)> = Vec::new();
+    walk_named(root, &mut |node| {
+        while let Some((_, outer)) = blocks.pop_if(|(end, _)| *end <= node.start_byte()) {
+            own.truncate(outer);
         }
-        let assigned = assigned_names(node, code).into_iter();
-        names.extend(assigned.filter(|name| !own.contains(name)));
-        pending.extend(
-            operands(node)
-                .into_iter()
-                .map(|child| (child, Rc::clone(&own))),
-        );
-    }
-    names
+        if is_scope(node) || matches!(node.kind(), "function_declaration" | "method_declaration") {
+            blocks.push((node.end_byte(), own.len()));
+        }
+        for name in assigned_names(node, code) {
+            if !own.contains(&name.as_str()) {
+                types.reset.insert(name.clone());
+            }
+            types.assigned.insert(name);
+        }
+        if !blocks.is_empty() {
+            let names = declared(node).into_iter();
+            own.extend(names.map(|(name, _)| node_text(name, code)));
+        }
+    });
 }
 
 /// Targets of an assignment, and what `&name` gives away to be assigned.

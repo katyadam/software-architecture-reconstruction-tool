@@ -10,8 +10,8 @@ use tree_sitter::Node;
 
 use super::{
     call_statements::collect_call_statements,
-    changed_variables, initializers,
-    package_constants::{OuterNames, hidden_names, unknown_value},
+    initializers,
+    package_constants::{OuterNames, hidden_names, own_texts, unknown_value},
     shared::{
         evaluate_expression_node, first_operand, is_addition, node_text, operands,
         simple_callable_name, walk_named,
@@ -23,7 +23,6 @@ use super::{
 pub(super) fn collect_global_assignments(
     root: Node,
     code: &str,
-    outer: &OuterNames,
     assignments: &mut HashMap<AssignmentKey, Assignment>,
 ) {
     for child in root.named_children(&mut root.walk()) {
@@ -34,7 +33,6 @@ pub(super) fn collect_global_assignments(
             _ => {}
         }
     }
-    changed_variables::forget(root, code, outer, assignments);
 }
 
 pub(super) fn collect_callable_ir(
@@ -47,6 +45,7 @@ pub(super) fn collect_callable_ir(
     outer: &OuterNames,
 ) -> HashMap<String, Callable> {
     let mut callable_lookup = HashMap::new();
+    let own = own_texts(assignments);
     for child in root.named_children(&mut root.walk()) {
         if !matches!(child.kind(), "function_declaration" | "method_declaration") {
             continue;
@@ -58,7 +57,7 @@ pub(super) fn collect_callable_ir(
 
         if let Some(body) = child.child_by_field_name("body") {
             let scope = Scope::Function(metadata.signature.clone());
-            let hidden = hidden_names(child, code, outer, assignments);
+            let hidden = hidden_names(child, code, outer, &own);
             assignments.extend(hidden.iter().map(|name| unknown_value(&scope, name)));
             collect_local_assignments(body, code, &metadata.signature, assignments);
             collect_call_statements(child, code, &metadata, assignments, call_statements);
@@ -69,7 +68,7 @@ pub(super) fn collect_callable_ir(
     initializers::collect(
         root,
         (code, file_path),
-        outer,
+        (outer, &own),
         assignments,
         callables,
         call_statements,

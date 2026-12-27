@@ -11,6 +11,13 @@ use super::shared::{apply_sprintf, evaluate_expression_text};
 /// services nest a few calls deep at most.
 const MAX_CALL_TEXT_DEPTH: usize = 16;
 
+/// The functions and the package-level names that the code of a package sees.
+#[derive(Clone, Copy)]
+pub(super) struct Package<'a> {
+    pub(super) callables: &'a [ParsedCallable],
+    pub(super) globals: &'a HashMap<String, String>,
+}
+
 /// What is being expanded on the current evaluation path.
 ///
 /// `callables` stops a function from reaching itself through its body.
@@ -18,18 +25,23 @@ const MAX_CALL_TEXT_DEPTH: usize = 16;
 /// which happens before any callable is entered: a self-referential
 /// accumulator such as `db.doc = AppendHeader(db.doc, bsontype.Array, key)`
 /// binds `db.doc` to call text that has `db.doc` as an argument again.
-#[derive(Default)]
-struct Visiting {
+struct Visiting<'a> {
+    /// A function reads these, not the names of its caller.
+    globals: &'a HashMap<String, String>,
     callables: HashSet<String>,
     expressions: HashSet<String>,
 }
 
 pub(super) fn evaluate_call_text(
     expression: &str,
-    callables: &[ParsedCallable],
+    Package { callables, globals }: Package,
     scope: &HashMap<String, String>,
 ) -> Option<String> {
-    let mut visiting = Visiting::default();
+    let mut visiting = Visiting {
+        globals,
+        callables: HashSet::new(),
+        expressions: HashSet::new(),
+    };
     evaluate_call_text_inner(expression, callables, scope, &mut visiting)
         .or_else(|| evaluate_embedded_call(expression, callables, scope, &mut visiting))
 }
@@ -135,7 +147,10 @@ fn evaluate_callable(
         return None;
     }
 
-    let mut env = scope.clone();
+    let mut env = visiting.globals.clone();
+    // An argument without a value is a name of the caller, not the global one.
+    let unknown = args.iter().filter(|arg| scope.get(*arg) == Some(*arg));
+    env.extend(unknown.map(|arg| (arg.clone(), arg.clone())));
     for (parameter, value) in callable.metadata.parameters.iter().zip(args) {
         env.insert(parameter.name.clone(), value.clone());
     }
@@ -274,7 +289,7 @@ fn split_arguments(input: &str) -> Vec<&str> {
 mod tests {
     use std::collections::HashMap;
 
-    use super::evaluate_call_text;
+    use super::{Package, evaluate_call_text};
 
     #[test]
     fn stops_on_call_text_that_reaches_itself_through_an_argument() {
@@ -283,7 +298,11 @@ mod tests {
         let call = "AppendHeader(db.doc, bsontype.Array, key)";
         let scope = HashMap::from([("db.doc".to_string(), call.to_string())]);
 
-        assert_eq!(evaluate_call_text(call, &[], &scope), None);
+        let package = Package {
+            callables: &[],
+            globals: &scope,
+        };
+        assert_eq!(evaluate_call_text(call, package, &scope), None);
     }
 
     #[test]
@@ -295,6 +314,33 @@ mod tests {
             ("v".to_string(), "wrap(wrap(x.y, 1), 1)".to_string()),
         ]);
 
-        assert_eq!(evaluate_call_text("wrap(v, 1)", &[], &scope), None);
+        let package = Package {
+            callables: &[],
+            globals: &scope,
+        };
+        assert_eq!(evaluate_call_text("wrap(v, 1)", package, &scope), None);
+    }
+
+    #[test]
+    fn text_of_another_function_has_no_names_of_its_caller() {
+        let uris = |calls: &str| {
+            let code = format!(
+                "package main\n\nimport \"net/http\"\n\nconst base = \"http://a\"\n\n\
+                 func u() string {{ return base }}\n\nfunc id(p string) string {{ return p }}\n\n\
+                 func New() *C {{ return &C{{url: base}} }}\n\n{calls}\n"
+            );
+            let record = crate::extraction::extract_syntactic(&code, "p/0.go");
+            let mut file = record.expect("Go source parses").into();
+            crate::extraction::identify(&mut file);
+            let calls = file.raw_restcalls.iter();
+            calls.map(|c| c.target_uri.clone()).collect::<Vec<_>>()
+        };
+        let both = "http.Get(u()); http.Get(c.url)";
+        let parameter = format!("func (c *C) f(base string) {{ {both} }}");
+        assert_eq!(uris(&parameter), ["http://a", "http://a"]);
+        let local = format!("func (c *C) f() {{ base := \"http://b\"; {both} }}");
+        assert_eq!(uris(&local), ["http://a", "http://a"]);
+        let argument = "func f(base string) { http.Get(id(base)) }";
+        assert_eq!(uris(argument), ["base"]);
     }
 }
