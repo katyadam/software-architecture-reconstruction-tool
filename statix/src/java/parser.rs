@@ -366,10 +366,12 @@ pub fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
 fn parse_choice(node: Node, source: &str) -> Expr {
     let sides = named_operands(node).into_iter().skip(1);
     let sides = sides.filter(|side| side.kind() != "null_literal");
-    let vals = sides.flat_map(|side| match parse_expr(side, source).unwrap_or_default() {
-        Expr::Joined { vals } => vals,
-        value => vec![value],
-    });
+    let vals = sides.flat_map(
+        |side| match parse_operand(side, source).unwrap_or_default() {
+            Expr::Joined { vals } => vals,
+            value => vec![value],
+        },
+    );
     let vals = vals.collect();
     Expr::Joined { vals }
 }

@@ -10,6 +10,7 @@ fn urls(before: &str, url: &str) -> Vec<String> {
     let client = format!(
         "package p; class Client {{ RestTemplate rest; Money owned; lib.Other other;
         static final String BASE = \"http://a/i\"; String own() {{ return \"http://a/i\"; }}
+        StringBuilder made() {{ return new StringBuilder(\"http://beta\"); }}
         StringBuilder field = new StringBuilder(\"http://a\");
         Object load(boolean f, UUID id, Money money, List<String> ids) {{
             {before} return rest.getForObject({url}, X.class); }}
@@ -43,6 +44,11 @@ fn builder_that_grows_has_its_text() {
         let url = format!("{body} String url = sb.toString();");
         assert_eq!(urls(&url, "url"), ["http://beta/items"], "{body}");
     }
+    let helper = r#"String url = made().append("/items").toString();"#;
+    assert_eq!(urls(helper, "url"), ["http://beta/items"]);
+    let last = r#"sb.append("/").append(id.version()).toString()"#;
+    let found = urls(r#"var sb = new StringBuilder("http://beta");"#, last);
+    assert!(found[0].starts_with("http://beta/{"), "{found:?}");
     let inline = r#"new StringBuilder("http://beta").append("/items").toString()"#;
     assert_eq!(urls("", inline), ["http://beta/items"]);
 }
@@ -78,6 +84,8 @@ fn choice_has_both_values() {
     assert_eq!(urls(local, "url"), both);
     assert_eq!(urls("", r#"f ? own() : "http://b/i""#), both);
     assert_eq!(urls("", "f ? null : BASE"), ["http://a/i"]);
+    let nested = r#"f ? BASE : f ? "http://b/i" : "http://c/i""#;
+    assert_eq!(urls("", nested), ["http://a/i", "http://b/i", "http://c/i"]);
     let foreign = urls("", r#"f ? other.toString() : "http://b/i""#);
     assert!(!foreign.contains(&"7".to_string()), "{foreign:?}");
 }
@@ -150,4 +158,13 @@ fn to_string_of_the_type_of_the_receiver() {
         urls("", r#""http://a/" + money.toString()"#),
         ["http://a/7"]
     );
+}
+
+#[test]
+fn queue_of_the_default_exchange() {
+    let code = r#"package p; import com.rabbitmq.client.Channel;
+        class Sender { void go(Channel channel, boolean f, byte[] m) {
+            channel.basicPublish("", f ? "orders" : "refunds", null, m); } }"#;
+    let found = destinations(&[("svc/Sender.java", code)], MessageRole::Producer);
+    assert_eq!(found, ["orders", "refunds"]);
 }

@@ -44,7 +44,7 @@ fn plain_text(value: Node, code: &str) -> Option<String> {
             // A format with arguments reads better as it is.
             let is_format = matches!(&text, Expr::Call { args, .. } if args.len() > 2);
             let text = (is_text(&text) && !is_format).then(|| source(&text))?;
-            (!text.contains(UNKNOWN)).then_some(text)
+            (text != UNKNOWN).then_some(text)
         }
         _ => None,
     }

@@ -133,6 +133,12 @@ fn unknown_method_gives_no_call_unless_the_source_mentions_one() {
             &[],
         ),
         ("getMethod", "", "", &["GET"]),
+        (
+            "verb(true)",
+            "",
+            "HttpMethod verb(boolean p) { return p ? HttpMethod.PUT : HttpMethod.GET; }",
+            &[],
+        ),
         ("HttpMethod.valueOf(q.getMethod())", "", "", &["GET"]),
     ]);
 }

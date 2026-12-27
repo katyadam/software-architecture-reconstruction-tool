@@ -45,7 +45,10 @@ pub(super) fn text_of(node: Node, source: &str) -> Option<Expr> {
             true => text(&object),
             false => Expr::Empty,
         },
-        CALL if field(object, "name", source) != "append" => return None,
+        // Of a method that returns one.
+        CALL if field(object, "name", source) != "append" => {
+            text(Some(&object).filter(|_| field(node, "name", source) == "append")?)
+        }
         _ => text_of(object, source)?,
     };
     let parts = match (field(node, "name", source).as_str(), &arguments[..]) {

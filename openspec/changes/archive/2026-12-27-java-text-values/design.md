@@ -13,6 +13,10 @@
 - `charAt`, `substring`, `String.valueOf(sb)` and passing the builder on, as in `println(sb)`, make its text unknown.
 - A capacity in a constant or a sum, `new StringBuilder(SIZE)`, is taken for text and leaves a hole or its number at the start.
 - `"orders-" + (f ? "eu" : "us")` as a destination stays unresolved.
+- A sum without a string literal in it, `sb.append(A + B)`, counts as a number and leaves a hole. One in parentheses, `sb.append((1 + 2))`, is still joined as text.
+- `var sb = base(); sb.append(..)`: the builder of a helper is not known as one in a `var`, so later parts are missing.
+- `owned.toString()` in a statement, with `owned` a field or a `var` of a project type, has no text any more: the evaluator does not know the type. In the URL itself it does.
+- A side of a choice that calls a helper is a hole beside a constant in a URL, and has no edge beside a text in a destination.
 - Two choices in one message edge: only the first field is split.
 - A project class with a `toString()` whose object is held by a variable of a supertype gives no text. Two classes that both declare `public String toString()` share one entry, so only one of them is known.
 - `x.getUrl()` with `x` of a library type still takes the `getUrl()` of a project class.
