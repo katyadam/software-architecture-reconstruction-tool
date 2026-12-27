@@ -39,7 +39,7 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
             (child, is_part || Some(child) == target)
         }));
         mark_names(types, node, is_target, code);
-        if let Some((object, name)) = set_by_call(node, code) {
+        if let Some((object, name)) = set_by_node(node, code) {
             mark(types, node, object, name, code);
         }
         let field = |name| node.child_by_field_name(name).map(text);
@@ -128,21 +128,27 @@ fn is_unread(target: Node) -> bool {
     is_walrus || is_in_loop && above(target, "function_definition").is_none()
 }
 
-/// The object and the attribute that `setattr(object, "name", value)`,
-/// `object.__dict__.update(..)` or `vars(object).update(..)` sets.
-fn set_by_call<'c>(node: Node, code: &'c str) -> Option<(&'c str, String)> {
+fn set_by_node<'c>(node: Node, code: &'c str) -> Option<(&'c str, String)> {
     let text = |node: Node| &code[node.byte_range()];
     let function = text(node.child_by_field_name("function")?);
+    let arguments = named_operands(node.child_by_field_name("arguments")?);
+    let arguments: Vec<_> = arguments.into_iter().map(text).collect();
+    set_by_call(function, &arguments)
+}
+
+/// The object and the attribute that `setattr(object, "name", value)`,
+/// `object.__dict__.update(..)` or `vars(object).update(..)` sets: the function of the call and its
+/// arguments.
+pub fn set_by_call<'c>(function: &'c str, arguments: &[&'c str]) -> Option<(&'c str, String)> {
     if let Some(object) = function.strip_suffix(".update").and_then(object_of_dict) {
         return Some((object, ALL_ATTRIBUTES.to_string()));
     }
-    let arguments = named_operands(node.child_by_field_name("arguments")?);
-    let (object, name) = match (function, &arguments[..]) {
-        ("setattr" | "object.__setattr__", [object, name, _]) => (text(*object), name),
+    let (object, name) = match (function, arguments) {
+        ("setattr" | "object.__setattr__", [object, name, _]) => (*object, name),
         ("super().__setattr__", [name, _]) => ("self", name),
         _ => return None,
     };
-    let name = unquote(text(*name));
+    let name = unquote(name);
     Some((object, name.unwrap_or(ALL_ATTRIBUTES).to_string()))
 }
 
