@@ -44,6 +44,7 @@ mod fields;
 pub mod gateway_routes;
 mod generated_constructors;
 pub mod imports;
+mod inherited_constants;
 mod initializers;
 pub mod message_edges;
 pub mod objects;

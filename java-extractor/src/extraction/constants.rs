@@ -3,17 +3,15 @@
 use std::collections::BTreeSet;
 
 use models::ir::language::Language;
-use models::ir::language_rules::{ConstantName, same_dir};
+use models::ir::language_rules::ConstantName;
 use models::ir::project::TypedFileRecord;
 use models::ir::syntax::DeclaredTypes;
-use statix::import_graph::shared_components;
 use statix::strings::{concat_text, parenthesized, split_concat};
 
 use crate::extraction::calls::http_methods;
+use crate::extraction::inherited_constants::{Constant, only};
 use crate::extraction::type_imports::{TypeIndex, resolve};
-use crate::extraction::type_names::{
-    enclosing, explicit_import, in_package, own_type, wildcard_candidates,
-};
+use crate::extraction::type_names::{enclosing, explicit_import, own_type};
 
 /// `expr`, written in type `from`, with own-file constants spelled out: `BASE` -> `C.BASE`.
 pub fn qualify(expr: &str, from: &str, types: &DeclaredTypes) -> String {
@@ -43,20 +41,32 @@ fn own_constant(name: &str, from: &str, types: &DeclaredTypes) -> Option<String>
     Some(format!("{owner}.{constant}"))
 }
 
-/// Declaration of `name` (`BASE`, `Paths.BASE`, `com.x.Paths.V1.BASE`) as `file` sees it.
-/// `class`: path of the type the name is written in, if known.
-// ponytail: an inherited constant stays undeclared; follow supertypes if real projects need it.
+/// Declaration of `name` (`BASE`, `Paths.BASE`, `com.x.Paths.V1.BASE`) as `file` sees it, own or
+/// inherited. `class`: path of the type the name is written in, if known.
 pub fn declaration<'a>(
     name: &str,
     class: Option<&str>,
     file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
 ) -> ConstantName<'a> {
-    let own = class.and_then(|c| own_constant(name, c, &file.declared_types));
-    let name = own.as_deref().unwrap_or(name);
+    let types = &file.declared_types;
     let found = match name.rsplit_once('.') {
-        Some((owner, constant)) => of_type(owner, constant, file, files),
-        None => statically_imported(name, file, files),
+        Some((owner, constant)) => {
+            let own = class.and_then(|c| own_type(types, owner, c));
+            Constant::new(constant, files).in_written(own.as_deref().unwrap_or(owner), file)
+        }
+        None => {
+            let constant = Constant::new(name, files);
+            let mut around = class.into_iter().flat_map(enclosing);
+            let found = around.find_map(|path| constant.in_type(file, path, None));
+            found
+                .or_else(|| statically_imported(&constant, name, file))
+                .or_else(|| {
+                    // `qualify` has spelled out those that the file declares.
+                    let types = types.supertypes.keys().filter(|_| class.is_none());
+                    only(types.filter_map(|path| constant.inherited(file, path)))
+                })
+        }
     };
     found.unwrap_or(ConstantName::Undeclared)
 }
@@ -236,91 +246,15 @@ fn can_change(
 }
 
 fn statically_imported<'a>(
+    constant: &Constant<'a, '_>,
     name: &str,
     file: &'a TypedFileRecord,
-    files: &'a [TypedFileRecord],
 ) -> Option<ConstantName<'a>> {
     if let Some(imported) = explicit_import(name, &file.imports) {
-        let (owner, constant) = imported.rsplit_once('.')?;
-        return qualified(owner, constant, file, files);
+        let (owner, _) = imported.rsplit_once('.')?;
+        return constant.in_qualified(owner, file);
     }
     // `import static com.x.Paths.*`: the wildcard's module is the type.
     let mut wildcards = file.imports.iter().filter(|i| i.orig_name == "*");
-    wildcards.find_map(|i| {
-        qualified(&i.orig_module, name, file, files).filter(|c| *c != ConstantName::Undeclared)
-    })
-}
-
-/// `constant` of the type written as `owner` in `file`.
-fn of_type<'a>(
-    owner: &str,
-    constant: &str,
-    file: &'a TypedFileRecord,
-    files: &'a [TypedFileRecord],
-) -> Option<ConstantName<'a>> {
-    if file.declared_types.constants.contains_key(owner) {
-        return in_type(file, owner, constant);
-    }
-    if let Some(imported) = explicit_import(owner, &file.imports) {
-        return qualified(&imported, constant, file, files);
-    }
-    let sibling = in_package(&file.declared_types.package, owner);
-    [sibling]
-        .into_iter()
-        .chain(wildcard_candidates(owner, &file.imports))
-        .find_map(|name| qualified(&name, constant, file, files))
-}
-
-/// `constant` of a fully qualified type, from the file nearest to `importer`. Equally near
-/// files that disagree leave it undeclared. `None` if no file declares the type.
-// ponytail: scans all files per name; index by package if constant-heavy projects get slow.
-fn qualified<'a>(
-    owner: &str,
-    constant: &str,
-    importer: &TypedFileRecord,
-    files: &'a [TypedFileRecord],
-) -> Option<ConstantName<'a>> {
-    let shared = |f: &TypedFileRecord| shared_components(&f.file_path, &importer.file_path);
-    let declaring: Vec<(&TypedFileRecord, &str)> = files
-        .iter()
-        .filter_map(|f| Some((f, type_in(f, owner, importer)?)))
-        .collect();
-    let nearest = declaring.iter().map(|(f, _)| shared(f)).max()?;
-    let mut found: Vec<ConstantName> = declaring
-        .into_iter()
-        .filter(|(f, _)| shared(f) == nearest)
-        .map(|(f, path)| in_type(f, path, constant).unwrap_or(ConstantName::Undeclared))
-        .collect();
-    let values: BTreeSet<Option<&str>> = found
-        .iter()
-        .map(|c| match c {
-            ConstantName::Declared { value, .. } => Some(*value),
-            _ => None,
-        })
-        .collect();
-    (values.len() == 1)
-        .then(|| found.swap_remove(0))
-        .or(Some(ConstantName::Undeclared))
-}
-
-/// Path of the type `qualified` names in `file`. The default package is one directory.
-fn type_in<'n>(
-    file: &TypedFileRecord,
-    qualified: &'n str,
-    importer: &TypedFileRecord,
-) -> Option<&'n str> {
-    let types = &file.declared_types;
-    if types.package.is_empty() && !same_dir(&file.file_path, &importer.file_path) {
-        return None;
-    }
-    types.path_of(qualified)
-}
-
-fn in_type<'a>(file: &'a TypedFileRecord, path: &str, constant: &str) -> Option<ConstantName<'a>> {
-    let (class, constants) = file.declared_types.constants.get_key_value(path)?;
-    Some(ConstantName::Declared {
-        file: &file.file_path,
-        class,
-        value: constants.get(constant)?,
-    })
+    wildcards.find_map(|i| constant.in_qualified(&i.orig_module, file))
 }
