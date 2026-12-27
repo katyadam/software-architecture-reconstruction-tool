@@ -1,4 +1,5 @@
 mod hosts;
+mod known_text;
 
 use super::*;
 use crate::points::{endpoint, rest_call};
@@ -522,37 +523,6 @@ fn version_does_not_weaken_other_evidence() {
         ("{url}/v1/{a}-report-{b}", "/v1/{x}-report-{y}"),
     ] {
         assert!(reached_by_path(target, uri), "{target} {uri}");
-    }
-}
-
-#[test]
-fn word_beside_a_hole_is_evidence() {
-    for (target, uri) in [
-        ("{url}/users{query}", "/users"),
-        ("http://beta:8080/users{query}", "/users"),
-        ("http://alias:8080/users{query}", "/users"),
-        ("{url}/user-{a}", "/user-{x}"),
-        ("/users{query}", "/users"),
-    ] {
-        assert!(reached_by_path(target, uri), "{target} {uri}");
-    }
-}
-
-#[test]
-fn weak_text_beside_a_hole_is_no_evidence() {
-    for (target, uri) in [
-        ("{url}/user-{a}", "/order-{x}"),
-        ("{url}/user{query}", "/users"),
-        ("{url}/{a}.json", "/{x}.json"),
-        ("{url}/v{n}/{a}", "/v{n}/{x}"),
-        ("{url}/v1{query}", "/v1"),
-        ("{url}/v1.{n}/{a}", "/v1.{n}/{x}"),
-        ("{url}/:id", "/:id"),
-        ("{url}/${a.path}/{b}", "/${c.path}/{x}"),
-        // The first segment can be the base url.
-        ("/users{query}", "/admin/users"),
-    ] {
-        assert!(!reached_by_path(target, uri), "{target} {uri}");
     }
 }
 

@@ -21,6 +21,39 @@ pub fn starts_with_same_word(x: &str, y: &str) -> bool {
         && shares_word(x, y)
 }
 
+/// False if the known text of two segments, one of them with a hole, shows that they differ:
+/// `order-items-{a}` can be `order-items-5`, but not `order`, and `{a}.json` not `{b}.xml`.
+pub fn can_be_equal(x: &str, y: &str) -> bool {
+    let ((x1, x2), (y1, y2)) = (known_ends(x), known_ends(y));
+    // Text of a segment without holes is all there is.
+    let has_room =
+        |seg, start: &str, end: &str| known(seg).is_empty() || seg.len() >= start.len() + end.len();
+    has_room(x, y1, y2)
+        && has_room(y, x1, x2)
+        && x1.bytes().zip(y1.bytes()).all(is_same_letter)
+        && x2.bytes().rev().zip(y2.bytes().rev()).all(is_same_letter)
+}
+
+fn is_same_letter((a, b): (u8, u8)) -> bool {
+    a.eq_ignore_ascii_case(&b)
+}
+
+/// `ends` as far as they are known. A hole after a whole word or another hole can hold more path,
+/// `shop{path}` for `shop/orders`: then the start can belong to an earlier segment.
+fn known_ends(seg: &str) -> (&str, &str) {
+    let (start, end) = ends(seg);
+    let is_end = |c: char| c.is_alphanumeric() || c == '}';
+    let mut holes = seg.match_indices('{');
+    let holds_path = holes.any(|(i, _)| seg[..i].ends_with(is_end));
+    (if holds_path { "" } else { known(start) }, known(end))
+}
+
+/// `text`, or nothing if it is more than plain text: `:id`, `*`, `a%20b`, `&page=1` after a query.
+fn known(text: &str) -> &str {
+    let is_plain = |c: char| c.is_alphanumeric() || "-_.~".contains(c);
+    if text.chars().all(is_plain) { text } else { "" }
+}
+
 /// Text before the first and after the last hole; a segment without holes is both.
 fn ends(seg: &str) -> (&str, &str) {
     let before = seg.split('{').next().unwrap_or_default();
@@ -46,4 +79,56 @@ fn is_version(seg: &str) -> bool {
         n.starts_with(|c: char| c.is_ascii_digit())
             && n.chars().all(|c| c.is_ascii_digit() || c == '.')
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::can_be_equal;
+
+    #[test]
+    fn known_text_tells_segments_apart() {
+        for (x, y) in [
+            ("order-items-{a}", "order"),
+            ("order-items-{a}", "order-lines"),
+            ("{a}.json", "list"),
+            ("{a}.json", "{b}.xml"),
+            ("user-{a}", "order-{b}"),
+            // The text before and after the hole overlaps.
+            ("a-{x}-a", "a-a"),
+            ("größe-{a}", "grüße-{b}"),
+        ] {
+            assert!(!can_be_equal(x, y), "{x} {y}");
+            assert!(!can_be_equal(y, x), "{y} {x}");
+        }
+    }
+
+    #[test]
+    fn segments_that_can_be_equal() {
+        for (x, y) in [
+            ("order-items-{a}", "order-items-all"),
+            ("order-{a}", "order-items-{b}"),
+            ("order-{a}", "{b}-lines"),
+            ("{a}.json", "all.json"),
+            ("a-{x}-a", "a--a"),
+            ("Order-{a}", "order-5"),
+            // Nothing, a query or more path in the hole.
+            ("order{path}", "order"),
+            ("order{path}", "lines"),
+            ("user-{id}{path}", "lines"),
+            ("order{query}&page=1", "order"),
+            // Variables and wildcards of frameworks.
+            ("order-{a}", "{b}"),
+            ("order-{a}", ":id"),
+            ("order-{a}", "<int:id>"),
+            ("order-{a}", "*"),
+            ("order-{a}", "**"),
+            ("order-{a}", "{id:[a-z]{2}[0-9]+}"),
+            ("order-{a}", "{path:.*"),
+            // Encoded text.
+            ("my%20order-{a}", "my order-5"),
+        ] {
+            assert!(can_be_equal(x, y), "{x} {y}");
+            assert!(can_be_equal(y, x), "{y} {x}");
+        }
+    }
 }
