@@ -1,6 +1,7 @@
 //! Struct types and typed package variables of a Go file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 
 use models::ir::syntax::DeclaredTypes;
 use tree_sitter::Node;
@@ -58,7 +59,7 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
     types
 }
 
-fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
+pub(super) fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
     let mut assigned = Vec::new();
     walk_named(root, &mut |node| {
         assigned.extend(assigned_names(node, code))
@@ -67,18 +68,25 @@ fn all_assigned_names(root: Node, code: &str) -> Vec<String> {
 }
 
 /// The assigned names that are no variable of the function that assigns them.
-// ponytail: a function with a variable of that name counts as if it assigned only that one.
 pub(super) fn assigned_package_names(root: Node, code: &str) -> Vec<String> {
-    let names = operands(root).into_iter().flat_map(|function| {
-        let mut own = declared_names(function, code, |_| true);
-        if function.kind() == "var_declaration" {
-            let package = declared_names(function, code, |child| !is_scope(*child));
-            own.retain(|name| !package.contains(name));
+    let mut names = Vec::new();
+    let kinds = ["function_declaration", "method_declaration"];
+    let mut pending = vec![(root, Rc::new(HashSet::new()))];
+    while let Some((node, mut own)) = pending.pop() {
+        if is_scope(node) || kinds.contains(&node.kind()) {
+            let mut inner = declared_names(node, code, |child| !is_scope(*child));
+            inner.extend(own.iter().cloned());
+            own = Rc::new(inner);
         }
-        let assigned = all_assigned_names(function, code).into_iter();
-        assigned.filter(move |name| !own.contains(name))
-    });
-    names.collect()
+        let assigned = assigned_names(node, code).into_iter();
+        names.extend(assigned.filter(|name| !own.contains(name)));
+        pending.extend(
+            operands(node)
+                .into_iter()
+                .map(|child| (child, Rc::clone(&own))),
+        );
+    }
+    names
 }
 
 /// Targets of an assignment, and what `&name` gives away to be assigned.

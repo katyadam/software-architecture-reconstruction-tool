@@ -14,8 +14,8 @@ use super::{
     shared::{node_text, operands},
 };
 
-/// The function and the calls of each package variable. `outer`: names that a
-/// parameter can hide.
+/// The function and the calls of each package variable. `outer`: names of other
+/// files.
 pub(super) fn collect(
     root: Node,
     (code, file_path): (&str, &str),
@@ -45,7 +45,7 @@ pub(super) fn collect(
             ..callable.metadata
         };
         let scope = Scope::Function(callable.metadata.signature.clone());
-        let hidden = hidden_names(spec, code, outer).into_iter();
+        let hidden = hidden_names(spec, code, outer, assignments).into_iter();
         assignments.extend(hidden.map(|name| unknown_value(&scope, &name)));
         collect_local_assignments(spec, code, &callable.metadata.signature, assignments);
         let before = call_statements.len();

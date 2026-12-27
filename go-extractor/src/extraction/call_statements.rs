@@ -13,7 +13,7 @@ use statix::{
 use tree_sitter::Node;
 
 use super::{
-    block_scopes::{declared, ended_names},
+    block_scopes::{declared, declared_names, is_scope},
     ir::{assignment_pairs, references_binding},
     shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{assigned_value, is_literal_node, source_bindings},
@@ -71,13 +71,13 @@ impl<'a> Calls<'a> {
     where
         'a: 't,
     {
-        let ended = ended_names(node, self.code).into_iter();
-        let before = |name: String| (name.clone(), self.scope.get(&name).cloned());
-        pending.push(Step::Restore(ended.map(before).collect()));
+        if is_scope(node) {
+            let ended = declared_names(node, self.code, |child| !is_scope(*child)).into_iter();
+            let before = |name: String| (name.clone(), self.scope.get(&name).cloned());
+            pending.push(Step::Restore(ended.map(before).collect()));
+        }
         match node.kind() {
-            "parameter_list" => {
-                self.declare(&operands(node), &arguments_of(node).unwrap_or_default());
-            }
+            "parameter_declaration" if takes_its_name(node, self.code) => {}
             "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec" => {
                 let text = |name| node_text(name, self.code).to_string();
                 let pairs = match node.kind() {
@@ -103,11 +103,11 @@ impl<'a> Calls<'a> {
                 visit_children(node, pending);
             }
             "range_clause" => {
-                self.declare(&[node], &[]);
+                self.declare(node);
                 self.range(node);
             }
             _ => {
-                self.declare(&[node], &[]);
+                self.declare(node);
                 if is_topic_writer(node, self.code) {
                     self.writer(node);
                 }
@@ -120,28 +120,20 @@ impl<'a> Calls<'a> {
         for (name, value) in pairs {
             let resolved = assigned_value(value, self.code, &self.scope);
             // Do not turn assignments such as `r.Body = wrap(r.Body)` into
-            // recursive scope bindings.
-            let is_text = unquote(&resolved).is_some();
-            if is_text || !references_binding(value, self.code, &name) {
+            // recursive scope bindings. `:=` makes another variable.
+            let is_new = node.kind() != "assignment_statement" && unquote(&resolved).is_some();
+            if is_new || !references_binding(value, self.code, &name) {
                 self.scope.insert(name, resolved);
             }
         }
-        self.declare(&[node], &[]);
+        self.declare(node);
     }
 
-    /// Binds the names that `nodes` declare without a value to `arguments`, else to themselves,
-    /// which hides others.
-    fn declare(&mut self, nodes: &[Node], arguments: &[Node]) {
-        let names = nodes.iter().flat_map(|node| declared(*node)).enumerate();
-        let names = names.filter(|(_, (_, value))| value.is_none());
-        let values = names.map(|(at, (name, _))| {
-            let name = node_text(name, self.code).to_string();
-            let argument = arguments.get(at);
-            let value = argument.map(|v| assigned_value(*v, self.code, &self.scope));
-            (name.clone(), value.unwrap_or(name))
-        });
-        let values: Vec<_> = values.collect();
-        self.scope.extend(values);
+    /// Binds the names that `node` declares without a value to themselves, which hides others.
+    fn declare(&mut self, node: Node) {
+        let names = declared(node).into_iter().filter(|(_, v)| v.is_none());
+        let names = names.map(|(name, _)| node_text(name, self.code).to_string());
+        self.scope.extend(names.map(|name| (name.clone(), name)));
     }
 
     fn restore(&mut self, values: Vec<(String, Option<String>)>) {
@@ -220,15 +212,21 @@ impl<'a> Calls<'a> {
     }
 }
 
-/// The arguments for `parameters` in `func(url string) { .. }(next())`.
-fn arguments_of<'t>(parameters: Node<'t>) -> Option<Vec<Node<'t>>> {
-    let literal = parameters.parent()?;
-    let call = literal.parent()?;
-    let is_called = literal.child_by_field_name("parameters") == Some(parameters)
-        && call.child_by_field_name("function") == Some(literal);
-    let is_variadic = |p: &Node| p.kind() == "variadic_parameter_declaration";
-    let is_known = is_called && !operands(parameters).iter().any(is_variadic);
-    is_known.then(|| call.child_by_field_name("arguments").map(operands))?
+/// `go func(url string) { .. }(url)`: the parameters keep the values from outside.
+fn takes_its_name(parameter: Node, code: &str) -> bool {
+    let literal = parameter.parent().and_then(|list| list.parent());
+    let call = literal.and_then(|literal| literal.parent());
+    let arguments = call.and_then(|call| call.child_by_field_name("arguments"));
+    let arguments = arguments.map_or(Vec::new(), operands);
+    let is_argument = |name| {
+        arguments
+            .iter()
+            .any(|a| node_text(*a, code) == node_text(name, code))
+    };
+    parameter.kind() == "parameter_declaration"
+        && declared(parameter)
+            .iter()
+            .any(|(name, _)| is_argument(*name))
 }
 
 fn visit_children<'t>(node: Node<'t>, pending: &mut Vec<Step<'t>>) {

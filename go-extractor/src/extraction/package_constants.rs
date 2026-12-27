@@ -12,12 +12,12 @@ use statix::strings::is_number;
 use tree_sitter::Node;
 
 use super::{
-    block_scopes::declared,
+    block_scopes::{declared, reads_outer},
     changed_variables, extract, import_suffix,
     imports::default_alias,
     ir::references_binding,
     module_imports::Packages,
-    shared::{PACKAGE_MEMBER, node_text, operands, package_member},
+    shared::{PACKAGE_MEMBER, node_text, package_member, walk_named},
     struct_types::PACKAGE_VARIABLES,
 };
 
@@ -285,49 +285,34 @@ fn is_constructor_parameter(name: &str, file: &TypedFileRecord) -> bool {
 
 /// Names that hide an outer name or package and whose value no assignment tells:
 /// parameters, also of closures, and variables declared without a value of their own.
-// ponytail: such a name hides the outer one in the whole function, not only in its block; that
-// of a closure does so only if the function around it does not mention the outer one.
-pub(super) fn hidden_names(function: Node, code: &str, outer: &OuterNames) -> Vec<String> {
+// ponytail: such a name hides the outer one in the whole function, not only in its block. A text
+// of the file itself stays known if the function reads it outside of that block.
+pub(super) fn hidden_names(
+    function: Node,
+    code: &str,
+    outer: &OuterNames,
+    assignments: &HashMap<AssignmentKey, Assignment>,
+) -> Vec<String> {
     let mut hidden = Vec::new();
-    let mut mentioned = HashSet::new();
-    let mut pending = vec![(function, false)];
-    while let Some((node, is_inner)) = pending.pop() {
-        let is_inner = is_inner || node.kind() == "func_literal";
-        if !is_inner && node.kind() == "identifier" {
-            mentioned.insert(node_text(node, code));
-        }
+    walk_named(function, &mut |node| {
         for (name, value) in declared(node) {
             let name = node_text(name, code);
             // `n, base := parse()`, `base := base + "/v1"`
             let is_unknown = value.is_none_or(|value| references_binding(value, code, name));
-            if is_unknown && hides(outer, name) {
-                hidden.push((name, is_inner));
+            let own = assignments.get(&unknown_value(&Scope::Global, name).0);
+            let is_own = || own.is_some_and(is_text) && !reads_outer(function, code, name);
+            if is_unknown && (hides(outer, name) || is_own()) {
+                hidden.push(name.to_string());
             }
         }
-        pending.extend(operands(node).into_iter().map(|child| (child, is_inner)));
-    }
-    let hidden = hidden.into_iter();
-    let hidden = hidden.filter(|(name, is_inner)| !is_inner || !mentioned.contains(name));
-    hidden.map(|(name, _)| name.to_string()).collect()
-}
-
-/// `outer`, with the texts that the file itself declares.
-pub(super) fn with_own_texts(
-    outer: &OuterNames,
-    assignments: &HashMap<AssignmentKey, Assignment>,
-) -> OuterNames {
-    let mut names = outer.clone();
-    let own = assignments.iter();
-    let own = own.filter(|(key, a)| key.scope == Scope::Global && is_text(a));
-    names.extend(own.map(|(key, a)| (key.variable_name.clone(), a.clone())));
-    names
+    });
+    hidden
 }
 
 /// Is `name` in `outer`, or a package that has members there?
 pub(super) fn hides(outer: &OuterNames, name: &str) -> bool {
     let member = package_member(&format!("{name}."));
-    let mut members = outer.range(member.clone()..);
-    outer.contains_key(name) || members.next().is_some_and(|(o, _)| o.starts_with(&member))
+    outer.keys().any(|o| o == name || o.starts_with(&member))
 }
 
 /// A binding of `name` to itself: evaluation keeps the name.
