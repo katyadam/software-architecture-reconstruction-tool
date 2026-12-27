@@ -15,6 +15,8 @@ const CALL: &str = "method_invocation";
 
 /// The text of `new StringBuilder(..)` and of the call `node` on a builder; `None` for all else.
 pub(super) fn text_of(node: Node, source: &str) -> Option<Expr> {
+    // Spares the other files the search.
+    source.contains("StringBu").then_some(())?;
     let arguments = named_operands(node.child_by_field_name("arguments")?);
     // Without a text in it, `a + b` can be a number.
     let is_sum =
