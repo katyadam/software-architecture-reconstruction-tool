@@ -34,11 +34,9 @@ pub(super) fn declared_origin<'a>(
     code: &str,
     assignments: &'a Assignments,
 ) -> Option<&'a str> {
-    let router = declared(node_text(receiver, code), assignments)?
-        .value
-        .as_str();
+    let router = declared(node_text(receiver, code), assignments)?;
     let Some(root) = receiver.child_by_field_name("operand") else {
-        return is_seen(receiver, code, &Scope::Global).then_some(router);
+        return is_seen(receiver, code, &Scope::Global).then_some(&router.value);
     };
     let origin = match (root.kind() == "identifier").then(|| binding(root, code))? {
         Binding::Receiver { datatype } | Binding::Parameter { datatype, .. } => datatype,
@@ -46,7 +44,7 @@ pub(super) fn declared_origin<'a>(
         Binding::Closure { .. } | Binding::Outer => return None,
     };
     let origin = node_text(origin, code).split(['{', '(']).next()?;
-    (!origin.contains('.')).then_some(router)
+    (!origin.contains('.')).then_some(&router.value)
 }
 
 /// Whether a block gives the name `receiver` to something that is no router: a loop, a case, or

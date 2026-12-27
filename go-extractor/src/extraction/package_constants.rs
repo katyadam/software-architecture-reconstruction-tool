@@ -188,13 +188,11 @@ fn declarations<'a>(
                 continue;
             }
             let written = variables.and_then(|v| v.get(name));
-            let router =
-                written.and_then(|w| package_routers::variable(assignment, w, &file.imports));
-            let value = is_text(assignment)
-                .then_some(assignment)
-                .or(router.as_ref());
+            let is_router =
+                written.is_some_and(|w| package_routers::is_router(assignment, w, &file.imports));
+            let value = (is_text(assignment) || is_router).then_some(assignment);
             if written.is_some()
-                && router.is_none()
+                && !is_router
                 && changed.contains(&(source.dir.clone(), name.clone()))
             {
                 continue;

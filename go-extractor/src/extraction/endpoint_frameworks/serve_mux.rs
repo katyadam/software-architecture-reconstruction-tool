@@ -94,18 +94,15 @@ impl EndpointIdentificationStrategy for ServeMuxHandleFuncStrategy {
 /// One method of a route for any method, as other frameworks have: the one that the handler
 /// asks for with `r.Method != http.MethodPost`, if the file has its code, else by its name.
 fn any_method(handler: Node, code: &str) -> HttpMethod {
-    let is_closure = handler.kind() == "func_literal";
     let text = node_text(handler, code).trim_end_matches(')');
-    // `logged(s.items)`
-    let name = text.rsplit(['.', '(']).next().filter(|_| !is_closure);
+    // `logged(s.items)`; a closure has no name.
+    let is_named = handler.kind() != "func_literal";
+    let name = text.rsplit(['.', '(']).next().filter(|_| is_named);
     let file = std::iter::successors(Some(handler), Node::parent).last();
-    let is_handler = |f: &Node| {
-        let own = f.child_by_field_name("name").map(|n| node_text(n, code));
-        *f == handler || own.is_some() && own == name
-    };
     let functions = file.map(operands).unwrap_or_default().into_iter();
-    let mut bodies = functions.chain([handler]).filter(is_handler);
-    let asked = bodies.find_map(|body| {
+    let name_of = |f: &Node| Some(node_text(f.child_by_field_name("name")?, code));
+    let functions = functions.filter(|f| name.is_some() && name_of(f) == name);
+    let asked = functions.chain([handler]).find_map(|body| {
         let (_, method) = node_text(body, code).split_once(".Method != ")?;
         parse_http_method_value(method.split([' ', ')']).next()?)
     });

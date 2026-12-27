@@ -3,25 +3,19 @@
 
 use std::collections::BTreeMap;
 
-use models::{Assignment, Import, ir::project::TypedFileRecord};
+use models::{Assignment, Import, Scope, ir::project::TypedFileRecord};
 
 use super::{
     endpoint_frameworks::{
         ROUTER_CONSTRUCTORS, ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES, is_router_type,
     },
-    package_constants::Source,
+    package_constants::{Source, unknown_value},
     shared::PACKAGE_MEMBER,
     struct_types::PACKAGE_VARIABLES,
 };
 
 /// Types that may have a prefix, which is not known for a field.
-const GROUPS: &[&str] = &[
-    ".RouterGroup",
-    ".IRouter",
-    ".IRoutes",
-    ".Group",
-    "fiber.Router",
-];
+const GROUPS: &[&str] = &["Group", ".IRouter", ".IRoutes", "fiber.Router"];
 const NEW_SERVE_MUX: &str = "http.NewServeMux()";
 
 /// Key of the declared type of a variable, or of a field in whatever struct, `s.router`.
@@ -56,26 +50,17 @@ pub(super) fn typed(
         let routers = names(source).filter_map(|(key, value)| Some((key, value?)));
         routers
             .filter(is_clear)
-            .map(|(key, value)| (key, router(value)))
+            .map(|(key, value)| (key, unknown_value(&Scope::Global, value).1))
             .collect()
     };
     sources.iter().map(of_source).collect()
 }
 
-/// The router in the package variable `declared`; `text`: its type or value as written. With a
-/// type only, the file that sets it knows more.
-pub(super) fn variable(
-    declared: &Assignment,
-    text: &str,
-    imports: &[Import],
-) -> Option<Assignment> {
-    let is_typed = || {
-        let kinds = [ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES];
-        kinds
-            .iter()
-            .any(|types| is_router_type(text, imports, types))
-    };
-    (makes_router(&declared.value) || is_typed()).then(|| declared.clone())
+/// Whether the package variable `declared` is a router; `text`: its type or value as written.
+pub(super) fn is_router(declared: &Assignment, text: &str, imports: &[Import]) -> bool {
+    makes_router(&declared.value)
+        || is_router_type(text, imports, ROUTER_PARAMETER_TYPES)
+        || is_router_type(text, imports, SERVE_MUX_PARAMETER_TYPES)
 }
 
 /// Whether `value` is a new router or a group: `r.Group("/shop")`.
@@ -92,13 +77,4 @@ fn new_router(datatype: &str, imports: &[Import]) -> Option<&'static str> {
     let is_group = GROUPS.iter().any(|group| datatype.ends_with(group));
     let is_router = !is_group && is_router_type(datatype, imports, ROUTER_PARAMETER_TYPES);
     is_router.then_some("chi.NewRouter()")
-}
-
-fn router(value: &str) -> Assignment {
-    Assignment {
-        variable_name: String::new(),
-        variable_type: String::new(),
-        value: value.to_string(),
-        literal: false,
-    }
 }

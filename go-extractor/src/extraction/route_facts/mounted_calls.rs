@@ -30,11 +30,9 @@ pub(in crate::extraction) fn resolve(files: &mut [TypedFileRecord]) {
             let mut named = child.callables.iter().filter(|c| c.metadata.name == name);
             // The resolver cannot tell two methods of one name in a file apart.
             let function = named.next().filter(|_| named.next().is_none())?;
-            let calls = callers.of(function, child, true);
-            let is_called = calls
-                .iter()
-                .any(|(_, call, _)| std::ptr::eq(*call, mounted));
-            is_called.then_some((child, function))
+            let mut calls = callers.of(function, child, true).into_iter();
+            calls.find(|(_, call, _)| std::ptr::eq(*call, mounted))?;
+            Some((child, function))
         });
         let (child, function) = called.next().filter(|_| called.next().is_none())?;
         let returned = function.ast.statements.iter().find_map(|s| match s {
@@ -64,16 +62,12 @@ fn mounted_call<'a>(
     mount: &ParsedCallStatement,
     file: &'a TypedFileRecord,
 ) -> Option<&'a ParsedCallStatement> {
-    let [_, child] = mount.raw_arguments.as_slice() else {
-        return None;
-    };
-    let is_mount = mount.metadata.function_name.ends_with(".Mount");
+    mount.metadata.function_name.strip_suffix(".Mount")?;
+    let child = mount.raw_arguments.get(1)?.trim();
     let span = mount.call_span.start_byte..mount.call_span.end_byte;
     let calls = file.call_statements.iter().filter(|call| {
-        let rest = child.trim().strip_prefix(&call.metadata.function_name);
-        is_mount
-            && span.contains(&call.call_span.start_byte)
-            && rest.is_some_and(|rest| rest.starts_with('('))
+        let rest = child.strip_prefix(&call.metadata.function_name);
+        span.contains(&call.call_span.start_byte) && rest.is_some_and(|r| r.starts_with('('))
     });
     // `newShop(db).Routes()` also starts with the call of `newShop`.
     calls.max_by_key(|call| call.metadata.function_name.len())
