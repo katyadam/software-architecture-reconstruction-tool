@@ -17,7 +17,7 @@
 
 ## Impact
 
-- Code: `python-extractor`, `statix/src/python`; one `SiteKind` in `models`, three lines in `statix` that read it.
+- Code: `python-extractor`, `statix/src/python`; one `SiteKind` in `models` and the code in `statix` that skips or opens its blocks (`bindings.rs`, `call_site.rs`, `symbolic`). In `extractor-runtime`, a module that can't be evaluated keeps the names that can (`pass3/callables.rs`), and facts find the source of a module call (`facts/site.rs`).
 - Output: same fields. Java and Go do not change.
 - Not covered: a client that a project function returns, that another file makes or whose class the project derives from a library; names in the URL of a call in the body of a class; topics that change after the call or that a loop of the module sets.
 
