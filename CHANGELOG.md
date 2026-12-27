@@ -94,6 +94,7 @@
 - A path value that a call does not know links to the endpoint with a variable there, not to each fixed text of the same service: `/order/{id}` no longer links `/order/admin` beside `/order/{orderId}`; without a variable endpoint all links stay. Python: `<path:rest>` is `{rest:path}` in endpoint paths (#203)
 - Python: a constant from an environment variable without a known value is an unknown base, so its calls match by path (#327)
 - Go: third-party modules that `go mod vendor` copied into `vendor` are not analysed; own modules there still are
+- `agentic`: Java REST calls in field initialisers, `static { }` and `{ }` blocks, lambdas in fields and compact constructors give an edge (#237); there, `cli` too evaluates constants, fields and local variables, and Kafka sends get their topic from a local variable. Fields of enums, records and interfaces belong to their type (#238)
 
 # 0.6.0
 

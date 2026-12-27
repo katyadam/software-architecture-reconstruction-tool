@@ -12,7 +12,11 @@ use models::{
 use statix::{callees::Callees, java::parser::parse_expression, strings::split_concat};
 
 use super::service_lookup::ServiceLookups;
-use crate::extraction::{calls::type_inference::find_invoked_type, type_imports::TypeIndex};
+use crate::extraction::{
+    calls::type_inference::find_invoked_type,
+    initializers::{INITIALIZER, declare_unknown_names},
+    type_imports::TypeIndex,
+};
 
 /// Rewrites the service lookups of `file` and binds the helper methods the URLs of `calls`
 /// use. Returns the methods of the file.
@@ -28,6 +32,9 @@ pub(crate) fn prepare(
         let ParsedCallable { metadata, ast } = method;
         let mut lookups = ServiceLookups::new(file, files, index, metadata);
         lookups.rewrite_statements(&mut ast.statements);
+        if metadata.name == INITIALIZER {
+            declare_unknown_names(&mut ast.statements, metadata, file, &lookups);
+        }
         for call in calls
             .iter_mut()
             .filter(|c| c.function_hash == metadata.hash && is_in_one_class(&c.function_hash, file))

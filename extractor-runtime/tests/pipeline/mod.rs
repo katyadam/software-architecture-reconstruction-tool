@@ -18,6 +18,7 @@ mod java_class_constants;
 mod java_event_objects;
 mod java_field_base_url;
 mod java_http_methods;
+mod java_initializers;
 mod java_nested_blocks;
 mod java_objects;
 mod java_routes;

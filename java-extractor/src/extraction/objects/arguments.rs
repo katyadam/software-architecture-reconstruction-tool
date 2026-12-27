@@ -26,6 +26,7 @@ use super::{
 use crate::extraction::{
     calls::{http_methods::method_text, targets::Method},
     constants::inherits,
+    initializers::INITIALIZER,
     restcalls::evaluation::service_lookup::ServiceLookups,
 };
 
@@ -72,6 +73,21 @@ impl<'a> Finder<'a, '_> {
         found
     }
 
+    /// The objects of `class` that `method` can run on. An initialiser runs before the constructor
+    /// gives the fields their values, so nothing is known of its object.
+    pub fn objects_for(
+        &self,
+        method: Method<'a>,
+        class: Class<'a>,
+        depth: usize,
+    ) -> Rc<Vec<MadeBy<'a>>> {
+        if method.1.metadata.name != INITIALIZER {
+            return self.made(class, depth);
+        }
+        let own = Files::from([class.0.file_path.clone()]);
+        Rc::new(vec![(class, Made::default(), vec![own])])
+    }
+
     /// The arguments of `call`, with the files that give them. Where they need more than the code
     /// around it, once for each object and each call that this runs for.
     fn arguments(&self, (file, call): CallIn<'a>, depth: usize) -> Found<Arguments> {
@@ -100,7 +116,7 @@ impl<'a> Finder<'a, '_> {
         let nothing = || vec![(Names::new(), vec![Files::new()])];
         let mut objects = Vec::new();
         if let Some(class) = class_around(method) {
-            for (of, made, files) in self.made(class, depth).iter() {
+            for (of, made, files) in self.objects_for(method, class, depth).iter() {
                 if self.objects.runs(*of, class, method.1) {
                     let names = self.names_in(method, class, made);
                     add(&mut objects, names, files.clone());
@@ -260,7 +276,7 @@ pub(super) fn text_of(value: &Expr) -> Option<String> {
 }
 
 /// Stands for the code of `class` outside of methods.
-pub(super) fn initializer(class: &str) -> Callable {
+pub(in crate::extraction) fn initializer(class: &str) -> Callable {
     Callable {
         name: String::new(),
         signature: String::new(),
