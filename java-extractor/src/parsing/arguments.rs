@@ -26,9 +26,13 @@ fn parse_argument(arg: Node, code: &str) -> Argument {
         datatype = datatype.or(cast.map(|t| node_text_without_comments(t, code)));
         value = inner;
     }
+    let text = plain_text(value, code);
+    if text.is_some() && value.kind() == "method_invocation" {
+        datatype = Some("String".to_string());
+    }
     Argument {
         assigned_variable: "".to_string(),
-        value: plain_text(value, code).unwrap_or_else(|| node_text_without_comments(value, code)),
+        value: text.unwrap_or_else(|| node_text_without_comments(value, code)),
         datatype,
     }
 }

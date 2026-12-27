@@ -12,7 +12,7 @@ A local Java `StringBuilder` or `StringBuffer` that the code only appends to and
 - **THEN** the call has no known target
 
 ### Requirement: Choices and String methods in Java
-`a ? b : c` in a Java URL or message destination SHALL have the values of `b` and of `c`, with a link for each, and an unknown side SHALL NOT discard the other. `String.valueOf(x)`, `x.trim()`, `x.strip()` and `x.intern()` SHALL have the value of `x`, and so SHALL `x.toString()` if `x` is a text.
+`a ? b : c` in a Java URL or message destination SHALL have the values of `b` and of `c`, with a link for each, and an unknown side SHALL NOT discard the other, except in a local variable that is a message destination. `String.valueOf(x)`, `x.trim()`, `x.strip()` and `x.intern()` SHALL have the value of `x`, and so SHALL `x.toString()` if `x` is a text.
 
 #### Scenario: Topic of a choice
 - **WHEN** a method sends to `f ? "orders" : "refunds"`

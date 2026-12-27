@@ -366,8 +366,13 @@ pub fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
 fn parse_choice(node: Node, source: &str) -> Result<Expr, ParseError> {
     let sides = named_operands(node).into_iter().skip(1);
     let sides = sides.filter(|side| side.kind() != "null_literal");
-    let vals = sides.map(|side| parse_expr(side, source));
-    let vals = vals.collect::<Result<_, _>>()?;
+    let mut vals = vec![];
+    for side in sides {
+        match parse_expr(side, source)? {
+            Expr::Joined { vals: nested } => vals.extend(nested),
+            value => vals.push(value),
+        }
+    }
     Ok(Expr::Joined { vals })
 }
 

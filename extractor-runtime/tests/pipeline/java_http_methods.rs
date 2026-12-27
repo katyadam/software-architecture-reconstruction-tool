@@ -42,6 +42,12 @@ fn known_method() {
     let put = "HttpMethod verb() { return HttpMethod.PUT; }";
     let branches = "HttpMethod m; if (x) { m = HttpMethod.PUT; } else { m = HttpMethod.GET; }";
     check(&[
+        (
+            "x ? HttpMethod.PUT : HttpMethod.PATCH",
+            "",
+            "",
+            &["PATCH", "PUT"],
+        ),
         ("m", "HttpMethod m = HttpMethod.PUT;", "", &["PUT"]),
         ("m", "var m = HttpMethod.PUT;", "", &["PUT"]),
         ("m", branches, "", &["GET", "PUT"]),
@@ -128,7 +134,6 @@ fn unknown_method_gives_no_call_unless_the_source_mentions_one() {
         ),
         ("getMethod", "", "", &["GET"]),
         ("HttpMethod.valueOf(q.getMethod())", "", "", &["GET"]),
-        ("x ? HttpMethod.PUT : HttpMethod.PATCH", "", "", &["PUT"]),
     ]);
 }
 

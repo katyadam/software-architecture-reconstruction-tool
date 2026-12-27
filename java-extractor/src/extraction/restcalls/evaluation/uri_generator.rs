@@ -116,7 +116,7 @@ fn text_of(part: &str) -> Option<Expr> {
 fn is_text(operand: &str, analysis: &AnalysisResult) -> bool {
     let known = analysis.final_env.get(operand);
     is_string_literal(operand)
-        || text_of(operand).is_some()
+        || text_of(operand).is_some_and(|text| !matches!(text, Expr::Joined { .. }))
         || known.is_some_and(|(datatype, value)| {
             datatype.as_deref() == Some("String") && !values_of(value).iter().all(|v| is_number(v))
         })

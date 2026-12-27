@@ -13,6 +13,8 @@ pub(super) fn as_concat(name: &str, receiver: Option<&Expr>, args: &[Expr]) -> O
     let is_static = matches!(object, Expr::Var(class) if class == "String");
     let text = match (name, args) {
         ("format", [Expr::Literal(format), args @ ..]) if is_static => pieces(format, args)?,
+        // `a + b` can be a number.
+        ("valueOf", [Expr::Concat(..)]) => return None,
         ("valueOf", [text]) if is_static => vec![text.clone()],
         ("trim" | "strip" | "intern", []) => vec![match object {
             Expr::Literal(text) => Expr::Literal(text.trim().to_string()),

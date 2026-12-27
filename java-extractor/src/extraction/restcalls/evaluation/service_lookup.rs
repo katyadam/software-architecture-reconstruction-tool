@@ -356,6 +356,7 @@ pub(crate) fn source(expr: &Expr) -> String {
         Expr::Call { name, args, .. } if name == CONCAT_CALL => {
             args.iter().map(source).collect::<Vec<_>>().join(" + ")
         }
+        Expr::Joined { vals } if vals.len() == 1 => source(&vals[0]),
         Expr::Joined { vals } => {
             let sides: Vec<_> = vals.iter().map(source).collect();
             format!("(true ? {})", sides.join(" : "))

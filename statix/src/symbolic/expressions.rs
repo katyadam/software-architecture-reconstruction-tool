@@ -2,7 +2,7 @@
 
 use models::ir::ast::Expr;
 
-use super::{SymbolicEvaluator, VarType, is_none, leaves, one_of};
+use super::{SymbolicEvaluator, VarType, is_none, leaves, one_of, values::joined};
 use crate::{env_lookup::has_name_hole, error::EvalError, visitor::Visitor};
 
 impl<'a> SymbolicEvaluator<'a> {
@@ -74,8 +74,8 @@ impl SymbolicEvaluator<'_> {
             self.visit_expr(side)
                 .map_or(side.clone(), |(_, value)| value)
         };
-        let vals = sides.iter().map(value).collect();
-        Expr::Joined { vals }
+        let values = sides.iter().map(value);
+        values.reduce(|a, b| joined(&a, &b)).unwrap_or_default()
     }
 
     /// Elements without a value stay empty.

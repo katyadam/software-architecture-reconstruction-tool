@@ -8,7 +8,9 @@ const MONEY: &str = r#"package p; class Money { public String toString() { retur
 /// Targets of `rest.getForObject(<url>, ..)` after the statements `before`.
 fn urls(before: &str, url: &str) -> Vec<String> {
     let client = format!(
-        "package p; class Client {{ RestTemplate rest; StringBuilder field = new StringBuilder(\"http://a\");
+        "package p; class Client {{ RestTemplate rest; Money owned; lib.Other other;
+        static final String BASE = \"http://a/i\"; String own() {{ return \"http://a/i\"; }}
+        StringBuilder field = new StringBuilder(\"http://a\");
         Object load(boolean f, UUID id, Money money, List<String> ids) {{
             {before} return rest.getForObject({url}, X.class); }}
         void fix(StringBuilder b) {{ b.insert(7, \"x\"); }} }}"
@@ -34,6 +36,8 @@ fn builder_that_grows_has_its_text() {
         r#"StringBuilder sb = new StringBuilder("http://beta/items");"#,
         r#"StringBuffer sb = new StringBuffer(64); sb.append("http://beta").append('/').append("items");"#,
         r#"var sb = new StringBuilder("http://beta"); sb = sb.append("/items");"#,
+        r#"var sb = new StringBuilder("http://").append("beta"); sb.append("/items");"#,
+        r#"var b = 1; var sb = new StringBuilder("http://beta/items"); new A() { public void x() { } };"#,
     ] {
         assert_eq!(urls(body, "sb.toString()"), ["http://beta/items"], "{body}");
         let url = format!("{body} String url = sb.toString();");
@@ -48,6 +52,7 @@ fn builder_that_can_change_has_no_text() {
     let new = r#"StringBuilder sb = new StringBuilder("http://decoy/items");"#;
     for change in [
         "fix(sb);",
+        r#"sb = new StringBuilder("http://decoy").append("/items"); fix(sb);"#,
         r#"sb.insert(7, "x");"#,
         "sb.reverse();",
         r#"StringBuilder b = sb; b.append("x");"#,
@@ -71,6 +76,30 @@ fn choice_has_both_values() {
     assert_eq!(urls("", r#""http://" + (f ? "a" : "b") + "/i""#), both);
     let local = r#"String url = f ? "http://a/i" : "http://b/i";"#;
     assert_eq!(urls(local, "url"), both);
+    assert_eq!(urls("", r#"f ? own() : "http://b/i""#), both);
+    assert_eq!(urls("", "f ? null : BASE"), ["http://a/i"]);
+    let foreign = urls("", r#"f ? other.toString() : "http://b/i""#);
+    assert!(!foreign.contains(&"7".to_string()), "{foreign:?}");
+}
+
+#[test]
+fn choices_in_a_row_stay_small() {
+    let line = r#"url = f ? url + "&a=1" : url;"#;
+    let body = format!(r#"String url = "http://a/i"; {}"#, line.repeat(40));
+    assert!(!urls(&body, "url").is_empty());
+}
+
+#[test]
+fn numbers_are_not_joined_as_text() {
+    for sum in ["String.valueOf(1 + 2)", "((f ? 1 : 2) + 3)"] {
+        let found = urls("", &format!(r#""http://a/" + {sum}"#));
+        assert!(found[0].starts_with("http://a/{"), "{sum}: {found:?}");
+    }
+    let found = urls(
+        r#"var sb = new StringBuilder("http://a/"); sb.append(1 + 2);"#,
+        "sb.toString()",
+    );
+    assert!(!found[0].contains("12"), "{found:?}");
 }
 
 #[test]
@@ -96,6 +125,11 @@ fn wrapped_topics() {
     ] {
         assert_eq!(topics("", topic), ["orders"], "{topic}");
     }
+    let all = ["orders", "refunds", "returns"];
+    assert_eq!(
+        topics("", r#"f ? "orders" : f ? "refunds" : "returns""#),
+        all
+    );
     let both = ["orders", "refunds"];
     assert_eq!(topics("", r#"f ? "orders" : "refunds""#), both);
     let local = r#"String topic = f ? "orders" : "refunds";"#;
@@ -108,6 +142,8 @@ fn to_string_of_the_type_of_the_receiver() {
         urls("", r#""http://a/" + id.toString()"#),
         ["http://a/{id.toString()}"]
     );
+    let own_field = r#""http://a/" + owned.toString()"#;
+    assert_eq!(urls("", own_field), ["http://a/7"]);
     let local = "String key = UUID.randomUUID().toString();";
     assert_eq!(urls(local, r#""http://a/" + key"#), ["http://a/{key}"]);
     assert_eq!(

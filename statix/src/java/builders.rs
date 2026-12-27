@@ -16,14 +16,23 @@ const CALL: &str = "method_invocation";
 /// The text of `new StringBuilder(..)` and of the call `node` on a builder; `None` for all else.
 pub(super) fn text_of(node: Node, source: &str) -> Option<Expr> {
     let arguments = named_operands(node.child_by_field_name("arguments")?);
-    let text = |n: &Node| parse_expr(*n, source).unwrap_or_default();
+    // Without a text in it, `a + b` can be a number.
+    let is_sum =
+        |n: &Node| n.kind() == "binary_expression" && !source[n.byte_range()].contains('"');
+    let text = |n: &Node| match is_sum(n) {
+        true => Expr::Empty,
+        false => parse_expr(*n, source).unwrap_or_default(),
+    };
     if node.kind() != CALL {
         is_builder(node, source).then_some(())?;
         // A capacity is no text.
         let written = arguments.first();
         let written = written.filter(|n| n.kind() != "decimal_integer_literal");
         let written = written.map_or(Expr::Literal(String::new()), text);
-        let holder = node.parent()?;
+        let mut holder = node.parent()?;
+        while field(holder, "name", source) == "append" {
+            holder = holder.parent()?;
+        }
         let is_open = ["name", "left"]
             .into_iter()
             .any(|side| only_grows(&field(holder, side, source), node, source) == Some(false));
@@ -55,12 +64,14 @@ pub(super) fn change(node: Node, source: &str) -> Option<Stmt> {
         _ => node,
     };
     let value = (call.kind() == CALL).then(|| text_of(call, source))??;
-    let mut root = call;
-    while let Some(object) = root.child_by_field_name("object") {
-        root = object;
-    }
-    let name = node_text(root, source).ok()?;
+    let name = node_text(root_of(call), source).ok()?;
     Some(Stmt::Assignment { name, value })
+}
+
+/// `sb` in `sb.append(..).append(..)`
+fn root_of(call: Node) -> Node {
+    let object = call.child_by_field_name("object");
+    object.map_or(call, root_of)
 }
 
 /// Whether the method around `node` only appends to its builder `name` and reads it; `None` if it
@@ -68,16 +79,21 @@ pub(super) fn change(node: Node, source: &str) -> Option<Stmt> {
 // ponytail: reads the whole method for each use; index the builders if a method has very many.
 fn only_grows(name: &str, node: Node, source: &str) -> Option<bool> {
     let around = std::iter::successors(Some(node), |n| n.parent());
-    let method = around.take_while(|n| n.kind() != "class_body").last()?;
+    let is_type = |n: &Node| matches!(n.kind(), "class_body" | "interface_body" | "enum_body");
+    let method = around.take_while(|n| !is_type(n)).last()?;
+    let in_class = |n| {
+        let mut around = std::iter::successors(Some(n), |n: &Node| n.parent());
+        around.find(|n| is_type(n) || *n == method) != Some(method)
+    };
     let (mut is_local, mut grows, mut is_changed) = (false, true, false);
     let mut pending = vec![method];
     while let Some(current) = pending.pop() {
-        // An inner class can change it at any time.
-        grows &= current.kind() != "class_body" || !source[current.byte_range()].contains(name);
         if current.kind() == "identifier" && node_text(current, source).is_ok_and(|t| t == name) {
             is_local |= is_declared(current, source);
-            // After a change inside of an expression, the variable has an old text.
-            let used = use_of(current, name, source).filter(|_| !is_changed);
+            // After a change inside of an expression, the variable has an old text, and an inner
+            // class can change it at any time.
+            let used = use_of(current, name, source);
+            let used = used.filter(|_| !is_changed && !in_class(current));
             grows &= used.is_some();
             is_changed = used == Some(true);
         }
@@ -90,6 +106,7 @@ fn only_grows(name: &str, node: Node, source: &str) -> Option<bool> {
 fn is_declared(name: Node, source: &str) -> bool {
     let parent = name.parent().filter(|p| is_at(*p, "name", name));
     let value = parent.and_then(|p| p.child_by_field_name("value"));
+    let value = value.map(root_of);
     let declared = [parent, parent.and_then(|p| p.parent()), value];
     let mut declared = declared.into_iter().flatten();
     declared.any(|n| is_builder(n, source))

@@ -11,6 +11,8 @@
 ## Known limits
 
 - `charAt`, `substring`, `String.valueOf(sb)` and passing the builder on, as in `println(sb)`, make its text unknown.
+- A capacity in a constant or a sum, `new StringBuilder(SIZE)`, is taken for text and leaves a hole or its number at the start.
+- `"orders-" + (f ? "eu" : "us")` as a destination stays unresolved.
 - Two choices in one message edge: only the first field is split.
 - A project class with a `toString()` whose object is held by a variable of a supertype gives no text. Two classes that both declare `public String toString()` share one entry, so only one of them is known.
 - `x.getUrl()` with `x` of a library type still takes the `getUrl()` of a project class.
