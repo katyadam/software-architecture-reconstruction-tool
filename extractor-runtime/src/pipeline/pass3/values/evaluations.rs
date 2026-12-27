@@ -27,6 +27,10 @@ const MAX_FOUND: usize = 64;
 /// What a function sees of each object that it can run on.
 type Seen = Rc<Vec<MadeObject>>;
 
+/// For how many places `names_at` keeps its results: each holds all names of a file, and most are
+/// asked for again soon.
+const MAX_RUNS: usize = 64;
+
 /// A file, the hash of a function in it and an offset there.
 type Place = (String, String, Option<u32>);
 
@@ -165,7 +169,11 @@ impl Evaluate for Evaluations<'_> {
             names: Rc::new(evaluation.names_at(function, offset, known)),
         };
         let names = run.names.clone();
-        self.runs.borrow_mut().entry(id).or_default().push(run);
+        let mut runs = self.runs.borrow_mut();
+        if runs.len() == MAX_RUNS {
+            runs.clear();
+        }
+        runs.entry(id).or_default().push(run);
         names
     }
 
