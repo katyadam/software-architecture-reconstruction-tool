@@ -1,6 +1,10 @@
-//! The calls of a function body in source order, with evaluated arguments.
+//! The calls of a function body in source order, with evaluated arguments. A call has one entry
+//! for each value that its arguments can have there.
 
-use std::collections::HashMap;
+mod branches;
+mod paths;
+
+use std::collections::{HashMap, HashSet};
 
 use models::{
     Argument, Assignment, AssignmentKey, CallStatement, Callable, Namespace, ParsedCallStatement,
@@ -13,11 +17,13 @@ use statix::{
 use tree_sitter::Node;
 
 use super::{
-    block_scopes::{declared, is_scope},
-    ir::{assignment_pairs, references_binding},
+    block_scopes::{assigned_pairs, declared, is_scope, takes_its_name},
+    ir::references_binding,
     shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{assigned_value, is_literal_node, source_bindings},
 };
+use branches::{assigning, branches, is_loop, leave};
+use paths::{Path, To, Values};
 
 /// The calls of `function`: a function, a method or a package variable with its value.
 pub(super) fn collect_call_statements(
@@ -31,8 +37,10 @@ pub(super) fn collect_call_statements(
         code,
         callable,
         function_span: Some(span(function)),
-        scope: source_bindings(assignments, &Scope::Global),
-        hidden: Vec::new(),
+        values: Values::new(source_bindings(assignments, &Scope::Global)),
+        assigning: assigning(function),
+        is_again: false,
+        first: call_statements.len(),
         found: call_statements,
     };
     // A stack, not recursion: function bodies nest deeply.
@@ -43,7 +51,14 @@ pub(super) fn collect_call_statements(
             Step::Assign(node, pairs) => calls.assign(node, pairs),
             Step::Call(node) => calls.call(node),
             Step::Send(node) => calls.send(node),
-            Step::Restore(before) => calls.restore(before),
+            Step::Leave(node) => calls.leave(node),
+            Step::Fork(node) => calls.values.fork(node.id()),
+            Step::BeginBranch => calls.values.begin_branch(),
+            Step::EndBranch(to) => calls.values.end_branch(to),
+            Step::Again(body) => calls.again(body, &mut pending),
+            Step::Done => calls.is_again = false,
+            Step::Join(is_exhaustive) => calls.values.join(is_exhaustive),
+            Step::Close => calls.values.close(),
         }
     }
 }
@@ -53,8 +68,19 @@ enum Step<'t> {
     Assign(Node<'t>, Vec<(String, Node<'t>)>),
     Call(Node<'t>),
     Send(Node<'t>),
-    /// The end of a block, with the number of names that were hidden before it.
-    Restore(usize),
+    /// The node can end the branch it is in.
+    Leave(Node<'t>),
+    Fork(Node<'t>),
+    BeginBranch,
+    EndBranch(To),
+    /// The next run of a loop with this body.
+    Again(Node<'t>),
+    /// The end of that run.
+    Done,
+    /// The end of the branches; does one of them always run?
+    Join(bool),
+    /// The end of a block.
+    Close,
 }
 
 /// The calls found so far, with the values that names have at this place.
@@ -62,9 +88,13 @@ struct Calls<'a> {
     code: &'a str,
     callable: &'a Callable,
     function_span: Option<SourceSpan>,
-    scope: HashMap<String, String>,
-    /// The values that names had before a block declared them again.
-    hidden: Vec<(String, Option<String>)>,
+    values: Values,
+    /// The statements whose branches assign variables.
+    assigning: HashSet<usize>,
+    /// In the second run of a loop.
+    is_again: bool,
+    /// Index of the first call of this function.
+    first: usize,
     found: &'a mut Vec<ParsedCallStatement>,
 }
 
@@ -75,24 +105,18 @@ impl<'a> Calls<'a> {
         'a: 't,
     {
         if is_scope(node) {
-            pending.push(Step::Restore(self.hidden.len()));
+            pending.push(Step::Close);
+            self.values.open();
         }
         match node.kind() {
             "parameter_declaration" if takes_its_name(node, self.code) => {}
             "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec" => {
-                let text = |name| node_text(name, self.code).to_string();
-                let pairs = match node.kind() {
-                    "var_spec" | "const_spec" => {
-                        let names = declared(node).into_iter();
-                        names.filter_map(|(n, v)| Some((text(n), v?))).collect()
-                    }
-                    _ => assignment_pairs(node, self.code),
-                };
+                let pairs = assigned_pairs(node, self.code);
                 pending.push(Step::Assign(node, pairs.clone()));
                 pending.extend(pairs.into_iter().rev().map(|(_, value)| Step::Visit(value)));
             }
             "call_expression" => {
-                pending.push(Step::Call(node));
+                pending.extend([Step::Leave(node), Step::Call(node)]);
                 if let Some(arguments) = node.child_by_field_name("arguments") {
                     visit_children(arguments, pending);
                 }
@@ -107,26 +131,57 @@ impl<'a> Calls<'a> {
                 self.declare(node);
                 self.range(node);
             }
+            "return_statement"
+            | "break_statement"
+            | "continue_statement"
+            | "fallthrough_statement" => {
+                pending.push(Step::Leave(node));
+                visit_children(node, pending);
+            }
             _ => {
                 self.declare(node);
                 if is_topic_writer(node, self.code) {
                     self.writer(node);
                 }
-                visit_children(node, pending);
+                match self.assigning.contains(&node.id()) {
+                    true => visit_branches(node, pending),
+                    false => visit_children(node, pending),
+                }
             }
+        }
+    }
+
+    fn leave(&mut self, node: Node) {
+        if self.values.has_forks()
+            && let Some(leave) = leave(node, self.code)
+        {
+            self.values.leave(leave.target, leave.to, leave.branching);
+        }
+    }
+
+    // ponytail: one more run, not for each loop in it, or nested loops double the time.
+    fn again<'t>(&mut self, body: Node<'t>, pending: &mut Vec<Step<'t>>) {
+        if !self.is_again && self.values.begin_next_run() {
+            self.is_again = true;
+            pending.extend([Step::Done, Step::EndBranch(To::NextBody), Step::Visit(body)]);
         }
     }
 
     fn assign(&mut self, node: Node, pairs: Vec<(String, Node)>) {
         for (name, value) in pairs {
-            let resolved = assigned_value(value, self.code, &self.scope);
             // Do not turn assignments such as `r.Body = wrap(r.Body)` into
             // recursive scope bindings. `:=` makes another variable.
             let is_new = node.kind() != "assignment_statement";
-            let is_text = is_new && unquote(&resolved).is_some();
-            if is_text || !references_binding(value, self.code, &name) {
-                let before = self.scope.insert(name.clone(), resolved);
-                self.hidden.extend(is_new.then_some((name, before)));
+            let is_own = references_binding(value, self.code, &name);
+            for path in self.values.paths_mut() {
+                let resolved = assigned_value(value, self.code, &path.scope);
+                if is_own && !(is_new && unquote(&resolved).is_some()) {
+                    continue;
+                }
+                match is_new {
+                    true => path.declare(name.clone(), resolved),
+                    false => drop(path.scope.insert(name.clone(), resolved)),
+                }
             }
         }
         self.declare(node);
@@ -134,20 +189,11 @@ impl<'a> Calls<'a> {
 
     /// Binds the names that `node` declares without a value to themselves, which hides others.
     fn declare(&mut self, node: Node) {
-        let names = declared(node).into_iter().filter(|(_, v)| v.is_none());
-        let names = names.map(|(name, _)| node_text(name, self.code).to_string());
-        for name in names {
-            let before = self.scope.insert(name.clone(), name.clone());
-            self.hidden.push((name, before));
-        }
-    }
-
-    fn restore(&mut self, before: usize) {
-        for (name, value) in self.hidden.drain(before..).rev() {
-            match value {
-                Some(value) => self.scope.insert(name, value),
-                None => self.scope.remove(&name),
-            };
+        for (name, _) in declared(node).into_iter().filter(|(_, v)| v.is_none()) {
+            let name = node_text(name, self.code);
+            for path in self.values.paths_mut() {
+                path.declare(name.to_string(), name.to_string());
+            }
         }
     }
 
@@ -159,9 +205,27 @@ impl<'a> Calls<'a> {
                 .filter(|child| child.kind() == "identifier")
                 .last()
         {
-            let name = node_text(variable, self.code).to_string();
-            let value = evaluate_expression_node(iterable, self.code, &self.scope);
-            self.scope.insert(name, value);
+            let name = node_text(variable, self.code);
+            for path in self.values.paths_mut() {
+                let value = evaluate_expression_node(iterable, self.code, &path.scope);
+                path.scope.insert(name.to_string(), value);
+            }
+        }
+    }
+
+    /// Adds the call that `make` gives for each path, the one of the latest path first.
+    fn add(&mut self, make: impl Fn(&Self, &HashMap<String, String>) -> ParsedCallStatement) {
+        let first = match self.is_again {
+            true => self.first,
+            false => self.found.len(),
+        };
+        for at in (0..self.values.paths().len()).rev() {
+            let Path { scope, .. } = &self.values.paths()[at];
+            let call = make(self, scope);
+            let is_same = |c: &ParsedCallStatement| c.call_span == call.call_span && *c == call;
+            if !self.found[first..].iter().any(is_same) {
+                self.found.push(call);
+            }
         }
     }
 
@@ -170,16 +234,16 @@ impl<'a> Calls<'a> {
             return;
         };
         let arguments = node.child_by_field_name("arguments");
-        self.found.push(ParsedCallStatement {
-            raw_arguments: raw_arguments(arguments, self.code),
-            literal_arguments: literal_arguments(arguments, self.code, &self.scope),
+        self.add(|calls, scope| ParsedCallStatement {
+            raw_arguments: raw_arguments(arguments, calls.code),
+            literal_arguments: literal_arguments(arguments, calls.code, scope),
             metadata: call_metadata(
-                node_text(function, self.code),
-                parse_arguments(arguments, self.code, &self.scope),
-                self.callable,
+                node_text(function, calls.code),
+                parse_arguments(arguments, calls.code, scope),
+                calls.callable,
             ),
             call_span: span(node),
-            function_span: self.function_span.clone(),
+            function_span: calls.function_span.clone(),
         });
     }
 
@@ -202,42 +266,49 @@ impl<'a> Calls<'a> {
 
     /// `node` as a call of `function` with one argument.
     fn call_with(&mut self, function: Node, argument: Node, node: Node) {
-        let value = Argument {
-            assigned_variable: "".to_string(),
-            value: evaluate_expression_node(argument, self.code, &self.scope),
-            datatype: None,
-        };
         let name = node_text(function, self.code);
-        self.found.push(ParsedCallStatement {
-            raw_arguments: vec![normalize_whitespace(node_text(argument, self.code))],
-            literal_arguments: vec![is_literal_node(argument, self.code, &self.scope)],
-            metadata: call_metadata(name, vec![value], self.callable),
-            call_span: span(node),
-            function_span: self.function_span.clone(),
+        self.add(|calls, scope| {
+            let value = Argument {
+                assigned_variable: "".to_string(),
+                value: evaluate_expression_node(argument, calls.code, scope),
+                datatype: None,
+            };
+            ParsedCallStatement {
+                raw_arguments: vec![normalize_whitespace(node_text(argument, calls.code))],
+                literal_arguments: vec![is_literal_node(argument, calls.code, scope)],
+                metadata: call_metadata(name, vec![value], calls.callable),
+                call_span: span(node),
+                function_span: calls.function_span.clone(),
+            }
         });
     }
-}
-
-/// `go func(url string) { .. }(url)`: the parameters keep the values from outside.
-fn takes_its_name(parameter: Node, code: &str) -> bool {
-    let literal = parameter.parent().and_then(|list| list.parent());
-    let call = literal.and_then(|literal| literal.parent());
-    let arguments = call.and_then(|call| call.child_by_field_name("arguments"));
-    let arguments = arguments.map_or(Vec::new(), operands);
-    let is_argument = |name| {
-        arguments
-            .iter()
-            .any(|a| node_text(*a, code) == node_text(name, code))
-    };
-    parameter.kind() == "parameter_declaration"
-        && declared(parameter)
-            .iter()
-            .any(|(name, _)| is_argument(*name))
 }
 
 fn visit_children<'t>(node: Node<'t>, pending: &mut Vec<Step<'t>>) {
     let children: Vec<Node> = node.named_children(&mut node.walk()).collect();
     pending.extend(children.into_iter().rev().map(Step::Visit));
+}
+
+/// The branches of `node` after its other children.
+fn visit_branches<'t>(node: Node<'t>, pending: &mut Vec<Step<'t>>) {
+    let Some(branches) = branches(node) else {
+        return visit_children(node, pending);
+    };
+    let mut steps: Vec<Step> = operands(node)
+        .into_iter()
+        .filter(|child| !branches.bodies.contains(child))
+        .map(Step::Visit)
+        .collect();
+    steps.push(Step::Fork(node));
+    for body in branches.bodies {
+        steps.extend([Step::BeginBranch, Step::Visit(body)]);
+        match is_loop(node) {
+            true => steps.extend([Step::EndBranch(To::NextBody), Step::Again(body)]),
+            false => steps.push(Step::EndBranch(To::Behind)),
+        }
+    }
+    steps.push(Step::Join(branches.is_exhaustive));
+    pending.extend(steps.into_iter().rev());
 }
 
 fn span(node: Node) -> SourceSpan {
