@@ -8,7 +8,7 @@ use models::{CallStatement, Callable};
 
 use crate::extraction::calls::targets::{Callers, passed_arguments};
 use crate::extraction::constants::declaration;
-use crate::extraction::type_imports;
+use crate::extraction::{injected_beans::bean_edges, type_imports};
 use crate::parsing::calls::split_receiver_and_name;
 
 /// Headers are `Response doPreserve(String url)`: the neutral simple name fits.
@@ -76,6 +76,8 @@ impl LanguageRules for JavaRules {
     }
 
     fn import_edges(&self, files: &[&TypedFileRecord], _project: &ProjectFiles) -> Vec<ImportEdge> {
-        type_imports::import_edges(files)
+        let mut edges = type_imports::import_edges(files);
+        edges.extend(bean_edges(files));
+        edges
     }
 }
