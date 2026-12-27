@@ -1,3 +1,5 @@
+use models::{Namespace, ParsedCallable};
+
 use crate::callables::CallableLookup;
 use crate::{matcher::find_closest_callable_impl, symbolic::VarType};
 
@@ -22,6 +24,15 @@ impl crate::matcher::CallableMatcher for JavaCallableMatcher {
 
     fn keeps_partial_values(&self) -> bool {
         true
+    }
+
+    /// Every object has these methods, so the name says nothing about the class.
+    fn can_run(&self, name: &str, receiver: &VarType, callee: &ParsedCallable) -> bool {
+        let (Namespace::Class(class) | Namespace::Module(class)) = &callee.metadata.namespace;
+        !matches!(name, "toString" | "hashCode" | "equals" | "clone")
+            || receiver
+                .as_deref()
+                .is_some_and(|receiver| simple_name(receiver) == simple_name(class))
     }
 
     fn clone_box(&self) -> Box<dyn crate::matcher::CallableMatcher> {

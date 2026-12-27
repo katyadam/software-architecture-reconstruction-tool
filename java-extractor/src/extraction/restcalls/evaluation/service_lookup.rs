@@ -38,7 +38,7 @@ const SELECTORS: &[&str] = &[
 ];
 
 /// Source name for a value nothing is known about; no Java name starts like this by convention.
-const UNKNOWN: &str = "$value";
+pub(crate) const UNKNOWN: &str = "$value";
 
 /// Rewrites the lookups and constants of one method.
 pub(in crate::extraction) struct ServiceLookups<'a> {
@@ -182,6 +182,9 @@ impl<'a> ServiceLookups<'a> {
                     args: args.iter().map(|arg| self.rewrite(arg)).collect(),
                 }
             }
+            Expr::Joined { vals } => Expr::Joined {
+                vals: vals.iter().map(|side| self.rewrite(side)).collect(),
+            },
             other => other.clone(),
         }
     }
@@ -336,7 +339,7 @@ fn uri_property(name: &str, uri: Expr) -> Expr {
 }
 
 /// A call that is still one is better known by its own text.
-fn has_source(expr: &Expr) -> bool {
+pub(crate) fn has_source(expr: &Expr) -> bool {
     match expr {
         Expr::Call { name, .. } => name == CONCAT_CALL,
         other => *other != Expr::Empty,
@@ -344,7 +347,7 @@ fn has_source(expr: &Expr) -> bool {
 }
 
 /// Java text of a rewritten operand.
-fn source(expr: &Expr) -> String {
+pub(crate) fn source(expr: &Expr) -> String {
     match expr {
         Expr::Literal(text) => format!("\"{text}\""),
         Expr::Var(name) => name.clone(),
@@ -352,6 +355,10 @@ fn source(expr: &Expr) -> String {
         Expr::Concat(left, right) => format!("{} + {}", source(left), source(right)),
         Expr::Call { name, args, .. } if name == CONCAT_CALL => {
             args.iter().map(source).collect::<Vec<_>>().join(" + ")
+        }
+        Expr::Joined { vals } => {
+            let sides: Vec<_> = vals.iter().map(source).collect();
+            format!("(true ? {})", sides.join(" : "))
         }
         _ => UNKNOWN.to_string(),
     }

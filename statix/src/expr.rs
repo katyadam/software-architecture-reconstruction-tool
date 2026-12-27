@@ -14,6 +14,14 @@ pub fn concat_call(args: Vec<Expr>) -> Expr {
     }
 }
 
+/// Is `expr` made of texts: a literal, a concatenation or a choice?
+pub fn is_text(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { name, .. } => name == CONCAT_CALL,
+        expr => matches!(expr, Expr::Literal(_) | Expr::Joined { .. }),
+    }
+}
+
 /// Classify a parameter's default value as a simple literal or a complex expression.
 ///
 /// Simple defaults (quoted strings, integers, floats, `True`/`False`/`None`) are

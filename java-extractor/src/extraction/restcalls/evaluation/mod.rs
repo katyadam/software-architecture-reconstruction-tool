@@ -1,4 +1,4 @@
-pub(in crate::extraction) mod service_lookup;
+pub(crate) mod service_lookup;
 pub mod spring;
 pub mod strategy;
 pub mod uri_generator;

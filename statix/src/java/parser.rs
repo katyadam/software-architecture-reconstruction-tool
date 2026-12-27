@@ -10,6 +10,7 @@ use crate::{
     error::ParseError,
     java::{
         blocks::{has_break, parse_nested, unknown},
+        builders,
         string_calls::as_concat,
     },
     util::{named_operands, node_field_text, node_text, site},
@@ -122,6 +123,7 @@ pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseEr
 /// each level of nested blocks needs its stack frame.
 pub(super) fn parse_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
     let mut stmts = vec![site(node, SiteKind::Statement)];
+    stmts.extend(builders::append(node, source));
     stmts.extend(match node.kind() {
         "return_statement" | "assignment_expression" | "local_variable_declaration" => {
             parse_value_stmt(node, source)?
@@ -275,17 +277,21 @@ fn first_operand(node: Node) -> Option<Node> {
 }
 
 /// What is in the parentheses or the cast `node` and has its value. A cast to a primitive type
-/// can change it: `(char) 47`. Without its parentheses a choice would not read as one operand.
-pub fn wrapped_operand(node: Node) -> Option<Node> {
+/// can change it: `(char) 47`.
+fn inner_operand(node: Node) -> Option<Node> {
     let datatype = node.child_by_field_name("type").map(|t| t.kind());
-    let inner = match node.kind() {
+    match node.kind() {
         "parenthesized_expression" => first_operand(node),
         "cast_expression" if !matches!(datatype, Some("integral_type" | "floating_point_type")) => {
             node.child_by_field_name("value")
         }
         _ => None,
-    };
-    inner.filter(|n| !matches!(n.kind(), "ternary_expression" | "switch_expression"))
+    }
+}
+
+/// [`inner_operand`], but not of a choice: without its parentheses it would not read as one operand.
+pub fn wrapped_operand(node: Node) -> Option<Node> {
+    inner_operand(node).filter(|n| !matches!(n.kind(), "ternary_expression" | "switch_expression"))
 }
 
 /// A receiver or an argument: `this` and `this.host` keep their name.
@@ -307,8 +313,8 @@ fn parse_field_access(node: Node, source: &str) -> Result<Expr, ParseError> {
     })
 }
 
-fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
-    if let Some(inner) = wrapped_operand(node) {
+pub fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
+    if let Some(inner) = inner_operand(node) {
         return parse_expr(inner, source);
     }
     match node.kind() {
@@ -349,12 +355,26 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         }
 
         "method_invocation" => parse_call(node, source),
+        "object_creation_expression" => Ok(builders::text_of(node, source).unwrap_or_default()),
+        "ternary_expression" => parse_choice(node, source),
 
         _ => Ok(Expr::Empty),
     }
 }
 
+/// `a ? b : c`: each of both is possible.
+fn parse_choice(node: Node, source: &str) -> Result<Expr, ParseError> {
+    let sides = named_operands(node).into_iter().skip(1);
+    let sides = sides.filter(|side| side.kind() != "null_literal");
+    let vals = sides.map(|side| parse_expr(side, source));
+    let vals = vals.collect::<Result<_, _>>()?;
+    Ok(Expr::Joined { vals })
+}
+
 fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
+    if let Some(text) = builders::text_of(node, source) {
+        return Ok(text);
+    }
     let name = node_field_text(node, "name", source)?;
     let receiver = node
         .child_by_field_name("object")

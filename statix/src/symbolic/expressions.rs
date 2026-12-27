@@ -68,6 +68,16 @@ impl SymbolicEvaluator<'_> {
             .unwrap_or_default()
     }
 
+    /// The value of each of `sides`; a name not in the environment stays.
+    pub(super) fn visit_choice(&mut self, sides: &[Expr]) -> Expr {
+        let value = |side| {
+            self.visit_expr(side)
+                .map_or(side.clone(), |(_, value)| value)
+        };
+        let vals = sides.iter().map(value).collect();
+        Expr::Joined { vals }
+    }
+
     /// Elements without a value stay empty.
     pub(super) fn visit_tuple(&mut self, elements: &[(String, Expr)]) -> Expr {
         let fields = elements
