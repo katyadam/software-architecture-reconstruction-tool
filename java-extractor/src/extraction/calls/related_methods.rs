@@ -9,7 +9,10 @@ use super::{
     object_types::declared_type,
     targets::{Call, Method, Targets, class_of, last_part, own_type},
 };
-use crate::extraction::{type_imports::resolve, type_names::explicit_import};
+use crate::extraction::{
+    type_imports::resolve,
+    type_names::{enclosing, explicit_import},
+};
 
 /// Simple name of a type -> those of the types that it extends or implements.
 pub(super) type Parents<'a> = HashMap<&'a str, Vec<&'a str>>;
@@ -48,6 +51,33 @@ impl<'a> Targets<'a> {
         Some(related.collect())
     }
 
+    /// Is the class of `method` the only one with its simple name?
+    pub fn is_only_type(&self, method: &Method) -> bool {
+        let class = class_of(&method.1.metadata);
+        let named = self
+            .index
+            .iter()
+            .filter(|(path, _)| last_part(path) == class);
+        named.map(|(_, files)| files.len()).sum::<usize>() == 1
+    }
+
+    /// The only method that fits `call` in the class around `caller`.
+    pub fn own_method(&self, call: &Call, caller: &Callable) -> Option<Method<'a>> {
+        let mut own = self
+            .by_name
+            .get(call.name)?
+            .iter()
+            .filter(|(file, method)| {
+                file.file_path == caller.file_path
+                    && class_of(&method.metadata) == class_of(caller)
+                    && method.metadata.parameters.len() == call.arguments.len()
+            });
+        let is_sure = !self.in_anonymous.contains(call.name);
+        own.next()
+            .filter(|_| is_sure && own.next().is_none())
+            .copied()
+    }
+
     /// Simple names of the types that have the method; `None` if they are not sure.
     fn types_of(
         &self,
@@ -74,10 +104,9 @@ impl<'a> Targets<'a> {
         let is_known = !is_type && raw == "String"
             || resolve(raw, file, &self.index).is_some()
             || match explicit_import(raw, &file.imports) {
-                // Not a constant of a type of the project.
+                // Not a field of a type of the project.
                 Some(path) => {
-                    let owner = path.rsplit_once('.').map(|(owner, _)| owner);
-                    !is_type || !owner.is_some_and(|owner| self.index.contains_key(owner))
+                    !is_type || !enclosing(&path).any(|owner| self.index.contains_key(owner))
                 }
                 None => !is_type && raw.contains('.'),
             };

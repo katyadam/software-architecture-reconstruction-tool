@@ -45,7 +45,8 @@ pub fn build_project_global_callables(
         for pc in &file.callables {
             let mangled = mangle_callable_name(&pc.metadata.name, file.language);
             let known = merged.entry(mangled).or_insert_with(|| pc.clone());
-            if !has_body(known) && has_body(pc) {
+            let is_test = |c: &ParsedCallable| file.language.is_test_path(&c.metadata.file_path);
+            if !has_body(known) && has_body(pc) && (is_test(known) || !is_test(pc)) {
                 *known = pc.clone();
             }
         }

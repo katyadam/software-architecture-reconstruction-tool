@@ -181,6 +181,8 @@ impl<'a> Targets<'a> {
             // A method does not tell which of two types of that name it is in.
             [method, ..] if paths_of(&method.1.metadata, file).count() != 1 => Err(Unsure),
             [method] => Ok(Some(*method)),
+            // `URI.create(text)` stands as `text` in the arguments.
+            _ if methods.iter().any(|(_, m)| takes_uri(&m.metadata)) => Err(Unsure),
             // Java takes the one with exactly these types.
             _ => {
                 let is_exact = |(_, m): &&Method| {
@@ -373,4 +375,9 @@ pub(crate) fn last_part(path: &str) -> &str {
 pub(crate) fn simple_name(header: &str) -> &str {
     let before = header.split('(').next().unwrap_or(header);
     before.split_whitespace().next_back().unwrap_or(before)
+}
+
+fn takes_uri(method: &Callable) -> bool {
+    let mut types = method.parameters.iter().map(|p| p.datatype.as_deref());
+    types.any(|datatype| matches!(datatype, Some("URI" | "URL")))
 }

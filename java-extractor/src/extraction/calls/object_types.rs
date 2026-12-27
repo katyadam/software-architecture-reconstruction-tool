@@ -2,9 +2,11 @@
 
 use models::{
     AssignmentKey, Callable, Scope,
-    ir::{ast::Expr, project::TypedFileRecord},
+    ir::{
+        ast::{Expr, Stmt},
+        project::TypedFileRecord,
+    },
 };
-use statix::expr::CONCAT_CALL;
 
 use super::{targets::class_of, type_inference::find_invoked_type};
 
@@ -25,10 +27,42 @@ pub(super) fn declared_type(
         let class = Some(class_of(caller).to_string());
         return Some(find_invoked_type(name, &None, &class, &file.assignments));
     }
+    // The assignments know only the first of two variables of that name.
+    let mut methods = file.callables.iter();
+    let method = methods.find(|m| m.metadata.hash == caller.hash)?;
+    let mut types = Vec::new();
+    declared_types(name, &method.ast.statements, &mut types);
+    if types.windows(2).any(|pair| pair[0] != pair[1]) {
+        return None;
+    }
     let written = find_invoked_type(name, &Some(caller.name.clone()), &None, &file.assignments)?;
     match written.as_str() {
         "var" => made_type(name, caller, file).map(Some),
         _ => Some(Some(written)),
+    }
+}
+
+fn declared_types<'s>(variable: &str, stmts: &'s [Stmt], found: &mut Vec<&'s Option<String>>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Declaration { name, dtype, .. } if name == variable => found.push(dtype),
+            Stmt::If {
+                then_branch: first,
+                else_branch,
+                ..
+            } => {
+                declared_types(variable, first, found);
+                declared_types(variable, else_branch.as_deref().unwrap_or_default(), found);
+            }
+            Stmt::TryCatch {
+                try_branch,
+                catch_branch,
+            } => {
+                declared_types(variable, try_branch, found);
+                declared_types(variable, catch_branch, found);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -39,9 +73,14 @@ fn made_type(name: &str, caller: &Callable, file: &TypedFileRecord) -> Option<St
         variable_name: name.to_string(),
     };
     let value = file.assignments.get(&key)?.value.trim();
-    // An anonymous class can have the called method itself.
-    let made = value.strip_prefix("new ").filter(|v| !v.ends_with('}'))?;
-    Some(made.split('(').next()?.trim().to_string())
+    let (made, arguments) = value.strip_prefix("new ")?.split_once('(')?;
+    // Not `new T().build()`, nor an anonymous class, which can have the called method itself.
+    let mut depth = 1;
+    let end = arguments.find(|c| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        depth == 0
+    })?;
+    (end + 1 == arguments.len()).then(|| made.trim().to_string())
 }
 
 /// The type of an argument, if it is sure. A literal has lost its quotes, so `5` can be a text.
@@ -58,7 +97,6 @@ pub(super) fn argument_type(
         Expr::Concat(left, right) => [left, right]
             .iter()
             .any(|side| argument_type(side, caller, file).as_deref() == Some("String")),
-        Expr::Call { name, .. } => name == CONCAT_CALL,
         Expr::Var(name) => return declared_type(name, caller, file)?,
         _ => false,
     };

@@ -287,10 +287,17 @@ impl<'t, 'a> Binder<'t, 'a> {
         if let Some(target) = self.targets.target(&call, caller.method) {
             return Some(Some(target));
         }
-        match self.targets.related(&call, caller.method)?[..] {
-            [] => Some(None),
-            [only] if !self.exact => Some(Some(only)),
-            _ => None,
+        let related = self.targets.related(&call, caller.method);
+        match related.as_deref() {
+            Some([]) => Some(None),
+            Some([only]) if !self.exact && self.targets.is_only_type(only) => Some(Some(*only)),
+            _ if self.exact
+                || receiver.is_some_and(|object| *object != Expr::Var("this".into())) =>
+            {
+                None
+            }
+            // Of this class, although a subclass can replace it.
+            _ => self.targets.own_method(&call, caller.method).map(Some),
         }
     }
 }
