@@ -69,7 +69,7 @@ pub fn plan(
             metrics.of(r.protocol).receivers += 1;
             by_protocol.entry(r.protocol).or_default().push(r);
         }
-        let services = Services::new(config);
+        let services = Services::new(config).with_hosts(attribution.hosts());
         let ctx = Ctx {
             by_protocol,
             topology: &points.topology,

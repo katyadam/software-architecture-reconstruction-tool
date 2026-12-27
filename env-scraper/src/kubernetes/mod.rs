@@ -1,7 +1,7 @@
 //! Env values of the configured services, from the Kubernetes manifests of a project.
 
 mod manifests;
-mod owner;
+pub(crate) mod owner;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use models::configuration::ServiceDescription;
 
-use crate::discovery;
+use crate::parsers::SourceKind;
+use crate::{discovery, host_names};
 use manifests::{Container, EnvSource, Kustomization, Manifests};
 use owner::ServiceKeys;
 
@@ -39,11 +40,14 @@ pub struct Deployment {
     services: Vec<ServiceEnv>,
     /// Path of the project, with `/` between and none at the end.
     root: String,
+    /// Host name -> the one service it stands for.
+    hosts: BTreeMap<String, String>,
 }
 
 impl Deployment {
     pub fn read(root: &Path, services: &[ServiceDescription]) -> Self {
         let mut manifests = Manifests::default();
+        let mut blocks = vec![];
         for path in discovery::files(root, discovery::DEFAULT_MAX_DEPTH) {
             let yaml = path.file_name().is_some_and(|name| name == "Kustomization")
                 || matches!(
@@ -56,13 +60,22 @@ impl Deployment {
                 && let Ok(text) = std::fs::read_to_string(&path)
             {
                 manifests.read(path.strip_prefix(root).unwrap_or(&path), &text);
+                if discovery::classify(&path) == Some(SourceKind::DockerCompose) {
+                    blocks.extend(host_names::blocks(&path, &text));
+                }
             }
         }
         let root = root.to_string_lossy().replace('\\', "/");
-        Self {
+        let mut deployment = Self {
             root: root.trim_end_matches('/').to_string(),
             ..Self::of(&manifests, services)
-        }
+        };
+        deployment.hosts = host_names::owners(&blocks, services, &deployment);
+        deployment
+    }
+
+    pub fn hosts(&self) -> &BTreeMap<String, String> {
+        &self.hosts
     }
 
     fn of(manifests: &Manifests, services: &[ServiceDescription]) -> Self {
