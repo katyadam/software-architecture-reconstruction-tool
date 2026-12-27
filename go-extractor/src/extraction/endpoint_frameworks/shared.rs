@@ -5,7 +5,7 @@ use statix::strings::normalize_whitespace;
 use tree_sitter::Node;
 
 use super::ExtractParams;
-use super::receivers::{declared_origin, is_hidden, is_seen};
+use super::receivers::{declared_origin, is_hidden};
 use crate::extraction::shared::{infer_http_method_from_name, node_text, operands};
 
 pub(crate) const ROUTER_CONSTRUCTORS: &[&str] = &[
@@ -241,7 +241,7 @@ fn is_router_origin<'a>(
     };
     let base_origin = assignments
         .values()
-        .find(|assignment| assignment.variable_name == base && !assignment.value.is_empty())
+        .find(|assignment| assignment.variable_name == base)
         .map_or(base, |assignment| assignment.value.as_str());
     is_router_origin(base_origin, assignments, imports, seen)
 }
@@ -251,17 +251,16 @@ fn receiver_origin<'a>(
     code: &'a str,
     assignments: &'a HashMap<AssignmentKey, Assignment>,
 ) -> Option<&'a str> {
-    let node = function_node.child_by_field_name("operand")?;
-    if let Some(router) = declared_origin(node, code, assignments) {
+    let receiver = function_node.child_by_field_name("operand")?;
+    if let Some(router) = declared_origin(receiver, code, assignments) {
         return Some(router);
     }
-    let receiver = node_text(node, code).trim();
+    let receiver = node_text(receiver, code).trim();
     let mut values = assignments
-        .iter()
-        .filter(|(key, _)| key.variable_name == receiver && is_seen(node, code, &key.scope))
+        .values()
         // Empty value: bare `var x T` declaration, not a competing origin.
-        .filter(|(_, assignment)| !assignment.value.is_empty())
-        .map(|(_, assignment)| assignment.value.as_str());
+        .filter(|assignment| assignment.variable_name == receiver && !assignment.value.is_empty())
+        .map(|assignment| assignment.value.as_str());
     let first = values.next().unwrap_or(receiver);
     if values.any(|value| value != first) {
         return None;

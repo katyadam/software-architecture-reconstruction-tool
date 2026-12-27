@@ -70,7 +70,7 @@ impl EndpointIdentificationStrategy for ServeMuxHandleFuncStrategy {
         let handler = normalized_handler(arguments[1], params.code);
         let (method, pattern) = split_method_and_path(&resolved).unwrap_or_else(|| {
             // Any method: one, as `Handle` has. The code of a closure is no name.
-            let is_closure = arguments[1].kind() == "func_literal";
+            let is_closure = handler.contains("func(");
             let name = if is_closure { "" } else { &handler };
             (infer_method_from_handler(name), resolved.clone())
         });
@@ -78,7 +78,9 @@ impl EndpointIdentificationStrategy for ServeMuxHandleFuncStrategy {
         let is_literal = arguments[0].kind().ends_with("string_literal");
         let start = pattern.find('/').filter(|_| is_literal);
         let path = pattern[start.unwrap_or(0)..].to_string();
-        if pattern == resolved && !looks_like_http_path(&path) {
+        if pattern == resolved
+            && (!looks_like_http_path(&path) || path != pattern && pattern.contains(' '))
+        {
             return None;
         }
         Some(EndpointMatch {

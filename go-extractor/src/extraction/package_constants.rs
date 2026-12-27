@@ -55,10 +55,10 @@ pub(super) fn resolve(files: &mut [TypedFileRecord]) {
         .iter()
         .map(|s| changed_variables::of_file(&files[s.index], s, &changed))
         .collect();
-    let typed = package_routers::typed(files, &sources);
+    let routers = package_routers::of_sources(files, &sources);
     let mut known = vec![OuterNames::new(); sources.len()];
     for _ in 0..MAX_ROUNDS {
-        let packages = declarations(files, &sources, (&known, &typed), &changed);
+        let packages = declarations(files, &sources, (&known, &routers), &changed);
         let updates: Vec<(usize, OuterNames, TypedFileRecord)> = sources
             .par_iter()
             .enumerate()
@@ -165,11 +165,11 @@ fn words(text: &str) -> HashSet<&str> {
 fn declarations<'a>(
     files: &[TypedFileRecord],
     sources: &'a [Source],
-    (known, typed): (&[OuterNames], &[OuterNames]),
+    (known, routers): (&[OuterNames], &[OuterNames]),
     changed: &HashSet<(PathBuf, String)>,
 ) -> BTreeMap<PackageKey<'a>, Declared> {
     let mut packages: BTreeMap<PackageKey, Declared> = BTreeMap::new();
-    for ((source, outer), typed) in sources.iter().zip(known).zip(typed) {
+    for ((source, outer), routers) in sources.iter().zip(known).zip(routers) {
         let file = &files[source.index];
         let variables = file.declared_types.constants.get(PACKAGE_VARIABLES);
         let key = (
@@ -178,7 +178,7 @@ fn declarations<'a>(
             source.is_test,
         );
         let declared = packages.entry(key).or_default();
-        for (key, router) in typed {
+        for (key, router) in routers {
             declared.insert(key.clone(), Some(router.clone()));
         }
         for (key, assignment) in &file.assignments {
@@ -187,11 +187,8 @@ fn declarations<'a>(
             if key.scope != Scope::Global || outer.contains_key(name) || name.contains('.') {
                 continue;
             }
-            let written = variables.and_then(|v| v.get(name));
-            let is_router = written.is_some() && package_routers::makes_router(&assignment.value);
-            let value = (is_text(assignment) || is_router).then_some(assignment);
-            if written.is_some()
-                && !is_router
+            let value = is_text(assignment).then_some(assignment);
+            if variables.is_some_and(|v| v.contains_key(name))
                 && changed.contains(&(source.dir.clone(), name.clone()))
             {
                 continue;
@@ -236,10 +233,10 @@ fn outer_names(
 ) -> OuterNames {
     let mut names = HashMap::new();
     // The routers that the groups found so far are made from.
-    let parent = |a: &'_ Assignment| Some(a.value.split_once(".Group(")?.0.to_string());
-    let parents: Vec<_> = known.values().filter_map(parent).collect();
+    let parents = known.values().filter_map(|a| a.value.split_once(".Group("));
+    let parents: Vec<_> = parents.map(|(parent, _)| parent).collect();
     let mut add = |name: String, key: String, value: &Option<Assignment>| {
-        if words.contains(name.as_str()) || parents.contains(&name) {
+        if words.contains(name.as_str()) || parents.contains(&name.as_str()) {
             let kept = names.entry(key).or_insert_with(|| value.clone());
             if kept != value {
                 *kept = None;
@@ -251,8 +248,7 @@ fn outer_names(
             .iter()
             .filter(|((d, package, test), _)| d == dir && *package != MAIN && !test);
         for (name, value) in of_dir.flat_map(|(_, declared)| declared) {
-            // `conf.Router` is not followed.
-            if !value.as_ref().is_none_or(is_text) || !name.starts_with(char::is_uppercase) {
+            if !name.starts_with(char::is_uppercase) {
                 continue;
             }
             match alias {
@@ -275,8 +271,8 @@ fn outer_names(
             add(name.to_string(), key.clone(), value);
         }
     }
-    let names = names.into_iter();
-    names.filter_map(|(k, v)| Some((k, v?))).collect()
+    let known = names.into_iter();
+    known.filter_map(|(k, v)| Some((k, v?))).collect()
 }
 
 fn declares(file: &TypedFileRecord, name: &str) -> bool {

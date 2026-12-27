@@ -49,7 +49,7 @@ The system SHALL extract `HandleFunc(pattern, handler)` of `net/http` when the p
 - **THEN** no endpoint is reported
 
 ### Requirement: Go routers of a package are known in all its files
-The system SHALL extract routes on a router in a struct field or in a package variable, in every file of the package, with the prefix of its group if it is known. It SHALL NOT report a route on a field that has another type in another struct of the package, on a field behind a value of another package, or on a field with the type of a group.
+The system SHALL extract routes on a router in a struct field or in a package variable, in every file of the package, with the prefix of its group if it is known. It SHALL NOT report a route on a field that has another type in another struct of the package, on a field behind a value of another package, on a field with the type of a group, or on a package variable of another file whose group has no plain prefix.
 
 #### Scenario: Router in a struct field
 - **WHEN** a package has `type S struct{ router chi.Router }`, and another file has `func (s *S) routes() { s.router.Get("/items", h) }`
@@ -63,8 +63,8 @@ The system SHALL extract routes on a router in a struct field or in a package va
 - **WHEN** a function `load(api *Cache)` of that package calls `api.GET("/items", h)`
 - **THEN** no endpoint is reported
 
-### Requirement: A name that hides a Go router is no router
-The system SHALL NOT extract a route on a name that a loop, a case, a type switch or a struct literal in an inner block gives to another value than the router.
+### Requirement: A name that hides a Go router parameter is no router
+The system SHALL NOT extract a route on the name of a router parameter that a `range` loop, a case, a type switch or a struct literal in an inner block gives to another value than a router.
 
 #### Scenario: Loop variable with the name of the router
 - **WHEN** a Go file has `func routes(r chi.Router) { for _, r := range xs { r.Get("/items", h) } }`

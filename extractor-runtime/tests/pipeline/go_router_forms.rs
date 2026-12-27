@@ -49,6 +49,11 @@ fn handle_func_without_method() {
     // What a closure calls is not its name.
     let closure = "func(w http.ResponseWriter, r *http.Request) { s.Create(w) }";
     assert_eq!(main("\"/items\"", closure), ["GET /items"]);
+    assert_eq!(
+        main("\"/items\"", &format!("logged({closure})")),
+        ["GET /items"]
+    );
+    assert!(main("\"CONNECT /items\"", "list").is_empty());
     assert_eq!(main("\"PUT /items\"", "save"), ["PUT /items"]);
     assert_eq!(main("\"shop.example.com/items\"", "list"), ["GET /items"]);
     assert!(main("cfg.Path", "list").is_empty());
@@ -81,6 +86,7 @@ fn router_in_a_struct_field() {
     let gin_group = "func (s *S) routes() { s.router.GET(\"/items\", h) }";
     let route = "func (s *S) routes() {\n\ts.router.Route(\"/shop\", func(r chi.Router) { r.Get(\"/items\", h) })\n}";
     let other = "type T struct{ router *Cache }";
+    let pointer = "func load() {\n\ts := &cache.Client{}\n\ts.router.Get(\"/items\", h)\n}";
     let foreign = "func load(s cache.Client) { s.router.Get(\"/items\", h) }";
     check(&[
         (&[server, get], &["GET /items"]),
@@ -89,6 +95,7 @@ fn router_in_a_struct_field() {
         (&[group, gin_group], &[]),
         (&[server, get, other], &[]),
         (&[server, foreign], &[]),
+        (&[server, pointer], &[]),
     ]);
 }
 
@@ -98,12 +105,19 @@ fn router_in_a_package_variable_of_another_file() {
     let get = "func routes() { api.GET(\"/items\", h) }";
     let hidden = "func load(api *Cache) { api.GET(\"/items\", h) }";
     let typed = "var api *gin.Engine\n\nfunc main() { api = gin.New() }";
+    let chained = "var e = gin.Default()\n\nvar api = e.Group(\"/shop\").Group(\"/v1\")";
+    let circle = "var api = e.Group(\"/a\")\n\nvar e = api.Group(\"/b\")";
+    let other = format!("func load() {{\n\tapi := cache.New()\n\tuse(api)\n}}\n\n{get}");
     let cache = "var api = cache.New()";
     check(&[
         (&[shop, get], &["GET /shop/items"]),
         (&[typed, get], &["GET /items"]),
         (&[shop, hidden], &[]),
         (&[cache, get], &[]),
+        (&[shop, &other], &["GET /shop/items"]),
+        // Their prefix is not known.
+        (&[chained, get], &[]),
+        (&[circle, get], &[]),
     ]);
 }
 
@@ -118,6 +132,7 @@ fn name_of_a_block_hides_the_router() {
     let routers =
         routes("for _, r := range []chi.Router{r, r.With(auth)} {\n\t\tr.Get(\"/items\", h)\n\t}");
     let after = routes("for _, r := range xs {\n\t\tuse(r)\n\t}\n\tr.Get(\"/items\", h)");
+    let mux = "func routes(m *http.ServeMux) {\n\tswitch m := v.(type) {\n\tcase *http.ServeMux:\n\t\tm.HandleFunc(\"GET /items\", h)\n\t}\n}";
     check(&[
         (&[&range], &[]),
         (&[&switch], &[]),
@@ -125,6 +140,7 @@ fn name_of_a_block_hides_the_router() {
         (&[&case], &["GET /items"]),
         (&[&with], &["GET /items"]),
         (&[&routers], &["GET /items"]),
+        (&[mux], &["GET /items"]),
         (&[&after], &["GET /items"]),
     ]);
 }

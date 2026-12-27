@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use models::{Assignment, AssignmentKey, Scope};
 use tree_sitter::Node;
 
-use super::{ExtractParams, ROUTER_PARAMETER_TYPES, is_router_type};
+use super::{ExtractParams, ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES, is_router_type};
 use crate::extraction::{
     block_scopes,
     package_routers::router_key,
@@ -15,12 +15,6 @@ use crate::extraction::{
 
 type Assignments = HashMap<AssignmentKey, Assignment>;
 
-/// Whether `receiver` can be a variable of `scope`: a name of the function hides a global one.
-pub(super) fn is_seen(receiver: Node, code: &str, scope: &Scope) -> bool {
-    let is_name = receiver.kind() == "identifier";
-    *scope != Scope::Global || !is_name || binding(receiver, code) == Binding::Outer
-}
-
 /// Value of `receiver`, a variable or field that the package declares as a router, or a group of
 /// one. In `s.router`, `s` must have a type of the package, also as `s := newServer()`.
 pub(super) fn declared_origin<'a>(
@@ -28,30 +22,45 @@ pub(super) fn declared_origin<'a>(
     code: &str,
     assignments: &'a Assignments,
 ) -> Option<&'a str> {
-    if receiver.kind() == "identifier"
-        && let Binding::Local { value, .. } = binding(receiver, code)
-    {
-        let group = value?.child_by_field_name("function")?;
-        let is_group = node_text(group.child_by_field_name("field")?, code) == "Group";
-        let parent = group.child_by_field_name("operand").filter(|_| is_group)?;
-        return declared_origin(parent, code, assignments);
+    if receiver.kind() == "identifier" {
+        return match binding(receiver, code) {
+            Binding::Outer => declared(node_text(receiver, code), assignments),
+            Binding::Local { value, .. } => {
+                let group = value?.child_by_field_name("function")?;
+                let method = node_text(group.child_by_field_name("field")?, code);
+                let parent = group.child_by_field_name("operand");
+                declared_origin(parent.filter(|_| method == "Group")?, code, assignments)
+            }
+            _ => None,
+        };
     }
-    let router = assignments.get(&AssignmentKey {
-        scope: Scope::Global,
-        variable_name: router_key(node_text(receiver, code)),
-    })?;
-    let Some(root) = receiver.child_by_field_name("operand") else {
-        return is_seen(receiver, code, &Scope::Global).then_some(&router.value);
-    };
+    let root = receiver.child_by_field_name("operand")?;
     let origin = match (root.kind() == "identifier").then(|| binding(root, code))? {
         Binding::Receiver { datatype } | Binding::Parameter { datatype, .. } => datatype,
         Binding::Local { value, datatype } => datatype.or(value)?,
         Binding::Closure { .. } | Binding::Outer => return None,
     };
-    let origin = node_text(origin, code)
-        .split(|c: char| !c.is_alphanumeric() && !"_.*".contains(c))
-        .next()?;
-    (!origin.contains('.')).then_some(&router.value)
+    let origin = node_text(origin, code).trim_start_matches(['*', '&']);
+    let end = origin.find(|c: char| !c.is_alphanumeric() && c != '_');
+    let is_foreign = end.is_some_and(|end| origin[end..].starts_with('.'));
+    declared(node_text(receiver, code), assignments).filter(|_| !is_foreign)
+}
+
+/// The value that makes the router `name`; for a group, the router that it is made from.
+fn declared<'a>(name: &str, assignments: &'a Assignments) -> Option<&'a str> {
+    let value = |name: &str| {
+        let scope = Scope::Global;
+        let variable_name = router_key(name);
+        let key = AssignmentKey {
+            scope,
+            variable_name,
+        };
+        assignments.get(&key).map(|a| a.value.as_str())
+    };
+    let next = |router: &&'a str| value(router.split_once(".Group(")?.0);
+    // Broken code can have groups in a circle.
+    let mut routers = std::iter::successors(value(name), next).take(8);
+    routers.find(|router| !router.contains(".Group("))
 }
 
 /// Whether a block gives the name `receiver` to something that is no router: a loop, a case, or
@@ -65,7 +74,8 @@ pub(super) fn is_hidden(receiver: Node, params: &ExtractParams) -> bool {
     // `case chi.Router:`
     let case = scopes.clone().find_map(|n| n.child_by_field_name("type"));
     let case = case.map_or("", |datatype| node_text(datatype, code));
-    let is_router_case = is_router_type(case, params.imports, ROUTER_PARAMETER_TYPES);
+    let is_router_case = is_router_type(case, params.imports, ROUTER_PARAMETER_TYPES)
+        || is_router_type(case, params.imports, SERVE_MUX_PARAMETER_TYPES);
     let mut before = scopes
         .flat_map(|scope| std::iter::once(scope).chain(operands(scope).into_iter().rev()))
         .filter(|node| node.start_byte() < receiver.start_byte());

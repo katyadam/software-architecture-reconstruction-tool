@@ -3,7 +3,7 @@ pub(super) mod mounted_calls;
 use models::{AssignmentKey, CallStatement, RouteFact, Scope, ir::project::TypedFileRecord};
 
 use super::endpoint_frameworks::{closure_routers, scoped_router};
-use super::struct_types::PACKAGE_VARIABLES;
+use super::shared::PACKAGE_MEMBER;
 
 /// `child := parent.<method>(prefix, ...)<suffix>`: Gin / Echo / Fiber groups, gorilla subrouters.
 const ASSIGNED: [(&str, &str); 2] = [("Group", ""), ("PathPrefix", ".Subrouter()")];
@@ -24,15 +24,13 @@ pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
             };
             // Text is no router: a constant that the local group hides.
             let declared = file.assignments.get(&global);
-            // A router of another file has a fact there.
-            let variables = file.declared_types.constants.get(PACKAGE_VARIABLES);
-            let is_own = variables.is_some_and(|v| v.contains_key(&key.variable_name));
-            let scope = if is_own && declared.is_some_and(|a| !a.literal) {
+            let scope = if declared.is_some_and(|a| !a.literal) {
                 &Scope::Global
             } else {
                 &key.scope
             };
-            attach(file, scope, parent, &key.variable_name, prefix)
+            let child = key.variable_name.trim_start_matches(PACKAGE_MEMBER);
+            attach(file, scope, parent, child, prefix)
         })
     });
     let closures = closure_routers(&file.call_statements, &file.imports);
@@ -180,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn mount_of_a_call_needs_the_project() {
+    fn mount_call_result_ignored() {
         let code = "package main\n\nfunc routes() {\n\tr := chi.NewRouter()\n\tr.Mount(\"/admin\", adminRouter())\n}\n";
         assert_eq!(facts(code), vec![]);
     }
