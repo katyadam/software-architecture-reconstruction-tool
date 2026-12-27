@@ -2,7 +2,7 @@
 
 use models::ir::ast::Expr;
 
-use crate::expr::CONCAT_CALL;
+use crate::expr::concat_call;
 
 /// `String.format("http://a/%s", id)` as a concatenation of literals and arguments;
 /// `None` for any other call and for a format that is not a literal.
@@ -12,11 +12,7 @@ pub(super) fn as_concat(name: &str, receiver: Option<&Expr>, args: &[Expr]) -> O
         return None;
     };
     (is_string && name == "format").then_some(())?;
-    Some(Expr::Call {
-        name: CONCAT_CALL.to_string(),
-        receiver: None,
-        args: pieces(format, args)?,
-    })
+    pieces(format, args).map(concat_call)
 }
 
 /// Text and arguments in order. `None` if a specifier has no argument.

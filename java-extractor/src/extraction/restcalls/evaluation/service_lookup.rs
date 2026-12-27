@@ -12,7 +12,7 @@ use models::{
     },
 };
 use statix::{
-    expr::CONCAT_CALL,
+    expr::{CONCAT_CALL, concat_call},
     java::parser::parse_expression,
     strings::{is_number, split_concat},
 };
@@ -204,7 +204,7 @@ impl<'a> ServiceLookups<'a> {
                 (lookup && self.is_lookup_client(receiver))
                     .then(|| args.first())
                     .flatten()
-                    .map(|id| concat(vec![self.spelled_out(id)]))
+                    .map(|id| concat_call(vec![self.spelled_out(id)]))
             }
             _ => None,
         }
@@ -225,7 +225,9 @@ impl<'a> ServiceLookups<'a> {
     /// A returned text: constants spelled out, unknown operands kept.
     fn returned(&self, expr: &Expr) -> Expr {
         match expr {
-            Expr::Concat(left, right) => concat(vec![self.returned(left), self.returned(right)]),
+            Expr::Concat(left, right) => {
+                concat_call(vec![self.returned(left), self.returned(right)])
+            }
             Expr::Var(_) => self.spelled_out(expr),
             other => other.clone(),
         }
@@ -319,7 +321,7 @@ impl<'a> ServiceLookups<'a> {
 fn property(name: &str, id: Expr) -> Expr {
     match name {
         "getHost" | "getServiceId" => id,
-        "getUri" => concat(vec![Expr::Literal("http://".to_string()), id]),
+        "getUri" => concat_call(vec![Expr::Literal("http://".to_string()), id]),
         _ => Expr::Empty,
     }
 }
@@ -330,14 +332,6 @@ fn uri_property(name: &str, uri: Expr) -> Expr {
         ("toString", uri) => uri,
         ("getHost" | "getAuthority", Expr::Call { mut args, .. }) => args.pop().unwrap_or_default(),
         _ => Expr::Empty,
-    }
-}
-
-fn concat(args: Vec<Expr>) -> Expr {
-    Expr::Call {
-        name: CONCAT_CALL.to_string(),
-        receiver: None,
-        args,
     }
 }
 

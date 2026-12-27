@@ -29,6 +29,12 @@ impl crate::matcher::CallableMatcher for JavaCallableMatcher {
     }
 }
 
+/// `a.Outer.Inner<T>` -> `Inner`
+pub fn simple_name(written: &str) -> &str {
+    let raw = written.split('<').next().unwrap_or(written);
+    raw.rsplit('.').next().unwrap_or(raw)
+}
+
 /// Full header in Java is meant by the whole method header without accessibility specifier and parameters names
 pub fn java_convert_full_header_to_mangled_name(header: &str) -> String {
     let open_paren = header.find('(').expect("Invalid method header");

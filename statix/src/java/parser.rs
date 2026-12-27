@@ -10,9 +10,9 @@ use crate::{
     error::ParseError,
     java::{
         blocks::{has_break, parse_nested, unknown},
-        string_format::as_concat,
+        string_calls::as_concat,
     },
-    util::{node_field_text, node_text, site},
+    util::{named_operands, node_field_text, node_text, site},
 };
 
 /// Methods and constructors, nested ones included.
@@ -348,35 +348,28 @@ fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
             }
         }
 
-        "method_invocation" => {
-            let name = node_field_text(node, "name", source)?;
-
-            let receiver = node
-                .child_by_field_name("object")
-                .and_then(|n| parse_operand(n, source).ok())
-                .map(Box::new);
-
-            let args_node = node
-                .child_by_field_name("arguments")
-                .ok_or(ParseError::FieldNotFound("method arguments".to_string()))?;
-
-            let mut args = Vec::new();
-            for arg in args_node
-                .named_children(&mut args_node.walk())
-                .filter(|arg| !arg.is_extra())
-            {
-                args.push(parse_operand(arg, source)?);
-            }
-
-            Ok(
-                as_concat(&name, receiver.as_deref(), &args).unwrap_or(Expr::Call {
-                    name,
-                    receiver,
-                    args,
-                }),
-            )
-        }
+        "method_invocation" => parse_call(node, source),
 
         _ => Ok(Expr::Empty),
     }
+}
+
+fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
+    let name = node_field_text(node, "name", source)?;
+    let receiver = node
+        .child_by_field_name("object")
+        .and_then(|n| parse_operand(n, source).ok())
+        .map(Box::new);
+    let args_node = node
+        .child_by_field_name("arguments")
+        .ok_or(ParseError::FieldNotFound("method arguments".to_string()))?;
+    let args = named_operands(args_node).into_iter();
+    let args = args.map(|arg| parse_operand(arg, source));
+    let args: Vec<Expr> = args.collect::<Result<_, _>>()?;
+    let text = as_concat(&name, receiver.as_deref(), &args);
+    Ok(text.unwrap_or(Expr::Call {
+        name,
+        receiver,
+        args,
+    }))
 }
