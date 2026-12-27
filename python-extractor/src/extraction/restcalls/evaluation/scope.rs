@@ -4,7 +4,9 @@ use models::{
     AssignmentKey, ParsedCallable, Scope as ModuleScope,
     ir::{ast::Expr, project::TypedFileRecord},
 };
-use statix::{bindings::count_bindings, expr::flatten_attr_to_dot_key, strings::unquote};
+use statix::{
+    bindings::count_bindings, callees::KEEPS_TEXT, expr::flatten_attr_to_dot_key, strings::unquote,
+};
 
 use super::{
     helpers::{Helper, simple_name},
@@ -98,6 +100,24 @@ impl<'a> Scope<'a> {
             first.is_some_and(|p| p.name == "cls")
                 && count_bindings(&helper.ast.statements, "cls") == 0
         })
+    }
+
+    /// The text for `path.lstrip("/")` where the variable `path` has no value. `None` for any other
+    /// expression, or a name that the evaluator does not know.
+    pub(super) fn stripped_hole(&self, expr: &Expr, names: &Names<'a>) -> Option<String> {
+        let Expr::Call { name, receiver, .. } = expr else {
+            return None;
+        };
+        match receiver.as_deref()? {
+            _ if !KEEPS_TEXT.contains(&name.as_str()) => None,
+            variable @ Expr::Var(name) => {
+                let is_known = self.helper.is_none()
+                    || self.is_variable(name)
+                    || self.constant_text(name).is_some();
+                is_known.then(|| self.hole(variable, names))
+            }
+            inner => self.stripped_hole(inner, names),
+        }
     }
 
     /// The text of the constant `name` in the file of the helper.

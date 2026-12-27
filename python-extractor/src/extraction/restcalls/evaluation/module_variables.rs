@@ -24,11 +24,10 @@ impl<'a> Values<'a, '_> {
             return Env::new();
         }
         let values = self.evaluate.names_at(file, module, None, objects);
-        let values = values
-            .into_iter()
-            .filter(|(name, _)| names.contains(&name.as_str()));
+        let values = values.iter();
+        let values = values.filter(|(name, _)| names.contains(&name.as_str()));
         values
-            .map(|(name, (_, value))| (name, typed(closed(value))))
+            .map(|(name, (_, value))| (name.clone(), typed(closed(value.clone()))))
             .collect()
     }
 

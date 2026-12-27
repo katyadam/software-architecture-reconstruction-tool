@@ -336,8 +336,14 @@ impl<'a> Binder<'a> {
         let first = variable.split('.').next().unwrap_or(variable);
         let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
         if !variable.chars().all(is_name) {
-            let value = self.expr(&parse_expression(hole)?, scope);
-            return gives_text(&value).then(|| (value, format!("{{{hole}}}")));
+            let written = parse_expression(hole)?;
+            let value = self.expr(&written, scope);
+            if gives_text(&value) {
+                return Some((value, format!("{{{hole}}}")));
+            }
+            let unknown = scope.stripped_hole(&written, &self.names)?;
+            self.is_changed = true;
+            return Some((value, unknown));
         }
         if scope.owner_of(first, &self.names).is_some() || scope.constant_text(variable).is_some() {
             let value = parse_expression(variable)?;

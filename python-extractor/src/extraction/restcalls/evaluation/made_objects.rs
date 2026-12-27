@@ -127,12 +127,13 @@ impl<'a> Values<'a, '_> {
             if file.imports.iter().any(is_other) {
                 continue;
             }
-            let Some((module, import)) = self.names.imported(&import.codeword, file) else {
+            let Some((module, import, orig_name)) = self.names.imported(&import.codeword, file)
+            else {
                 continue;
             };
             let prefix = match is_module(module, import) {
                 true => String::new(),
-                false => format!("{}.", import.orig_name),
+                false => format!("{orig_name}."),
             };
             let is_same = LazyCell::new(|| self.is_same_for(module, file));
             for (name, value) in self.own_objects(module) {
@@ -140,7 +141,7 @@ impl<'a> Values<'a, '_> {
                 if is_variable && !*is_same {
                     continue;
                 }
-                if name == import.orig_name && !is_module(module, import) {
+                if name == orig_name && !is_module(module, import) {
                     objects.insert(import.codeword.clone(), value);
                 } else if let Some(rest) = name.strip_prefix(&prefix) {
                     objects.insert(format!("{}.{rest}", import.codeword), value);

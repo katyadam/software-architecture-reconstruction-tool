@@ -13,6 +13,12 @@ pub fn rebound(name: &str) -> String {
     format!("global {name}")
 }
 
+/// Stands in `assigned` for a `name` that a class, an import, a loop or a `global` binds in the
+/// module itself, not in a function or class.
+pub fn of_module(name: &str) -> String {
+    format!("module {name}")
+}
+
 /// Adds those of the own object to `unread` of its class, those of other objects to `assigned`.
 pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
     let text = |node: Node| code[node.byte_range()].to_string();
@@ -32,13 +38,7 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
             let is_part = is_target && !is_inner;
             (child, is_part || Some(child) == target)
         }));
-        if matches!(node.kind(), "global_statement" | "nonlocal_statement") {
-            let names = named_operands(node).into_iter().map(text);
-            types.assigned.extend(names.map(|name| rebound(&name)));
-        }
-        if is_target && node.kind() == "identifier" && is_unread(node) {
-            types.assigned.insert(rebound(&text(node)));
-        }
+        mark_names(types, node, is_target, code);
         if let Some((object, name)) = set_by_call(node, code) {
             mark(types, node, object, name, code);
         }
@@ -61,6 +61,40 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
             }
         }
     }
+}
+
+/// Marks the variables that `node` binds.
+fn mark_names(types: &mut DeclaredTypes, node: Node, is_target: bool, code: &str) {
+    let text = |node: Node| code[node.byte_range()].to_string();
+    let names = names_of_module(node).into_iter().map(text);
+    (types.assigned).extend(names.map(|name| of_module(&name)));
+    if matches!(node.kind(), "global_statement" | "nonlocal_statement") {
+        let names = named_operands(node).into_iter().map(text);
+        types.assigned.extend(names.map(|name| rebound(&name)));
+    }
+    if is_target && node.kind() == "identifier" && is_unread(node) {
+        types.assigned.insert(rebound(&text(node)));
+        if above_any(node, &KINDS).is_none() {
+            types.assigned.insert(of_module(&text(node)));
+        }
+    }
+}
+
+/// The names that `node`, a `global` or an import or class outside of functions and classes, gives
+/// the module.
+fn names_of_module(node: Node) -> Vec<Node> {
+    if node.kind() == "global_statement" {
+        return named_operands(node);
+    }
+    let is_import = matches!(node.kind(), "import_statement" | "import_from_statement");
+    if !is_import && node.kind() != "class_definition" || above_any(node, &KINDS).is_some() {
+        return vec![];
+    }
+    let mut cursor = node.walk();
+    let names = node.children_by_field_name("name", &mut cursor);
+    names
+        .map(|name| name.child_by_field_name("alias").unwrap_or(name))
+        .collect()
 }
 
 /// Marks the attribute `name` of `object` that `node` sets.

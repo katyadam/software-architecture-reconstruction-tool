@@ -85,8 +85,8 @@ impl<'a> Names<'a> {
             }
         }
         match self.imported(name, scope.file) {
-            Some((file, import)) if !import.orig_name.is_empty() => {
-                self.classes_in_variable(&import.orig_name, &Scope::of_module(file), left)
+            Some((file, import, name)) if !import.orig_name.is_empty() => {
+                self.classes_in_variable(name, &Scope::of_module(file), left)
             }
             _ => vec![],
         }

@@ -177,7 +177,8 @@ impl<'a> Finder<'a, '_> {
         let function = method.and_then(|m| evaluate.function(file, &m.metadata.hash));
         let bound = method.and_then(|m| file.declared_types.bound.get(&m.metadata.hash));
         let mut names = function.map_or_else(Env::new, |function| {
-            evaluate.names_at(file, &function, Some(call.offset()), &env_of(known))
+            let names = evaluate.names_at(file, &function, Some(call.offset()), &env_of(known));
+            Env::clone(&names)
         });
         // Any other name can be one of another class.
         names.retain(|name, _| known.contains_key(name) || bound.is_some_and(|b| b.contains(name)));

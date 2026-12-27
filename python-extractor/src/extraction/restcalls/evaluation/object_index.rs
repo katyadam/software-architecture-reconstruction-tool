@@ -20,6 +20,7 @@ use super::{
     overrides::has_replaced,
     scope::Scope,
 };
+use crate::extraction::module_imports::defines_function;
 
 /// A call that makes an object, and the file it is in.
 pub(super) type Maker<'a> = (&'a TypedFileRecord, &'a ParsedCallStatement);
@@ -123,7 +124,9 @@ impl<'a> Objects<'a> {
 
     /// Can code run `function` that gets it as a value, `Depends(make)`?
     pub(super) fn is_handed_on(&self, function: &ParsedCallable) -> bool {
-        let names = self.handed_on.get_or_init(|| names_handed_on(self.files));
+        let names = self
+            .handed_on
+            .get_or_init(|| names_handed_on(self.files, &self.names));
         names.contains(simple_name(&function.metadata))
     }
 
@@ -165,12 +168,14 @@ impl<'a> Objects<'a> {
 
     /// The calls of all functions with this `name` where they are declared.
     fn calls_of(&self, name: &str) -> impl Iterator<Item = Maker<'a>> {
-        let calls = self.calls.get_or_init(|| calls_by_name(self.files));
+        let calls = self
+            .calls
+            .get_or_init(|| calls_by_name(self.files, &self.names));
         calls.get(name).into_iter().flatten().copied()
     }
 }
 
-fn names_handed_on(files: &[TypedFileRecord]) -> HashSet<&str> {
+fn names_handed_on<'a>(files: &'a [TypedFileRecord], names: &Names<'a>) -> HashSet<&'a str> {
     let calls = files.iter().flat_map(|file| &file.call_statements);
     let arguments = calls.flat_map(|call| call.metadata.arguments.iter().map(|a| &a.value));
     let callables = files.iter().flat_map(|file| &file.callables);
@@ -187,20 +192,46 @@ fn names_handed_on(files: &[TypedFileRecord]) -> HashSet<&str> {
             is_word.then_some(&word[..end])
         })
     });
-    words.collect()
+    let mut words: HashSet<&str> = words.collect();
+    let imports = files.iter().flat_map(|file| {
+        let imports = file.imports.iter();
+        imports.map(move |import| (file, import.codeword.as_str()))
+    });
+    let exported = imports.filter(|(_, name)| words.contains(name));
+    let exported: Vec<_> = exported
+        .map(|(file, name)| exported_name(name, file, names))
+        .collect();
+    words.extend(exported);
+    words
 }
 
-fn calls_by_name(files: &[TypedFileRecord]) -> Calls<'_> {
+/// The name that `written` in `file` has where it is declared: a package can export it under
+/// another one.
+fn exported_name<'a>(written: &'a str, file: &'a TypedFileRecord, names: &Names<'a>) -> &'a str {
+    let mut imports = file.imports.iter();
+    let Some(import) = imports.find(|import| import.codeword == written) else {
+        return written;
+    };
+    let origin = names.imported(written, file);
+    // A class or function of the file itself counts more.
+    let is_own = || {
+        file.declared_types.classes.contains_key(written)
+            || defines_function(&file.callables, written)
+    };
+    match origin {
+        Some((_, _, name)) if name != import.orig_name && !is_own() => name,
+        _ => &import.orig_name,
+    }
+}
+
+fn calls_by_name<'a>(files: &'a [TypedFileRecord], names: &Names<'a>) -> Calls<'a> {
     let mut calls = Calls::new();
     for file in files {
         for call in &file.call_statements {
             let written = call.metadata.function_name.as_str();
-            let mut imports = file.imports.iter();
             let name = match written.rsplit_once('.') {
                 Some((_, name)) => name,
-                None => imports
-                    .find(|import| import.codeword == written)
-                    .map_or(written, |import| &import.orig_name),
+                None => exported_name(written, file, names),
             };
             calls.entry(name).or_default().push((file, call));
         }

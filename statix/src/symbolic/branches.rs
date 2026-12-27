@@ -24,9 +24,9 @@ impl<'a> SymbolicEvaluator<'a> {
         if self.block_scope {
             for name in stmts.iter().filter_map(declared) {
                 match self.env.get(name) {
-                    Some(outer) => block.env.insert(name.clone(), outer.clone()),
-                    None => block.env.remove(name),
-                };
+                    Some(outer) => drop(block.env.insert(name.clone(), outer.clone())),
+                    None => block.env.forget(name),
+                }
             }
         }
         Ok((block, returned))
@@ -70,22 +70,28 @@ impl<'a> SymbolicEvaluator<'a> {
         sym_cond: Option<&Expr>,
     ) -> Result<(), EvalError> {
         // Phase 1: join differing values for variables that already existed.
-        let pre_keys: Vec<String> = self.env.keys().cloned().collect();
-        for key in &pre_keys {
+        // The others have one value in all three.
+        let set: HashSet<&String> = branch_a
+            .env
+            .set()
+            .keys()
+            .chain(branch_b.env.set().keys())
+            .collect();
+        let (known, new): (Vec<_>, Vec<_>) =
+            set.into_iter().partition(|key| self.env.contains_key(key));
+        for key in known {
             self.merge_known_var(key, branch_a, branch_b, sym_cond)?;
         }
 
         // Phase 2: bring in variables first declared inside either branch.
-        let pre_keys_set: HashSet<String> = pre_keys.into_iter().collect();
         self.merge_new_vars(branch_a);
         self.merge_new_vars(branch_b);
 
         // Phase 3: join variables declared in BOTH branches that were not pre-existing.
         // Collect first to avoid simultaneous borrows of branch_a.env and self.env.
-        let new_both: Vec<(String, Option<String>, Expr, Expr)> = branch_a
-            .env
-            .iter()
-            .filter(|(key, _)| !pre_keys_set.contains(*key))
+        let new_both: Vec<(String, Option<String>, Expr, Expr)> = new
+            .into_iter()
+            .filter_map(|key| Some((key, branch_a.env.get(key)?)))
             .filter_map(|(key, (dtype, a_val))| {
                 branch_b
                     .env
@@ -106,24 +112,17 @@ impl<'a> SymbolicEvaluator<'a> {
     /// [`Self::merge_branches`] of `branch` and one that does nothing, without a copy for that.
     pub(super) fn merge_branch(&mut self, branch: Self, sym_cond: &Expr) -> Result<(), EvalError> {
         let mut changed = Vec::new();
-        for (key, (_, old)) in &self.env {
-            let (_, value) = branch
-                .env
-                .get(key)
-                .ok_or_else(|| missing(key, "branch_a"))?;
-            if value != old {
+        for (key, (_, value)) in branch.env.set() {
+            let old = self.env.get(key).map(|(_, old)| old);
+            if let Some(old) = old.filter(|old| value != *old) {
                 changed.push((key.clone(), branch.filled(value), self.filled(old)));
             }
         }
         for (key, value, old) in changed {
             let (_, joined) = self.join(sym_cond, &value, &old)?;
-            if let Some((_, known)) = self.env.get_mut(&key) {
-                *known = joined;
-            }
+            self.env.change(&key, joined);
         }
-        for (key, value) in branch.env {
-            self.env.entry(key).or_insert(value);
-        }
+        self.merge_new_vars(&branch);
         Ok(())
     }
 
@@ -139,22 +138,18 @@ impl<'a> SymbolicEvaluator<'a> {
         let (_, b_val) = (branch_b.env.get(key)).ok_or_else(|| missing(key, "branch_b"))?;
         if a_val != b_val {
             let joined = self.join_filled((branch_a, a_val), (branch_b, b_val), sym_cond)?;
-            self.env
-                .get_mut(key)
-                .ok_or_else(|| missing(key, "parent"))?
-                .1 = joined;
+            self.env.change(key, joined);
         // Two unknown values need not be equal.
-        } else if let Some((_, old)) = self.env.get_mut(key)
-            && old != a_val
+        } else if self.env.get(key).is_some_and(|(_, old)| old != a_val)
             && (self.ctx.exact || *a_val != Expr::Empty)
         {
-            *old = a_val.clone();
+            self.env.change(key, a_val.clone());
         }
         Ok(())
     }
 
     fn merge_new_vars(&mut self, branch_evaluator: &Self) {
-        for (key, (dtype, val)) in &branch_evaluator.env {
+        for (key, (dtype, val)) in branch_evaluator.env.set() {
             if !self.env.contains_key(key) {
                 self.env.insert(key.clone(), (dtype.clone(), val.clone()));
             }

@@ -4,6 +4,7 @@ mod branches;
 mod calls;
 mod evaluation;
 mod expressions;
+mod names;
 mod values;
 mod visitor;
 
@@ -19,6 +20,7 @@ use crate::{call_site::Ends, callables::CallableLookup, matcher::CallableMatcher
 
 pub use branches::has_effect;
 pub use calls::is_own_field;
+use names::Names;
 pub(crate) use values::{each_concat, one_of};
 pub use values::{has_text, is_none, leaves};
 pub(crate) use visitor::is_name;
@@ -33,6 +35,17 @@ type Env = HashMap<VarName, (VarType, Expr)>;
 pub struct AnalysisResult {
     pub return_value: Expr,
     pub final_env: Env,
+}
+
+impl AnalysisResult {
+    /// The result for a function that started with `env`, from what it changed.
+    pub fn after(self, mut env: Env) -> Self {
+        env.extend(self.final_env);
+        Self {
+            final_env: env,
+            ..self
+        }
+    }
 }
 
 pub struct AnalysisContext<'a> {
@@ -77,7 +90,7 @@ impl<'a> AnalysisContext<'a> {
 }
 
 pub struct SymbolicEvaluator<'a> {
-    pub env: Env,
+    pub(crate) env: Names<'a>,
     pub ctx: &'a AnalysisContext<'a>,
     pub visited: HashSet<String>,
     /// The method, unless it is one of another object or class: those are found by name alone,
@@ -98,9 +111,9 @@ pub struct SymbolicEvaluator<'a> {
 // Or getting the same type of error when assigning to a class field variable
 
 impl<'a> SymbolicEvaluator<'a> {
-    pub fn new(env: Env, ctx: &'a AnalysisContext<'a>) -> Self {
+    pub fn new(env: &'a Env, ctx: &'a AnalysisContext<'a>) -> Self {
         Self {
-            env,
+            env: Names::after(env),
             ctx,
             visited: HashSet::new(),
             own: None,

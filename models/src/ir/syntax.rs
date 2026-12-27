@@ -50,12 +50,13 @@ pub struct DeclaredTypes {
     /// Dotted type path -> types it extends or implements, as written. Java only.
     pub supertypes: BTreeMap<String, Vec<String>>,
     /// Simple names in the file that can denote a type, declared here or not. Go: only
-    /// declared ones.
+    /// declared ones. Python: only the names that a file with a star import uses.
     pub mentioned: BTreeSet<String>,
     /// Go: variables the file assigns or takes the address of, as written.
     /// Java: fields declared here (`Outer.field`) whose declaration does not give their value,
     /// and the bare name of each field of another object or type that the file assigns.
-    /// Python: only those bare names, and each module variable that a function binds as `global x`.
+    /// Python: only those bare names, `global x` for a module variable that a function binds, and
+    /// `module x` for a class or an import of the module itself.
     pub assigned: BTreeSet<String>,
     /// Fields declared here (`Outer.field`) that other files can assign. Java only.
     pub exposed: BTreeSet<String>,

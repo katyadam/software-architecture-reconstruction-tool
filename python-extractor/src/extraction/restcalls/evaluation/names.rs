@@ -179,8 +179,8 @@ impl<'a> Names<'a> {
             Some((module, name)) => (module, Some(name)),
             None => (written, None),
         };
-        let (declaring, import) = self.imported(module, file)?;
-        declared(declaring, name.unwrap_or(&import.orig_name))
+        let (declaring, _, orig_name) = self.imported(module, file)?;
+        declared(declaring, name.unwrap_or(orig_name))
     }
 
     /// The module that `name` stands for in `file`; `None` if its imports do not lead to one.
@@ -193,15 +193,19 @@ impl<'a> Names<'a> {
             .then_some(first)
     }
 
-    /// The file that `importer` gets `codeword` from, and the import.
+    /// The file that `importer` gets `codeword` from, the import, and the name in that file.
     pub fn imported<'i>(
         &self,
         codeword: &str,
         importer: &'i TypedFileRecord,
-    ) -> Option<(&'a TypedFileRecord, &'i Import)> {
+    ) -> Option<(&'a TypedFileRecord, &'i Import, &'i str)>
+    where
+        'a: 'i,
+    {
         let mut imports = importer.imports.iter();
         let import = imports.find(|import| import.codeword == codeword)?;
-        Some((self.modules.target_of(import, importer)?, import))
+        let (file, name) = self.modules.origin_of(import, importer)?;
+        Some((file, import, name))
     }
 }
 

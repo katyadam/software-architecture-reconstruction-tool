@@ -156,7 +156,7 @@ impl<'a> SymbolicEvaluator<'a> {
             env.extend(self.fields_of_this());
         }
         let mut local_evaluator = SymbolicEvaluator {
-            env,
+            env: env.into(),
             ctx: self.ctx,
             visited,
             own: own.map(|_| &parsed_callable.metadata),

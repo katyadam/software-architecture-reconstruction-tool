@@ -27,6 +27,20 @@ const MAX_FOUND: usize = 64;
 /// What a function sees of each object that it can run on.
 type Seen = Rc<Vec<MadeObject>>;
 
+/// For how many places `names_at` keeps its results: each holds all names of a file, and most are
+/// asked for again soon.
+const MAX_RUNS: usize = 64;
+
+/// A file, the hash of a function in it and an offset there.
+type Place = (String, String, Option<u32>);
+
+/// The names that `function` sees with those `known` before.
+struct Run {
+    function: ParsedCallable,
+    known: Env,
+    names: Rc<Env>,
+}
+
 pub(crate) struct Evaluations<'a> {
     pub files: &'a [TypedFileRecord],
     callables: &'a IndexedCallables<'a>,
@@ -40,6 +54,8 @@ pub(crate) struct Evaluations<'a> {
     finders: RefCell<HashMap<Language, Option<ObjectFinder<'a>>>>,
     /// See `seen_by`; by file, function and whether those in its calls count.
     seen: RefCell<HashMap<(String, String, bool), Seen>>,
+    /// See `names_at`: the search for objects asks for many of them again.
+    runs: RefCell<HashMap<Place, Vec<Run>>>,
     /// The keys that are being found, the outermost first.
     pending: RefCell<Vec<(String, &'static str)>>,
     /// The outermost of them that something was missing from.
@@ -66,6 +82,7 @@ impl<'a> Evaluations<'a> {
             found: RefCell::default(),
             finders: RefCell::default(),
             seen: RefCell::default(),
+            runs: RefCell::default(),
             pending: RefCell::default(),
             missing: Cell::new(usize::MAX),
             left: Cell::default(),
@@ -131,9 +148,33 @@ impl Evaluate for Evaluations<'_> {
         function: &ParsedCallable,
         offset: Option<u32>,
         known: &Env,
-    ) -> Env {
-        let evaluation = self.open(file);
-        evaluation.map_or_else(Env::new, |e| e.names_at(function, offset, known))
+    ) -> Rc<Env> {
+        let Some(evaluation) = self.open(file) else {
+            return Rc::default();
+        };
+        let id = (
+            file.file_path.clone(),
+            function.metadata.hash.clone(),
+            offset,
+        );
+        let is_same = |run: &&Run| run.function == *function && run.known == *known;
+        let runs = self.runs.borrow();
+        if let Some(run) = runs.get(&id).and_then(|runs| runs.iter().find(is_same)) {
+            return run.names.clone();
+        }
+        drop(runs);
+        let run = Run {
+            function: function.clone(),
+            known: known.clone(),
+            names: Rc::new(evaluation.names_at(function, offset, known)),
+        };
+        let names = run.names.clone();
+        let mut runs = self.runs.borrow_mut();
+        if runs.len() == MAX_RUNS {
+            runs.clear();
+        }
+        runs.entry(id).or_default().push(run);
+        names
     }
 
     fn names_of(&self, file: &TypedFileRecord) -> Env {

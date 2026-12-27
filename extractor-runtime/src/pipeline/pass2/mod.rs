@@ -2,6 +2,7 @@ use models::ir::{
     project::{ProjectIR, TypedFileRecord},
     syntax::FileRecord,
 };
+use python_extractor::extraction::imports::star::read_star_imports;
 use statix::{class_hierarchy::build_class_hierarchy, import_graph::build_import_graph};
 
 use crate::pipeline::pass2::{
@@ -33,7 +34,8 @@ mod type_inference;
 ///   - Router composition prefixes on endpoint URIs (see `route_prefixes`)
 ///   - REST call and message edge identification (per-language, see `identification`)
 ///   - Class hierarchy building (`ClassHierarchy.parents` and `.children` population)
-pub fn build_project_ir(file_records: Vec<FileRecord>) -> ProjectIR {
+pub fn build_project_ir(mut file_records: Vec<FileRecord>) -> ProjectIR {
+    read_star_imports(&mut file_records);
     let import_graph = build_import_graph(&file_records);
 
     let mut files: Vec<TypedFileRecord> = file_records

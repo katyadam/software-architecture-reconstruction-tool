@@ -55,17 +55,20 @@ fn bound_before_star<'c>(root: Node, code: &'c str) -> impl Iterator<Item = Stri
         .iter()
         .rposition(|statement| has_star(*statement));
     let before = &statements[..star.unwrap_or(0)];
+    // The one name that no star import replaces.
+    let is_all = |name: &std::ops::Range<usize>| &code[name.clone()] == "__all__";
     let names: Vec<_> = before
         .iter()
         .filter(|statement| statement.kind() == "expression_statement")
         .filter_map(|statement| statement.named_child(0)?.child_by_field_name("left"))
         .filter(|target| target.kind() == "identifier")
         .map(|target| target.byte_range())
+        .filter(|name| !is_all(name))
         .collect();
     names.into_iter().map(|name| code[name].to_string())
 }
 
-fn has_star(node: Node) -> bool {
+pub(crate) fn has_star(node: Node) -> bool {
     match node.kind() {
         "wildcard_import" => true,
         "function_definition" | "class_definition" | "expression_statement" => false,

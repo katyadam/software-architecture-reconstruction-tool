@@ -136,15 +136,22 @@ impl<'a> FileEvaluation<'a> {
             let mut parameters = f.metadata.parameters.iter();
             variant.is_some() || parameters.any(|p| object.contains_key(&p.name))
         });
-        if let Some(mut function) = own.cloned() {
+        let changes = if let Some(mut function) = own.cloned() {
             let parameters = &mut function.metadata.parameters;
             parameters.retain(|p| !object.contains_key(&p.name));
             let context = self.context(&env);
-            return SymbolicEvaluator::eval_function(
-                &key, &function, &context, &env, site, operands,
-            );
-        }
-        self.evaluate(function_name, function_hash, &env, site, operands)
+            SymbolicEvaluator::eval_changes(&key, &function, &context, &env, site, operands)
+        } else {
+            // The hash names exactly one function text; functions with equal headers share the
+            // name, so that a position says nothing there.
+            let site = site.filter(|_| self.has(function_hash));
+            let function = self.callables.get(&key);
+            let function = function
+                .ok_or_else(|| EvalError::NonSenseEvaluation(format!("Method {key} not found")))?;
+            let context = self.context(&env);
+            SymbolicEvaluator::eval_changes(&key, function, &context, &env, site, operands)
+        };
+        Ok(changes?.after(env))
     }
 
     /// The names that the function starts with, but for its parameters. `variant`: see `at_call`.
@@ -217,8 +224,8 @@ impl<'a> FileEvaluation<'a> {
         let mut context = self.context(&env);
         context.tolerant = true;
         let site = offset.map(at);
-        let result = SymbolicEvaluator::eval_function(&hash, &function, &context, &env, site, &[]);
-        result.map_or_else(|_| Env::new(), |result| result.final_env)
+        let result = SymbolicEvaluator::eval_changes(&hash, &function, &context, &env, site, &[]);
+        result.map_or_else(|_| Env::new(), |changes| changes.after(env).final_env)
     }
 
     /// `at_call` for code that it can't evaluate: what the function starts with. A module goes on
@@ -259,28 +266,12 @@ impl<'a> FileEvaluation<'a> {
     }
 
     fn value_in(&self, mut context: AnalysisContext, expr: &Expr, names: &Env) -> Expr {
-        // Without a hole it needs no names, and a copy of them costs more than all the rest.
+        // Without a hole it needs no names.
         if matches!(expr, Expr::Literal(text) if !text.contains(['{', '}'])) {
             return expr.clone();
         }
         context.tolerant = true;
-        SymbolicEvaluator::eval_expression(expr, &context, names.clone())
-    }
-
-    /// The hash names exactly one function text; functions with equal headers share the name,
-    /// so that a position says nothing there.
-    fn evaluate(
-        &self,
-        function_name: &str,
-        function_hash: &str,
-        env: &Env,
-        site: Option<CallSite>,
-        operands: &[(String, Expr)],
-    ) -> Result<AnalysisResult, EvalError> {
-        let site = site.filter(|_| self.has(function_hash));
-        let key = self.key(function_name, function_hash);
-        let context = self.context(env);
-        SymbolicEvaluator::eval_callable_with_env(&key, &context, env, site, operands)
+        SymbolicEvaluator::eval_expression(expr, &context, names)
     }
 
     /// The variables of the functions around the function `hash`, empty if unknown. It runs at an

@@ -54,9 +54,9 @@ impl SymbolicEvaluator<'_> {
         let before = self.env.insert(OWN_CLASS.to_string(), class);
         let result = run(self);
         match before {
-            Some(before) => self.env.insert(OWN_CLASS.to_string(), before),
-            None => self.env.remove(OWN_CLASS),
-        };
+            Some(before) => drop(self.env.insert(OWN_CLASS.to_string(), before)),
+            None => self.env.forget(OWN_CLASS),
+        }
         result
     }
 }
