@@ -1,3 +1,5 @@
+use models::ParsedCallable;
+
 use crate::callables::CallableLookup;
 use crate::symbolic::VarType;
 
@@ -25,6 +27,11 @@ pub trait CallableMatcher {
     /// `text` with the values that `value_of` knows in its holes.
     fn fill_holes(&self, text: &str, _value_of: &dyn Fn(&str) -> Option<String>) -> String {
         text.to_string()
+    }
+
+    /// Can a call of `name` on an object of type `receiver` run `callee`, found by that name?
+    fn can_run(&self, _name: &str, _receiver: &VarType, _callee: &ParsedCallable) -> bool {
+        true
     }
 
     fn clone_box(&self) -> Box<dyn CallableMatcher>;

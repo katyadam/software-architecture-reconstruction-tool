@@ -12,7 +12,7 @@ use models::{
     },
 };
 use statix::{
-    expr::CONCAT_CALL,
+    expr::{CONCAT_CALL, concat_call},
     java::parser::parse_expression,
     strings::{is_number, split_concat},
 };
@@ -38,7 +38,7 @@ const SELECTORS: &[&str] = &[
 ];
 
 /// Source name for a value nothing is known about; no Java name starts like this by convention.
-const UNKNOWN: &str = "$value";
+pub(crate) const UNKNOWN: &str = "$value";
 
 /// Rewrites the lookups and constants of one method.
 pub(in crate::extraction) struct ServiceLookups<'a> {
@@ -182,6 +182,9 @@ impl<'a> ServiceLookups<'a> {
                     args: args.iter().map(|arg| self.rewrite(arg)).collect(),
                 }
             }
+            Expr::Joined { vals } => Expr::Joined {
+                vals: vals.iter().map(|side| self.rewrite(side)).collect(),
+            },
             other => other.clone(),
         }
     }
@@ -204,7 +207,7 @@ impl<'a> ServiceLookups<'a> {
                 (lookup && self.is_lookup_client(receiver))
                     .then(|| args.first())
                     .flatten()
-                    .map(|id| concat(vec![self.spelled_out(id)]))
+                    .map(|id| concat_call(vec![self.spelled_out(id)]))
             }
             _ => None,
         }
@@ -225,7 +228,9 @@ impl<'a> ServiceLookups<'a> {
     /// A returned text: constants spelled out, unknown operands kept.
     fn returned(&self, expr: &Expr) -> Expr {
         match expr {
-            Expr::Concat(left, right) => concat(vec![self.returned(left), self.returned(right)]),
+            Expr::Concat(left, right) => {
+                concat_call(vec![self.returned(left), self.returned(right)])
+            }
             Expr::Var(_) => self.spelled_out(expr),
             other => other.clone(),
         }
@@ -319,7 +324,7 @@ impl<'a> ServiceLookups<'a> {
 fn property(name: &str, id: Expr) -> Expr {
     match name {
         "getHost" | "getServiceId" => id,
-        "getUri" => concat(vec![Expr::Literal("http://".to_string()), id]),
+        "getUri" => concat_call(vec![Expr::Literal("http://".to_string()), id]),
         _ => Expr::Empty,
     }
 }
@@ -333,16 +338,8 @@ fn uri_property(name: &str, uri: Expr) -> Expr {
     }
 }
 
-fn concat(args: Vec<Expr>) -> Expr {
-    Expr::Call {
-        name: CONCAT_CALL.to_string(),
-        receiver: None,
-        args,
-    }
-}
-
 /// A call that is still one is better known by its own text.
-fn has_source(expr: &Expr) -> bool {
+pub(crate) fn has_source(expr: &Expr) -> bool {
     match expr {
         Expr::Call { name, .. } => name == CONCAT_CALL,
         other => *other != Expr::Empty,
@@ -350,7 +347,7 @@ fn has_source(expr: &Expr) -> bool {
 }
 
 /// Java text of a rewritten operand.
-fn source(expr: &Expr) -> String {
+pub(crate) fn source(expr: &Expr) -> String {
     match expr {
         Expr::Literal(text) => format!("\"{text}\""),
         Expr::Var(name) => name.clone(),
@@ -358,6 +355,11 @@ fn source(expr: &Expr) -> String {
         Expr::Concat(left, right) => format!("{} + {}", source(left), source(right)),
         Expr::Call { name, args, .. } if name == CONCAT_CALL => {
             args.iter().map(source).collect::<Vec<_>>().join(" + ")
+        }
+        Expr::Joined { vals } => {
+            let sides = vals.iter().map(source).rev();
+            let text = sides.reduce(|rest, side| format!("(true ? {side} : {rest})"));
+            text.unwrap_or(UNKNOWN.to_string())
         }
         _ => UNKNOWN.to_string(),
     }

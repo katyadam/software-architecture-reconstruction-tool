@@ -6,6 +6,22 @@ use crate::{strings::unquote, symbolic::is_none};
 /// No source identifier starts with `$` by convention.
 pub const CONCAT_CALL: &str = "$concat";
 
+pub fn concat_call(args: Vec<Expr>) -> Expr {
+    Expr::Call {
+        name: CONCAT_CALL.to_string(),
+        receiver: None,
+        args,
+    }
+}
+
+/// Is `expr` made of texts: a literal, a concatenation or a choice?
+pub fn is_text(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call { name, .. } => name == CONCAT_CALL,
+        expr => matches!(expr, Expr::Literal(_) | Expr::Joined { .. }),
+    }
+}
+
 /// Classify a parameter's default value as a simple literal or a complex expression.
 ///
 /// Simple defaults (quoted strings, integers, floats, `True`/`False`/`None`) are

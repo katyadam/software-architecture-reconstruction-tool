@@ -55,7 +55,13 @@ pub(in crate::extraction) fn method_text(expr: &Expr, at: &ServiceLookups) -> Op
 /// gets is not known. `or_text`: also the text of one.
 pub(super) fn is_choice(helper: &ParsedCallable, or_text: bool) -> bool {
     let statements = &helper.ast.statements;
-    let is_branch = |stmt: &Stmt| matches!(stmt, Stmt::If { .. } | Stmt::TryCatch { .. });
+    let is_branch = |stmt: &Stmt| match stmt {
+        Stmt::If { .. } | Stmt::TryCatch { .. } => true,
+        Stmt::Declaration { value, .. } | Stmt::Assignment { value, .. } | Stmt::Return(value) => {
+            matches!(value, Expr::Joined { .. })
+        }
+        _ => false,
+    };
     statements.iter().any(is_branch)
         && (helper.metadata.return_type.as_deref().is_some_and(is_type)
             || or_text && has_text(statements))
@@ -65,7 +71,7 @@ pub(super) fn is_choice(helper: &ParsedCallable, or_text: bool) -> bool {
 fn has_text(statements: &[Stmt]) -> bool {
     let is_text = |value: &Expr| match value {
         Expr::Literal(text) => HttpMethod::ALL.iter().any(|method| method.as_str() == text),
-        _ => false,
+        value => matches!(value, Expr::Joined { .. }),
     };
     statements.iter().any(|stmt| match stmt {
         Stmt::Declaration { value, .. } | Stmt::Assignment { value, .. } | Stmt::Return(value) => {

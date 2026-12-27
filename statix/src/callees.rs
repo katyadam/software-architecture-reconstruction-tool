@@ -37,6 +37,9 @@ impl Callees<'_> {
                 receiver,
                 args,
             } => self.resolve_call(name, receiver.as_deref(), args),
+            Expr::Joined { vals } => Expr::Joined {
+                vals: vals.iter().map(|value| self.resolve(value)).collect(),
+            },
             other => other.clone(),
         }
     }
@@ -63,6 +66,11 @@ impl Callees<'_> {
             }
             // No method of the source: the extractors make these calls.
             ([], []) => KEEPS_TEXT.contains(&name) || name.starts_with('$'),
+            // The evaluator does not know the type of a field.
+            ([], [callee]) if KEEPS_TEXT.contains(&name) && (self.reaches)(object, callee) => {
+                let object = receiver.map(|r| self.resolve(r));
+                return self.call(callee.metadata.name.clone(), object, args);
+            }
             ([], [callee]) => (self.reaches)(object, callee),
             _ => false,
         };

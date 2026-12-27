@@ -9,7 +9,11 @@ use models::{
         project::{Sited, TypedFileRecord},
     },
 };
-use statix::{callees::Callees, java::parser::parse_expression, strings::split_concat};
+use statix::{
+    callees::Callees,
+    java::{matcher::simple_name, parser::parse_expression},
+    strings::split_concat,
+};
 
 use super::service_lookup::ServiceLookups;
 use crate::extraction::{
@@ -135,12 +139,6 @@ fn is_reachable(
 fn class_of(method: &Callable) -> &str {
     let (Namespace::Class(name) | Namespace::Module(name)) = &method.namespace;
     name
-}
-
-/// `a.Outer.Inner<T>` -> `Inner`
-fn simple_name(written: &str) -> &str {
-    let raw = written.split('<').next().unwrap_or(written);
-    raw.rsplit('.').next().unwrap_or(raw)
 }
 
 /// Type of the variable or field `name` in `method`.

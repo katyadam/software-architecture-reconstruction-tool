@@ -2,7 +2,7 @@
 
 use models::ir::ast::Expr;
 
-use super::{SymbolicEvaluator, VarType, is_none, leaves, one_of};
+use super::{SymbolicEvaluator, VarType, is_none, leaves, one_of, values::joined};
 use crate::{env_lookup::has_name_hole, error::EvalError, visitor::Visitor};
 
 impl<'a> SymbolicEvaluator<'a> {
@@ -66,6 +66,13 @@ impl SymbolicEvaluator<'_> {
                 (left, right) => Expr::Concat(Box::new(left), Box::new(right)),
             })
             .unwrap_or_default()
+    }
+
+    /// The value of each of `sides`; a name not in the environment stays.
+    pub(super) fn visit_choice(&mut self, sides: &[Expr]) -> Expr {
+        let mut value = |side| self.visit_expr(side).map(|(_, value)| value);
+        let values = sides.iter().map(|side| value(side).unwrap_or(side.clone()));
+        values.reduce(|a, b| joined(&a, &b)).unwrap_or_default()
     }
 
     /// Elements without a value stay empty.

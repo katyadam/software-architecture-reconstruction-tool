@@ -37,10 +37,6 @@ fn what_can_be_another_value_stays_a_hole() {
         (r#"("ab".length() + 1)"#, r#"{("ab".length() + 1)}"#),
         (r#"("x/" + (page + 1))"#, "x/{(page + 1)}"),
         (r#"(1 + 2 + "/x")"#, "{$value}/x"),
-        (
-            r#"("x".equals(id) ? "a" + "b" : "c")"#,
-            r#"{("x".equals(id) ? "a" + "b" : "c")}"#,
-        ),
         ("(char) 47", "{(char) 47}"),
         ("(id)", "{id}"),
         ("(this.base)", "{this.base}"),
