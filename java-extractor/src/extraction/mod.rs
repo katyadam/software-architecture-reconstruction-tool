@@ -1,5 +1,5 @@
 use models::{
-    ParsedCallable, RestCall,
+    Callable, ParsedCallable, RestCall,
     api::ExtractionError,
     ir::{
         language::Language,
@@ -8,7 +8,7 @@ use models::{
     },
 };
 use statix::parse_java;
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Tree};
 
 use crate::extraction::{
     assignments::map::get_assignments_map,
@@ -17,7 +17,7 @@ use crate::extraction::{
     endpoints::{
         declaring_type::declared_types,
         file_endpoints,
-        route_facts::{qualify_own_constants, route_facts},
+        route_facts::{qualify_inherited_constants, qualify_own_constants, route_facts},
     },
     entities::extractor::EntitiesExtractor,
     extractor::Extractor,
@@ -44,6 +44,9 @@ mod fields;
 pub mod gateway_routes;
 mod generated_constructors;
 pub mod imports;
+mod inherited_constants;
+mod initializers;
+pub(crate) mod injected_beans;
 pub mod message_edges;
 pub mod objects;
 pub mod properties;
@@ -69,6 +72,7 @@ fn file_types(root: Node, code: &str) -> models::ir::syntax::DeclaredTypes {
     let mut types = declared_types(root, code);
     fields::record_changes(root, code, &mut types);
     spring_values::record(root, code, &mut types);
+    endpoints::application_paths::record(root, code, &mut types);
     types
 }
 
@@ -117,19 +121,8 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     let mut route_facts = route_facts(&tree, code, &imports, &declared_types);
     qualify_own_constants(&mut endpoints, &mut route_facts, &declared_types);
 
-    // Build ParsedCallable list: combine rich Callable metadata with parsed ASTs
-    let mut parsed_callables_map = parse_java(&tree, code);
-    let parsed_callables: Vec<ParsedCallable> = callables
-        .into_iter()
-        .filter_map(|callable| {
-            // Two classes of a file can declare the same header.
-            let ast = parsed_callables_map.remove(&callable.hash)?.ast;
-            Some(ParsedCallable {
-                metadata: callable,
-                ast,
-            })
-        })
-        .collect();
+    let mut parsed_callables = with_bodies(callables, &tree, code);
+    parsed_callables.extend(initializers::initializers(&calls, &tree, code, file_name));
 
     let raw_message_edges = message_edges::identify(&calls, &assignments, code, &tree, file_name);
     let raw_message_edges = spring_values::name_settings(raw_message_edges, &declared_types);
@@ -155,6 +148,17 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     })
 }
 
+/// `callables` with their statements.
+fn with_bodies(callables: Vec<Callable>, tree: &Tree, code: &str) -> Vec<ParsedCallable> {
+    let mut parsed = parse_java(tree, code);
+    let with_body = callables.into_iter().filter_map(|metadata| {
+        // Two classes of a file can declare the same header.
+        let ast = parsed.remove(&metadata.hash)?.ast;
+        Some(ParsedCallable { metadata, ast })
+    });
+    with_body.collect()
+}
+
 /// Pass 2: identify Spring REST calls from type-resolved call statements,
 /// after the Pass 1 (Feign) ones, and resolve the classes of Eventuate Tram and RabbitMQ messages.
 ///
@@ -165,6 +169,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 /// Takes all files: a receiver's type can be declared in another one.
 pub fn identify(files: &mut [TypedFileRecord]) {
     message_edges::grpc_names::resolve(files);
+    qualify_inherited_constants(files);
     let java: Vec<&TypedFileRecord> = files
         .iter()
         .filter(|f| f.language == Language::Java)

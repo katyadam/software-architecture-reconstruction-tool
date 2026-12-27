@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use models::{
-    ParsedCallable, Scope,
+    Namespace, ParsedCallable, Scope,
     ir::{
         ast::{CallableAst, Expr, Stmt},
         project::{ImportKind, ProjectIR, TypedFileRecord},
@@ -289,12 +289,13 @@ fn evaluate_module(
     imported: &HashMap<String, String>,
 ) -> Option<Env> {
     let mangled = mangle_callable_name(MODULE_CALLABLE_NAME, file.language);
-    // Check before building the callable map: Java/Go files never carry a module
-    // callable. `rev()` matches the last-insert-wins order of the local layer.
+    // Check before building the callable map: Go files never carry a module callable, and those
+    // of Java are parts of a class. `rev()` matches the last-insert-wins order of the local layer.
     let module_pc = file
         .callables
         .iter()
         .rev()
+        .filter(|pc| matches!(pc.metadata.namespace, Namespace::Module(_)))
         .find(|pc| mangle_callable_name(&pc.metadata.name, file.language) == mangled)?
         .clone();
 

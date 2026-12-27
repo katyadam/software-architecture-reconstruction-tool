@@ -6,14 +6,13 @@ use std::{
 use log::warn;
 use models::{
     Parameter, RouteFact, Scope,
+    configuration::ServiceDescription,
     endpoints::PrefixExpr,
     ir::{
         language::Language,
         project::{ImportGraph, TypedFileRecord},
     },
 };
-
-use crate::pipeline::pass2::located_types::find_type;
 
 /// Max call/attach chain followed per endpoint.
 const MAX_DEPTH: usize = 8;
@@ -25,7 +24,11 @@ const MAX_CHAINS: usize = 256;
 const MAX_STEPS: usize = 100_000;
 
 /// Record on every endpoint the unevaluated prefix chains of its router.
-pub fn resolve_route_prefixes(files: &mut [TypedFileRecord], import_graph: &ImportGraph) {
+pub fn resolve_route_prefixes(
+    files: &mut [TypedFileRecord],
+    import_graph: &ImportGraph,
+    services: &[ServiceDescription],
+) {
     let facts: Vec<(usize, Vec<RouteFact>)> = files
         .iter()
         .enumerate()
@@ -36,7 +39,7 @@ pub fn resolve_route_prefixes(files: &mut [TypedFileRecord], import_graph: &Impo
         })
         .filter(|(_, facts)| !facts.is_empty())
         .collect();
-    resolve_with_facts(files, &facts, import_graph);
+    resolve_with_facts(files, &facts, import_graph, services);
 }
 
 /// Per-language route fact adapters.
@@ -64,7 +67,7 @@ fn bare(name: &str) -> &str {
 }
 
 /// Scope key: bare function/class name, `""` for module level.
-fn scope_key(scope: &Scope) -> String {
+pub(super) fn scope_key(scope: &Scope) -> String {
     match scope {
         Scope::Global => String::new(),
         Scope::Function(name) | Scope::Class(name) => bare(name).to_string(),
@@ -81,7 +84,7 @@ struct Site<'a> {
 }
 
 /// `(file, scope key, variable)`.
-type VarKey = (usize, String, String);
+pub(super) type VarKey = (usize, String, String);
 
 /// Prefix chains, outermost first; an empty chain is a root router.
 type Prefixes = BTreeSet<Vec<PrefixExpr>>;
@@ -96,14 +99,14 @@ fn merge(set: &mut Prefixes, chains: impl IntoIterator<Item = Vec<PrefixExpr>>) 
     }
 }
 
-struct Resolver<'a> {
-    files: &'a [TypedFileRecord],
+pub(super) struct Resolver<'a> {
+    pub(super) files: &'a [TypedFileRecord],
     graph: &'a ImportGraph,
-    by_path: BTreeMap<&'a str, usize>,
+    pub(super) by_path: BTreeMap<&'a str, usize>,
     /// `(file, scope, child)` -> `(parent's file, parent's scope, parent, prefix)`.
-    attach: BTreeMap<VarKey, Vec<(usize, String, &'a str, &'a str)>>,
+    pub(super) attach: BTreeMap<VarKey, Vec<(usize, String, &'a str, &'a str)>>,
     /// `(file, scope, router)` -> own prefixes.
-    own: BTreeMap<VarKey, Vec<&'a str>>,
+    pub(super) own: BTreeMap<VarKey, Vec<&'a str>>,
     /// Callee last name segment -> call sites.
     calls: BTreeMap<&'a str, Vec<Site<'a>>>,
     /// Callable bare name -> `(file, parameters)`.
@@ -117,6 +120,7 @@ impl<'a> Resolver<'a> {
         files: &'a [TypedFileRecord],
         facts: &'a [(usize, Vec<RouteFact>)],
         graph: &'a ImportGraph,
+        services: &[ServiceDescription],
     ) -> Self {
         let mut r = Resolver {
             files,
@@ -153,79 +157,8 @@ impl<'a> Resolver<'a> {
                 });
             }
         }
-        for (i, file_facts) in facts {
-            for fact in file_facts {
-                match fact {
-                    RouteFact::Attach {
-                        scope,
-                        parent,
-                        child,
-                        prefix,
-                    } => r
-                        .attach
-                        .entry((*i, scope_key(scope), child.clone()))
-                        .or_default()
-                        .push((*i, scope_key(scope), parent.as_str(), prefix.as_str())),
-                    RouteFact::AttachModule {
-                        scope,
-                        parent,
-                        paths,
-                        child,
-                        prefix,
-                    } => {
-                        if let Some(found) = r.find_module(*i, paths) {
-                            r.attach
-                                .entry((found, String::new(), child.clone()))
-                                .or_default()
-                                .push((*i, scope_key(scope), parent.as_str(), prefix.as_str()));
-                        }
-                    }
-                    RouteFact::AttachType {
-                        scope,
-                        parent,
-                        types,
-                        prefix,
-                    } => {
-                        if let Some((found, child)) = find_type(files, *i, types) {
-                            r.attach
-                                .entry((found, String::new(), child.to_string()))
-                                .or_default()
-                                .push((*i, scope_key(scope), parent.as_str(), prefix.as_str()));
-                        }
-                    }
-                    RouteFact::Own {
-                        scope,
-                        router,
-                        prefix,
-                    } => r
-                        .own
-                        .entry((*i, scope_key(scope), router.clone()))
-                        .or_default()
-                        .push(prefix.as_str()),
-                }
-            }
-        }
+        r.record(facts, services);
         r
-    }
-
-    /// First of `paths` under the directory of `file`, then under each ancestor (D2).
-    fn find_module(&self, file: usize, paths: &[String]) -> Option<usize> {
-        let parent = |path: &'a str| path.rsplit_once('/').map(|(dir, _)| dir);
-        let mut dir = parent(&self.files[file].file_path);
-        loop {
-            // A module never includes itself: keep walking up.
-            let found = paths.iter().find_map(|path| {
-                match dir {
-                    Some(dir) => self.by_path.get(format!("{dir}/{path}").as_str()),
-                    None => self.by_path.get(path.as_str()),
-                }
-                .filter(|found| **found != file)
-            });
-            if let Some(found) = found {
-                return Some(*found);
-            }
-            dir = parent(dir?);
-        }
     }
 
     /// Facts for `var` in `scope`, falling back to module level.
@@ -381,12 +314,13 @@ fn resolve_with_facts(
     files: &mut [TypedFileRecord],
     facts: &[(usize, Vec<RouteFact>)],
     graph: &ImportGraph,
+    services: &[ServiceDescription],
 ) {
     if facts.is_empty() {
         return;
     }
     let chains: Vec<Vec<Vec<Vec<PrefixExpr>>>> = {
-        let r = Resolver::new(files, facts, graph);
+        let r = Resolver::new(files, facts, graph, services);
         files
             .iter()
             .enumerate()
@@ -396,15 +330,11 @@ fn resolve_with_facts(
                     .map(|e| {
                         // An annotated handler is routed by its declaring type.
                         // Neither: keep extractor-provided chains.
-                        let router = e.router_variable.as_ref().or(e.declaring_type.as_ref());
-                        let Some(router) = router else {
+                        let Some(router) = e.router_variable.as_ref().or(e.declaring_type.as_ref())
+                        else {
                             return e.route_prefixes.clone();
                         };
-                        let scope = e
-                            .enclosing_function
-                            .as_deref()
-                            .map(bare)
-                            .unwrap_or_default();
+                        let scope = e.enclosing_function.as_deref().map_or("", bare);
                         r.steps.set(0);
                         let chains = r.prefixes(i, scope, router, &mut vec![]);
                         if r.steps.get() >= MAX_STEPS {
@@ -573,7 +503,7 @@ mod tests {
         facts: Vec<(usize, Vec<RouteFact>)>,
         g: &ImportGraph,
     ) -> Chains {
-        resolve_with_facts(&mut files, &facts, g);
+        resolve_with_facts(&mut files, &facts, g, &[]);
         let mut out: Chains = files
             .iter()
             .flat_map(|f| {
@@ -1091,7 +1021,7 @@ mod tests {
             .collect();
         let g = graph(&[]);
         let walk = || {
-            let r = Resolver::new(&files, &facts, &g);
+            let r = Resolver::new(&files, &facts, &g, &[]);
             let chains = r.prefixes(0, "", "r0", &mut vec![]);
             (r.steps.get(), chains)
         };

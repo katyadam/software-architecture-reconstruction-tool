@@ -19,7 +19,7 @@ const SOURCES: &str = "src/main/";
 
 /// Test code serves and configures nothing. The name of a package or a directory above does not
 /// make main code a test.
-fn is_test(path: &str) -> bool {
+pub(super) fn is_test(path: &str) -> bool {
     !path.contains(SOURCES) && Language::Java.is_test_path(path)
 }
 

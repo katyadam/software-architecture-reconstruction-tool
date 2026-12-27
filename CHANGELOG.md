@@ -58,6 +58,9 @@
 - Syntax tree depth and source size limits; the CLI skips files it can't extract instead of aborting (#70)
 - Java: class route prefix only from the enclosing `@RequestMapping`/`@Path`, `method=` read, `@FeignClient` skipped, prefix arrays (#71)
 - Java: JAX-RS subresource locators, constants and concatenations in route paths, fully qualified annotations (#71)
+- Java: JAX-RS `@HEAD` and `@OPTIONS` methods are no `GET` endpoints; methods with another verb (`TRACE`, a custom `@LOCK`) give no endpoint (#190)
+- `agentic`: `@ApplicationPath` is in front of the JAX-RS endpoints that the application serves; calls that leave it out still link (#191)
+- Java: a JAX-RS subresource is found in the other build modules of its service (#193)
 - Code outside every configured service no longer gives SDG connections with an empty `source_id` or `target_id`; `run_metadata.json` counts it under `results.unassigned` (#132)
 - Message edges list destination fields without a known value in `unresolved`; `agentic` and `cli --scrape` no longer link services on equal source text, `cli` marks such a link with `unresolved: true` (#173)
 - Go package constants and Java class constants are resolved in message destinations (#173)
@@ -101,6 +104,11 @@
 - Python: adjacent string literals (`"/items" "/list"`) are one text everywhere, also in routes, router prefixes and defaults of parameters, and with parentheses around them (#222)
 - Python: a variable of the function or of one around it hides the module constant with its name, in topics and URLs
 - Go: third-party modules that `go mod vendor` copied into `vendor` are not analysed; own modules there still are
+- `agentic`: Java REST calls in field initialisers, `static { }` and `{ }` blocks, lambdas in fields and compact constructors give an edge (#237); there, `cli` too evaluates constants, fields and local variables, and Kafka sends get their topic from a local variable. Fields of enums, records and interfaces belong to their type (#238)
+- Java: an inherited constant (`Child.P`, or `P` in a subclass) has its value in routes, URLs, topics and queues, in Java's lookup order; one that several types give stays unknown (#192)
+- Java: `import k.*;` is read for a package of one segment too (#227)
+- `agentic`, Java: the calls of a shared bean belong to a service that injects it through its interface, if it is the only implementation (#197)
+- Java: URLs and topics from `StringBuilder`, `a ? b : c`, `String.valueOf`, `trim` and the like are read, and `x.toString()` no longer takes the text of an unrelated class (#207, #209, #215)
 
 # 0.6.0
 

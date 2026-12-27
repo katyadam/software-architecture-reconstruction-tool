@@ -14,6 +14,7 @@ const JAVA_THIS_PREFIX: &str = "this.";
 const JAVA_VAR_TYPE: &str = "var";
 const JAVA_IMPORT_NODE: &str = "import_declaration";
 const JAVA_FIELD_DECLARATION_NODE: &str = "field_declaration";
+const JAVA_CONSTANT_DECLARATION_NODE: &str = "constant_declaration";
 const JAVA_LOCAL_VARIABLE_DECLARATION_NODE: &str = "local_variable_declaration";
 const JAVA_FORMAL_PARAMETER_NODE: &str = "formal_parameter";
 const JAVA_VARIABLE_DECLARATOR_NODE: &str = "variable_declarator";
@@ -73,7 +74,9 @@ impl DeclaredTypes {
                 self.imports
                     .push(statix::strings::normalize_whitespace(import).replace(' ', ""));
             }
-            JAVA_FIELD_DECLARATION_NODE | JAVA_LOCAL_VARIABLE_DECLARATION_NODE => {
+            JAVA_FIELD_DECLARATION_NODE
+            | JAVA_CONSTANT_DECLARATION_NODE
+            | JAVA_LOCAL_VARIABLE_DECLARATION_NODE => {
                 self.collect_declared(node, code);
             }
             JAVA_FORMAL_PARAMETER_NODE => {

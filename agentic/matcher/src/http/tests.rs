@@ -578,3 +578,63 @@ fn unknown_method_reaches_every_endpoint_with_the_path() {
     let items = ("/items".to_string(), MatchTag::Exact);
     assert_eq!(run(&c, &eps), vec![items.clone(), items]);
 }
+
+#[test]
+fn application_path_can_be_left_out() {
+    let order = svc("ts-order-service", 12031);
+    let e = Endpoint {
+        uri: "/ctx/rest/orders/{id}".into(),
+        bare_uri: Some("/ctx/orders/{id}".into()),
+        ..Default::default()
+    };
+    let eps = [(endpoint(e, ServiceId(order.name.clone())), order)];
+    let is_found = |target: &str| !found(&call(HttpMethod::GET, target), &eps).is_empty();
+    assert!(is_found("http://proxy/ctx/rest/orders/7"));
+    assert!(is_found("http://proxy/ctx/orders/7"));
+    assert!(!is_found("http://proxy/ctx/api/orders/7"));
+    assert!(!is_found("http://proxy/orders/7"));
+    assert!(covers("/ctx/orders/**", &eps[0].0));
+    assert!(!covers("/orders/**", &eps[0].0));
+}
+
+#[test]
+fn applications_that_serve_one_handler_are_one_candidate() {
+    let order = svc("ts-order-service", 12031);
+    let of = |version: &str| {
+        let e = Endpoint {
+            uri: format!("/{version}/orders"),
+            bare_uri: Some("/orders".into()),
+            ..Default::default()
+        };
+        (endpoint(e, ServiceId(order.name.clone())), order.clone())
+    };
+    let eps = [of("v1"), of("v2")];
+    let count = |target: &str| found(&call(HttpMethod::GET, target), &eps).len();
+    assert_eq!(count("http://proxy/orders"), 1);
+    assert_eq!(count("http://proxy/v2/orders"), 1);
+    assert_eq!(count("{base}/orders"), 1);
+}
+
+#[test]
+fn hole_for_the_application_path_is_no_better_match() {
+    let (order, stock) = (
+        svc("ts-order-service", 12031),
+        svc("ts-stock-service", 12032),
+    );
+    let e = Endpoint {
+        uri: "/rest/orders/items/{id}".into(),
+        bare_uri: Some("/orders/items/{id}".into()),
+        ..Default::default()
+    };
+    let eps = [
+        (endpoint(e, ServiceId(order.name.clone())), order),
+        ep(&stock, HttpMethod::GET, "/orders/items/{id}"),
+    ];
+    for target in ["{base}/orders/items/{id}", "{url}/items/{id}"] {
+        assert_eq!(
+            found(&call(HttpMethod::GET, target), &eps).len(),
+            2,
+            "{target}"
+        );
+    }
+}

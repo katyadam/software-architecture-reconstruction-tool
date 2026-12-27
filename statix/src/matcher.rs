@@ -1,3 +1,5 @@
+use models::ParsedCallable;
+
 use crate::callables::CallableLookup;
 use crate::symbolic::VarType;
 use crate::text_calls::TextMethod;
@@ -36,6 +38,11 @@ pub trait CallableMatcher {
     /// The method `name` of the texts of the language, if it makes another text.
     fn text_method(&self, _name: &str) -> Option<TextMethod> {
         None
+    }
+
+    /// Can a call of `name` on an object of type `receiver` run `callee`, found by that name?
+    fn can_run(&self, _name: &str, _receiver: &VarType, _callee: &ParsedCallable) -> bool {
+        true
     }
 
     fn clone_box(&self) -> Box<dyn CallableMatcher>;

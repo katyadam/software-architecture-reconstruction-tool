@@ -1,22 +1,29 @@
-//! `String.format` as a concatenation.
+//! Calls of `String` methods as concatenations: `String.format`, `String.valueOf` and those that
+//! give the text of their object.
 
 use models::ir::ast::Expr;
 
-use crate::expr::CONCAT_CALL;
+use crate::expr::{concat_call, is_text};
 
-/// `String.format("http://a/%s", id)` as a concatenation of literals and arguments;
-/// `None` for any other call and for a format that is not a literal.
+/// `String.format("http://a/%s", id)` as a concatenation of literals and arguments, and `url.trim()`
+/// or `String.valueOf(url)` as one of `url` alone; `None` for any other call and for a format that
+/// is not a literal.
 pub(super) fn as_concat(name: &str, receiver: Option<&Expr>, args: &[Expr]) -> Option<Expr> {
-    let is_string = matches!(receiver, Some(Expr::Var(class)) if class == "String");
-    let (Expr::Literal(format), args) = args.split_first()? else {
-        return None;
+    let object = receiver?;
+    let is_static = matches!(object, Expr::Var(class) if class == "String");
+    let text = match (name, args) {
+        ("format", [Expr::Literal(format), args @ ..]) if is_static => pieces(format, args)?,
+        // `a + b` can be a number.
+        ("valueOf", [Expr::Concat(..)]) => return None,
+        ("valueOf", [text]) if is_static => vec![text.clone()],
+        ("trim" | "strip" | "intern", []) => vec![match object {
+            Expr::Literal(text) => Expr::Literal(text.trim().to_string()),
+            object => object.clone(),
+        }],
+        ("toString", []) if is_text(object) => vec![object.clone()],
+        _ => return None,
     };
-    (is_string && name == "format").then_some(())?;
-    Some(Expr::Call {
-        name: CONCAT_CALL.to_string(),
-        receiver: None,
-        args: pieces(format, args)?,
-    })
+    Some(concat_call(text))
 }
 
 /// Text and arguments in order. `None` if a specifier has no argument.

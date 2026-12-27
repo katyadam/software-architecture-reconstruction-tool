@@ -2,11 +2,13 @@ use std::collections::HashSet;
 
 use models::ir::ast::Expr;
 use statix::{
-    expr::CONCAT_CALL, java::parser::parse_expression, strings::split_concat,
+    expr::{self, CONCAT_CALL},
+    java::parser::{parse_expression, without_wrappers},
+    strings::{is_number, split_concat},
     symbolic::AnalysisResult,
 };
 
-use crate::extraction::endpoints::annotations::strip_comments;
+use crate::extraction::endpoints::annotations::is_string_literal;
 
 /// Every value one operand can have.
 type ResolvedPart = Vec<String>;
@@ -21,13 +23,13 @@ const MAX_TARGET_URIS: usize = 256;
 /// - String literals have their quotes stripped.
 /// - Variables resolve to their value; one with several (`Expr::Joined`) expands the
 ///   result set, and an unknown operand inside it becomes a `{hole}`.
-/// - `String.format` is a concatenation of its text and arguments.
+/// - `String.format` is a concatenation of its text and arguments; a choice has both values.
+/// - Character literals, parentheses and casts have the value of what is in them.
 ///
 /// The resolved parts are combined via Cartesian product, so a template with two
 /// `Joined` parts of sizes 2 and 3 produces 6 URIs, at most `MAX_TARGET_URIS`.
 pub fn generate_target_uris(template: &str, analysis_result: &AnalysisResult) -> Vec<String> {
-    let template = strip_comments(template);
-    let parts = split_concat(&template);
+    let parts = split_concat(template);
     let mut uris = combine(parts.iter().map(|part| resolve_part(part, analysis_result)));
     drop_unknown_hosts(&mut uris);
     uris
@@ -85,14 +87,43 @@ fn resolve_part(part: &str, analysis: &AnalysisResult) -> ResolvedPart {
     if part.len() >= 2 && part.starts_with('"') && part.ends_with('"') {
         return vec![part[1..part.len() - 1].to_string()];
     }
-    if part.starts_with("String.format")
-        && !analysis.final_env.contains_key(part)
-        && let Some(format) = parse_expression(part)
-        && matches!(&format, Expr::Call { name, .. } if name == CONCAT_CALL)
+    if analysis.final_env.contains_key(part) {
+        return resolve_name(part, analysis);
+    }
+    if let Some(inner) = without_wrappers(part) {
+        let operands = split_concat(&inner);
+        // Else it can be a sum: `(id + 1)`.
+        if operands.len() == 1 || operands.iter().take(2).any(|o| is_text(o, analysis)) {
+            return combine(operands.iter().map(|o| resolve_part(o, analysis)));
+        }
+    } else if let Some(text) = text_of(part) {
+        return resolve_expr(&text, analysis);
+    } else if part.starts_with('\'')
+        && let Some(Expr::Literal(character)) = parse_expression(part)
     {
-        return resolve_expr(&format, analysis);
+        return vec![character];
     }
     resolve_name(part, analysis)
+}
+
+/// The texts that `String.format(..)`, `String.valueOf(..)` or `(a ? b : c)` consists of.
+fn text_of(part: &str) -> Option<Expr> {
+    let expr = part.ends_with(')').then(|| parse_expression(part))?;
+    expr.filter(expr::is_text)
+}
+
+/// Is `operand` surely a `String`? A number that a caller passes only has that type here.
+fn is_text(operand: &str, analysis: &AnalysisResult) -> bool {
+    let known = analysis.final_env.get(operand);
+    is_string_literal(operand)
+        || text_of(operand).is_some_and(|text| !matches!(text, Expr::Joined { .. }))
+        || known.is_some_and(|(datatype, value)| {
+            datatype.as_deref() == Some("String") && !values_of(value).iter().all(|v| is_number(v))
+        })
+        || without_wrappers(operand).is_some_and(|inner| {
+            let mut operands = split_concat(&inner).into_iter().take(2);
+            operands.any(|o| is_text(o, analysis))
+        })
 }
 
 /// Values of an expression that is not evaluated yet.
@@ -104,6 +135,10 @@ fn resolve_expr(expr: &Expr, analysis: &AnalysisResult) -> ResolvedPart {
         }
         Expr::Call { name, args, .. } if name == CONCAT_CALL => {
             combine(args.iter().map(|arg| resolve_expr(arg, analysis)))
+        }
+        Expr::Joined { vals } => {
+            let texts = vals.iter().flat_map(|side| resolve_expr(side, analysis));
+            texts.take(MAX_TARGET_URIS).collect()
         }
         other => values_of(other),
     }

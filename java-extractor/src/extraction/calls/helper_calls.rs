@@ -170,6 +170,9 @@ impl<'t, 'a> Binder<'t, 'a> {
                     },
                 }
             }
+            Expr::Joined { vals } => Expr::Joined {
+                vals: vals.iter().map(|value| self.expr(value, caller)).collect(),
+            },
             other => other.clone(),
         }
     }
