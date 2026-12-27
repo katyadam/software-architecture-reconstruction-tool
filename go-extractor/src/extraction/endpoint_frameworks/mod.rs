@@ -1,5 +1,6 @@
 mod chi;
 mod gorilla;
+mod receivers;
 mod serve_mux;
 mod shared;
 mod web;
@@ -9,7 +10,10 @@ use std::collections::HashMap;
 use models::{Assignment, AssignmentKey, HttpMethod, Import};
 use tree_sitter::Node;
 
-pub(super) use self::shared::{ClosureRouter, closure_routers, scoped_router};
+pub(super) use self::shared::{
+    ClosureRouter, ROUTER_CONSTRUCTORS, ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES,
+    closure_routers, is_router_type, scoped_router,
+};
 use self::{
     chi::ChiStrategy,
     gorilla::GorillaStrategy,

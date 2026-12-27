@@ -5,9 +5,10 @@ use statix::strings::normalize_whitespace;
 use tree_sitter::Node;
 
 use super::ExtractParams;
+use super::receivers::{declared, declared_origin, is_hidden, is_seen};
 use crate::extraction::shared::{infer_http_method_from_name, node_text, operands};
 
-const ROUTER_CONSTRUCTORS: &[&str] = &[
+pub(crate) const ROUTER_CONSTRUCTORS: &[&str] = &[
     "chi.NewRouter(",
     "gin.Default(",
     "gin.New(",
@@ -24,7 +25,7 @@ const ROUTER_IMPORT_PREFIXES: &[&str] = &[
 ];
 const SERVE_MUX_IMPORT_PREFIXES: &[&str] = &["net/http"];
 /// Router types by package, for parameters typed `<alias>.<Type>` (allowlist: `*gin.Context` is no router).
-pub(super) const ROUTER_PARAMETER_TYPES: &[(&str, &[&str])] = &[
+pub(crate) const ROUTER_PARAMETER_TYPES: &[(&str, &[&str])] = &[
     ("github.com/go-chi/chi", &["Router", "Mux"]),
     (
         "github.com/gin-gonic/gin",
@@ -35,7 +36,7 @@ pub(super) const ROUTER_PARAMETER_TYPES: &[(&str, &[&str])] = &[
     ("github.com/julienschmidt/httprouter", &["Router"]),
     ("github.com/gorilla/mux", &["Router"]),
 ];
-pub(super) const SERVE_MUX_PARAMETER_TYPES: &[(&str, &[&str])] = &[("net/http", &["ServeMux"])];
+pub(crate) const SERVE_MUX_PARAMETER_TYPES: &[(&str, &[&str])] = &[("net/http", &["ServeMux"])];
 pub(super) const WEB_IMPORT_PREFIXES: &[&str] = &["github.com/hoisie/web"];
 
 /// Receiver is a known router, or a `.Group(` / `.PathPrefix(..).Subrouter(` chain of one.
@@ -60,12 +61,11 @@ pub(super) fn is_router_parameter(
     let code = params.code;
     let Some(receiver) = function_node
         .child_by_field_name("operand")
-        .filter(|operand| operand.kind() == "identifier")
+        .filter(|operand| operand.kind() == "identifier" && !is_hidden(*operand, code))
     else {
         return false;
     };
     let receiver = node_text(receiver, code);
-    // ponytail: nested-block shadowing (`for _, r := range xs`) is not detected; check local bindings if false positives show up.
     let Some(parameters) = std::iter::successors(function_node.parent(), |n| n.parent())
         .find(|n| {
             matches!(
@@ -90,7 +90,7 @@ pub(super) fn is_router_parameter(
 }
 
 /// `kind` is `[*]<alias>.<Type>` with `Type` allowed for the package `alias` imports.
-fn is_router_type(kind: &str, imports: &[Import], types: &[(&str, &[&str])]) -> bool {
+pub(crate) fn is_router_type(kind: &str, imports: &[Import], types: &[(&str, &[&str])]) -> bool {
     let Some((alias, name)) = kind.trim_start_matches('*').split_once('.') else {
         return false;
     };
@@ -185,7 +185,7 @@ pub(crate) fn scoped_router(closures: &[ClosureRouter<'_>], position: u32, name:
 pub(super) fn closure_router(function_node: Node, params: &ExtractParams<'_>) -> Option<String> {
     let receiver = function_node
         .child_by_field_name("operand")
-        .filter(|operand| operand.kind() == "identifier")?;
+        .filter(|operand| operand.kind() == "identifier" && !is_hidden(*operand, params.code))?;
     let receiver = node_text(receiver, params.code);
     let scoped = scoped_router(params.closures, params.node.start_byte() as u32, receiver);
     (scoped != receiver).then_some(scoped)
@@ -241,7 +241,8 @@ fn is_router_origin<'a>(
     };
     let base_origin = assignments
         .values()
-        .find(|assignment| assignment.variable_name == base)
+        .find(|assignment| assignment.variable_name == base && !assignment.value.is_empty())
+        .or_else(|| declared(base, assignments))
         .map_or(base, |assignment| assignment.value.as_str());
     is_router_origin(base_origin, assignments, imports, seen)
 }
@@ -251,13 +252,17 @@ fn receiver_origin<'a>(
     code: &'a str,
     assignments: &'a HashMap<AssignmentKey, Assignment>,
 ) -> Option<&'a str> {
-    let receiver = function_node.child_by_field_name("operand")?;
-    let receiver = node_text(receiver, code).trim();
+    let node = function_node.child_by_field_name("operand")?;
+    if let Some(router) = declared_origin(node, code, assignments) {
+        return Some(router);
+    }
+    let receiver = node_text(node, code).trim();
     let mut values = assignments
-        .values()
+        .iter()
+        .filter(|(key, _)| key.variable_name == receiver && is_seen(node, code, &key.scope))
         // Empty value: bare `var x T` declaration, not a competing origin.
-        .filter(|assignment| assignment.variable_name == receiver && !assignment.value.is_empty())
-        .map(|assignment| assignment.value.as_str());
+        .filter(|(_, assignment)| !assignment.value.is_empty())
+        .map(|(_, assignment)| assignment.value.as_str());
     let first = values.next().unwrap_or(receiver);
     if values.any(|value| value != first) {
         return None;

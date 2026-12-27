@@ -6,7 +6,7 @@ use super::enclosing_declaration;
 use crate::extraction::shared::{node_text, operands, walk_named};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Binding<'a> {
+pub(in crate::extraction) enum Binding<'a> {
     /// `value`: the only one that the variable gets.
     Local {
         value: Option<Node<'a>>,
@@ -33,7 +33,7 @@ const UNKNOWN: Binding = Binding::Local {
     datatype: None,
 };
 
-pub(super) fn binding<'a>(identifier: Node<'a>, code: &str) -> Binding<'a> {
+pub(in crate::extraction) fn binding<'a>(identifier: Node<'a>, code: &str) -> Binding<'a> {
     let name = node_text(identifier, code);
     let mut scope = identifier.parent();
     while let Some(node) = scope {

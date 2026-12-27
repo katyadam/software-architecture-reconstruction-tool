@@ -43,6 +43,18 @@ impl<'a> Resolver<'a> {
                 let found = self.find_module(i, paths);
                 (found.map(|f| elsewhere(f, child)), scope, parent, prefix)
             }
+            RouteFact::AttachIn {
+                scope,
+                parent,
+                file_path,
+                child_scope,
+                child,
+                prefix,
+            } => {
+                let file = self.by_path.get(file_path.as_str());
+                let child = file.map(|f| (*f, scope_key(child_scope), child.clone()));
+                (child, scope, parent, prefix)
+            }
             RouteFact::AttachType {
                 scope,
                 parent,

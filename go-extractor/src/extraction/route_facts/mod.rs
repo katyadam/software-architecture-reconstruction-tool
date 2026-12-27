@@ -1,3 +1,5 @@
+pub(super) mod mounted_calls;
+
 use models::{AssignmentKey, CallStatement, RouteFact, Scope, ir::project::TypedFileRecord};
 
 use super::endpoint_frameworks::{closure_routers, scoped_router};
@@ -51,7 +53,7 @@ pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
             return None;
         };
         let child = child.trim();
-        // `parent.Mount(prefix, child)`: chi / Fiber mounts.
+        // `parent.Mount(prefix, child)`: chi / Fiber mounts. A call: `mounted_calls`.
         if method != "Mount" || !is_identifier(child) {
             return None;
         }
