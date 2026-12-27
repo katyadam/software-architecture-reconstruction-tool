@@ -226,6 +226,7 @@ mod tests {
         assert_eq!(deployed(&env, &["sample"]), None);
         assert_eq!(deployed(&env, &["host"]), None);
         assert_eq!(deployed(&env, &["other"]), None);
+        env.remove(&key("base"));
         env.extend([entry(stand_in_key("BASE"), "")]);
         let default = |text: &str| Some((None, Expr::Literal(text.to_string())));
         let with = |text| super::deployed(&env, &["Base"], default(text).as_ref());
