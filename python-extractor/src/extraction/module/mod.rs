@@ -65,7 +65,7 @@ fn bound_before_star<'c>(root: Node, code: &'c str) -> impl Iterator<Item = Stri
     names.into_iter().map(|name| code[name].to_string())
 }
 
-fn has_star(node: Node) -> bool {
+pub(crate) fn has_star(node: Node) -> bool {
     match node.kind() {
         "wildcard_import" => true,
         "function_definition" | "class_definition" | "expression_statement" => false,

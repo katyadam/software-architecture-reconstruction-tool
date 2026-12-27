@@ -99,8 +99,8 @@ impl<'a> Names<'a> {
         if let Some((class, _)) = own {
             return of_class((scope.file, class));
         }
-        let (file, import) = self.imported(&written, scope.file)?;
-        if let Some((class, _)) = file.declared_types.classes.get_key_value(&import.orig_name) {
+        let (file, import, orig_name) = self.imported(&written, scope.file)?;
+        if let Some((class, _)) = file.declared_types.classes.get_key_value(orig_name) {
             return of_class((file, class));
         }
         // Any other name is an object of that module.
@@ -176,8 +176,8 @@ impl<'a> Names<'a> {
         if file.callables.iter().any(|c| is_function(c, name)) {
             return own_function(file, name);
         }
-        let (file, import) = self.imported(name, file)?;
-        own_function(file, &import.orig_name)
+        let (file, _, name) = self.imported(name, file)?;
+        own_function(file, name)
     }
 }
 

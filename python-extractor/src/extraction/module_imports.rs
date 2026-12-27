@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use models::ir::language_rules::ImportEdge;
 use models::ir::project::TypedFileRecord;
-use models::{AssignmentKey, Callable, Import, Namespace, Scope};
+use models::ir::syntax::DeclaredTypes;
+use models::{Assignment, AssignmentKey, Callable, Import, Namespace, ParsedCallable, Scope};
 
 const PACKAGE_FILES: [&str; 3] = ["pyproject.toml", "setup.py", "setup.cfg"];
 const MAX_REEXPORTS: usize = 8;
@@ -42,8 +43,21 @@ pub(crate) fn installed_roots(
         .collect()
 }
 
-/// The file that a name comes from, and whether the name stands for the whole module.
-type Loaded<'a> = (&'a TypedFileRecord, bool);
+/// Is `root` one of [`installed_roots`]?
+pub(crate) fn is_installed(root: &Path) -> bool {
+    let has_file = |dir: &Path| PACKAGE_FILES.iter().any(|f| dir.join(f).exists());
+    has_file(root) || root.ends_with("src") && root.parent().is_some_and(has_file)
+}
+
+/// Where a name comes from.
+#[derive(Clone, Copy)]
+struct Loaded<'a> {
+    file: &'a TypedFileRecord,
+    /// Does the name stand for the whole module?
+    is_module: bool,
+    /// The name there, if a package gives it another one.
+    renamed: Option<&'a str>,
+}
 
 pub(crate) struct Modules<'a> {
     by_path: HashMap<&'a Path, &'a TypedFileRecord>,
@@ -69,7 +83,20 @@ impl<'a> Modules<'a> {
         import: &Import,
         importer: &TypedFileRecord,
     ) -> Option<&'a TypedFileRecord> {
-        Some(self.load(import, importer)?.0)
+        Some(self.load(import, importer)?.file)
+    }
+
+    /// Like [`Self::target_of`], with the name there.
+    pub fn origin_of<'i>(
+        &self,
+        import: &'i Import,
+        importer: &TypedFileRecord,
+    ) -> Option<(&'a TypedFileRecord, &'i str)>
+    where
+        'a: 'i,
+    {
+        let loaded = self.load(import, importer)?;
+        Some((loaded.file, loaded.renamed.unwrap_or(&import.orig_name)))
     }
 
     /// The file of the module that `import` gives `importer`; `None` for a name in a module.
@@ -78,8 +105,8 @@ impl<'a> Modules<'a> {
         import: &Import,
         importer: &TypedFileRecord,
     ) -> Option<&'a TypedFileRecord> {
-        let (file, is_module) = self.load(import, importer)?;
-        is_module.then_some(file)
+        let loaded = self.load(import, importer)?;
+        loaded.is_module.then_some(loaded.file)
     }
 
     fn load(&self, import: &Import, importer: &TypedFileRecord) -> Option<Loaded<'a>> {
@@ -89,7 +116,6 @@ impl<'a> Modules<'a> {
     /// The file `import`, written in `importer`, loads its name from. An absolute module is
     /// looked up in the directories above the importer's package, nearest first, then in the
     /// installable packages, where two matches are ambiguous.
-    // ponytail: `import *` is not extracted, so names it re-exports stop at the package.
     fn target(&self, import: &Import, importer: &Path, hops: usize) -> Option<Loaded<'a>> {
         let dir = importer.parent()?;
         let module = import.orig_module.as_str();
@@ -127,21 +153,44 @@ impl<'a> Modules<'a> {
     /// one name of a facade does not reach the others.
     fn named(&self, path: &Path, name: &str, hops: usize) -> Option<Loaded<'a>> {
         let whole = name.is_empty();
-        let submodule = || Some((self.module(&path.join(name)).filter(|_| !whole)?, true));
+        let load = |file, is_module| Loaded {
+            file,
+            is_module,
+            renamed: None,
+        };
+        let submodule = || {
+            Some(load(
+                self.module(&path.join(name)).filter(|_| !whole)?,
+                true,
+            ))
+        };
         let Some(init) = self.by_path.get(path.join("__init__.py").as_path()) else {
-            let module = self.module(path).map(|file| (file, whole));
+            let module = self.module(path).map(|file| load(file, whole));
             return module.or_else(submodule);
         };
         let import = init.imports.iter().find(|i| i.codeword == name);
         let found = match (import, hops.checked_sub(1)) {
             // Not the submodule if a library has the name. `from . import name` ends there, as
             // it leads back here until no hop is left.
-            (Some(import), Some(hops)) => self.target(import, Path::new(&init.file_path), hops),
+            (Some(import), Some(hops)) => {
+                let found = self.target(import, Path::new(&init.file_path), hops);
+                found.map(|found| Loaded {
+                    renamed: found.renamed.or(Some(&import.orig_name)),
+                    ..found
+                })
+            }
             _ => submodule(),
         };
-        let (file, is_module) = found.unwrap_or((init, whole));
+        let found = found.unwrap_or(load(init, whole));
         // What the package itself declares replaces what it imports.
-        Some((file, is_module && !declares(init, name)))
+        let is_module = found.is_module
+            && !declares(
+                &init.callables,
+                &init.assignments,
+                &init.declared_types,
+                name,
+            );
+        Some(Loaded { is_module, ..found })
     }
 
     fn module(&self, path: &Path) -> Option<&'a TypedFileRecord> {
@@ -153,9 +202,15 @@ impl<'a> Modules<'a> {
     }
 }
 
-fn declares(file: &TypedFileRecord, name: &str) -> bool {
+/// Is `name` a variable, class or function of the module with these elements?
+pub(crate) fn declares(
+    callables: &[ParsedCallable],
+    assignments: &HashMap<AssignmentKey, Assignment>,
+    types: &DeclaredTypes,
+    name: &str,
+) -> bool {
     let is_nested = |hash: &str| {
-        let mut nested = file.callables.iter().flat_map(|c| &c.ast.nested);
+        let mut nested = callables.iter().flat_map(|c| &c.ast.nested);
         nested.any(|nested| nested.hash == hash)
     };
     let is_function = |c: &Callable| {
@@ -163,11 +218,11 @@ fn declares(file: &TypedFileRecord, name: &str) -> bool {
             && c.name.split('(').next() == Some(name)
             && !is_nested(&c.hash)
     };
-    file.assignments.contains_key(&AssignmentKey {
+    assignments.contains_key(&AssignmentKey {
         scope: Scope::Global,
         variable_name: name.to_string(),
-    }) || file.declared_types.classes.contains_key(name)
-        || file.callables.iter().any(|c| is_function(&c.metadata))
+    }) || types.classes.contains_key(name)
+        || callables.iter().any(|c| is_function(&c.metadata))
 }
 
 #[cfg(test)]

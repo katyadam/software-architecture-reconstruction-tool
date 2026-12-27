@@ -194,3 +194,23 @@ fn python_monorepo() {
     assert_eq!(of("shared/clients/user.py"), ["mail"]);
     assert_eq!(of("libs/kit/src/kit/broker.py"), ["order", "mail"]);
 }
+
+/// Only the modules of the names that a service uses, also through a package.
+#[test]
+fn python_star_imports() {
+    let files = [
+        ("alpha/m.py", "from common import *\n\nload()\n"),
+        ("gamma/m.py", "from common import bill\n"),
+        ("delta/m.py", "import common\n"),
+        (
+            "common/__init__.py",
+            "from common.api import *\nfrom .bill import *\n",
+        ),
+        ("common/api.py", "def load():\n    pass\n"),
+        ("common/bill.py", "def bill():\n    pass\n"),
+    ];
+    let services = [("alpha", "alpha"), ("gamma", "gamma"), ("delta", "delta")];
+    let of = |file| owners(&files, &services, file);
+    assert_eq!(of("common/api.py"), ["alpha", "delta"]);
+    assert_eq!(of("common/bill.py"), ["gamma", "delta"]);
+}

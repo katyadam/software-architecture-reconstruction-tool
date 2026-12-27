@@ -9,6 +9,8 @@ use statix::{
 };
 use tree_sitter::Node;
 
+use crate::extraction::imports::star::names_with_star;
+
 use super::{
     attributes::mark_assigned,
     environment::environment_of,
@@ -18,6 +20,7 @@ use super::{
 pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
     let mut types = DeclaredTypes {
         classes: declared_classes(root, code),
+        mentioned: names_with_star(root, code),
         ..Default::default()
     };
     mark_assigned(&mut types, root, code);
