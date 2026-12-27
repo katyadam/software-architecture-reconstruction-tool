@@ -178,13 +178,29 @@ async fn constant_of_another_service_does_not_bring_its_value() {
 }
 
 #[tokio::test]
-async fn example_file_is_the_last_source() {
+async fn example_file_replaces_no_default() {
     let got = pair(&[
         (".env.example", "TOPIC=example"),
         ("k/a.yaml", &deploy("alpha", "x", "value: a-topic")),
     ])
     .await;
-    assert_eq!(got.topics(), [("alpha", "a-topic"), ("beta", "example")]);
+    assert_eq!(got.topics(), [("alpha", "a-topic"), ("beta", "dev")]);
+
+    // No default, or one that tells nothing.
+    let default = "'dev' if os.environ.get('TOPIC') is None else ";
+    for other in [
+        "",
+        &default.replace("dev", "tcp://127.0.0.1:80"),
+        &default.replace("dev", "localhost"),
+    ] {
+        let code = CONSUMER.replace(default, other);
+        let got = run(&[
+            ("src/beta/listen.py", &code),
+            (".env.example", "TOPIC=example"),
+        ])
+        .await;
+        assert_eq!(got.topics(), [("beta", "example")], "{other}");
+    }
 }
 
 #[tokio::test]

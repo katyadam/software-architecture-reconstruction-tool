@@ -84,6 +84,7 @@ mod tests {
             source_path: path.to_owned(),
             owner_dir: None,
             service: None,
+            is_built: false,
             kind: SourceKind::DotEnv,
             priority,
         }
@@ -120,6 +121,7 @@ mod tests {
             source_path: "/docker-compose.yml".to_owned(),
             owner_dir: None,
             service: None,
+            is_built: false,
             kind: SourceKind::DockerCompose,
             priority: 0,
         }];
@@ -208,6 +210,7 @@ mod tests {
                 source_path: "/dc.yml".to_owned(),
                 owner_dir: None,
                 service: None,
+                is_built: false,
                 kind: SourceKind::DockerCompose,
                 priority: 0,
             },
@@ -217,6 +220,7 @@ mod tests {
                 source_path: "/dc.yml".to_owned(),
                 owner_dir: None,
                 service: None,
+                is_built: false,
                 kind: SourceKind::DockerCompose,
                 priority: 0,
             },

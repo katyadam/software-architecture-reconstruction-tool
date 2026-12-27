@@ -49,7 +49,6 @@ impl Parser for DockerComposeParser {
 
         for (svc_name, svc_val) in services {
             let svc_label = svc_name.as_str().unwrap_or("<unknown>");
-
             let owner_dir = build_context(svc_val, path);
 
             let env_block = match svc_val.get("environment") {
@@ -129,6 +128,7 @@ impl Parser for DockerComposeParser {
             for entry in &mut entries[first..] {
                 entry.owner_dir = owner_dir.clone();
                 entry.service = Some(svc_label.to_string());
+                entry.is_built = svc_val.get("build").is_some();
             }
         }
 
@@ -177,6 +177,7 @@ fn push_entry(entries: &mut Vec<EnvEntry>, key: &str, value: &str, path_str: &st
         source_path: path_str.to_string(),
         owner_dir: None,
         service: None,
+        is_built: false,
         kind: SourceKind::DockerCompose,
         priority,
     });
