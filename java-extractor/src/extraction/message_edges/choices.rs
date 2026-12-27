@@ -1,4 +1,4 @@
-//! `f ? "a" : "b"` as a destination: a message can go to both.
+//! `f ? "a" : "b"` or a `switch` as a destination: a message can go to both.
 
 use models::{DestinationField, MessageEdge, ir::ast::Expr, ir::project::Sited};
 use statix::java::parser::parse_expression;
@@ -9,7 +9,7 @@ use crate::extraction::restcalls::evaluation::service_lookup::{has_source, sourc
 // ponytail: only the first choice of several: which sides of two belong together is not known.
 pub(super) fn each_side(edge: Sited<MessageEdge>) -> Vec<Sited<MessageEdge>> {
     let choice = DestinationField::ALL.into_iter().find_map(|field| {
-        let written = edge.field(field).filter(|text| text.contains('?'))?;
+        let written = edge.field(field).filter(|text| text.contains(['?', '{']))?;
         match parse_expression(written)? {
             Expr::Joined { vals } if vals.iter().any(has_source) => {
                 Some((written.to_string(), vals))

@@ -248,7 +248,7 @@ fn bound_names(nodes: &[Node], code: &str) -> BoundNames {
 }
 
 /// Name of the variable that `node` declares.
-fn bound_name(node: Node) -> Option<Node> {
+pub(super) fn bound_name(node: Node) -> Option<Node> {
     match node.kind() {
         "variable_declarator"
         | "formal_parameter"

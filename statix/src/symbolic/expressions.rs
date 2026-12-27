@@ -68,11 +68,12 @@ impl SymbolicEvaluator<'_> {
             .unwrap_or_default()
     }
 
-    /// The value of each of `sides`; a name not in the environment stays.
+    /// The value of each of `sides`; a name not in the environment stays. None: known to be no text.
     pub(super) fn visit_choice(&mut self, sides: &[Expr]) -> Expr {
         let mut value = |side| self.visit_expr(side).map(|(_, value)| value);
         let values = sides.iter().map(|side| value(side).unwrap_or(side.clone()));
-        values.reduce(|a, b| joined(&a, &b)).unwrap_or_default()
+        let value = values.reduce(|a, b| joined(&a, &b));
+        value.unwrap_or(Expr::Joined { vals: vec![] })
     }
 
     /// Elements without a value stay empty.

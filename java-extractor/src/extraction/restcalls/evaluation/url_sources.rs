@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use models::{
     Callable, Import, Namespace, ParsedCallable, RestCall,
     ir::{
-        ast::{Expr, Stmt},
+        ast::{Expr, NestedRef, Stmt},
         project::{Sited, TypedFileRecord},
     },
 };
@@ -18,6 +18,7 @@ use statix::{
 use super::service_lookup::ServiceLookups;
 use crate::extraction::{
     calls::type_inference::find_invoked_type,
+    constants::inherits,
     initializers::{INITIALIZER, declare_unknown_names},
     type_imports::TypeIndex,
 };
@@ -34,6 +35,9 @@ pub(crate) fn prepare(
     let mut helpers = HashSet::new();
     for method in &mut methods {
         let ParsedCallable { metadata, ast } = method;
+        for NestedRef { hash, captured, .. } in &mut ast.nested {
+            captured.retain(|name| !inherits(hash, name, ("", ""), file, index));
+        }
         let mut lookups = ServiceLookups::new(file, files, index, metadata);
         lookups.rewrite_statements(&mut ast.statements);
         if metadata.name == INITIALIZER {

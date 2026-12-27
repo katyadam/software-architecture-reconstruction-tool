@@ -27,7 +27,7 @@ use crate::extraction::{
 const VALUE: &str = "@Value";
 /// Start of a Spring expression, which is not evaluated.
 const EXPRESSION: &str = "#{";
-const METHODS: &[&str] = &["method_declaration", "constructor_declaration"];
+pub(super) const METHODS: &[&str] = &["method_declaration", "constructor_declaration"];
 /// Other types convert the text, or decide on a branch.
 const PLAIN_TYPES: &[&str] = &["String", "int", "long", "Integer", "Long"];
 

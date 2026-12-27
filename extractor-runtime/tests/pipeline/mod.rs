@@ -24,6 +24,7 @@ mod java_objects;
 mod java_routes;
 mod java_service_lookup;
 mod java_text_values;
+mod java_url_expressions;
 mod java_url_operands;
 mod java_url_variable;
 mod java_value_settings;
