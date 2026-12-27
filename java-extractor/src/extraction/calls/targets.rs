@@ -3,7 +3,7 @@
 use std::{cell::OnceCell, collections::HashMap};
 
 use models::{
-    CallStatement, Callable, Namespace, Parameter, ParsedCallable,
+    CallStatement, Callable, Import, Namespace, Parameter, ParsedCallable,
     ir::{
         language::Language,
         language_rules::{CallIn, FindCalls},
@@ -97,14 +97,10 @@ impl<'a> Targets<'a> {
         name: &str,
         file: &'a TypedFileRecord,
     ) -> impl Iterator<Item = Type<'a>> {
-        let imports = file.imports.iter();
-        let owners = imports.filter_map(move |import| match import.orig_name.as_str() {
-            "*" => Some(import.orig_module.as_str()),
-            _ if import.codeword == name => Some(import.orig_module.rsplit_once('.')?.0),
-            _ => None,
-        });
-        owners.filter_map(|owner| {
-            let (file, path) = resolve(owner, file, &self.index)?;
+        let is_named = move |i: &&Import| i.codeword == name || i.orig_name == "*";
+        file.imports.iter().filter(is_named).filter_map(move |i| {
+            let owner = i.orig_module.strip_suffix(name).unwrap_or(&i.orig_module);
+            let (file, path) = resolve(owner.trim_end_matches('.'), file, &self.index)?;
             Some((file, declared(file, &path)?))
         })
     }

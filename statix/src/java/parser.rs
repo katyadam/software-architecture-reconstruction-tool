@@ -8,7 +8,7 @@ use crate::{
     error::ParseError,
     java::{
         builders, statements::parse_block, string_calls::as_concat, switch_values::switch_values,
-        uri_calls::address, variables::declared_type,
+        uri_calls::address,
     },
     util::{named_operands, node_field_text, node_text},
 };
@@ -197,19 +197,18 @@ pub fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
 
 /// `a ? b : c` or a `switch` with values: each of them is possible.
 fn parse_choice(node: Node, source: &str) -> Expr {
-    let sides = match node.kind() {
+    let mut sides = match node.kind() {
         "switch_expression" => switch_values(node),
         _ => named_operands(node).into_iter().skip(1).collect(),
     };
-    let sides = sides
-        .into_iter()
-        .filter(|side| side.kind() != "null_literal");
-    let vals = sides.flat_map(
-        |side| match parse_operand(side, source).unwrap_or_default() {
-            Expr::Joined { vals } => vals,
-            value => vec![value],
-        },
-    );
+    sides.retain(|side| side.kind() != "null_literal");
+    let vals =
+        sides.into_iter().flat_map(
+            |side| match parse_operand(side, source).unwrap_or_default() {
+                Expr::Joined { vals } => vals,
+                value => vec![value],
+            },
+        );
     let vals = vals.collect();
     Expr::Joined { vals }
 }
@@ -233,9 +232,7 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
     let args = named_operands(args_node).into_iter();
     let args = args.map(|arg| parse_operand(arg, source));
     let args: Vec<Expr> = args.collect::<Result<_, _>>()?;
-    let text = as_concat(&name, receiver.as_deref(), &args, |variable| {
-        declared_type(variable, node, source)
-    });
+    let text = as_concat(&name, receiver.as_deref(), &args, source);
     Ok(text.unwrap_or(Expr::Call {
         name,
         receiver,

@@ -54,8 +54,7 @@ fn plain_text(value: Node, code: &str) -> Option<String> {
             // The evaluator runs helpers in a call that reads the same without the code around it.
             let is_whole =
                 || parse_expression(&node_text_without_comments(value, code)) == Some(text);
-            let is_partial = written.contains(UNKNOWN);
-            (written != UNKNOWN && !(is_partial && is_whole())).then_some(written)
+            (written != UNKNOWN && !(written.contains(UNKNOWN) && is_whole())).then_some(written)
         }
         _ => None,
     }

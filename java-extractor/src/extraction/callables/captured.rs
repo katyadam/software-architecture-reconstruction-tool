@@ -1,25 +1,22 @@
 //! The variables of a method that the methods of its anonymous classes read.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use models::{
-    ParsedCallable,
-    ir::{ast::NestedRef, syntax::DeclaredTypes},
-};
-use tree_sitter::Node;
+use models::{ParsedCallable, ir::ast::NestedRef, ir::syntax::DeclaredTypes};
+use tree_sitter::Tree;
 
 use crate::extraction::{
     enclosing_lookup::get_hashed_node_value,
-    endpoints::declaring_type::TYPE_KINDS,
+    endpoints::declaring_type::enclosing_type,
     fields::{bound_name, descendants},
-    spring_values::METHODS,
+    spring_values::{METHODS, method_around},
 };
 
-/// Tells `callables`, those of the file of `root`, which methods of anonymous classes stand in them.
-// ponytail: an anonymous class sees the variables of the nearest method only, and one in an
-// initialiser none; follow all methods around it if real projects need it.
+/// Tells `callables`, those of the file of `tree`, which methods of anonymous classes stand in them.
+// ponytail: an anonymous class sees the variables of the nearest method only, and a local class
+// none; follow all methods around them if real projects need it.
 pub(in crate::extraction) fn record(
-    root: Node,
+    tree: &Tree,
     code: &str,
     types: &DeclaredTypes,
     callables: &mut [ParsedCallable],
@@ -27,47 +24,30 @@ pub(in crate::extraction) fn record(
     if types.anonymous.is_empty() {
         return;
     }
-    let mut by_hash: BTreeMap<String, Vec<Node>> = BTreeMap::new();
-    let nodes = descendants(root).into_iter();
-    for method in nodes.filter(|n| METHODS.contains(&n.kind())) {
-        let hash = get_hashed_node_value(method, code);
-        by_hash.entry(hash).or_default().push(method);
-    }
-    for (hash, methods) in &by_hash {
+    let nodes = descendants(tree.root_node()).into_iter();
+    let methods = nodes.filter(|n| METHODS.contains(&n.kind()));
+    let methods = methods.map(|method| (get_hashed_node_value(method, code), method));
+    let methods: Vec<_> = methods.collect();
+    for (hash, method) in &methods {
+        let outer = method_around(*method).map(|n| get_hashed_node_value(n, code));
+        let around = |c: &&mut ParsedCallable| Some(&c.metadata.hash) == outer.as_ref();
         // Methods with the same text can read different variables.
-        let ([method], Some(bound)) = (&methods[..], types.bound.get(hash)) else {
+        let is_only = methods.iter().filter(|(other, _)| other == hash).count() == 1;
+        let (Some(class), None, true) = (method.parent(), enclosing_type(*method), is_only) else {
             continue;
         };
-        let Some((class, outer)) = class_in_method(*method) else {
+        let Some(around) = callables.iter_mut().find(around) else {
             continue;
         };
-        let outer = get_hashed_node_value(outer, code);
-        let text = |node: Node| code[node.byte_range()].to_string();
         let own = descendants(class).into_iter().filter_map(bound_name);
-        let own: BTreeSet<String> = own.map(text).collect();
-        let read = descendants(*method).into_iter();
-        let read = read.filter(|n| n.kind() == "identifier").map(text);
-        let read: BTreeSet<String> = read.collect();
-        let captured = read.intersection(bound).filter(|name| !own.contains(*name));
-        let nested = NestedRef {
+        let own: BTreeSet<&str> = own.map(|name| &code[name.byte_range()]).collect();
+        let bound = types.bound.get(hash).into_iter().flatten();
+        let captured = bound.filter(|name| !own.contains(name.as_str()));
+        around.ast.nested.push(NestedRef {
             key: String::new(),
             hash: hash.clone(),
             start: method.start_byte() as u32,
             captured: captured.cloned().collect(),
-        };
-        let mut around = callables.iter_mut();
-        if let Some(around) = around.find(|c| c.metadata.hash == outer) {
-            around.ast.nested.push(nested);
-        }
+        });
     }
-}
-
-/// The body of the anonymous class that declares `method`, and the method around that.
-fn class_in_method(method: Node) -> Option<(Node, Node)> {
-    let class = method.parent()?;
-    let created = class.parent()?;
-    let mut around = std::iter::successors(created.parent(), Node::parent)
-        .take_while(|n| !TYPE_KINDS.contains(&n.kind()));
-    let outer = around.find(|n| METHODS.contains(&n.kind()))?;
-    (created.kind() == "object_creation_expression").then_some((class, outer))
 }

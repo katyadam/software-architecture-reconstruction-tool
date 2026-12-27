@@ -140,7 +140,7 @@ fn text_of_a_string_variable() {
 
 #[test]
 fn topic_helpers() {
-    let orders = ["\"orders\""];
+    let orders = ["orders"];
     for import in ["import static a.T.name;", "import static a.T.*;"] {
         assert_eq!(topics(import, "name()", ""), orders, "{import}");
     }

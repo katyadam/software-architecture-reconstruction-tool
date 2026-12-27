@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use models::ir::ast::Expr;
 use statix::{
     expr::{self, CONCAT_CALL},
+    java::matcher::simple_name,
     java::parser::{parse_expression, without_wrappers},
     strings::{is_number, split_concat},
     symbolic::AnalysisResult,
@@ -96,6 +97,11 @@ fn resolve_part(part: &str, analysis: &AnalysisResult) -> ResolvedPart {
         if operands.len() == 1 || operands.iter().take(2).any(|o| is_text(o, analysis)) {
             return combine(operands.iter().map(|o| resolve_part(o, analysis)));
         }
+    } else if let Some(name) = part.strip_suffix(".toString()")
+        && let Some((Some(datatype), _)) = analysis.final_env.get(name)
+        && matches!(simple_name(datatype), "String" | "URI" | "URL")
+    {
+        return resolve_name(name, analysis);
     } else if let Some(text) = text_of(part) {
         return resolve_expr(&text, analysis);
     } else if part.starts_with('\'')

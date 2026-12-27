@@ -3,26 +3,23 @@
 
 use models::ir::ast::Expr;
 
-use super::{matcher::simple_name, uri_calls::built};
+use super::uri_calls::built;
 use crate::expr::{concat_call, is_text};
 
 /// `String.format("http://a/%s", id)` as a concatenation of literals and arguments, and `url.trim()`
 /// or `String.valueOf(url)` as one of `url` alone; `None` for any other call and for a format that
-/// is not a literal. `type_of`: the type of a variable.
+/// is not a literal. `source`: the code around the call.
 pub(super) fn as_concat(
     name: &str,
     receiver: Option<&Expr>,
     args: &[Expr],
-    type_of: impl Fn(&str) -> Option<String>,
+    source: &str,
 ) -> Option<Expr> {
     let object = receiver?;
-    let is_string = || match object {
-        Expr::Var(variable) => {
-            type_of(variable).is_some_and(|t| matches!(simple_name(&t), "String" | "URI" | "URL"))
-        }
-        object => is_text(object),
-    };
     let is_static = matches!(object, Expr::Var(class) if class == "String");
+    // Another type can have a method `concat`.
+    // ponytail: a variable of the same name anywhere in the file counts; look up its scope if needed.
+    let is_other = |variable: &str| !source.contains(&format!("String {variable}"));
     let text = match (name, args) {
         ("format", [Expr::Literal(format), args @ ..]) if is_static => pieces(format, args)?,
         // `a + b` can be a number.
@@ -32,10 +29,9 @@ pub(super) fn as_concat(
             Expr::Literal(text) => Expr::Literal(text.trim().to_string()),
             object => object.clone(),
         }],
-        ("toString", []) if is_string() => vec![object.clone()],
-        ("concat", [text]) if matches!(object, Expr::Call { .. }) || is_string() => {
-            vec![object.clone(), text.clone()]
-        }
+        ("toString", []) if is_text(object) => vec![object.clone()],
+        ("concat", [_]) if matches!(object, Expr::Var(name) if is_other(name)) => return None,
+        ("concat", [text]) => vec![object.clone(), text.clone()],
         ("toUriString" | "toUri" | "toString", []) => built(object)?,
         _ => return None,
     };
