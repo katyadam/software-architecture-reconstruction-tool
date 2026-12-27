@@ -15,7 +15,8 @@ use std::path::{Component, Path};
 use log::{debug, warn};
 use serde_yaml::Value;
 
-use super::{EnvEntry, Parser, SourceKind};
+use super::{EnvEntry, Parser, SourceKind, variables::is_open};
+use crate::discovery::OPEN_PRIORITY;
 
 const DC_LITERAL_PRIORITY: u8 = 40;
 const DC_PLACEHOLDER_PRIORITY: u8 = 0;
@@ -163,10 +164,13 @@ fn build_context(service: &Value, compose: &Path) -> Option<String> {
 }
 
 /// Decide priority and push an entry.
-/// `${VAR}` placeholders get priority 0 (they will be dropped during merge).
+/// `${VAR}` placeholders get priority 0 (they will be dropped during merge). Another value with
+/// an open variable gives way to a default in the code.
 fn push_entry(entries: &mut Vec<EnvEntry>, key: &str, value: &str, path_str: &str) {
     let priority = if is_placeholder(value) {
         DC_PLACEHOLDER_PRIORITY
+    } else if is_open(value) {
+        OPEN_PRIORITY
     } else {
         DC_LITERAL_PRIORITY
     };

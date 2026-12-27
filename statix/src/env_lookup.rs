@@ -16,6 +16,7 @@ pub const ENV_READ: &str = "$env";
 
 const VALUE_PREFIX: &str = "$env.";
 const UNKNOWN_PREFIX: &str = "$env?";
+const STAND_IN_PREFIX: &str = "$env~";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvLookup {
@@ -77,7 +78,9 @@ impl EnvLookup {
         if !env.contains_key(ENV_READ) || env.contains_key(&unknown_key(&self.name)) {
             return None;
         }
-        match env.get(&key(&self.name)) {
+        let has_text = self.default.as_ref().is_some_and(|text| !text.is_empty());
+        let is_replaced = has_text && env.contains_key(&stand_in_key(&self.name));
+        match env.get(&key(&self.name)).filter(|_| !is_replaced) {
             Some((_, Expr::Literal(value))) => Some(value.clone()),
             _ => self.default.clone(),
         }
@@ -92,6 +95,11 @@ pub fn key(name: &str) -> String {
 /// Environment key that marks a variable set to an unknown value.
 pub fn unknown_key(name: &str) -> String {
     format!("{UNKNOWN_PREFIX}{name}")
+}
+
+/// Environment key that marks a value that a default in the code replaces.
+pub fn stand_in_key(name: &str) -> String {
+    format!("{STAND_IN_PREFIX}{name}")
 }
 
 /// The text of a constant whose lookup `source` has no known value.
@@ -120,4 +128,25 @@ pub(crate) fn has_name_hole(text: &str) -> bool {
 /// Whether an environment key belongs to this module, not to a source name.
 pub fn is_env_key(name: &str) -> bool {
     name.starts_with(ENV_READ)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stand_in_counts_only_without_a_default() {
+        let entry = |key: String| (key, (None, Expr::Literal("example".to_string())));
+        let mut env = HashMap::from([entry(ENV_READ.to_string()), entry(key("X"))]);
+        let lookup = |default: Option<&str>| EnvLookup {
+            default: default.map(str::to_string),
+            ..EnvLookup::of("X")
+        };
+        assert_eq!(lookup(Some("d")).value(&env).as_deref(), Some("example"));
+        env.extend([entry(stand_in_key("X"))]);
+        assert_eq!(lookup(Some("d")).value(&env).as_deref(), Some("d"));
+        for default in [None, Some("")] {
+            assert_eq!(lookup(default).value(&env).as_deref(), Some("example"));
+        }
+    }
 }

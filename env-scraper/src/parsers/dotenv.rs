@@ -7,7 +7,7 @@
 //! - Comments (`# ...`)
 //! - Blank lines
 //! - JSON-array values like `MDS_CORS_ALLOW_ORIGINS=["*"]` (kept verbatim)
-//! - `${VAR}` inside values (kept verbatim — TODO: second-pass interpolation)
+//! - `${VAR}` inside values, see `variables`
 //! - Malformed lines (no `=`) — skipped with a `debug!` log
 
 use std::path::Path;
@@ -15,7 +15,7 @@ use std::path::Path;
 use log::debug;
 use statix::strings::strip_quotes;
 
-use super::{EnvEntry, Parser, SourceKind};
+use super::{EnvEntry, Parser, SourceKind, variables::expand_all};
 
 pub struct DotEnvParser {
     priority: u8,
@@ -31,6 +31,7 @@ impl Parser for DotEnvParser {
     fn parse(&self, content: &str, path: &Path) -> Vec<EnvEntry> {
         let path_str = path.to_string_lossy();
         let mut entries = Vec::new();
+        let mut is_literal = Vec::new();
 
         for (line_num, raw_line) in content.lines().enumerate() {
             let line = raw_line.trim();
@@ -68,8 +69,7 @@ impl Parser for DotEnvParser {
 
             let value = strip_quotes(raw_val);
 
-            // TODO: resolve `${VAR}` references against other entries in a second pass.
-
+            is_literal.push(raw_val.starts_with('\''));
             entries.push(EnvEntry {
                 name: key.to_owned(),
                 value: value.to_owned(),
@@ -81,6 +81,7 @@ impl Parser for DotEnvParser {
             });
         }
 
+        expand_all(&mut entries, &is_literal);
         entries
     }
 }

@@ -4,6 +4,7 @@ use std::path::Path;
 
 pub mod docker_compose;
 pub mod dotenv;
+mod variables;
 
 use crate::discovery::{DiscoveredFile, dotenv_priority};
 use docker_compose::DockerComposeParser;

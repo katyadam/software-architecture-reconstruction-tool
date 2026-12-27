@@ -16,8 +16,14 @@ pub fn collect(paths: &[PathBuf], scopes: &PropertyScopes, env: &ScopedEnv) -> V
     let mut routes = java_extractor::extraction::gateway_routes::routes(paths);
     routes.extend(deployment_routes(paths));
     for r in &mut routes {
-        let env = env.for_file(&scope_file(r));
-        resolve(r, scopes, &env);
+        let file = scope_file(r);
+        // An example value does not replace a default: `${URL:http://a}`.
+        let (known, stand_ins) = (env.for_file(&file), env.stand_ins(&file));
+        let mut real = known.clone();
+        real.retain(|name, _| !stand_ins.contains(name.as_str()));
+        resolve(r, scopes, &real);
+        // What is left has no default.
+        resolve(r, scopes, &known);
     }
     routes
 }

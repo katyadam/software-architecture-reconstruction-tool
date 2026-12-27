@@ -92,6 +92,8 @@ fn is_dotenv(name: &str) -> bool {
 
 /// Below every real source: an example file only shows what a value may look like.
 pub const EXAMPLE_PRIORITY: u8 = 10;
+/// A value of a real env file with a variable that stays open.
+pub const OPEN_PRIORITY: u8 = 20;
 
 /// `.env.example`, `.env_example`, `.env-sample` and the like.
 fn is_example(name: &str) -> bool {
@@ -105,6 +107,14 @@ fn is_example(name: &str) -> bool {
     })
 }
 
+/// Also `example.env`, `.env.test` and `.env.test.local`. `sample.env` is often the only file
+/// with the values of a service, so it counts as a real one.
+fn is_example_or_test(name: &str) -> bool {
+    let mut words = name.split(['.', '_', '-']);
+    let is_kind = |word| matches!(word, "example" | "template" | "dist" | "test" | "tests");
+    is_example(name) || words.any(is_kind)
+}
+
 /// Compute the merge priority for a discovered dotenv file.
 /// Returns the priority value matching the plan's conflict-resolution table.
 pub fn dotenv_priority(path: &Path) -> u8 {
@@ -113,7 +123,7 @@ pub fn dotenv_priority(path: &Path) -> u8 {
     match name {
         ".env" => 100,
         ".env.local" => 95,
-        n if is_example(n) => EXAMPLE_PRIORITY,
+        n if is_example_or_test(n) => EXAMPLE_PRIORITY,
         n if n.starts_with(".env.") => 90, // .env.production, .env.development, etc.
         _ => 60,                           // sample.env, development.env, production.env, *.env
     }
@@ -142,6 +152,20 @@ mod tests {
             assert_eq!(classify(Path::new(name)), Some(SourceKind::DotEnv));
         }
         assert_eq!(classify(Path::new(".envexample")), None);
+    }
+
+    #[test]
+    fn example_and_test_files_come_last() {
+        for name in
+            ".env.example .env.sample .env.template .env.dist example.env .env.test test.env \
+            .env.test.local .env_example"
+                .split_whitespace()
+        {
+            assert_eq!(dotenv_priority(Path::new(name)), EXAMPLE_PRIORITY, "{name}");
+        }
+        for name in [".env.latest", "sample.env", "contest.env"] {
+            assert!(dotenv_priority(Path::new(name)) > OPEN_PRIORITY, "{name}");
+        }
     }
 
     #[test]

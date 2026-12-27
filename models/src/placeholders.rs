@@ -117,7 +117,7 @@ fn expand_at(
 }
 
 /// Byte offset of the `}` closing a placeholder body.
-fn closing(body: &str) -> Option<usize> {
+pub fn closing(body: &str) -> Option<usize> {
     let mut open = 0usize;
     for (i, c) in body.char_indices() {
         match c {
