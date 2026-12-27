@@ -3,6 +3,7 @@ use tree_sitter::Node;
 
 pub mod evaluator;
 pub mod extractor;
+mod indirect;
 pub(crate) mod passed_arguments;
 mod source_span;
 mod type_inference;

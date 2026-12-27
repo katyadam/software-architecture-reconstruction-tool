@@ -45,6 +45,7 @@ impl IdentificationBackend for PythonBackend {
         python_extractor::extraction::message_edges::grpc::resolve(files);
         python_extractor::extraction::message_edges::kafka::receivers::drop_foreign(files);
         python_extractor::extraction::restcalls::evaluation::overrides::mark_replaced(files);
+        python_extractor::extraction::restcalls::evaluation::filled_objects::mark_filled(files);
     }
 }
 
