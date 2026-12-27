@@ -23,8 +23,9 @@ use super::{
     names::Class,
     object_arguments::attributes_as,
     object_values::{INIT, MAX_CHAIN, POST_INIT, Values, definitions, field},
-    scope::{Scope, module_of},
+    scope::Scope,
 };
+use crate::extraction::module::module_of;
 
 impl<'a> Values<'a, '_> {
     /// Gives `function` of `file` the attributes of the object of `making`, where it makes it.

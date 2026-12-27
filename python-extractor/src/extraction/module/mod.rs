@@ -2,7 +2,10 @@
 //! statements so that the symbolic evaluator can propagate module-level
 //! assignments the same way it propagates function-local ones.
 
-use models::{Callable, Namespace, ParsedCallable, ir::ast::Stmt};
+use models::{
+    Callable, Namespace, ParsedCallable,
+    ir::{ast::Stmt, project::TypedFileRecord},
+};
 use statix::python::parser::parse_python_module_body;
 use tree_sitter::{Node, Tree};
 
@@ -11,6 +14,12 @@ pub const MODULE_CALLABLE_NAME: &str = "<module>()";
 /// Hash of the `<module>` callable of a file.
 pub fn module_hash(file_name: &str) -> String {
     statix::strings::hash_text(file_name)
+}
+
+/// The code of the module itself.
+pub(crate) fn module_of(file: &TypedFileRecord) -> Option<&ParsedCallable> {
+    let mut callables = file.callables.iter();
+    callables.find(|c| c.metadata.name == MODULE_CALLABLE_NAME)
 }
 
 /// Build the `<module>` synthetic callable for a Python file.

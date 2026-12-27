@@ -16,9 +16,9 @@ use super::{
     object_arguments::{OBJECT, attributes_as},
     object_values::{Values, either, typed},
     objects::function_around,
-    scope::{Scope, module_of},
+    scope::Scope,
 };
-use crate::extraction::entities::settings::annotated_class;
+use crate::extraction::{entities::settings::annotated_class, module::module_of};
 
 /// Longest chain of names that stand for each other.
 const MAX_NAMES: usize = 8;

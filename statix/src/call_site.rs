@@ -113,7 +113,7 @@ impl Search {
             _ => SiteKind::Statement,
         };
         Some(match kind {
-            SiteKind::Statement | SiteKind::Loop | SiteKind::Else => path,
+            SiteKind::Statement | SiteKind::Loop | SiteKind::Else | SiteKind::ForCalls => path,
             SiteKind::Finally => Path {
                 after_return: true,
                 ..path
@@ -285,6 +285,7 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
     stmts
         .iter()
         .map(|stmt| match stmt {
+            Stmt::If { then_branch, .. } if is_for_calls(then_branch) => only(&then_branch[1..]),
             Stmt::If {
                 condition,
                 then_branch,
@@ -316,6 +317,11 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
             other => other.clone(),
         })
         .collect()
+}
+
+/// Is `block` one that the constants of the module do not count?
+pub(crate) fn is_for_calls(block: &[Stmt]) -> bool {
+    matches!(block, [Stmt::Site { kind, .. }, ..] if *kind == SiteKind::ForCalls)
 }
 
 /// The marker can stand behind the values of the run before.

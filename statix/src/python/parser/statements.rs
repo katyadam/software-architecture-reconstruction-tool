@@ -14,7 +14,9 @@ use super::{
 use crate::{
     blocks::{MAX_LEAVES, has_break, may_stop_after_each},
     error::ParseError,
-    python::blocks::{in_function, is_exit, parse_loop, parse_match, suppresses},
+    python::blocks::{
+        for_calls_in_module, in_function, is_exit, parse_loop, parse_match, suppresses,
+    },
     python::loop_values::comprehension_targets,
     util::{named_operands, site},
 };
@@ -100,16 +102,20 @@ fn parse_statement(
         }
         "raise_statement" => stmts.push(Stmt::Raise),
         "break_statement" | "continue_statement" => stmts.push(Stmt::Leave),
-        "for_statement" | "while_statement" if in_function(child) => {
-            stmts.extend(parse_loop(child, source, scope_vars));
+        "for_statement" | "while_statement" => {
+            stmts.extend(for_calls_in_module(child, scope_vars, |scope_vars| {
+                parse_loop(child, source, scope_vars)
+            }));
         }
         "function_definition" | "decorated_definition" | "class_definition"
             if in_function(child) =>
         {
             stmts.extend(set_by_nested(child, source, scope_vars));
         }
-        "match_statement" if in_function(child) => {
-            stmts.extend(parse_match(child, source, scope_vars))
+        "match_statement" => {
+            stmts.extend(for_calls_in_module(child, scope_vars, |scope_vars| {
+                parse_match(child, source, scope_vars)
+            }));
         }
         _ => {}
     }

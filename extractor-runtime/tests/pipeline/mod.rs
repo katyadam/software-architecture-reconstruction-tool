@@ -33,6 +33,7 @@ mod python_attribute_forms;
 mod python_attributes;
 mod python_made_objects;
 mod python_method_values;
+mod python_module_calls;
 mod python_module_wrappers;
 mod python_nested_blocks;
 mod python_object_values;

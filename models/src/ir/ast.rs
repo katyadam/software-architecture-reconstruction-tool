@@ -97,6 +97,8 @@ pub enum SiteKind {
     Loop,
     /// First in the `else` of a `try`: its handlers do not handle errors from there on.
     Else,
+    /// First in a block of a module that may change its constants: only calls of the module read it.
+    ForCalls,
 }
 
 #[derive(Clone, Debug)]
