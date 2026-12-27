@@ -125,7 +125,7 @@ In a REST target, a Python constant that is declared as an environment lookup wi
 - **THEN** it is no hole
 
 ### Requirement: Fields of settings classes read the deployed value
-In Python a field of a class that extends pydantic's `BaseSettings` SHALL have the value that the deployment sets for its variable. The variable SHALL be `env_prefix` with the name of the field, or the names in `validation_alias`, `alias` or `env` of its `Field(..)`, compared without case. The default SHALL count only if the variable is not set. A variable that is set to an unknown value SHALL leave the field unknown. A loopback address SHALL count as not set, because it names no other service. An argument of the constructor SHALL win over the deployed value. A prefix or an alias that is no literal SHALL leave the field to its default.
+In Python a field of a class that extends pydantic's `BaseSettings` SHALL have the value that the deployment sets for its variable. The variable SHALL be `env_prefix` with the name of the field, or the names in `validation_alias`, `alias` or `env` of its `Field(..)`, compared without case. The default SHALL count only if the variable is not set. A variable that is set to an unknown value SHALL leave the field unknown. A loopback address SHALL count as not set, because it names no other service. A value of an example or test file, or one with an open variable, SHALL count as not set if the field has a default that is neither empty nor a loopback address. An argument of the constructor SHALL win over the deployed value. A prefix or an alias that is no literal SHALL leave the field to its default.
 
 #### Scenario: Deployed value and default
 - **WHEN** a `BaseSettings` class has `beta_url: str = "http://decoy"` and the deployment sets `BETA_URL` to `http://beta`
@@ -142,6 +142,10 @@ In Python a field of a class that extends pydantic's `BaseSettings` SHALL have t
 #### Scenario: Sample settings of a developer
 - **WHEN** the class has `aaa_url: str = "http://aaa"` and an env file sets `AAA_URL` to `http://localhost:10011`
 - **THEN** `settings.aaa_url` is `http://aaa`
+
+#### Scenario: Example file and a default
+- **WHEN** the class has `beta_url: str = "http://beta"` and only `.env.example` sets `BETA_URL=http://decoy`
+- **THEN** `settings.beta_url` is `http://beta`
 
 #### Scenario: Shared settings
 - **WHEN** two services import the same settings object from code outside of both, and their deployments set different values

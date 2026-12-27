@@ -145,3 +145,22 @@ async fn object_made_by_a_class_method() {
     let want = both("http://beta", "http://default");
     assert_eq!(of(conf, CLIENT, "BASE: http://beta").await, want);
 }
+
+#[tokio::test]
+async fn example_file_replaces_no_default_that_tells_the_service() {
+    let local = SETTINGS.replace("http://default", "http://localhost:80");
+    let open = SETTINGS.replace("base: str = 'http://default'", "base: str");
+    for (conf, want) in [
+        (SETTINGS, "http://default/items"),
+        (&local, "http://example/items"),
+        (&open, "http://example/items"),
+    ] {
+        let [deployed, _] = targets(&[
+            ("alpha/conf.py", conf),
+            ("alpha/m.py", CLIENT),
+            ("alpha/.env.example", "BASE=http://example\n"),
+        ])
+        .await;
+        assert_eq!(deployed, [want]);
+    }
+}

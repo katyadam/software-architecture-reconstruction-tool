@@ -76,7 +76,7 @@
 - Java: a URL in a local variable keeps its known text when a field in it has no value, also through `+=` and helper methods of the same class (#206)
 - A service no longer claims a sibling directory that starts with its name (`src/frontend` and `src/frontend-proxy`), and a nested service owns its files in any configuration order (#159)
 - Env files anywhere in a service's directory (`svc/config/.env` for code in `svc/src/`) belong to that service, except example files and those for tests; another service's value no longer wins (#181)
-- Values of example and test env files (`.env.example`, `example.env`, `.env.test`) and env values with an open variable no longer replace a literal default in the code; without a default, or with one like `http://localhost:8080`, they still count (#234, #235)
+- Values of example and test env files (`.env.example`, `example.env`, `.env.test`) and env values with an open variable no longer replace a literal default in the code; without a default, or with one like `http://localhost:8080`, they still count; the same holds for fields of settings classes (#234, #235)
 - `$H`, `${H}` and `${H:-default}` in env files are filled in from the same file, without a comment after the value (#234)
 - A folder inside a service no longer reads the values of an image-only compose service with its name (#233)
 - Java: URL variables declared or changed inside loops, lambdas, `switch`, `synchronized`, `try` with resources, `finally` or an empty `catch` are evaluated; `switch` cases and several `catch` clauses are alternatives (#244)

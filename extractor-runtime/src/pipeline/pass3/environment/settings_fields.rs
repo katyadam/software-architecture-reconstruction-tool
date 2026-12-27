@@ -79,7 +79,9 @@ pub(super) fn bind_deployed(env: &mut Env) {
         .collect();
     for (field, variables) in fields {
         let key = field_key(&field);
-        let Some(value) = deployed(env, &variables).map(|value| value.map(str::to_string)) else {
+        let Some(value) =
+            deployed(env, &variables, env.get(&field)).map(|value| value.map(str::to_string))
+        else {
             env.remove(&key);
             continue;
         };

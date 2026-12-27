@@ -37,7 +37,7 @@ impl<'a> Values<'a, '_> {
                 name, variables, ..
             } in read
             {
-                if let Some(value) = deployed(&names, variables) {
+                if let Some(value) = deployed(&names, variables, attributes.get(&field(name))) {
                     let value = value.map(|value| Expr::Literal(value.to_string()));
                     attributes.insert(field(name), typed(value.unwrap_or_default()));
                 }
