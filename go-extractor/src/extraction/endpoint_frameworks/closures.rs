@@ -114,9 +114,8 @@ pub(crate) fn receiver_router(
     if let Some((receiver, "With")) = receiver_and_method(before) {
         return receiver_router(closures, calls, before, receiver);
     }
-    let closure = closures
-        .iter()
-        .find(|c| c.call.call_span == before.call_span);
+    let mut earlier = closures.iter();
+    let closure = earlier.find(|c| c.call.call_span == before.call_span);
     closure.map_or_else(|| receiver.to_string(), ClosureRouter::variable)
 }
 

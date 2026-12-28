@@ -279,3 +279,38 @@ fn passed_routers_of_other_forms() {
         (&[&setup, &deep], &["GET /v/a/b/c/d/u"]),
     ]);
 }
+
+#[test]
+fn names_that_closures_declare_again() {
+    let handler = |package: &str, path: &str| {
+        let code = format!(
+            "type Handler struct{{}}\nfunc New() *Handler {{ return &Handler{{}} }}\nfunc (x *Handler) Routes(r chi.Router) {{ r.Get(\"{path}\", h) }}"
+        );
+        (format!("{package}/r.go"), code)
+    };
+    let (shop, shop_code) = handler("shop", "/me");
+    let (other, other_code) = handler("other", "/open");
+    let main = |body: &str| {
+        let main = chi_main(body).replace("other.", "o.");
+        let main = format!("import o \"x.y/a/other\"\n{main}");
+        endpoints(&[("a.go", &main), (&shop, &shop_code), (&other, &other_code)])
+    };
+    let part = |path: &str, new: &str| {
+        format!(
+            "r.Route(\"{path}\", func(r chi.Router) {{\n\t\th := {new}.New()\n\t\th.Routes(r)\n\t}})\n\t"
+        )
+    };
+    // Which type `h` has where is not known: no prefix of the other closure.
+    let two = main(&(part("/a", "shop") + &part("/b", "other")));
+    assert_eq!(two, ["GET /me", "GET /open"]);
+    assert_eq!(main(&part("/a", "shop")), ["GET /a/me", "GET /open"]);
+    let outer = "h := shop.New()\n\tr.Route(\"/a\", h.Routes)\n\tr.Route(\"/b\", h.Routes)";
+    assert_eq!(main(outer), ["GET /a/me", "GET /b/me", "GET /open"]);
+    let new = "r.Route(\"/p\", func(r chi.Router) {\n\t\tr := chi.NewRouter()\n\t\tusers(r)\n\t})";
+    let api = "type API interface{ GET(string, any) }\nfunc setup(e *gin.Engine, g API) { g.GET(\"/x\", h) }";
+    let typed = "func main() {\n\te := gin.New()\n\tg := e.Group(\"/api\")\n\tsetup(e, g)\n}";
+    check(&[
+        (&[&chi_main(new), USERS], &["GET /u"]),
+        (&[&format!("{typed}\n{api}")], &["GET /api/x"]),
+    ]);
+}

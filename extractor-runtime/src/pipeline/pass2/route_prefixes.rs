@@ -112,8 +112,8 @@ pub(super) struct Resolver<'a> {
     pub(super) attach: BTreeMap<VarKey, Vec<Parent<'a>>>,
     /// `(file, scope, parameter)` -> the routers it surely gets.
     pub(super) passed: BTreeMap<VarKey, Vec<Parent<'a>>>,
-    /// The calls behind `passed`, by file: their name is not looked up.
-    pub(super) known_calls: BTreeSet<(usize, (u32, u32))>,
+    /// `(file, call)` -> what it surely passes: its name reaches no other function.
+    pub(super) known_calls: BTreeMap<(usize, (u32, u32)), Vec<VarKey>>,
     /// `(file, scope, router)` -> own prefixes.
     pub(super) own: BTreeMap<VarKey, Vec<&'a str>>,
     /// Callee last name segment -> call sites.
@@ -137,7 +137,7 @@ impl<'a> Resolver<'a> {
             by_path: BTreeMap::new(),
             attach: BTreeMap::new(),
             passed: BTreeMap::new(),
-            known_calls: BTreeSet::new(),
+            known_calls: BTreeMap::new(),
             own: BTreeMap::new(),
             calls: BTreeMap::new(),
             callables: BTreeMap::new(),
@@ -274,13 +274,11 @@ impl<'a> Resolver<'a> {
         let mut out = Prefixes::new();
         for (file, scope, parent, prefix) in parents {
             let chains = self.prefixes(*file, scope, parent, path).into_iter();
-            merge(
-                &mut out,
-                chains.map(|mut chain| {
-                    chain.push(self.expr(*file, prefix));
-                    chain
-                }),
-            );
+            let chains = chains.map(|mut chain| {
+                chain.push(self.expr(*file, prefix));
+                chain
+            });
+            merge(&mut out, chains);
         }
         out
     }
@@ -304,7 +302,9 @@ impl<'a> Resolver<'a> {
         let mut out = self.attached(passed, path);
         let mut callers = passed.len();
         for site in self.calls.get(scope).into_iter().flatten() {
-            if self.known_calls.contains(&(site.file, site.span))
+            let known = self.known_calls.get(&(site.file, site.span));
+            let is_other = |(f, s, v): &VarKey| (*f, s.as_str()) != (file, scope) || v == var;
+            if known.is_some_and(|known| known.iter().any(is_other))
                 || !self.callee_files(site.file, scope).contains(&file)
             {
                 continue;

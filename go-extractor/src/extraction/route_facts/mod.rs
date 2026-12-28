@@ -1,8 +1,6 @@
 mod mounted_calls;
 mod passed_routers;
 
-use std::{cell::LazyCell, path::Path};
-
 use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
 use models::{AssignmentKey, CallStatement, ParsedCallStatement, RouteFact, Scope};
 
@@ -17,17 +15,9 @@ const ASSIGNED: [(&str, &str); 2] = [("Group", ""), ("PathPrefix", ".Subrouter()
 pub(super) fn resolve(files: &mut [TypedFileRecord]) {
     let go = files.iter().filter(|f| f.language == Language::Go);
     let project = ProjectFiles::new(go.map(|f| f.file_path.as_str()));
-    let read = |path: &Path| std::fs::read_to_string(path).ok();
-    let callers = LazyCell::new(|| Callers::new(files, &project, read));
+    let callers = Callers::new(files, &project, |path| std::fs::read_to_string(path).ok());
     let mut facts = mounted_calls::facts(files, &callers);
-    // `r.Mount("/shop", Routes(chi.NewRouter()))`: what the call passes is not served itself.
-    let key = |(at, fact): &(usize, RouteFact)| match fact {
-        RouteFact::AttachIn { child, call, .. } => Some((*at, child.clone(), *call)),
-        _ => None,
-    };
-    let mounted: Vec<_> = facts.iter().map(key).collect();
-    let passed = passed_routers::facts(files, &callers).into_iter();
-    facts.extend(passed.filter(|fact| !mounted.contains(&key(fact))));
+    facts.extend(passed_routers::facts(files, &callers));
     for (at, fact) in facts {
         files[at].route_facts.push(fact);
     }

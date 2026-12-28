@@ -1,8 +1,6 @@
 //! `r.Mount("/shop", shop.Routes())`: the router that a function of the project returns is
 //! served under the prefix.
 
-use std::ops::Deref;
-
 use models::ir::ast::{Expr, Stmt};
 use models::ir::{language::Language, project::TypedFileRecord};
 use models::{ParsedCallStatement, RouteFact, Scope};
@@ -14,10 +12,7 @@ use crate::extraction::{
 };
 
 /// The facts for the files with the `Mount` calls.
-pub(super) fn facts<'a>(
-    files: &'a [TypedFileRecord],
-    callers: &impl Deref<Target = Callers<'a>>,
-) -> Vec<(usize, RouteFact)> {
+pub(super) fn facts(files: &[TypedFileRecord], callers: &Callers) -> Vec<(usize, RouteFact)> {
     let go = files.iter().filter(|f| f.language == Language::Go);
     let mut mounts = Vec::new();
     for (at, file) in files.iter().enumerate().filter(|(_, f)| !is_test(f)) {
@@ -57,7 +52,7 @@ pub(super) fn facts<'a>(
 }
 
 /// `shop.Routes()` of `r.Mount("/shop", shop.Routes())`.
-fn mounted_call<'a>(
+pub(super) fn mounted_call<'a>(
     mount: &ParsedCallStatement,
     file: &'a TypedFileRecord,
 ) -> Option<&'a ParsedCallStatement> {
