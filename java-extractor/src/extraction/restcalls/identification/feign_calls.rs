@@ -22,6 +22,9 @@ use crate::extraction::{
 /// Max interfaces above each other that are searched for a prefix; copies can extend each other.
 const MAX_LEVELS: usize = 16;
 
+/// Source text and the type that it is written in.
+type Written<'a> = (Type<'a>, &'a String);
+
 /// Spring Cloud OpenFeign: every mapping-annotated method of a `@FeignClient` interface is a REST
 /// call to `<url | http://name><path><mapping>`, in the file of the client.
 /// Pass 2: the methods can be in other files.
@@ -33,11 +36,12 @@ pub(crate) fn feign_calls(
     let mut calls = Vec::new();
     for (path, client) in &file.declared_types.mapped_interfaces {
         let Some(host) = &client.host else { continue };
-        let host = written(host.clone(), file);
         for (class, prefix, method) in methods_of((file, path), index) {
-            let start: Vec<PrefixExpr> = std::iter::once(host.clone()).chain(prefix).collect();
             for request in &method.requests {
-                let mut call = with_target(request, start.clone(), class, files);
+                let mut parts = vec![((file, path.as_str()), host)];
+                parts.extend(prefix);
+                parts.push((class, &request.target_uri));
+                let mut call = with_target(request, &parts, files);
                 call.file_path = file.file_path.clone();
                 if !std::ptr::eq(class.0, file) {
                     call.source_span = client.span.clone();
@@ -49,37 +53,24 @@ pub(crate) fn feign_calls(
     calls
 }
 
-/// `request` to its path, written in `class`, behind `parts`.
-fn with_target(
-    request: &RestCall,
-    mut parts: Vec<PrefixExpr>,
-    (file, class): Type,
-    files: &[TypedFileRecord],
-) -> RestCall {
-    let path = &request.target_uri;
+fn with_target(request: &RestCall, parts: &[Written], files: &[TypedFileRecord]) -> RestCall {
     // Fallback if a constant stays unresolved: its text, inside the literal.
-    let raw = parts
-        .iter()
-        .map(|part| &part.expr)
-        .chain([path])
+    let texts = parts.iter().map(|(_, part)| part.as_str());
+    let raw = texts
         .map(|part| first_string_literal(part).unwrap_or(part))
         .fold(String::new(), |url, part| join_url(&url, part));
-    let own = qualify(path, class, &file.declared_types);
-    parts.push(written(qualify_inherited(&own, class, file, files), file));
-    if parts.iter().all(|part| is_string_literal(&part.expr)) {
-        parts.clear();
-    }
+    let qualified = parts.iter().map(|((file, class), part)| {
+        let own = qualify(part, class, &file.declared_types);
+        PrefixExpr {
+            file_path: file.file_path.clone(),
+            expr: qualify_inherited(&own, class, file, files),
+        }
+    });
+    let is_plain = parts.iter().all(|(_, part)| is_string_literal(part));
     RestCall {
         target_uri: format!("\"{raw}\""),
-        uri_parts: parts,
+        uri_parts: qualified.filter(|_| !is_plain).collect(),
         ..request.clone()
-    }
-}
-
-fn written(expr: String, file: &TypedFileRecord) -> PrefixExpr {
-    PrefixExpr {
-        file_path: file.file_path.clone(),
-        expr,
     }
 }
 
@@ -90,25 +81,29 @@ fn written(expr: String, file: &TypedFileRecord) -> PrefixExpr {
 fn methods_of<'a>(
     client: Type<'a>,
     index: &TypeIndex<'a>,
-) -> Vec<(Type<'a>, Option<PrefixExpr>, &'a MappedMethod)> {
-    let mut types = vec![(client, None)];
-    let mut methods: Vec<(Type, Option<PrefixExpr>, &MappedMethod)> = vec![];
+) -> Vec<(Type<'a>, Option<Written<'a>>, &'a MappedMethod)> {
+    let mut types: Vec<(Type, Option<Written>)> = vec![(client, None)];
+    let mut methods: Vec<(Type, Option<Written>, &MappedMethod)> = vec![];
+    let mut arguments: Vec<&str> = vec![];
     let mut next = 0;
-    while let Some((class, heir_prefix)) = types.get(next).cloned() {
+    while let Some(&(class, heir_prefix)) = types.get(next) {
         next += 1;
-        let (file, path) = class;
         let prefix = prefix_of(class, index).or(heir_prefix);
-        let interface = file.declared_types.mapped_interfaces.get(path);
-        let nearer = methods.len();
-        for method in interface.into_iter().flat_map(|i| &i.methods) {
-            if !(methods[..nearer].iter()).any(|(class, _, m)| overrides((*class, m), method)) {
-                methods.push((class, prefix.clone(), method));
+        if let Some(interface) = class.0.declared_types.mapped_interfaces.get(class.1) {
+            let nearer = methods.len();
+            for method in &interface.methods {
+                let mut nearer = methods[..nearer].iter();
+                if !nearer.any(|(.., m)| overrides(m, method, &arguments)) {
+                    methods.push((class, prefix, method));
+                }
             }
+            let is_part = |c: char| c.is_alphanumeric() || c == '_';
+            arguments.extend(interface.extends.split(|c| !is_part(c)));
         }
         for parent in parents(class, index) {
             // Copies of an interface can extend each other.
             if !types.iter().any(|(known, _)| is_same_type(*known, parent)) {
-                types.push((parent, prefix.clone()));
+                types.push((parent, prefix));
             }
         }
     }
@@ -130,29 +125,23 @@ fn parents<'a>((file, path): Type<'a>, index: &TypeIndex<'a>) -> Vec<Type<'a>> {
 }
 
 /// The prefix of `class`, or else of the nearest interface above it, if each has a single parent.
-fn prefix_of<'a>(class: Type<'a>, index: &TypeIndex<'a>) -> Option<PrefixExpr> {
+fn prefix_of<'a>(class: Type<'a>, index: &TypeIndex<'a>) -> Option<Written<'a>> {
     let parent = |class: &Type<'a>| match parents(*class, index)[..] {
         [parent] => Some(parent),
         _ => None,
     };
     let mut classes = std::iter::successors(Some(class), parent).take(MAX_LEVELS);
-    classes.find_map(|(file, path)| {
-        let types = &file.declared_types;
-        let prefix = types.mapped_interfaces.get(path)?.prefix.as_ref()?;
-        Some(written(qualify(prefix, path, types), file))
+    classes.find_map(|class| {
+        let interface = class.0.declared_types.mapped_interfaces.get(class.1)?;
+        Some((class, interface.prefix.as_ref()?))
     })
 }
 
-/// Does `method` of `class` replace `inherited`? A type variable stands for a type argument.
-fn overrides((class, method): (Type, &MappedMethod), inherited: &MappedMethod) -> bool {
-    let (file, path) = class;
-    let clause = &file.declared_types.mapped_interfaces[path].extends;
-    let is_argument = |name: &str| {
-        clause
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|n| n == name)
-    };
+/// Does `method` replace `inherited`? A type variable stands for one of the type `arguments`.
+// ponytail: for any of them, so an overload with another one hides the inherited method.
+fn overrides(method: &MappedMethod, inherited: &MappedMethod, arguments: &[&str]) -> bool {
     let mut types = method.signature.iter().zip(&inherited.signature);
+    let is_argument = |name: &str| arguments.contains(&name);
     method.signature.len() == inherited.signature.len()
         && types.all(|(own, above)| {
             own == above || own.strip_suffix(above.as_str()).is_some_and(is_argument)

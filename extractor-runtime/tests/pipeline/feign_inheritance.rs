@@ -104,6 +104,27 @@ fn override_has_the_same_parameter_types() {
 }
 
 #[test]
+fn default_method_sends_no_request() {
+    let parent = r#"@GetMapping("/x") String x(); @GetMapping("/y") String y();"#;
+    let got = requests(parent, r#"default String x() { return ""; }"#);
+    assert_eq!(got, ["y"]);
+}
+
+#[test]
+fn type_argument_of_an_interface_between_counts() {
+    let api = r#"package a; interface Api<T> { @GetMapping("/no") String x(T t); }"#;
+    let mid = "package a; interface Mid extends Api<Order_Item> { }";
+    let client = r#"package a; @FeignClient("b") interface C extends Mid { @GetMapping("/x") String x(Order_Item i); }"#;
+    assert_eq!(calls(&[client, mid, api]), ["s/a/0.java GET http://b/x"]);
+}
+
+#[test]
+fn unresolved_prefix_keeps_its_text() {
+    let nested = r#"package a; class O { static final String BASE = Lib.X; @FeignClient("b") @RequestMapping(BASE) interface C { @GetMapping("/x") String x(); } }"#;
+    assert_eq!(calls(&[nested]), ["s/a/0.java GET http://b/BASE/x"]);
+}
+
+#[test]
 fn nested_parent_is_the_one_in_scope() {
     let nested = r#"package a; class Orders { interface Api { @GetMapping("/orders") String x(); } }
         class Users { interface Api { @GetMapping("/users") String x(); } @FeignClient("users") interface Client extends Api { } }"#;

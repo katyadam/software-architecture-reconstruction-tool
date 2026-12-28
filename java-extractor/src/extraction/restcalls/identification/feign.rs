@@ -34,10 +34,12 @@ pub(crate) fn mapped_interface(node: Node, code: &str) -> MappedInterface {
     }
 }
 
-/// One request per (verb, path) of the method's mapping, read by the endpoint parser.
+/// One request per (verb, path) of the method's mapping, read by the endpoint parser. A method with
+/// a body and no mapping has none, but can replace one that has.
 fn mapped_method(method: Node, interface: Node, code: &str) -> Option<MappedMethod> {
     let annotations = annotations_of(method, code);
-    if !are_annotations_specifying_endpoint(&annotations) {
+    let is_mapped = are_annotations_specifying_endpoint(&annotations);
+    if !is_mapped && method.child_by_field_name("body").is_none() {
         return None;
     }
     let text = |field| {
@@ -55,6 +57,7 @@ fn mapped_method(method: Node, interface: Node, code: &str) -> Option<MappedMeth
     Some(MappedMethod {
         signature: signature(name, method, interface, code),
         requests: mappings
+            .filter(|_| is_mapped)
             .map(|mapping| RestCall {
                 http_method: mapping.http_method,
                 target_uri: mapping.uri_expr.unwrap_or(format!("\"{}\"", mapping.uri)),

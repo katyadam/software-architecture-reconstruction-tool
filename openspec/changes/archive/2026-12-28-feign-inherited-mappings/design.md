@@ -16,8 +16,9 @@ The type hierarchy is the one that exists: `DeclaredTypes::supertypes`, and `typ
 | Two interfaces of one name | The one that the file sees; copies of one type: the nearest file, as everywhere |
 | `@RequestMapping` or `@Path` on an interface | In front of its methods. Without one, that of the nearest interface above it counts, if each has a single parent, else that of the interface that extends it |
 | `path` and `url` of `@FeignClient` | In front of all, as for own methods |
-| Generic parent | Type arguments do not matter for the path. In an override a type variable stands for a type that the `extends` clause names |
+| Generic parent | Type arguments do not matter for the path. In an override a type variable stands for a type that an `extends` clause below it names |
 | Override with another mapping | Same name and parameter types: only the nearest one. Another overload is another request |
+| Override with a `default` method | It runs locally, so the inherited mapping gives no request |
 | Parent that is a `@FeignClient` | Its mappings are inherited, its host is not. It keeps its own requests |
 | No `@FeignClient`, or no known name | No call, as before |
 | `@GET` and `@Path` | Read, as in own methods, and now also `@Path` on the interface: endpoints have it as their prefix. `@RequestLine` is not, as before |
@@ -30,6 +31,9 @@ Nothing changes. A controller that implements the interface has the endpoints of
 
 ## Limits
 
+- The interface still counts as an endpoint of each service that has it, also if only clients extend it. If two services have a copy, and their client names a host that is no configured service, the path links them to each other. This is wrong. It happened before if one of the two clients declares the mapping itself; now also if both inherit it. To solve it, an interface that only clients extend must give no endpoints.
+- `interface Crud<T, ID>` with `extends Crud<Item, Long>`: `get(Item)` in the client hides an inherited `get(ID)`, as the position of the type argument is not compared.
+- If the file of the client has a nested interface with the name of the parent, out of scope, the parent is not found.
 - With several parents, one that also stands above another one can give the mapping that the other one replaces. OpenFeign refuses such a client.
 - The call graph of `cli` finds the caller by the hash of the method. An inherited request starts there at the method of the parent, as the client has no method.
 - A prefix on an interface with a client: newer versions of Spring Cloud refuse it, older ones take the one of the parent. Here the nearest one counts.

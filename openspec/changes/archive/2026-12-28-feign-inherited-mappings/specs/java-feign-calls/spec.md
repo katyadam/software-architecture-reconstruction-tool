@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Feign clients inherit mappings
-A `@FeignClient` interface SHALL have a REST call for each mapping of the interfaces it extends, directly or not, that the project declares and the file sees by Java's scoping rules. The calls SHALL have the host and `path` of the client and SHALL be located in the file of the client. Of methods with the same name and parameter types only the mapping nearest to the client SHALL count; a type variable of the parent stands for a type argument in the `extends` clause. An interface without a `@RequestMapping` or `@Path` of its own SHALL have the prefix of the interface above it. Constants SHALL be resolved in the file that writes them.
+A `@FeignClient` interface SHALL have a REST call for each mapping of the interfaces it extends, directly or not, that the project declares and the file sees by Java's scoping rules. The calls SHALL have the host and `path` of the client and SHALL be located in the file of the client. Of methods with the same name and parameter types only the mapping nearest to the client SHALL count; a type variable of the parent stands for a type argument in an `extends` clause. A `default` method without a mapping SHALL hide the inherited one. An interface without a `@RequestMapping` or `@Path` of its own SHALL have the prefix of the interface above it. Constants SHALL be resolved in the file that writes them.
 
 #### Scenario: Shared contract
 - **WHEN** `@FeignClient("beta") interface C extends Api { }` and `Api`, in another file, declares `@GetMapping("/items") String x();`
