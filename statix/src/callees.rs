@@ -14,6 +14,9 @@ use crate::matcher::parse_callable_header_manual;
 /// for every unknown method.
 pub const KEEPS_TEXT: &[&str] = &["strip", "rstrip", "lstrip", "trim", "toString"];
 
+/// Name for a call that runs no known method: the evaluator would take another one of its name.
+pub const UNSURE_CALL: &str = "$unsure";
+
 /// What the code around a call sees.
 pub struct Callees<'a> {
     /// The methods that a call without an object reaches first.
@@ -73,7 +76,7 @@ impl Callees<'_> {
                 return self.call(own.metadata.hash.clone(), None, args);
             }
             // No method of the source: the extractors make these calls.
-            ([], []) => KEEPS_TEXT.contains(&name) || name.starts_with('$'),
+            ([], []) => KEEPS_TEXT.contains(&name) || name.starts_with('$') && name != UNSURE_CALL,
             // The evaluator does not know the type of a field.
             ([], [callee]) if KEEPS_TEXT.contains(&name) && (self.reaches)(object, callee) => {
                 let object = receiver.map(|r| self.resolve(r));

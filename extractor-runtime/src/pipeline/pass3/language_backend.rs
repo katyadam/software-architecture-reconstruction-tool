@@ -59,15 +59,9 @@ pub(crate) trait LanguageSpecificEvaluator {
     /// The source of the HTTP method of `call` if only its value tells it, and the method to take
     /// if that is not known: `Unknown` if such a call stays where its host is known.
     fn open_method<'c>(&self, call: &'c RestCall) -> Option<OpenMethod<'c>>;
-    /// Methods of `file` with the calls of helpers bound to what they run, by hash, and those
-    /// helpers. The keys in the values of `call_operands` name them too. `exact`: for the
-    /// evaluation of values that have to be sure.
-    fn bound_helpers(
-        &self,
-        file: &TypedFileRecord,
-        files: &[TypedFileRecord],
-        exact: bool,
-    ) -> Vec<(String, ParsedCallable)>;
+    /// Gives the methods of one of `files` with the calls of helpers bound to what they run, by
+    /// hash, and those helpers. The keys in the values of `call_operands` name them too.
+    fn bound_helpers<'a>(&self, files: &'a [TypedFileRecord]) -> HelperBinder<'a>;
     /// `source`, a call in the function with this name and hash, bound like `bound_helpers` does,
     /// and the helpers it runs. `None` if it runs no known one.
     fn bound_call(
@@ -94,8 +88,8 @@ pub(crate) trait LanguageSpecificEvaluator {
     fn with_holes(&self, template: &str) -> String;
     /// An expression of the source.
     fn parsed(&self, source: &str) -> Option<Expr>;
-    /// Finds the objects in `files`; `None` if the language has no rule for them. `exact`: see
-    /// `bound_helpers`.
+    /// Finds the objects in `files`; `None` if the language has no rule for them. `exact`: only
+    /// values that are sure.
     fn objects<'a>(&self, files: &'a [TypedFileRecord], exact: bool) -> Option<ObjectFinder<'a>>;
     /// Can `expression` be an environment lookup? A cheap test before `env_lookup`.
     fn mentions_env(&self, expression: &str) -> bool;
@@ -114,7 +108,10 @@ pub(crate) type BoundCall = (Expr, Vec<(String, ParsedCallable)>);
 
 type MatcherFactory = fn() -> Box<dyn CallableMatcher>;
 type CallOperands = fn(&RestCall, &TypedFileRecord, &[TypedFileRecord]) -> Vec<(String, Expr)>;
-type BoundHelpers = fn(&TypedFileRecord, &[TypedFileRecord], bool) -> Vec<(String, ParsedCallable)>;
+/// Looks up the methods of all files once.
+pub(crate) type HelperBinder<'a> =
+    Rc<dyn Fn(&TypedFileRecord) -> Vec<(String, ParsedCallable)> + 'a>;
+type BoundHelpers = for<'a> fn(&'a [TypedFileRecord]) -> HelperBinder<'a>;
 type BindCall = fn(&str, (&str, &str), &TypedFileRecord, &[TypedFileRecord]) -> Option<BoundCall>;
 type IsComposed = fn(&str, (&str, &str), &TypedFileRecord) -> bool;
 pub(crate) type ObjectFinder<'a> = Rc<dyn FindObjects<'a> + 'a>;
@@ -167,13 +164,8 @@ impl LanguageSpecificEvaluator for EvaluatorStrategy {
         (self.open_method)(call)
     }
 
-    fn bound_helpers(
-        &self,
-        file: &TypedFileRecord,
-        files: &[TypedFileRecord],
-        exact: bool,
-    ) -> Vec<(String, ParsedCallable)> {
-        (self.bound_helpers)(file, files, exact)
+    fn bound_helpers<'a>(&self, files: &'a [TypedFileRecord]) -> HelperBinder<'a> {
+        (self.bound_helpers)(files)
     }
 
     fn bound_call(
@@ -242,11 +234,7 @@ static JAVA_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: |template, analysis, _enums| java_generate_target_uris(template, analysis),
     call_operands: java_call_operands,
     open_method: java_open_method,
-    // REST calls find their helpers by name and in `call_operands`.
-    bound_helpers: |file, files, exact| match exact {
-        true => java_bind_helpers(file, files),
-        false => vec![],
-    },
+    bound_helpers: |files| Rc::new(java_bind_helpers(files)),
     bound_call: java_bind_call,
     is_composed: |_, _, _| false,
     bound_destination: java_bind_call,
@@ -267,7 +255,7 @@ static PYTHON_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: python_uris::generate_target_uris,
     call_operands: python_uris::call_operands,
     open_method: method_argument::open_method,
-    bound_helpers: |file, files, _| python_bind_helpers(file, files),
+    bound_helpers: |files| Rc::new(|file| python_bind_helpers(file, files)),
     bound_call: |source, (_, hash), file, files| python_bind_call(source, hash, file, files),
     is_composed: python_destinations::is_composed,
     bound_destination: |source, (_, hash), file, files| {
@@ -290,7 +278,7 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     // The extractor already puts the text of helpers in the target.
     call_operands: |_, _, _| vec![],
     open_method: |_| None,
-    bound_helpers: |_, _, _| vec![],
+    bound_helpers: |_| Rc::new(|_| vec![]),
     bound_call: |_, _, _, _| None,
     is_composed: |_, _, _| false,
     bound_destination: |_, _, _, _| None,

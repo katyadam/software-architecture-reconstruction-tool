@@ -2,7 +2,7 @@
 
 use std::{
     cell::{OnceCell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
 };
@@ -25,7 +25,7 @@ pub(super) type Method<'a> = (Class<'a>, &'a ParsedCallable);
 
 pub(super) struct Names<'a> {
     pub(super) files: &'a [TypedFileRecord],
-    modules: Modules<'a>,
+    pub(super) modules: Modules<'a>,
     /// The lineage of each class with a base.
     lineages: OnceCell<Vec<Vec<Class<'a>>>>,
     /// See [`Names::subclasses`].
@@ -37,6 +37,8 @@ pub(super) struct Names<'a> {
     pub(super) returned_objects: Results<(HelperId<'a>, String), Option<Expr>>,
     /// See [`Names::returned_by`].
     pub(super) returned: Results<HelperId<'a>, Vec<Class<'a>>>,
+    /// The names of all functions and methods.
+    pub(super) callables: OnceCell<HashSet<&'a str>>,
 }
 
 /// The file, as two can have one path, and the name.
@@ -59,6 +61,7 @@ impl<'a> Names<'a> {
             attributes: RefCell::default(),
             returned_objects: Results::default(),
             returned: Results::default(),
+            callables: OnceCell::new(),
         }
     }
 

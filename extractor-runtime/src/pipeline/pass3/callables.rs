@@ -19,7 +19,7 @@ use crate::pipeline::{
         environment::{
             file_env::Env, pass_module::MODULE_CALLABLE_NAME, settings_fields::is_replaced,
         },
-        language_backend::{LanguageSpecificEvaluator, evaluation_for},
+        language_backend::{HelperBinder, LanguageSpecificEvaluator, evaluation_for},
     },
 };
 
@@ -84,7 +84,7 @@ impl<'a> FileEvaluation<'a> {
         global_callables: &'a IndexedCallables<'a>,
         (env, given): (Env, &'a HashMap<String, String>),
         exact: bool,
-        files: &[TypedFileRecord],
+        bound_helpers: &HelperBinder,
     ) -> Option<Self> {
         let mut evaluation = Self {
             callables: build_file_local_callables(file, global_callables),
@@ -96,7 +96,7 @@ impl<'a> FileEvaluation<'a> {
             captured: HashMap::new(),
             exact,
         };
-        evaluation.add_helpers(evaluation.evaluator.bound_helpers(file, files, exact));
+        evaluation.add_helpers(bound_helpers(file));
         let nested = file.callables.iter().flat_map(|c| &c.ast.nested);
         let captured = nested.map(|n| {
             let names = evaluation.captured_by(&n.hash, &evaluation.env, None);

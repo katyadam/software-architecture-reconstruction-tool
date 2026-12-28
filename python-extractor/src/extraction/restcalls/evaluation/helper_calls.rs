@@ -11,7 +11,7 @@ use models::{
     },
 };
 use statix::{
-    callees::KEEPS_TEXT,
+    callees::{KEEPS_TEXT, UNSURE_CALL},
     helper_text::{FILL_CALL, JOIN_CALL},
     python::parser::{AWAIT_CALL, parse_expression},
 };
@@ -23,9 +23,6 @@ use super::{
     scope::Scope,
 };
 use crate::extraction::restcalls::identification::method_call::url_argument;
-
-/// Name for a call on `self` that no method is known for.
-const UNSURE_CALL: &str = "$unsure";
 
 /// The functions of `file` with their helper calls bound, by hash, and the helpers, by key.
 pub fn bind_helpers<'a>(
@@ -214,8 +211,9 @@ impl<'a> Binder<'a> {
         if let Some(bound) = bound {
             return bound;
         }
-        // Not the method of another class, which the evaluator would take.
-        let is_unsure = is_self(receiver) && scope.class.is_some();
+        // Not a function of another class or module, which the evaluator would take.
+        let is_unsure = is_self(receiver) && scope.class.is_some()
+            || self.names.is_foreign(name, receiver, scope);
         self.is_changed |= is_unsure;
         let name = if is_unsure { UNSURE_CALL } else { name };
         let args: Vec<_> = args.iter().map(|arg| self.expr(arg, scope)).collect();

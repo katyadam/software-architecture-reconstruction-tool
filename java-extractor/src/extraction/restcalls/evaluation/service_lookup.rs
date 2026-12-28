@@ -42,7 +42,7 @@ pub(crate) const UNKNOWN: &str = "$value";
 
 /// Rewrites the lookups and constants of one method.
 pub(in crate::extraction) struct ServiceLookups<'a> {
-    file: &'a TypedFileRecord,
+    pub file: &'a TypedFileRecord,
     files: &'a [TypedFileRecord],
     index: &'a TypeIndex<'a>,
     pub method: &'a Callable,
