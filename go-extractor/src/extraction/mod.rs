@@ -195,7 +195,7 @@ fn at(call: &ParsedCallStatement) -> Place {
 /// changes the records.
 pub fn resolve_package_constants(files: &mut [TypedFileRecord]) {
     package_constants::resolve(files);
-    route_facts::mounted_calls::resolve(files);
+    route_facts::resolve(files);
 }
 
 pub fn resolve_package_endpoint_handlers(files: &mut [TypedFileRecord]) {

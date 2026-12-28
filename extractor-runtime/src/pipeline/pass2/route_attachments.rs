@@ -78,11 +78,18 @@ impl<'a> Resolver<'a> {
             child_scope,
             child,
             prefix,
+            call,
         } = fact
             && let Some(file) = self.by_path.get(file_path.as_str())
         {
             let child = (*file, scope_key(child_scope), child.clone());
             let site = (i, scope_key(scope), parent.as_str(), prefix.as_str());
+            self.known_calls.extend(call.map(|call| (i, call)));
+            // Which of the two counts depends on whether the child is a parameter.
+            self.passed
+                .entry(child.clone())
+                .or_default()
+                .push(site.clone());
             self.attach.entry(child).or_default().push(site);
         }
     }

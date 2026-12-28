@@ -81,7 +81,12 @@ struct Site<'a> {
     args: &'a [models::Argument],
     /// Source text per argument, index-aligned with `args`.
     raw: &'a [String],
+    /// First and last byte.
+    span: (u32, u32),
 }
+
+/// `(parent's file, parent's scope, parent, prefix)`.
+type Parent<'a> = (usize, String, &'a str, &'a str);
 
 /// `(file, scope key, variable)`.
 pub(super) type VarKey = (usize, String, String);
@@ -103,8 +108,12 @@ pub(super) struct Resolver<'a> {
     pub(super) files: &'a [TypedFileRecord],
     graph: &'a ImportGraph,
     pub(super) by_path: BTreeMap<&'a str, usize>,
-    /// `(file, scope, child)` -> `(parent's file, parent's scope, parent, prefix)`.
-    pub(super) attach: BTreeMap<VarKey, Vec<(usize, String, &'a str, &'a str)>>,
+    /// `(file, scope, child)` -> its parents.
+    pub(super) attach: BTreeMap<VarKey, Vec<Parent<'a>>>,
+    /// `(file, scope, parameter)` -> the routers it surely gets.
+    pub(super) passed: BTreeMap<VarKey, Vec<Parent<'a>>>,
+    /// The calls behind `passed`, by file: their name is not looked up.
+    pub(super) known_calls: BTreeSet<(usize, (u32, u32))>,
     /// `(file, scope, router)` -> own prefixes.
     pub(super) own: BTreeMap<VarKey, Vec<&'a str>>,
     /// Callee last name segment -> call sites.
@@ -127,6 +136,8 @@ impl<'a> Resolver<'a> {
             graph,
             by_path: BTreeMap::new(),
             attach: BTreeMap::new(),
+            passed: BTreeMap::new(),
+            known_calls: BTreeSet::new(),
             own: BTreeMap::new(),
             calls: BTreeMap::new(),
             callables: BTreeMap::new(),
@@ -154,6 +165,7 @@ impl<'a> Resolver<'a> {
                         .to_string(),
                     args: &c.arguments,
                     raw: &call.raw_arguments,
+                    span: (call.call_span.start_byte, call.call_span.end_byte),
                 });
             }
         }
@@ -223,23 +235,8 @@ impl<'a> Resolver<'a> {
         let out = self
             .param_prefixes(file, scope, var, path)
             .unwrap_or_else(|| {
-                // A prefix evaluates in the file that wrote it.
-                let expr = |file: usize, prefix: &str| PrefixExpr {
-                    file_path: self.files[file].file_path.clone(),
-                    expr: prefix.to_string(),
-                };
-                let mut outer = Prefixes::new();
                 let attach = Self::scoped(&self.attach, file, scope, var);
-                for (parent_file, parent_scope, parent, prefix) in attach {
-                    let chains = self.prefixes(*parent_file, parent_scope, parent, path);
-                    merge(
-                        &mut outer,
-                        chains.into_iter().map(|mut chain| {
-                            chain.push(expr(*parent_file, prefix));
-                            chain
-                        }),
-                    );
-                }
+                let mut outer = self.attached(attach, path);
                 if attach.is_empty() {
                     outer.insert(vec![]);
                 }
@@ -253,7 +250,7 @@ impl<'a> Resolver<'a> {
                         &mut out,
                         outer.iter().map(|chain| {
                             let mut chain = chain.clone();
-                            chain.push(expr(file, prefix));
+                            chain.push(self.expr(file, prefix));
                             chain
                         }),
                     );
@@ -261,6 +258,30 @@ impl<'a> Resolver<'a> {
                 out
             });
         path.pop();
+        out
+    }
+
+    /// A prefix evaluates in the file that wrote it.
+    fn expr(&self, file: usize, prefix: &str) -> PrefixExpr {
+        PrefixExpr {
+            file_path: self.files[file].file_path.clone(),
+            expr: prefix.to_string(),
+        }
+    }
+
+    /// Union over `parents`, each with its prefix.
+    fn attached(&self, parents: &[Parent], path: &mut Vec<VarKey>) -> Prefixes {
+        let mut out = Prefixes::new();
+        for (file, scope, parent, prefix) in parents {
+            let chains = self.prefixes(*file, scope, parent, path).into_iter();
+            merge(
+                &mut out,
+                chains.map(|mut chain| {
+                    chain.push(self.expr(*file, prefix));
+                    chain
+                }),
+            );
+        }
         out
     }
 
@@ -279,10 +300,13 @@ impl<'a> Resolver<'a> {
             .iter()
             .filter(|(f, _)| *f == file)
             .find_map(|(_, params)| params.iter().position(|p| p.name == var))?;
-        let mut out = Prefixes::new();
-        let mut callers = 0;
+        let passed = Self::scoped(&self.passed, file, scope, var);
+        let mut out = self.attached(passed, path);
+        let mut callers = passed.len();
         for site in self.calls.get(scope).into_iter().flatten() {
-            if !self.callee_files(site.file, scope).contains(&file) {
+            if self.known_calls.contains(&(site.file, site.span))
+                || !self.callee_files(site.file, scope).contains(&file)
+            {
                 continue;
             }
             callers += 1;

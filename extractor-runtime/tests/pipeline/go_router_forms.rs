@@ -177,3 +177,91 @@ fn mount_in_a_test_file_serves_nothing() {
     let found = endpoints(&[("a.go", sub), ("a_test.go", test)]);
     assert_eq!(found, ["GET /items"]);
 }
+
+/// `main` with a chi router `r` and `body`.
+fn chi_main(body: &str) -> String {
+    format!("func main() {{\n\tr := chi.NewRouter()\n\t{body}\n}}")
+}
+
+const USERS: &str = "func users(r chi.Router) { r.Get(\"/u\", h) }";
+const TYPES: &str = "type A struct{}\ntype B struct{}\nfunc (a *A) users(r chi.Router) { r.Get(\"/u\", h) }\nfunc (b *B) items(r chi.Router) { r.Get(\"/i\", h) }";
+
+#[test]
+fn helper_gets_the_router_of_the_closure() {
+    let in_closure = |call: &str| format!("r.Route(\"/p\", func(r chi.Router) {{ {call} }})");
+    let one = chi_main(&in_closure("users(r)"));
+    let two = chi_main(&format!(
+        "users(r)\n{}\n{}",
+        in_closure("users(r)"),
+        in_closure("r.Route(\"/q\", func(s chi.Router) { users(s) })")
+    ));
+    let outer = chi_main("r.Route(\"/p\", func(s chi.Router) { users(r) })");
+    let method = chi_main(&format!("a := &A{{}}\n{}", in_closure("a.users(r)")));
+    let recursive = "func users(r chi.Router) {\n\tr.Get(\"/u\", h)\n\tr.Group(func(r chi.Router) { users(r) })\n}";
+    check(&[
+        (&[&one, USERS], &["GET /p/u"]),
+        (&[&two, USERS], &["GET /p/q/u", "GET /p/u", "GET /u"]),
+        (&[&outer, USERS], &["GET /u"]),
+        (&[&method, TYPES], &["GET /i", "GET /p/u"]),
+        (&[&one, recursive], &["GET /p/u"]),
+    ]);
+}
+
+#[test]
+fn function_in_place_of_the_closure() {
+    let nested = "r.Route(\"/a\", func(r chi.Router) { r.With(mw).Route(\"/p\", users) })";
+    let methods = "a, b := &A{}, &B{}\n\tr.Route(\"/a\", a.users)\n\tr.Route(\"/b\", b.items)";
+    let hidden = "func other(r chi.Router, users func(chi.Router)) {\n\tr.Route(\"/p\", users)\n}";
+    check(&[
+        (&[&chi_main("r.Route(\"/p\", users)"), USERS], &["GET /p/u"]),
+        (&[&chi_main("r.Group(users)"), USERS], &["GET /u"]),
+        (&[&chi_main(nested), USERS], &["GET /a/p/u"]),
+        (&[&chi_main(methods), TYPES], &["GET /a/u", "GET /b/i"]),
+        (&[&chi_main("r.Route(cfg.Base, users)"), USERS], &["GET /u"]),
+        (&[hidden, USERS], &["GET /u"]),
+    ]);
+}
+
+#[test]
+fn helpers_of_one_name_in_two_packages() {
+    let main = |body: &str| {
+        let code = chi_main(body).replace("chi.NewRouter()", "gin.New()");
+        let shop = "func Routes(g *gin.RouterGroup) { g.GET(\"/s\", h) }";
+        let other = shop.replace("/s", "/o");
+        endpoints(&[("a.go", &code), ("shop/r.go", shop), ("other/r.go", &other)])
+    };
+    let groups = "a := r.Group(\"/a\")\n\tshop.Routes(a)";
+    assert_eq!(main(groups), ["GET /a/s", "GET /o"]);
+}
+
+#[test]
+fn receivers_of_a_closure() {
+    let inside =
+        |body: &str| chi_main(&format!("r.Route(\"/a\", func(r chi.Router) {{ {body} }})"));
+    let closure = |path: &str| format!("func(r chi.Router) {{ r.Get(\"{path}\", h) }}");
+    let (x, y) = (closure("/x"), closure("/y"));
+    let with = inside(&format!("r.\n\t\tWith(mw).\n\t\tRoute(\"/p\", {x})"));
+    let chained = inside(&format!("r.Route(\"/p\", {x}).Route(\"/q\", {y})"));
+    let sub = "s := chi.NewRouter()\n\ts.Get(\"/x\", h)\n\tr.With(mw).Mount(\"/p\", s)";
+    check(&[
+        (&[&with], &["GET /a/p/x"]),
+        (&[&chained], &["GET /a/p/q/y", "GET /a/p/x"]),
+        (&[&inside(sub)], &["GET /a/p/x"]),
+    ]);
+}
+
+#[test]
+fn group_variable_in_a_closure() {
+    let closure = |prefix: &str, name: &str| {
+        format!(
+            "r.Route(\"{prefix}\", func(r chi.Router) {{ {name} := r.Group(\"/y\"); users({name}) }})"
+        )
+    };
+    let one = chi_main(&closure("/a", "x"));
+    // Which of the two groups is `x` is not known.
+    let two = chi_main(&format!("{}\n\t{}", closure("/a", "x"), closure("/b", "z")));
+    check(&[
+        (&[&one, USERS], &["GET /a/y/u"]),
+        (&[&two, USERS], &["GET /y/u"]),
+    ]);
+}

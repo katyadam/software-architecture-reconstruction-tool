@@ -27,6 +27,12 @@ impl ClosureRouter<'_> {
     }
 }
 
+/// `r` and `Route` of `r.Route(..)`, also over several lines.
+pub(crate) fn receiver_and_method(call: &ParsedCallStatement) -> Option<(&str, &str)> {
+    let (receiver, method) = call.metadata.function_name.rsplit_once('.')?;
+    Some((receiver.trim(), method.trim()))
+}
+
 /// Closure routers among `calls`.
 pub(crate) fn closure_routers<'a>(
     calls: &'a [ParsedCallStatement],
@@ -35,7 +41,7 @@ pub(crate) fn closure_routers<'a>(
     calls
         .iter()
         .filter_map(|call| {
-            let (receiver, method) = call.metadata.function_name.rsplit_once('.')?;
+            let (receiver, method) = receiver_and_method(call)?;
             let (prefix, literal) = match (method, call.raw_arguments.as_slice()) {
                 ("Route", [prefix, literal, ..]) => (prefix.as_str(), literal),
                 ("Group", [literal, ..]) => ("\"\"", literal),
@@ -44,7 +50,7 @@ pub(crate) fn closure_routers<'a>(
             Some(ClosureRouter {
                 call,
                 parameter: closure_parameter(literal, imports)?,
-                receiver: receiver.trim(),
+                receiver,
                 prefix,
             })
         })
@@ -87,6 +93,31 @@ pub(crate) fn scoped_router(closures: &[ClosureRouter<'_>], position: u32, name:
         })
         .min_by_key(|closure| closure.call.call_span.end_byte)
         .map_or_else(|| name.to_string(), ClosureRouter::variable)
+}
+
+/// The router that `call`, a call on `receiver`, is made on. `r.With(auth)` is `r`, and
+/// `r.Route("/a", closure)` returns the router of its closure.
+pub(crate) fn receiver_router(
+    closures: &[ClosureRouter<'_>],
+    calls: &[ParsedCallStatement],
+    call: &ParsedCallStatement,
+    receiver: &str,
+) -> String {
+    let span = &call.call_span;
+    let before = calls.iter().filter(|other| {
+        let other = &other.call_span;
+        other.start_byte == span.start_byte && other.end_byte < span.end_byte
+    });
+    let Some(before) = before.max_by_key(|other| other.call_span.end_byte) else {
+        return scoped_router(closures, span.start_byte, receiver);
+    };
+    if let Some((receiver, "With")) = receiver_and_method(before) {
+        return receiver_router(closures, calls, before, receiver);
+    }
+    let closure = closures
+        .iter()
+        .find(|c| c.call.call_span == before.call_span);
+    closure.map_or_else(|| receiver.to_string(), ClosureRouter::variable)
 }
 
 /// Synthetic variable of the closure router the call is made on, if any.

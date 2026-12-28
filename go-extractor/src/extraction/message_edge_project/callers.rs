@@ -87,6 +87,17 @@ impl<'a> Callers<'a> {
     ) -> Vec<Call<'a>> {
         let named = self.calls.get(target.metadata.name.as_str());
         let calls = named.into_iter().flatten().copied();
+        self.among(calls, target, file, by_interface)
+    }
+
+    /// Those of `calls` that run `target`, a function of `file`.
+    pub(crate) fn among<'c>(
+        &self,
+        calls: impl Iterator<Item = (&'c TypedFileRecord, &'c ParsedCallStatement)>,
+        target: &ParsedCallable,
+        file: &TypedFileRecord,
+        by_interface: bool,
+    ) -> Vec<Call<'c>> {
         calls
             .filter(|(_, call)| {
                 let (given, taken) = (call.metadata.arguments.len(), &target.metadata);
@@ -235,7 +246,7 @@ pub(super) fn is_named(import: &Import, name: &str) -> bool {
 }
 
 /// Whether `name` is a parameter or variable of `function`, which hides an import.
-fn is_local(name: &str, file: &TypedFileRecord, function: &ParsedCallable) -> bool {
+pub(crate) fn is_local(name: &str, file: &TypedFileRecord, function: &ParsedCallable) -> bool {
     let mut parameters = function.metadata.parameters.iter();
     parameters.any(|p| p.name == name)
         || file.assignments.keys().any(|key| {

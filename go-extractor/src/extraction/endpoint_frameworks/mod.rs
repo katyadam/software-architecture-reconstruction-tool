@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use models::{Assignment, AssignmentKey, HttpMethod, Import};
 use tree_sitter::Node;
 
-pub(super) use self::closures::{ClosureRouter, closure_routers, scoped_router};
+pub(super) use self::closures::{
+    ClosureRouter, closure_routers, receiver_and_method, receiver_router, scoped_router,
+};
 pub(super) use self::shared::{
     ROUTER_CONSTRUCTORS, ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES, is_router_type,
 };
