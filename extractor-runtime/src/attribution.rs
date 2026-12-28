@@ -41,19 +41,31 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
             if own.contains(file) {
                 return;
             }
-            let users = users.entry(file.to_string()).or_default();
-            if !users.contains(&sd.name) {
-                users.push(sd.name.clone());
-            }
+            add_once(sd, users.entry(file.to_string()).or_default());
         };
         for file in reached(seeds(), &graph) {
             add(file, &mut imported_by);
         }
-        for file in reached(seeds(), &all) {
+        let seen = reached(seeds(), &all);
+        let outside = seen.iter().map(|from| (*from, &all));
+        for (from, graph) in outside.chain(seeds().map(|from| (from, &graph))) {
+            for file in graph.get(from).into_iter().flatten() {
+                if file != from && own.contains(file.as_str()) {
+                    add_once(sd, reached_by.entry(file.clone()).or_default());
+                }
+            }
+        }
+        for file in seen {
             add(file, &mut reached_by);
         }
     }
     Attribution::new(imported_by).with_reached(reached_by)
+}
+
+fn add_once(sd: &ServiceDescription, users: &mut Vec<String>) {
+    if !users.contains(&sd.name) {
+        users.push(sd.name.clone());
+    }
 }
 
 /// A test file of `sd`: what only tests import is no part of the service.

@@ -23,14 +23,7 @@ pub(super) fn foreign<'o>(sites: &[Site], owners: &Owners<'o>) -> HashSet<(usize
             // Of callers, only the own ones run the code for the service. If none is known, the
             // code gives what it does without them.
             let is_called = passed.iter().any(counts);
-            // It is the function that the call runs that sends the request for the service.
-            let is_done = site.done_in.iter().any(|(file, files)| {
-                let mut running = owners
-                    .attribution
-                    .services_of(file, owners.services)
-                    .into_iter();
-                running.any(|owner| owner.name == service.name) && reaches(files, name, owners)
-            });
+            let is_done = is_done(site, name, owners);
             // The code of one service runs there, whoever makes the object.
             let is_known = is_shared && has_own_value(found, name, owners);
             let is_foreign = |(at, origins): &(usize, &Vec<Origin>)| {
@@ -47,9 +40,17 @@ pub(super) fn foreign<'o>(sites: &[Site], owners: &Owners<'o>) -> HashSet<(usize
     foreign
 }
 
+/// Is it the function that the call runs that sends the request for `service`?
+pub(super) fn is_done(site: &Site, service: &str, owners: &Owners) -> bool {
+    site.done_in.iter().any(|(file, files)| {
+        let running = owners.attribution.services_of(file, owners.services);
+        running.iter().any(|owner| owner.name == service) && reaches(files, service, owners)
+    })
+}
+
 /// Is it known what `service` gives the code? Otherwise any value can be the one it uses. A known
 /// object in shared code says nothing if the service also makes one that is not known.
-fn has_own_value(results: &[Vec<Origin>], service: &str, owners: &Owners) -> bool {
+pub(super) fn has_own_value(results: &[Vec<Origin>], service: &str, owners: &Owners) -> bool {
     let own = results.iter().flatten();
     let own = own.filter(|o| !o.files.is_empty() && is_own(o, service, owners));
     let (known, unknown): (Vec<_>, Vec<_>) = own.partition(|o| o.is_known);
@@ -64,7 +65,8 @@ fn is_own(origin: &Origin, service: &str, owners: &Owners) -> bool {
     reaches(&origin.files, service, owners)
 }
 
-fn reaches(files: &Files, service: &str, owners: &Owners) -> bool {
+/// Does `service` own or import all of `files`?
+pub(super) fn reaches(files: &Files, service: &str, owners: &Owners) -> bool {
     let reaches = |file: &String| {
         let services = owners.services;
         owners.attribution.reaches(service, file, services)

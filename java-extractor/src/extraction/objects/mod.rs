@@ -38,11 +38,13 @@ impl<'a> FindObjects<'a> for Objects<'a> {
         file: &'a TypedFileRecord,
         functions: &[&str],
         _with_arguments: bool,
+        is_blank: bool,
         evaluate: &dyn Evaluate,
     ) -> HashMap<String, Vec<MadeObject>> {
         let finder = Finder {
             objects: self,
             evaluate,
+            is_blank,
         };
         let functions: BTreeSet<_> = functions.iter().collect();
         let objects = functions.into_iter().filter_map(|hash| {
@@ -56,6 +58,8 @@ impl<'a> FindObjects<'a> for Objects<'a> {
 struct Finder<'a, 'e> {
     objects: &'e Objects<'a>,
     evaluate: &'e dyn Evaluate,
+    /// See [`FindObjects::objects_of`].
+    is_blank: bool,
 }
 
 impl<'a> Finder<'a, '_> {

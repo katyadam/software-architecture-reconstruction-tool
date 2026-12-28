@@ -1,5 +1,6 @@
 //! Connection points from every extracted element, with their service ids.
 
+mod guests;
 pub(crate) mod message;
 mod shared;
 
@@ -98,6 +99,7 @@ pub fn build(
 ) -> Points {
     let mut out = Points::default();
     let foreign = shared::foreign(&ir.restcall_sites, owners);
+    let guests = guests::guests(&ir.restcall_sites, owners);
     for (at, c) in ir.restcalls.iter().enumerate() {
         let ids = assigned(
             &c.file_path,
@@ -107,12 +109,10 @@ pub fn build(
             metrics,
         );
         let target = substituter.apply(&c.target_uri);
+        let ids = guests::join(&guests, (at, ids), || guests::has_known_host(&target));
         let calls = per_owner(ids, |id| rest_call(c.clone(), id, &target));
-        out.initiators.extend(
-            calls
-                .into_iter()
-                .filter(|p| !foreign.contains(&(at, p.service.0.as_str()))),
-        );
+        let is_own = |p: &ConnectionPoint| !foreign.contains(&(at, p.service.0.as_str()));
+        out.initiators.extend(calls.into_iter().filter(is_own));
     }
     for e in &ir.endpoints {
         let ids = assigned(
@@ -126,16 +126,26 @@ pub fn build(
             .extend(per_owner(or_empty(ids), |id| endpoint(e.clone(), id)));
     }
     let foreign = shared::foreign(&ir.message_sites, owners);
+    let guests = guests::guests(&ir.message_sites, owners);
     for (at, m) in ir.message_edges.iter().enumerate() {
         let is_own = |service: &str| !foreign.contains(&(at, service));
-        add_message((m, &is_own), owners, substituter, metrics, &mut out);
+        let address = || message::address(m, substituter);
+        let is_known = || !matches!(address(), Address::Unresolved { .. });
+        let ids_of = |ids| guests::join(&guests, (at, ids), is_known);
+        let edge = (m, is_own, ids_of);
+        add_message(edge, owners, substituter, metrics, &mut out);
     }
     out
 }
 
-/// `is_own`: does the edge count for the service with this name?
+/// `is_own`: does the edge count for the service with this name? `ids_of`: the services of the
+/// file, and those that run the code of another one there.
 fn add_message(
-    (m, is_own): (&MessageEdge, &dyn Fn(&str) -> bool),
+    (m, is_own, ids_of): (
+        &MessageEdge,
+        impl Fn(&str) -> bool,
+        impl Fn(Vec<ServiceId>) -> Vec<ServiceId>,
+    ),
     owners: &Owners,
     substituter: &Substituter,
     metrics: &mut Metrics,
@@ -148,12 +158,12 @@ fn add_message(
             .attribution
             .services_of(&m.file_path, owners.services);
         let ids = owners.iter().map(|sd| ServiceId(sd.name.clone())).collect();
-        let mut ids = or_empty(ids);
+        let mut ids = or_empty(ids_of(ids));
         ids.retain(|id| is_own(&id.0));
         out.topology.add(message::substituted(m, substituter), ids);
         return;
     };
-    let ids = assigned(&m.file_path, protocol, side, owners, metrics);
+    let ids = ids_of(assigned(&m.file_path, protocol, side, owners, metrics));
     let make = |id| message(m.clone(), side, id, substituter);
     let (ids, points) = match side {
         Side::Initiator => (ids, &mut out.initiators),

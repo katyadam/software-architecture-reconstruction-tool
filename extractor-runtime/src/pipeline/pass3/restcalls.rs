@@ -3,16 +3,20 @@ use std::collections::HashMap;
 use log::info;
 use models::{
     HttpMethod, ParsedCallable, RestCall,
+    configuration::ServiceDescription,
     ir::{
         ast::Expr,
         origins::{Element, Site, join_sites},
         project::{ProjectIR, Sited, TypedFileRecord},
     },
 };
-use statix::{callables::IndexedCallables, objects::Object};
+use statix::{
+    callables::IndexedCallables,
+    objects::{MadeObject, Object},
+};
 
 use crate::pipeline::pass3::{
-    call_results::{element_of, found_on, passed_on},
+    call_results::{element_of, found_on, known_host, passed_on},
     callables::{FileEvaluation, build_merged_enums},
     callers::{call_sites::Callers, passed_values::PassedValues},
     environment::{
@@ -28,14 +32,14 @@ use crate::pipeline::pass3::{
 /// A result for a call in the source.
 pub(super) type Evaluated = (RestCall, OperandBindings);
 
-/// Bindings are empty unless the output is a residual. `by_service`: also the results for a
+/// Bindings are empty unless the output is a residual. `services`: also the results for a
 /// service that shares a function whose other callers are known.
 pub(super) fn evaluate_restcalls(
     project_ir: &ProjectIR,
     external_constants: &HashMap<String, String>,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
-    by_service: bool,
+    services: Option<&[ServiceDescription]>,
 ) -> (Vec<Evaluated>, Vec<Site>) {
     let merged_enums = build_merged_enums(&project_ir.files);
     let constants_env = ConstantsEnv::new(&project_ir.constants, external_constants);
@@ -49,10 +53,11 @@ pub(super) fn evaluate_restcalls(
         env
     };
     let sure_env = |file: &TypedFileRecord| without_methods(env_of(file));
-    let (files, constants) = (&project_ir.files, external_constants);
-    let evaluations = Evaluations::new(files, &global_callables, &env_of, constants, false);
+    let files = &project_ir.files;
+    let given = (external_constants, services.unwrap_or_default());
+    let evaluations = Evaluations::new(files, &global_callables, &env_of, given, false);
     // Opens a file only for a call that gets its HTTP method from a value.
-    let sure = Evaluations::new(files, &global_callables, &sure_env, constants, true);
+    let sure = Evaluations::new(files, &global_callables, &sure_env, given, true);
 
     let callers = Callers::new(project_ir);
     let passed = PassedValues::new(&evaluations, &callers, &merged_enums);
@@ -69,7 +74,7 @@ pub(super) fn evaluate_restcalls(
         (call.done_in).extend(sure.done_in(&call.file, raw, raw.offset));
         call
     });
-    if by_service {
+    if services.is_some() {
         return join_sites(calls);
     }
     let calls = calls.filter(|call| !call.done_in.iter().any(|(file, _)| *file == call.file));
@@ -167,7 +172,13 @@ fn evaluate_call<'a>(
         Some(method) => method.settled(call),
         None => Some(call),
     };
-    let found = found_on(&objects, &evaluate, &settled);
+    let hosts = |object: &Object| {
+        let at = (restcall.offset, object, None);
+        let calls = evaluate_single_restcall(&with_holes, at, &operands, evaluation, enums);
+        calls.iter().map(|(call, _)| known_host(call)).collect()
+    };
+    let given = |made: &MadeObject| passed.evaluations.given((file, hash), made, hosts);
+    let found = found_on(&objects, &given, &evaluate, &settled);
     let evaluate_passed = |object: &Object, function: &ParsedCallable| {
         let at = (restcall.offset, object, Some(function));
         evaluate_single_restcall(&with_holes, at, &operands, evaluation, enums)

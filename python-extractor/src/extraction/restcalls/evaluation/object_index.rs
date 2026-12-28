@@ -28,8 +28,8 @@ pub(super) type Maker<'a> = (&'a TypedFileRecord, &'a ParsedCallStatement);
 /// Calls by the name that the function has where it is declared.
 type Calls<'a> = HashMap<&'a str, Vec<Maker<'a>>>;
 
-/// The objects that calls make, by class and depth.
-type MadeBy<'a> = HashMap<(ClassId<'a>, usize), Rc<Passed<Made>>>;
+/// The objects that calls make, by class, depth and whether they are blank.
+type MadeBy<'a> = HashMap<(ClassId<'a>, usize, bool), Rc<Passed<Made>>>;
 
 pub(super) type Setters<'a> = HashMap<&'a str, Vec<&'a TypedFileRecord>>;
 

@@ -14,6 +14,8 @@ pub struct Origin {
     pub files: Files,
     /// Whether they give all values that the result needs.
     pub is_known: bool,
+    /// Whether the result would be another one without what they give.
+    pub is_given: bool,
 }
 
 /// The results for one element, each with its origins.

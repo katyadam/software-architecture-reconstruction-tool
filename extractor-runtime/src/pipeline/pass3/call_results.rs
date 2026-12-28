@@ -1,7 +1,10 @@
 //! The results of a call on the objects and with the values of callers, with where they come from.
 
+use std::collections::BTreeSet;
+
 use models::{
-    ParsedCallable,
+    ParsedCallable, RestCall,
+    interaction_kind::host_of,
     ir::{
         origins::{Element, Files, Found, Origin, add, merge},
         project::TypedFileRecord,
@@ -69,9 +72,18 @@ pub(super) fn passed_on<'a>(
     found
 }
 
-/// The results on each of `objects`, with where they come from.
+/// The first name of the host of `call`: a port or domain beside it leads nowhere else.
+pub(super) fn known_host(call: &RestCall) -> String {
+    let host = host_of(&call.target_uri);
+    let name = host.split(['.', '{', '}']).next();
+    name.unwrap_or(host).to_string()
+}
+
+/// The results on each of `objects`, with where they come from. `given`: the hosts,
+/// see [`known_host`], that the makers of an object give.
 pub(super) fn found_on(
     objects: &[MadeObject],
+    given: &dyn Fn(&MadeObject) -> BTreeSet<String>,
     evaluate: Evaluate<'_>,
     settled: Settle<'_>,
 ) -> Found<Evaluated> {
@@ -79,12 +91,16 @@ pub(super) fn found_on(
     for made in objects {
         let calls = evaluate(&made.0);
         let origins = origins_of(&calls, made, objects, evaluate);
+        let given = given(made);
         let before = found.len();
         for result in calls {
+            let mut origins = origins.clone();
+            let is_given = given.contains(&known_host(&result.0));
+            origins.iter_mut().for_each(|o| o.is_given = is_given);
             let mut others = found[..before].iter_mut();
             match others.find(|(other, _)| !made.0.is_empty() && *other == result) {
-                Some((_, known)) => merge(known, origins.clone()),
-                None => found.push((result, origins.clone())),
+                Some((_, known)) => merge(known, origins),
+                None => found.push((result, origins)),
             }
         }
     }
@@ -109,15 +125,22 @@ pub(super) fn element_of(
         .any(|(call, _)| !found.iter().any(|(old, _)| old == call));
     let is_outside = |files: &Files| files.iter().any(|path| *path != file.file_path);
     let is_shared = passed.iter().flat_map(|(_, files)| files).any(is_outside);
-    let known = |files: Files| Origin {
-        files,
-        is_known: true,
+    // Without the values of callers.
+    let own = found.iter().filter(|(_, o)| !o.iter().any(|o| o.is_given));
+    let own: BTreeSet<_> = own.map(|((call, _), _)| known_host(call)).collect();
+    let with_origins = |(call, files): (Evaluated, Vec<Files>)| {
+        let is_given = !own.contains(&known_host(&call.0));
+        let origins = files.into_iter().map(|files| Origin {
+            files,
+            is_known: true,
+            is_given,
+        });
+        (call, origins.collect())
     };
-    let origins = |files: Vec<Files>| files.into_iter().map(known).collect();
     let passed = passed.into_iter().filter(|_| is_new);
     Element {
         file: file.file_path.clone(),
-        passed: passed.map(|(call, files)| (call, origins(files))).collect(),
+        passed: passed.map(with_origins).collect(),
         found: if is_new && !is_shared { vec![] } else { found },
         done_in: vec![],
     }

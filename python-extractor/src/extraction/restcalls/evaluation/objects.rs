@@ -13,6 +13,7 @@ use models::{
 };
 use statix::{
     objects::{Env, Evaluate, FindObjects, MadeObject, Object},
+    or_value::PASSED,
     python::parser::{KEYWORD, parse_expression},
     symbolic::{has_text, is_none, leaves},
 };
@@ -38,6 +39,7 @@ impl<'a> FindObjects<'a> for Objects<'a> {
         file: &'a TypedFileRecord,
         functions: &[&str],
         with_arguments: bool,
+        is_blank: bool,
         evaluate: &dyn Evaluate,
     ) -> HashMap<String, Vec<MadeObject>> {
         let values = Values {
@@ -49,6 +51,7 @@ impl<'a> FindObjects<'a> for Objects<'a> {
         let finder = Finder {
             values,
             objects: self,
+            is_blank,
         };
         let mut known_files = self.class_variables.borrow_mut();
         let of_classes = known_files.entry(std::ptr::from_ref(file));
@@ -92,6 +95,8 @@ fn known(names: Env) -> Object {
 pub(super) struct Finder<'a, 'e> {
     pub values: Values<'a, 'e>,
     pub objects: &'e Objects<'a>,
+    /// See [`FindObjects::objects_of`].
+    pub is_blank: bool,
 }
 
 impl<'a> Finder<'a, '_> {
@@ -179,7 +184,7 @@ impl<'a> Finder<'a, '_> {
 
     /// The objects of exactly `class`. If no call is known to make one, it has the defaults.
     fn made(&self, class: Class<'a>, depth: usize) -> Rc<Passed<Made>> {
-        let key = ((std::ptr::from_ref(class.0), class.1), depth);
+        let key = ((std::ptr::from_ref(class.0), class.1), depth, self.is_blank);
         if let Some(made) = self.objects.made.borrow().get(&key) {
             return made.clone();
         }
@@ -194,7 +199,10 @@ impl<'a> Finder<'a, '_> {
         for (file, call) in makers.iter() {
             // The class method can be one that `class` inherits.
             let own = (call.metadata.function_name == "cls").then_some(class);
-            for (args, mut origins) in self.arguments((file, call), own, depth - 1) {
+            for (mut args, mut origins) in self.arguments((file, call), own, depth - 1) {
+                if self.is_blank {
+                    args.iter_mut().for_each(blank);
+                }
                 if own.is_some() {
                     for files in &mut origins {
                         files.insert(class.0.file_path.clone());
@@ -237,6 +245,17 @@ impl<'a> Finder<'a, '_> {
             }));
         }
         object
+    }
+}
+
+/// The argument `value` of a call as if it was not known. Without a value the default counts.
+fn blank(value: &mut Expr) {
+    match value {
+        Expr::StructLiteral { type_name, fields } if type_name.as_deref() == Some(KEYWORD) => {
+            fields.iter_mut().for_each(|(_, value)| blank(value));
+        }
+        value if is_none(value) => {}
+        value => *value = Expr::Var(PASSED.to_string()),
     }
 }
 

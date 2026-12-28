@@ -153,7 +153,8 @@ pub fn assign_service<'s>(
 pub struct Attribution {
     /// File -> names of the services whose base-directory files import it.
     imported_by: HashMap<String, Vec<String>>,
-    /// The same where imports lead through the files of other services too.
+    /// The same where imports lead through the files of other services too, and for the own files
+    /// of a service that others of its files import.
     reached_by: HashMap<String, Vec<String>>,
     /// Host name -> the one service it stands for, beside the hosts of configured urls. In lower
     /// case, `-` for `_`.
@@ -175,9 +176,13 @@ impl Attribution {
     /// Whether the service with this name owns or imports `file`.
     pub fn reaches(&self, service: &str, file: &str, services: &[ServiceDescription]) -> bool {
         let mut owners = self.services_of(file, services).into_iter();
+        owners.any(|sd| sd.name == service) || self.imports(service, file)
+    }
+
+    /// Whether another file of the service with this name leads to `file`, tests aside.
+    pub fn imports(&self, service: &str, file: &str) -> bool {
         let users = self.reached_by.get(file);
-        owners.any(|sd| sd.name == service)
-            || users.is_some_and(|names| names.iter().any(|name| name == service))
+        users.is_some_and(|names| names.iter().any(|name| name == service))
     }
 
     /// The base-directory service of `file`; else each service importing it,

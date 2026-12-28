@@ -2,12 +2,13 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     rc::Rc,
 };
 
 use models::{
     ParsedCallable,
+    configuration::{ServiceDescription, assign_service},
     ir::{ast::Expr, language::Language, origins::Files, project::TypedFileRecord},
 };
 use statix::{
@@ -46,6 +47,8 @@ pub(crate) struct Evaluations<'a> {
     callables: &'a IndexedCallables<'a>,
     env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
     pub given: &'a HashMap<String, String>,
+    /// None if it does not matter who gives a value.
+    services: &'a [ServiceDescription],
     /// See `FileEvaluation`.
     exact: bool,
     opened: RefCell<HashMap<String, Option<Rc<FileEvaluation<'a>>>>>,
@@ -70,7 +73,7 @@ impl<'a> Evaluations<'a> {
         files: &'a [TypedFileRecord],
         callables: &'a IndexedCallables<'a>,
         env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
-        given: &'a HashMap<String, String>,
+        (given, services): (&'a HashMap<String, String>, &'a [ServiceDescription]),
         exact: bool,
     ) -> Self {
         Self {
@@ -78,6 +81,7 @@ impl<'a> Evaluations<'a> {
             callables,
             env_of,
             given,
+            services,
             exact,
             opened: RefCell::default(),
             found: RefCell::default(),
@@ -114,6 +118,7 @@ impl<'a> Evaluations<'a> {
         file: &'a TypedFileRecord,
         functions: &[&str],
         with_arguments: bool,
+        is_blank: bool,
     ) -> HashMap<String, Vec<MadeObject>> {
         let mut finders = self.finders.borrow_mut();
         let finder = finders.entry(file.language).or_insert_with(|| {
@@ -123,7 +128,7 @@ impl<'a> Evaluations<'a> {
         let finder = finder.clone();
         drop(finders);
         finder.map_or_else(HashMap::new, |f| {
-            f.objects_of(file, functions, with_arguments, self)
+            f.objects_of(file, functions, with_arguments, is_blank, self)
         })
     }
 
@@ -134,12 +139,37 @@ impl<'a> Evaluations<'a> {
         if let Some(objects) = self.seen.borrow().get(&id) {
             return objects.clone();
         }
-        let mut objects = self.objects_of(file, &[hash], with_calls);
+        let mut objects = self.objects_of(file, &[hash], with_calls, false);
         let objects = objects.remove(hash).filter(|objects| !objects.is_empty());
         let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
         let objects = Rc::new(objects);
         self.seen.borrow_mut().insert(id, objects.clone());
         objects
+    }
+
+    /// Which of `addresses`, those that the function `hash` of `file` has on an object, it has only
+    /// with what the makers give the object. None if no maker is in another service.
+    pub fn given<T: Ord>(
+        &self,
+        (file, hash): (&'a TypedFileRecord, &str),
+        (object, makers): &MadeObject,
+        mut addresses: impl FnMut(&Object) -> BTreeSet<T>,
+    ) -> BTreeSet<T> {
+        let home = &file.file_path;
+        let mut makers = makers.iter().flatten().filter(|path| *path != home);
+        let owner = |path: &str| assign_service(path, self.services).map(|service| &service.name);
+        let is_foreign = |path: &String| owner(path).is_some_and(|o| Some(o) != owner(home));
+        if self.services.is_empty() || object.is_empty() || !makers.any(is_foreign) {
+            return BTreeSet::new();
+        }
+        let mut given = addresses(object);
+        let blank = self.objects_of(file, &[hash], false, true).remove(hash);
+        let blank = blank.into_iter().flatten().map(|(object, _)| object);
+        for object in blank.chain([Object::new()]) {
+            let own = addresses(&object);
+            given.retain(|address| !own.contains(address));
+        }
+        given
     }
 }
 

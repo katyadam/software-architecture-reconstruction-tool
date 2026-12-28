@@ -1,7 +1,7 @@
 //! The message edges of a file with the values that their variables can have.
 
 use models::{
-    MessageEdge, ParsedCallable,
+    DestinationField, MessageEdge, ParsedCallable,
     ir::{
         origins::{Files, Found, Origin, add},
         project::{ProjectIR, Sited, TypedFileRecord},
@@ -60,9 +60,9 @@ impl<'e, 'a> MessageFiles<'e, 'a> {
             .raw_message_edges
             .iter()
             .map(|e| e.function_hash.as_str());
-        let objects = self
-            .evaluations
-            .objects_of(file, &functions.collect::<Vec<_>>(), false);
+        let objects =
+            self.evaluations
+                .objects_of(file, &functions.collect::<Vec<_>>(), false, false);
         let mut edges = file.raw_message_edges.iter();
         let reads = |edge: &Sited<MessageEdge>| {
             let objects = objects.get(&edge.function_hash);
@@ -106,10 +106,18 @@ impl MessageFile<'_, '_> {
             let found = self.with_object(edge, &made.0, &[]);
             let evaluate = |object: &Object| self.with_object(edge, object, &[]);
             let origins = origins_of(&found, made, &objects, evaluate);
+            let (of, evaluations) = ((self.file, &edge.function_hash[..]), self.files.evaluations);
+            let addresses = |object: &Object| {
+                let edges = self.with_object(edge, object, &[]).into_iter();
+                edges.map(|(edge, _)| address_of(&edge)).collect()
+            };
+            let given = evaluations.given(of, made, addresses);
             for (edge, passed) in found {
+                let is_given = given.contains(&address_of(&edge));
                 let origins = origins.iter().map(|origin| Origin {
                     files: &origin.files | &passed,
                     is_known: origin.is_known,
+                    is_given,
                 });
                 add(&mut edges, edge, origins.collect());
             }
@@ -126,6 +134,7 @@ impl MessageFile<'_, '_> {
                 let origin = Origin {
                     files: Files::new(),
                     is_known: true,
+                    is_given: false,
                 };
                 add(&mut edges, edge, vec![origin]);
             }
@@ -251,4 +260,13 @@ impl MessageFile<'_, '_> {
             constants,
         }
     }
+}
+
+/// Where `edge` leads: its exchange if it has a name, else all its fields.
+fn address_of(edge: &MessageEdge) -> Vec<String> {
+    let is_named = |name: &String| !name.trim_matches(['"', '\'']).is_empty();
+    let fields = DestinationField::ALL.iter().filter_map(|f| edge.field(*f));
+    let fields = || fields.map(str::to_string).collect();
+    let exchange = edge.exchange.clone().filter(is_named);
+    exchange.map_or_else(fields, |name| vec![name])
 }

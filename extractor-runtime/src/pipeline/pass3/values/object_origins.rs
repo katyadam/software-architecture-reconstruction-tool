@@ -19,6 +19,7 @@ pub(crate) fn origins_of<T: PartialEq>(
     let origin = |files: &Files| Origin {
         files: files.clone(),
         is_known,
+        is_given: false,
     };
     files.iter().map(origin).collect()
 }
