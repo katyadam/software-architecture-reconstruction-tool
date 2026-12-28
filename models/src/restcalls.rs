@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::{Argument, HttpMethod, source_code::SourceSpan};
+use crate::{Argument, HttpMethod, endpoints::PrefixExpr, source_code::SourceSpan};
 
 #[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, Clone, Default)]
 pub struct RestCall {
@@ -15,7 +15,7 @@ pub struct RestCall {
     /// Path expressions `target_uri` was joined from, when one is not a plain literal:
     /// pass 3 joins their values instead if all resolve. Never serialized.
     #[serde(skip)]
-    pub uri_parts: Vec<String>,
+    pub uri_parts: Vec<PrefixExpr>,
 }
 
 impl RestCall {

@@ -4,7 +4,10 @@ use models::ir::syntax::DeclaredTypes;
 use statix::util::node_text_without_comments;
 use tree_sitter::Node;
 
-use crate::extraction::endpoints::annotations::{get_annotations_from_modifiers, is_named};
+use crate::extraction::{
+    endpoints::annotations::{get_annotations_from_modifiers, is_named},
+    restcalls::identification::feign::mapped_interface,
+};
 
 pub(crate) const TYPE_KINDS: &[&str] = &[
     "class_declaration",
@@ -14,7 +17,7 @@ pub(crate) const TYPE_KINDS: &[&str] = &[
     "annotation_type_declaration",
 ];
 
-/// Package, types, constants (fields with a value) and mentioned type names of a file.
+/// Package, types, constants (fields with a value), mapped interfaces and mentioned type names of a file.
 pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
     let mut types = DeclaredTypes::default();
     let mut stack = vec![root];
@@ -36,6 +39,10 @@ pub fn declared_types(root: Node, code: &str) -> DeclaredTypes {
             kind if TYPE_KINDS.contains(&kind) => {
                 let path = type_path(node, code);
                 types.constants.entry(path.clone()).or_default();
+                if kind == "interface_declaration" {
+                    let interface = mapped_interface(node, code);
+                    types.mapped_interfaces.insert(path.clone(), interface);
+                }
                 types.supertypes.insert(path, supertypes_of(node, code));
             }
             // Written with its package.

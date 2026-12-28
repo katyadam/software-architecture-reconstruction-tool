@@ -1,114 +1,103 @@
-use std::sync::OnceLock;
+//! What the interfaces of a file say about the requests of Feign clients.
 
-use models::{Endpoint, RestCall, ir::syntax::DeclaredTypes, source_code::SourceSpan};
-use statix::strings::join_url;
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use models::{
+    Endpoint, RestCall,
+    ir::syntax::{MappedInterface, MappedMethod},
+    source_code::SourceSpan,
+};
+use statix::strings::{join_url, normalize_whitespace};
+use tree_sitter::Node;
 
 use crate::extraction::{
-    constants::qualify,
     enclosing_lookup::get_hashed_node_value,
-    endpoints::{
-        annotations::{
-            annotation_args, are_annotations_specifying_endpoint, expand_annotations,
-            first_string_literal, get_annotations_from_modifiers, is_named, is_string_literal,
-            named_arg, path_values,
-        },
-        declaring_type::declaring_type,
+    endpoints::annotations::{
+        annotation_args, are_annotations_specifying_endpoint, expand_annotations,
+        first_string_literal, get_annotations_from_modifiers, is_named, named_arg, path_values,
     },
-    queries::FEIGN_METHODS_QUERY,
 };
 
-/// Spring Cloud OpenFeign: every mapping-annotated method of a `@FeignClient`
-/// interface is a REST call to `<url | http://name><path><mapping>`.
-/// Pass 1: needs the annotations, which only the syntax tree has.
-pub fn identify_feign_calls(
-    code: &str,
-    tree: &Tree,
-    file_path: &str,
-    types: &DeclaredTypes,
-) -> Vec<RestCall> {
-    let query = feign_methods_query();
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
-    let mut calls = Vec::new();
-    while let Some(m) = matches.next() {
-        let node = |name: &str| {
-            let index = query.capture_index_for_name(name)?;
-            m.captures.iter().find(|c| c.index == index).map(|c| c.node)
-        };
-        let (Some(type_mods), Some(method)) = (node("type_modifiers"), node("callable")) else {
-            continue;
-        };
-        let Some(base) = feign_base(&get_annotations_from_modifiers(type_mods, code)) else {
-            continue;
-        };
-        let text = |n: Option<Node>| n.map(|n| &code[n.byte_range()]).unwrap_or_default();
-        let header = format!(
-            "{} {}{}",
-            text(node("return_type")),
-            text(node("callable_name")),
-            statix::strings::normalize_whitespace(text(node("callable_params")))
-        );
-        let annotations = node("modifiers")
-            .map(|n| get_annotations_from_modifiers(n, code))
-            .unwrap_or_default();
-        if !are_annotations_specifying_endpoint(&annotations) {
-            continue;
-        }
-        let rest_call = RestCall {
-            function_name: header,
-            function_hash: get_hashed_node_value(method, code),
-            file_path: file_path.to_string(),
-            source_span: SourceSpan::new(method.start_byte() as u32, method.end_byte() as u32),
-            ..Default::default()
-        };
-        let mut mapped = mapped_calls(&rest_call, &base, &annotations);
-        let client = declaring_type(method, code).map_or(String::new(), |t| t.path);
-        for part in mapped.iter_mut().flat_map(|c| &mut c.uri_parts) {
-            *part = qualify(part, &client, types);
-        }
-        calls.extend(mapped);
+/// What the interface `node` gives a client: its own mappings, or those of a parent.
+pub(crate) fn mapped_interface(node: Node, code: &str) -> MappedInterface {
+    let annotations = annotations_of(node, code);
+    let methods = children_of(node, "body").into_iter();
+    MappedInterface {
+        host: feign_host(&annotations).map(|host| format!("\"{host}\"")),
+        prefix: interface_prefix(&annotations),
+        methods: methods
+            .filter(|n| n.kind() == "method_declaration")
+            .filter_map(|method| mapped_method(method, node, code))
+            .collect(),
+        span: span_of(node),
     }
-    calls
 }
 
-fn feign_methods_query() -> &'static Query {
-    static QUERY: OnceLock<Query> = OnceLock::new();
-    QUERY.get_or_init(|| {
-        Query::new(&tree_sitter_java::LANGUAGE.into(), FEIGN_METHODS_QUERY)
-            .expect("Failed to compile Java Feign Query")
+/// One request per (verb, path) of the method's mapping, read by the endpoint parser.
+fn mapped_method(method: Node, interface: Node, code: &str) -> Option<MappedMethod> {
+    let annotations = annotations_of(method, code);
+    if !are_annotations_specifying_endpoint(&annotations) {
+        return None;
+    }
+    let text = |field| {
+        let node = method.child_by_field_name(field);
+        node.map_or("", |n| &code[n.byte_range()])
+    };
+    let (return_type, name) = (text("type"), text("name"));
+    let parameters = normalize_whitespace(text("parameters"));
+    let request = RestCall {
+        function_name: format!("{return_type} {name}{parameters}"),
+        function_hash: get_hashed_node_value(method, code),
+        source_span: span_of(method),
+        ..Default::default()
+    };
+    let mappings = expand_annotations(Endpoint::default(), &annotations).into_iter();
+    Some(MappedMethod {
+        signature: signature(name, method, interface, code),
+        requests: mappings
+            .map(|mapping| RestCall {
+                http_method: mapping.http_method,
+                target_uri: mapping.uri_expr.unwrap_or(format!("\"{}\"", mapping.uri)),
+                ..request.clone()
+            })
+            .collect(),
     })
 }
 
-/// One call per (verb, path) of the method's mapping, read by the endpoint parser.
-/// `base`: source text of the parts before the method's path.
-fn mapped_calls(template: &RestCall, base: &[String], annotations: &[String]) -> Vec<RestCall> {
-    expand_annotations(Endpoint::default(), annotations)
+/// The name and the simple type names of the parameters, empty for a type variable.
+fn signature(name: &str, method: Node, interface: Node, code: &str) -> Vec<String> {
+    let mut variables = children_of(interface, "type_parameters");
+    variables.extend(children_of(method, "type_parameters"));
+    let is_variable = |name: &str| {
+        let mut names = variables.iter().flat_map(|variable| children(*variable));
+        names.any(|n| n.kind() == "type_identifier" && &code[n.byte_range()] == name)
+    };
+    let types = children_of(method, "parameters")
         .into_iter()
-        .map(|mapping| {
-            let mut parts = base.to_vec();
-            parts.push(mapping.uri_expr.unwrap_or(format!("\"{}\"", mapping.uri)));
-            // Fallback if a constant stays unresolved: its text, inside the literal.
-            let raw = parts
-                .iter()
-                .map(|p| first_string_literal(p).unwrap_or(p))
-                .fold(String::new(), |url, part| join_url(&url, part));
-            let is_plain = parts.iter().all(|p| is_string_literal(p));
-            RestCall {
-                http_method: mapping.http_method,
-                target_uri: format!("\"{raw}\""),
-                uri_parts: if is_plain { vec![] } else { parts },
-                ..template.clone()
-            }
-        })
-        .collect()
+        .map(|parameter| {
+            let written = parameter.child_by_field_name("type").unwrap_or(parameter);
+            let raw = code[written.byte_range()].split('<').next();
+            let name = raw.unwrap_or_default().rsplit('.').next();
+            let name = name.filter(|name| !is_variable(name));
+            name.unwrap_or_default().to_string()
+        });
+    std::iter::once(name.to_string()).chain(types).collect()
 }
 
-/// Source text of the URL parts all calls of a client share: host, interface prefix.
-fn feign_base(type_annotations: &[String]) -> Option<Vec<String>> {
-    let host = feign_host(type_annotations)?;
-    let parts = [format!("\"{host}\"")].into_iter();
-    Some(parts.chain(interface_prefix(type_annotations)).collect())
+fn children(node: Node) -> Vec<Node> {
+    node.named_children(&mut node.walk()).collect()
+}
+
+fn children_of<'t>(node: Node<'t>, field: &str) -> Vec<Node<'t>> {
+    node.child_by_field_name(field).map_or(vec![], children)
+}
+
+fn span_of(node: Node) -> SourceSpan {
+    SourceSpan::new(node.start_byte() as u32, node.end_byte() as u32)
+}
+
+fn annotations_of(declaration: Node, code: &str) -> Vec<String> {
+    let mut children = children(declaration).into_iter();
+    let modifiers = children.find(|c| c.kind() == "modifiers");
+    modifiers.map_or(vec![], |m| get_annotations_from_modifiers(m, code))
 }
 
 /// `url` when a literal, else `http://<name>`; plus `path`. `${property}` placeholders

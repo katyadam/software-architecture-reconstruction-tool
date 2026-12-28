@@ -35,8 +35,8 @@ pub struct Endpoint {
     pub bare_uri: Option<String>,
 }
 
-/// Router prefix expression and the file where it is written.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone)]
+/// Part of a path, like the prefix of a router, and the file where it is written.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone)]
 pub struct PrefixExpr {
     pub file_path: String,
     pub expr: String,

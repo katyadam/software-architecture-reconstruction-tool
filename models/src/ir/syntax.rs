@@ -5,6 +5,7 @@ use crate::{
     ParsedCallable, RestCall, RouteFact,
     enums::EnumDefinition,
     ir::{language::Language, project::Sited},
+    source_code::SourceSpan,
 };
 
 /// Pass 1 output: one per source file.
@@ -31,7 +32,7 @@ pub struct FileRecord {
     // candidates that require the source tree and therefore remain Pass 1 data.
     pub raw_message_edges: Vec<Sited<MessageEdge>>,
 
-    // Declaration-based REST calls (Java Feign clients); Pass 2 appends call-based ones.
+    // Pass 2 identifies them.
     pub raw_restcalls: Vec<Sited<RestCall>>,
 
     /// Router composition only the syntax tree can reveal (Java annotations);
@@ -81,6 +82,8 @@ pub struct DeclaredTypes {
     pub settings: BTreeMap<String, BTreeMap<String, Setting>>,
     /// Dotted path of each JAX-RS application -> its path. Java only.
     pub applications: BTreeMap<String, Application>,
+    /// Dotted path of each interface -> its request mappings. Java only.
+    pub mapped_interfaces: BTreeMap<String, MappedInterface>,
     /// The objects that the file sends with a RabbitMQ client. Java only.
     pub sent: Vec<SentObject>,
     /// Python only.
@@ -100,6 +103,24 @@ pub struct Application {
     pub mentioned: BTreeSet<String>,
     /// Does its body have a class literal, `Items.class`?
     pub has_class_literal: bool,
+}
+
+/// What an interface says about HTTP requests, as source text.
+#[derive(Debug, Clone)]
+pub struct MappedInterface {
+    /// Scheme and host, only for a client.
+    pub host: Option<String>,
+    pub prefix: Option<String>,
+    pub methods: Vec<MappedMethod>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, Clone)]
+pub struct MappedMethod {
+    /// The name and the simple type names of the parameters, empty for a type variable.
+    pub signature: Vec<String>,
+    /// One per HTTP method and path. The target is only the path of the method.
+    pub requests: Vec<RestCall>,
 }
 
 /// A variable that the framework fills from the configuration.
