@@ -16,7 +16,11 @@ use crate::extraction::{
     constants::{qualify, qualify_inherited},
     endpoints::annotations::{first_string_literal, is_string_literal},
     type_imports::{TypeIndex, resolve},
+    type_names::own_type,
 };
+
+/// Max interfaces above each other that are searched for a prefix; copies can extend each other.
+const MAX_LEVELS: usize = 16;
 
 /// Spring Cloud OpenFeign: every mapping-annotated method of a `@FeignClient` interface is a REST
 /// call to `<url | http://name><path><mapping>`, in the file of the client.
@@ -87,22 +91,17 @@ fn methods_of<'a>(
     client: Type<'a>,
     index: &TypeIndex<'a>,
 ) -> Vec<(Type<'a>, Option<PrefixExpr>, &'a MappedMethod)> {
-    // The prefix of a single parent also counts for the client.
-    let prefix = match parents(client, index)[..] {
-        [parent] => prefix_of(parent),
-        _ => None,
-    };
-    let mut types = vec![(client, prefix)];
+    let mut types = vec![(client, None)];
     let mut methods: Vec<(Type, Option<PrefixExpr>, &MappedMethod)> = vec![];
     let mut next = 0;
     while let Some((class, heir_prefix)) = types.get(next).cloned() {
         next += 1;
         let (file, path) = class;
-        let prefix = prefix_of(class).or(heir_prefix);
+        let prefix = prefix_of(class, index).or(heir_prefix);
         let interface = file.declared_types.mapped_interfaces.get(path);
         let nearer = methods.len();
         for method in interface.into_iter().flat_map(|i| &i.methods) {
-            if !(methods[..nearer].iter()).any(|(.., m)| overrides(m, method)) {
+            if !(methods[..nearer].iter()).any(|(class, _, m)| overrides((*class, m), method)) {
                 methods.push((class, prefix.clone(), method));
             }
         }
@@ -120,21 +119,42 @@ fn methods_of<'a>(
 fn parents<'a>((file, path): Type<'a>, index: &TypeIndex<'a>) -> Vec<Type<'a>> {
     let written = file.declared_types.supertypes.get(path);
     let parent = |name: &String| {
-        let (file, path) = resolve(name, file, index)?;
-        Some((file, declared(file, &path)?))
+        if let Some(own) = own_type(&file.declared_types, name, path) {
+            return Some((file, declared(file, &own)?));
+        }
+        let (above, path) = resolve(name, file, index)?;
+        // In the same file, a type that is not in scope.
+        (!std::ptr::eq(above, file)).then_some((above, declared(above, &path)?))
     };
     written.into_iter().flatten().filter_map(parent).collect()
 }
 
-fn prefix_of((file, path): Type) -> Option<PrefixExpr> {
-    let types = &file.declared_types;
-    let prefix = types.mapped_interfaces.get(path)?.prefix.as_ref()?;
-    Some(written(qualify(prefix, path, types), file))
+/// The prefix of `class`, or else of the nearest interface above it, if each has a single parent.
+fn prefix_of<'a>(class: Type<'a>, index: &TypeIndex<'a>) -> Option<PrefixExpr> {
+    let parent = |class: &Type<'a>| match parents(*class, index)[..] {
+        [parent] => Some(parent),
+        _ => None,
+    };
+    let mut classes = std::iter::successors(Some(class), parent).take(MAX_LEVELS);
+    classes.find_map(|(file, path)| {
+        let types = &file.declared_types;
+        let prefix = types.mapped_interfaces.get(path)?.prefix.as_ref()?;
+        Some(written(qualify(prefix, path, types), file))
+    })
 }
 
-/// Does `method` replace `inherited`? A type variable stands for any type.
-fn overrides(method: &MappedMethod, inherited: &MappedMethod) -> bool {
-    let mut names = method.signature.iter().zip(&inherited.signature);
+/// Does `method` of `class` replace `inherited`? A type variable stands for a type argument.
+fn overrides((class, method): (Type, &MappedMethod), inherited: &MappedMethod) -> bool {
+    let (file, path) = class;
+    let clause = &file.declared_types.mapped_interfaces[path].extends;
+    let is_argument = |name: &str| {
+        clause
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|n| n == name)
+    };
+    let mut types = method.signature.iter().zip(&inherited.signature);
     method.signature.len() == inherited.signature.len()
-        && names.all(|(own, above)| own == above || above.is_empty())
+        && types.all(|(own, above)| {
+            own == above || own.strip_suffix(above.as_str()).is_some_and(is_argument)
+        })
 }

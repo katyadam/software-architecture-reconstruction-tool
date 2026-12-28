@@ -20,6 +20,8 @@ use crate::extraction::{
 pub(crate) fn mapped_interface(node: Node, code: &str) -> MappedInterface {
     let annotations = annotations_of(node, code);
     let methods = children_of(node, "body").into_iter();
+    let mut clauses = children(node).into_iter();
+    let clause = clauses.find(|c| c.kind() == "extends_interfaces");
     MappedInterface {
         host: feign_host(&annotations).map(|host| format!("\"{host}\"")),
         prefix: interface_prefix(&annotations),
@@ -27,6 +29,7 @@ pub(crate) fn mapped_interface(node: Node, code: &str) -> MappedInterface {
             .filter(|n| n.kind() == "method_declaration")
             .filter_map(|method| mapped_method(method, node, code))
             .collect(),
+        extends: clause.map_or(String::new(), |c| code[c.byte_range()].to_string()),
         span: span_of(node),
     }
 }
@@ -41,10 +44,9 @@ fn mapped_method(method: Node, interface: Node, code: &str) -> Option<MappedMeth
         let node = method.child_by_field_name(field);
         node.map_or("", |n| &code[n.byte_range()])
     };
-    let (return_type, name) = (text("type"), text("name"));
-    let parameters = normalize_whitespace(text("parameters"));
+    let (name, parameters) = (text("name"), normalize_whitespace(text("parameters")));
     let request = RestCall {
-        function_name: format!("{return_type} {name}{parameters}"),
+        function_name: format!("{} {name}{parameters}", text("type")),
         function_hash: get_hashed_node_value(method, code),
         source_span: span_of(method),
         ..Default::default()
@@ -62,24 +64,29 @@ fn mapped_method(method: Node, interface: Node, code: &str) -> Option<MappedMeth
     })
 }
 
-/// The name and the simple type names of the parameters, empty for a type variable.
+/// The name and the types of the parameters, where a type variable has an empty name.
 fn signature(name: &str, method: Node, interface: Node, code: &str) -> Vec<String> {
+    // `T extends Item` -> `T`
+    let first_word = |n: Node| code[n.byte_range()].split_whitespace().next();
     let mut variables = children_of(interface, "type_parameters");
     variables.extend(children_of(method, "type_parameters"));
-    let is_variable = |name: &str| {
-        let mut names = variables.iter().flat_map(|variable| children(*variable));
-        names.any(|n| n.kind() == "type_identifier" && &code[n.byte_range()] == name)
-    };
-    let types = children_of(method, "parameters")
-        .into_iter()
-        .map(|parameter| {
-            let written = parameter.child_by_field_name("type").unwrap_or(parameter);
-            let raw = code[written.byte_range()].split('<').next();
-            let name = raw.unwrap_or_default().rsplit('.').next();
-            let name = name.filter(|name| !is_variable(name));
-            name.unwrap_or_default().to_string()
-        });
-    std::iter::once(name.to_string()).chain(types).collect()
+    let variables: Vec<&str> = variables.into_iter().filter_map(first_word).collect();
+    let is_type = |n: &Node| n.kind() != "modifiers" && !n.kind().ends_with("comment");
+    let parameters = children_of(method, "parameters").into_iter();
+    let mut signature = vec![name.to_string()];
+    for written in parameters.filter_map(|p| children(p).into_iter().find(is_type)) {
+        let is_variadic = written
+            .parent()
+            .is_some_and(|p| p.kind() == "spread_parameter");
+        let is_array = is_variadic || written.kind() == "array_type";
+        let text = code[written.byte_range()].split(['<', '[']).next();
+        let name = text.and_then(|text| text.rsplit('.').next()).map(str::trim);
+        let name = name
+            .filter(|name| !variables.contains(name))
+            .unwrap_or_default();
+        signature.push(format!("{name}{}", if is_array { "[]" } else { "" }));
+    }
+    signature
 }
 
 fn children(node: Node) -> Vec<Node> {
@@ -125,12 +132,12 @@ fn feign_host(type_annotations: &[String]) -> Option<String> {
     Some(join_url(&host, attr("path").unwrap_or_default()))
 }
 
-/// Source text of the interface-level `@RequestMapping` prefix.
+/// Source text of the interface-level `@RequestMapping` or `@Path` prefix.
 // ponytail: first prefix only; Feign interfaces with several prefixes are unseen.
 fn interface_prefix(type_annotations: &[String]) -> Option<String> {
     type_annotations
         .iter()
-        .find(|a| is_named(a, "@RequestMapping"))
+        .find(|a| is_named(a, "@RequestMapping") || is_named(a, "@Path"))
         .and_then(|a| path_values(a).first().map(|v| v.to_string()))
 }
 

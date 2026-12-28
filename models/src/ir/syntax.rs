@@ -112,12 +112,14 @@ pub struct MappedInterface {
     pub host: Option<String>,
     pub prefix: Option<String>,
     pub methods: Vec<MappedMethod>,
+    /// The `extends` clause.
+    pub extends: String,
     pub span: SourceSpan,
 }
 
 #[derive(Debug, Clone)]
 pub struct MappedMethod {
-    /// The name and the simple type names of the parameters, empty for a type variable.
+    /// The name and the simple types of the parameters. A type variable has an empty name: `[]`.
     pub signature: Vec<String>,
     /// One per HTTP method and path. The target is only the path of the method.
     pub requests: Vec<RestCall>,

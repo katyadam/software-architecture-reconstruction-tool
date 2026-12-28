@@ -58,18 +58,70 @@ fn nearest_mapping_and_prefix_count() {
         calls(&[client, generic, top]),
         [
             "s/a/0.java GET http://beta/p/c/one/{id}",
-            "s/a/0.java GET http://beta/p/c/two",
+            "s/a/0.java GET http://beta/p/top/two",
             "s/a/0.java POST http://beta/p/top/three",
         ]
     );
 }
 
+/// `parent` and `client` hold the methods of `Api<T>` and of `C extends Api<Item>`.
+fn requests(parent: &str, client: &str) -> Vec<String> {
+    let api = format!("package a; interface Api<T extends Object> {{ {parent} }}");
+    let client =
+        format!(r#"package a; @FeignClient("b") interface C extends Api<Item> {{ {client} }}"#);
+    let calls = calls(&[&client, &api]).into_iter();
+    calls
+        .map(|c| c.rsplit('/').next().unwrap_or_default().to_string())
+        .collect()
+}
+
+#[test]
+fn override_has_the_same_parameter_types() {
+    for (above, own) in [
+        ("T t", "Item i"),
+        ("T[] t", "Item[] i"),
+        ("T... t", "Item... i"),
+        ("String... a", "String... b"),
+        ("Long id", "/* the id */ final Long id"),
+        ("java.util.List<T> t", "List<Item> i"),
+    ] {
+        let mapped =
+            |path: &str, types: &str| format!(r#"@GetMapping("/{path}") String x({types});"#);
+        let got = requests(&mapped("old", above), &mapped("new", own));
+        assert_eq!(got, ["new"], "{above}, {own}");
+    }
+    for (above, own) in [
+        ("T t", "String s"),
+        ("T t", "Item[] i"),
+        ("Long... a", "String... b"),
+        ("Long a", "Long a, Long b"),
+    ] {
+        let mapped =
+            |path: &str, types: &str| format!(r#"@GetMapping("/{path}") String x({types});"#);
+        let got = requests(&mapped("old", above), &mapped("new", own));
+        assert_eq!(got, ["new", "old"], "{above}, {own}");
+    }
+}
+
+#[test]
+fn nested_parent_is_the_one_in_scope() {
+    let nested = r#"package a; class Orders { interface Api { @GetMapping("/orders") String x(); } }
+        class Users { interface Api { @GetMapping("/users") String x(); } @FeignClient("users") interface Client extends Api { } }"#;
+    assert_eq!(calls(&[nested]), ["s/a/0.java GET http://users/users"]);
+}
+
 #[test]
 fn prefix_of_the_parent_counts_for_the_client() {
-    let api = r#"package a; @RequestMapping("/api") interface Api { }"#;
     let client = CLIENT.replace("{ }", r#"{ @GetMapping("/own") String x(); }"#);
-    let got = calls(&[&client, api]);
-    assert_eq!(got, ["s/a/0.java GET http://beta/api/own"]);
+    for mapping in ["RequestMapping", "Path"] {
+        let top = format!(r#"package a; @{mapping}("/api") interface Top {{ }}"#);
+        let api = r#"package a; interface Api extends Top { @GetMapping("/items") String y(); }"#;
+        let expected = [
+            "s/a/0.java GET http://beta/api/items",
+            "s/a/0.java GET http://beta/api/own",
+        ];
+        assert_eq!(calls(&[&client, api, &top]), expected);
+    }
 }
 
 #[test]

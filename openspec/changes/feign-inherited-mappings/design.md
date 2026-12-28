@@ -14,13 +14,13 @@ The type hierarchy is the one that exists: `DeclaredTypes::supertypes`, and `typ
 | Cycle, or a parent reached on many ways | Each interface counts once, so it ends, and the time is linear in the interfaces |
 | Parent that the project does not declare | No call, also if an unrelated interface has its simple name |
 | Two interfaces of one name | The one that the file sees; copies of one type: the nearest file, as everywhere |
-| `@RequestMapping` on a parent | In front of the methods of that interface, and of those below or above it without a prefix of their own. For the own methods of the client only if it has a single parent |
+| `@RequestMapping` or `@Path` on an interface | In front of its methods. Without one, that of the nearest interface above it counts, if each has a single parent, else that of the interface that extends it |
 | `path` and `url` of `@FeignClient` | In front of all, as for own methods |
-| Generic parent | Type arguments do not matter for the path. In an override a type variable stands for any type |
+| Generic parent | Type arguments do not matter for the path. In an override a type variable stands for a type that the `extends` clause names |
 | Override with another mapping | Same name and parameter types: only the nearest one. Another overload is another request |
 | Parent that is a `@FeignClient` | Its mappings are inherited, its host is not. It keeps its own requests |
 | No `@FeignClient`, or no known name | No call, as before |
-| `@GET` and `@Path` on a method | Read, as in own methods. `@RequestLine` is not, as before |
+| `@GET` and `@Path` | Read, as in own methods, and now also `@Path` on the interface: endpoints have it as their prefix. `@RequestLine` is not, as before |
 
 A call stands in the file of the client, with the bytes of the client interface, and has the name and hash of the inherited method. So its service is that of the client, wherever the parent lies.
 
@@ -31,6 +31,7 @@ Nothing changes. A controller that implements the interface has the endpoints of
 ## Limits
 
 - With several parents, one that also stands above another one can give the mapping that the other one replaces. OpenFeign refuses such a client.
+- The call graph of `cli` finds the caller by the hash of the method. An inherited request starts there at the method of the parent, as the client has no method.
 - A prefix on an interface with a client: newer versions of Spring Cloud refuse it, older ones take the one of the parent. Here the nearest one counts.
 
 ## Placement
