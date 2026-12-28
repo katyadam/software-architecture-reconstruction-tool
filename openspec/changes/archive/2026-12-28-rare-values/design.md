@@ -14,6 +14,8 @@ Now such a branch ends the way through the `try`. The statements on the way to e
 - Topics count only if all their values are known. There a handler without an effect is left out, as before, because the unknown value from before the `try` would hide the known one. So `t = "a"; raise` before `t = "b"` still gives only `b` for a topic.
 - Else an assignment before a call that may fail, without a `raise`, is no way. That was so before.
 
+Each way repeats the statements before it, also those of the `try` blocks inside, so their number grows exponentially with the depth. So there is a limit (`MAX_SIZE` in `handlers.rs`): if a `try` has more than 1000 statements, with the ways to the handlers inside it counted, its errors go on as they did before this change. With one `throw` per level the rules hold for about four nested levels, with three for three. To lift the limit, the evaluator would have to keep the values at each error, instead of ways made of statements, also for the path to a call.
+
 This was checked with random functions of nested `try`, loops and branches, which were also run for real on all their ways. In about 5400 of them the false values fell by a fifth to a third. About one function in a hundred got a new false value, mostly as the types of errors are not compared. One correct value (in one function, as a body and as a helper) was lost: the base had it only by accident, from code that never leads there.
 
 ## `abort`

@@ -331,7 +331,7 @@ A helper call in a Java or Python URL SHALL have the value of the method that it
 - **THEN** the target has the value of that method
 
 ### Requirement: Errors inside a try
-In Java and Python, the values of a branch that throws inside a `try` SHALL reach the code after the `try` only through a handler that goes on. A value that such a handler replaces SHALL NOT count, and one that the rest of the `try` replaces SHALL count. An error in the `else` of a Python `try` SHALL NOT reach its handlers, only those around it.
+In Java and Python, the values of a branch that throws inside a `try` SHALL reach the code after the `try` only through a handler that goes on. A value that such a handler replaces SHALL NOT count, and one that the rest of the `try` replaces SHALL count. An error in the `else` of a Python `try` SHALL NOT reach its handlers, only those around it. In a `try` that is nested too deeply, a throwing branch SHALL count as one that goes on, so that the time does not grow exponentially.
 
 #### Scenario: The handler replaces the value
 - **WHEN** a method runs `url = A; try { if (n) { url = D; throw e; } } catch (E e) { url = B; }` and then calls `url`

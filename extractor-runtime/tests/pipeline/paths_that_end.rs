@@ -332,3 +332,28 @@ fn a_topic_assigned_in_a_try_has_its_value() {
         }
     }
 }
+
+/// The ways to the handlers would grow exponentially here, and the test would not end (#271).
+#[test]
+fn deeply_nested_handlers_take_no_time() {
+    let (mut java_code, mut python_code) = ("run(url);".to_string(), "n()".to_string());
+    for k in 0..30 {
+        java_code = format!(
+            "try {{ {java_code} if (n == {k}) {{ url = B; throw e; }} }} catch (E e) {{ log(e); }}"
+        );
+        let inside = python_code.replace('\n', "\n    ");
+        python_code = format!(
+            "try:\n    {inside}\n    if n == {k}:\n        url = B\n        raise E()\nexcept E:\n    x = {k}"
+        );
+    }
+    let body = format!("String url = A; {java_code} GET;");
+    assert_targets(java, &[(&body, &[A, B])]);
+    let body = format!("url = A\n{python_code}\nGET").replace('\n', "\n    ");
+    assert_targets(python, &[(&format!("    {body}\n"), &[A, B])]);
+    let nested = python_code.replace('\n', "\n    ");
+    let helper = format!(
+        "    def find():\n        url = A\n        {}\n        return url\n    url = find()\n    GET\n",
+        nested.replace('\n', "\n    ")
+    );
+    assert_targets(python, &[(&helper, &[A, B])]);
+}

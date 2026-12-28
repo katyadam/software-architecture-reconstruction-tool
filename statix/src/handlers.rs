@@ -8,16 +8,55 @@ use crate::{
     symbolic::has_effect,
 };
 
+/// The most statements in a `try`, with the ways to the handlers inside it.
+// ponytail: each way repeats the statements before it, so they grow exponentially with nested
+// `try`. Beyond this limit an error counts as going on. To lift it, let the evaluator keep the
+// values at each error, instead of ways made of statements.
+const MAX_SIZE: usize = 1_000;
+
+/// Do the errors in a `try` count as going on, with a handler that goes on?
+pub(crate) fn skips_errors(try_branch: &[Stmt], catch_branch: &[Stmt], ends: Ends) -> bool {
+    // The values from before the `try` can be unknown and would hide the others.
+    let is_hidden = ends.exact && !has_effect(catch_branch);
+    let is_large = || size_of_ways(try_branch).1 > MAX_SIZE;
+    !end(catch_branch, ends) && (is_hidden || is_large())
+}
+
+/// How many errors `stmts` have, and about how many statements with all ways to handlers in them.
+fn size_of_ways(stmts: &[Stmt]) -> (usize, usize) {
+    let add = |a: (usize, usize), b: (usize, usize)| (a.0 + b.0, a.1.saturating_add(b.1));
+    let size_of = |stmt: &Stmt| match stmt {
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let other = else_branch.as_deref().unwrap_or_default();
+            add(size_of_ways(then_branch), size_of_ways(other))
+        }
+        Stmt::TryCatch {
+            try_branch,
+            catch_branch,
+        } => {
+            let (errors, size) = size_of_ways(try_branch);
+            let ways = (errors, size.saturating_mul(errors + 1));
+            add(ways, size_of_ways(catch_branch))
+        }
+        Stmt::Raise | Stmt::Return(_) | Stmt::Leave => (1, 1),
+        _ => (0, 1),
+    };
+    stmts.iter().map(size_of).fold((0, 0), add)
+}
+
 /// A `try` when control has passed it.
 pub(crate) fn passed_try(try_branch: &[Stmt], catch_branch: &[Stmt], ends: Ends) -> Stmt {
     match (end(try_branch, ends), end(catch_branch, ends)) {
         (false, true) => only(try_branch, ends),
-        // The values from before the `try` can be unknown and would hide the others.
-        (_, false) if ends.exact && !has_effect(catch_branch) => {
+        _ if skips_errors(try_branch, catch_branch, ends) => {
             let raise = false;
             Stmt::TryCatch {
                 try_branch: passed(try_branch, Ends { raise, ..ends }),
-                catch_branch: catch_branch.to_vec(),
+                catch_branch: passed(catch_branch, ends),
             }
         }
         (true, false) => only(&caught(try_branch, catch_branch, ends), ends),
@@ -59,10 +98,13 @@ pub(crate) fn caught(try_branch: &[Stmt], catch_branch: &[Stmt], ends: Ends) -> 
 /// path: its value can fail.
 fn ways_to_errors(stmts: &[Stmt], ends: Ends) -> Vec<Vec<Stmt>> {
     let mut found = Vec::new();
+    if !ends.raise {
+        return found;
+    }
     for (i, stmt) in stmts.iter().enumerate() {
         let ways = match stmt {
-            Stmt::Raise if ends.raise => vec![vec![]],
-            Stmt::Return(_) if ends.raise && !ends.any_return => vec![vec![]],
+            Stmt::Raise => vec![vec![]],
+            Stmt::Return(_) if !ends.any_return => vec![vec![]],
             Stmt::If {
                 then_branch,
                 else_branch,
