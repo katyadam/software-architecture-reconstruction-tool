@@ -1665,7 +1665,7 @@ fn evaluated_endpoints_drop_chains() {
 }
 
 #[test]
-fn chi_chained_route_closures_stay_separate() {
+fn chi_chained_route_closures_nest() {
     let code = r#"
 package main
 
@@ -1678,7 +1678,7 @@ func routes() {
 "#;
     assert_eq!(
         go_endpoint_uris(&[("svc/main.go", code)]),
-        vec!["/a/x", "/b/y"]
+        vec!["/a/b/y", "/a/x"]
     );
 }
 
@@ -1696,7 +1696,7 @@ func routes() {
 "#;
     assert_eq!(
         go_endpoint_uris(&[("svc/main.go", code)]),
-        vec!["/b/y", "/z"]
+        vec!["/a/b/y", "/z"]
     );
 }
 

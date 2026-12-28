@@ -2,29 +2,23 @@
 //! served under the prefix.
 
 use models::ir::ast::{Expr, Stmt};
-use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
+use models::ir::{language::Language, project::TypedFileRecord};
 use models::{ParsedCallStatement, RouteFact, Scope};
 
-use super::{call_scope, prefix_text};
+use super::{call_scope, is_test, prefix_text, span};
 use crate::extraction::{
-    endpoint_frameworks::{closure_routers, scoped_router},
+    endpoint_frameworks::{closure_routers, receiver_and_method, receiver_router},
     message_edge_project::callers::Callers,
 };
 
-/// Adds the facts to the files with the `Mount` calls.
-pub(in crate::extraction) fn resolve(files: &mut [TypedFileRecord]) {
+/// The facts for the files with the `Mount` calls.
+pub(super) fn facts(files: &[TypedFileRecord], callers: &Callers) -> Vec<(usize, RouteFact)> {
     let go = files.iter().filter(|f| f.language == Language::Go);
     let mut mounts = Vec::new();
-    let is_test = |file: &TypedFileRecord| file.file_path.ends_with("_test.go");
     for (at, file) in files.iter().enumerate().filter(|(_, f)| !is_test(f)) {
         let calls = file.call_statements.iter();
         mounts.extend(calls.filter_map(|mount| Some((at, mount, mounted_call(mount, file)?))));
     }
-    if mounts.is_empty() {
-        return;
-    }
-    let project = ProjectFiles::new(go.clone().map(|f| f.file_path.as_str()));
-    let callers = Callers::new(files, &project, |path| std::fs::read_to_string(path).ok());
     let facts = mounts.into_iter().filter_map(|(at, mount, mounted)| {
         let name = mounted.metadata.function_name.rsplit('.').next()?;
         let mut called = go.clone().filter_map(|child| {
@@ -42,28 +36,27 @@ pub(in crate::extraction) fn resolve(files: &mut [TypedFileRecord]) {
         });
         let (file, scope) = (&files[at], call_scope(&mount.metadata));
         let closures = closure_routers(&file.call_statements, &file.imports);
-        let parent = mount.metadata.function_name.strip_suffix(".Mount")?.trim();
+        let parent = receiver_and_method(mount)?.0;
         let fact = RouteFact::AttachIn {
-            parent: scoped_router(&closures, mount.call_span.start_byte, parent),
+            parent: receiver_router(&closures, &file.call_statements, mount, parent),
             prefix: prefix_text(file, &scope, mount.raw_arguments[0].trim())?,
             scope,
             file_path: child.file_path.clone(),
             child_scope: Scope::Function(function.metadata.signature.clone()),
             child: returned?,
+            call: Some(span(mounted)),
         };
         Some((at, fact))
     });
-    for (at, fact) in facts.collect::<Vec<_>>() {
-        files[at].route_facts.push(fact);
-    }
+    facts.collect()
 }
 
 /// `shop.Routes()` of `r.Mount("/shop", shop.Routes())`.
-fn mounted_call<'a>(
+pub(super) fn mounted_call<'a>(
     mount: &ParsedCallStatement,
     file: &'a TypedFileRecord,
 ) -> Option<&'a ParsedCallStatement> {
-    mount.metadata.function_name.strip_suffix(".Mount")?;
+    receiver_and_method(mount).filter(|(_, method)| *method == "Mount")?;
     let child = mount.raw_arguments.get(1)?.trim();
     let span = mount.call_span.start_byte..mount.call_span.end_byte;
     let calls = file.call_statements.iter().filter(|call| {

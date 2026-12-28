@@ -21,6 +21,8 @@ pub enum RouteFact {
         prefix: String,
     },
     /// `child` in `child_scope` of the file `file_path` is served under `parent` + `prefix`.
+    /// `call`: first and last byte of the call that passes `parent` as the parameter `child`,
+    /// if one does; it passes it to no other function.
     AttachIn {
         scope: Scope,
         parent: String,
@@ -28,6 +30,7 @@ pub enum RouteFact {
         child_scope: Scope,
         child: String,
         prefix: String,
+        call: Option<(u32, u32)>,
     },
     /// The first of `types` (qualified names, in preference order) declared in the fact's
     /// source root is served under `parent` + `prefix`.
