@@ -52,14 +52,20 @@ impl CodeElementsAggregate {
     }
 
     /// Without the calls that run a request of the same service, which is there itself.
-    pub fn without_done_elsewhere(mut self, services: &[ServiceDescription]) -> Self {
+    /// `beside[i]` belongs to `restcalls[i]`, before and after.
+    pub fn without_done_elsewhere<T>(
+        mut self,
+        services: &[ServiceDescription],
+        beside: Vec<T>,
+    ) -> (Self, Vec<T>) {
         let done = done_elsewhere(&self.restcall_sites, services);
-        let restcalls = std::mem::take(&mut self.restcalls).into_iter().enumerate();
-        let kept = restcalls.filter(|(at, _)| !done.contains(at));
-        self.restcalls = kept.map(|(_, call)| call).collect();
+        let restcalls = std::mem::take(&mut self.restcalls).into_iter().zip(beside);
+        let kept = restcalls.enumerate().filter(|(at, _)| !done.contains(at));
+        let (restcalls, beside) = kept.map(|(_, call)| call).unzip();
+        self.restcalls = restcalls;
         // Their indices are those of before.
         self.restcall_sites.clear();
-        self
+        (self, beside)
     }
 }
 

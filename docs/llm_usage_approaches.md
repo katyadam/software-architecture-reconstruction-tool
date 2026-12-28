@@ -36,13 +36,14 @@ LLM evaluation is off by default. The `cli` crate exposes three flags
 
 | Flag          | Default                       | Effect                                 |
 | ------------- | ----------------------------- | -------------------------------------- |
-| `--llm`       | `false`                       | Enables `evaluate_with_llm` pass3 path |
+| `--llm`       | `false`                       | Resolves residuals after pass3         |
 | `--llm-url`   | `http://localhost:11434/v1`   | Ollama OpenAI-compat base URL          |
 | `--llm-model` | `qwen2.5-coder:7b`            | Model identifier passed to Ollama      |
 
-With `--llm` absent, the pipeline runs `pass3::evaluate` (static only). With
-`--llm` set, a `SageClient` is constructed and threaded into
-`pass3::evaluate_with_llm`. Confidence threshold is hard-coded to `0.7` at
+The static pipeline (`cli/src/evaluation.rs`) runs with and without `--llm`, so
+both have the same requests. With `--llm` set, a `SageClient` is constructed and
+passed to `evaluate_restcalls_with_llm`, which only fills in the values that are
+still unknown. Confidence threshold is hard-coded to `0.7` at
 client construction.
 
 ### Inputs collected per call

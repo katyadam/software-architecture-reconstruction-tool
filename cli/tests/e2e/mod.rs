@@ -14,3 +14,4 @@ mod scenario_python;
 mod scenario_python_transistent_import;
 mod scenario_rabbitmq_java;
 mod scenario_rabbitmq_python;
+mod scenario_resolver_requests;
