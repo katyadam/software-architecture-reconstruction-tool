@@ -55,6 +55,7 @@ impl IdentificationBackend for GoBackend {
     }
 
     fn resolve_project_edges(&self, files: &mut [TypedFileRecord]) {
+        go_extractor::extraction::mark_literal_hosts(files);
         go_extractor::extraction::resolve_project_message_edges(files);
     }
 }

@@ -13,6 +13,7 @@ mod imports;
 mod initializers;
 mod ir;
 mod kafka_message_edges;
+mod literal_hosts;
 mod message_edge_project;
 mod message_edge_strategies;
 mod message_edges;
@@ -203,6 +204,11 @@ pub fn resolve_package_endpoint_handlers(files: &mut [TypedFileRecord]) {
 
 pub fn identify_project_restcalls(files: &mut [TypedFileRecord]) {
     project::identify_restcalls(files);
+}
+
+/// Tells literal hosts from those with a name without a value.
+pub fn mark_literal_hosts(files: &mut [TypedFileRecord]) {
+    literal_hosts::mark(files, |path| std::fs::read_to_string(path).ok());
 }
 
 pub fn resolve_project_message_edges(files: &mut [TypedFileRecord]) {

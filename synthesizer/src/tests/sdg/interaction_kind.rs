@@ -295,6 +295,15 @@ mod tests {
     }
 
     #[test]
+    fn full_dns_name_is_the_same_host() {
+        let own = ["http://mds.shop:80".to_string()];
+        for target in ["http://mds.shop.:80/x", "http://mds.shop./x"] {
+            assert!(is_reflexive(target, &own, &own), "{target}");
+        }
+        assert!(!is_reflexive("http://mds.shop.:81/x", &own, &own));
+    }
+
+    #[test]
     fn host_of_handles_the_shapes_that_occur() {
         assert_eq!(
             host_of("http://ts-travel-service:12346/api/v1"),
@@ -305,6 +314,7 @@ mod tests {
         assert_eq!(host_of("http://user:pw@mds:8000/x"), "mds");
         assert_eq!(host_of("http://[::1]:8000/x"), "[::1]");
         assert_eq!(host_of("http://mds"), "mds");
+        assert_eq!(host_of("http://mds.shop.:80/x"), "mds.shop");
         assert_eq!(
             host_of("/api/v1/relative"),
             "",

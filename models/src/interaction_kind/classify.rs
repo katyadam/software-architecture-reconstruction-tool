@@ -90,10 +90,9 @@ pub fn is_reflexive(target_uri: &str, own_urls: &[String], all_urls: &[String]) 
     if base_uri.is_empty() {
         return false;
     }
-    let base_uri = base_uri.to_ascii_lowercase();
-
     let host = host_of(target_uri);
-    let port = &base_uri[host.len()..];
+    let port = &base_uri[written_host(target_uri).len()..];
+    let base_uri = format!("{host}{port}").to_ascii_lowercase();
     let is_port_unknown = port.is_empty() || port.contains('{');
     if own_urls.iter().any(|url| {
         extract_base_uri(url).to_ascii_lowercase() == base_uri
@@ -130,11 +129,17 @@ fn extract_base_uri(uri: &str) -> &str {
     }
 }
 
-/// Extract the host from a URI, without the scheme, userinfo, port, or path.
+/// Extract the host from a URI, without the scheme, userinfo, port, or path, and without the dot
+/// that can end a full DNS name.
 ///
 /// Returns `""` for a relative URI, which is never reflexive -- so relative
 /// targets keep behaving exactly as they do today.
 pub fn host_of(uri: &str) -> &str {
+    written_host(uri).trim_end_matches('.')
+}
+
+/// [`host_of`] with the dot at its end.
+pub(super) fn written_host(uri: &str) -> &str {
     let host_port = extract_base_uri(uri);
 
     // An IPv6 literal is bracketed, and its colons are not port separators.
@@ -153,7 +158,7 @@ pub fn host_of(uri: &str) -> &str {
 
 /// The port written in a URI; `None` for a missing or unknown one.
 pub fn port_of(uri: &str) -> Option<&str> {
-    extract_base_uri(uri)[host_of(uri).len()..]
+    extract_base_uri(uri)[written_host(uri).len()..]
         .strip_prefix(':')
         .filter(|port| port.parse::<u16>().is_ok())
 }

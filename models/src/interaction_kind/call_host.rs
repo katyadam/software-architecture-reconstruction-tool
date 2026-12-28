@@ -1,6 +1,6 @@
 //! What the host of a call says about the services the call can reach.
 
-use super::host_of;
+use super::{classify::written_host, host_of};
 use crate::ir::language::Language;
 
 /// Endings of public names. Country codes are recognised by their length. Newer endings
@@ -10,9 +10,10 @@ const PUBLIC_ENDINGS: &[&str] = &["com", "org", "net", "edu", "gov", "mil"];
 /// The host that a call is limited to: a host in `all_urls`, also when written as a cluster
 /// name (`beta.ns`, `beta.ns.svc`, `beta.ns.svc.cluster.local`), or a public host that nobody
 /// in `all_urls` has. `None` if the host is missing, partly unknown, or can be another name
-/// of a service; then only the path can tell. `caller_file` gives the language of the call.
+/// of a service; then only the path can tell. `caller_file` gives the language of the call: for Go
+/// only a host with a dot at its end is known to hold no name without a value.
 pub fn limiting_host(target_uri: &str, caller_file: &str, all_urls: &[String]) -> Option<String> {
-    let written = host_of(target_uri).trim_end_matches('.');
+    let written = host_of(target_uri);
     let host = written.to_ascii_lowercase();
     let known = |name: &str| {
         !name.is_empty()
@@ -30,10 +31,12 @@ pub fn limiting_host(target_uri: &str, caller_file: &str, all_urls: &[String]) -
     if !written.chars().all(is_name) {
         return None;
     }
+    let is_literal = Language::from_path(caller_file).marks_unknown_names()
+        || written_host(target_uri).ends_with('.');
     let labels: Vec<&str> = host.split('.').collect();
     match labels[..] {
         [service, _, "svc", ..] => known(service).then(|| service.to_string()),
-        _ if !Language::from_path(caller_file).marks_unknown_names() => None,
+        _ if !is_literal => None,
         _ if is_public(&labels) => Some(host),
         [service, _] => known(service).then(|| service.to_string()),
         _ => None,
@@ -76,6 +79,15 @@ mod tests {
         for host in ["beta:80", "beta.shop.svc.cluster.local"] {
             assert_eq!(limit(host).as_deref(), Some("beta"), "{host}");
         }
+        // Go extraction marks a literal host with a dot.
+        for (host, service) in [
+            ("api.example.com.", "api.example.com"),
+            ("api.example.com.:env", "api.example.com"),
+            ("beta.shop.:80", "beta"),
+        ] {
+            assert_eq!(limit(host).as_deref(), Some(service), "{host}");
+        }
+        assert_eq!(limit("alias.shop."), None);
     }
 
     #[test]
