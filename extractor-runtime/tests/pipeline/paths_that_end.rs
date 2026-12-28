@@ -213,6 +213,20 @@ fn python_errors_lead_to_their_handlers() {
                 "    try:\n        url = B\n        if n:\n            raise E()\n        url = A\n    except E:\n        pass\n    GET\n",
                 &[A, B],
             ),
+            // The error leaves the inner `try`: from its `else`, as another one than its handler
+            // takes, and behind its `finally`.
+            (
+                "    url = A\n    try:\n        try:\n            n()\n        except E1:\n            pass\n        else:\n            url = B\n            raise E2()\n    except E2:\n        pass\n    GET\n",
+                &[A, B],
+            ),
+            (
+                "    url = A\n    try:\n        try:\n            if n:\n                url = B\n                raise E2()\n        except E1:\n            url = A\n    except E2:\n        pass\n    GET\n",
+                &[A, B],
+            ),
+            (
+                "    url = A\n    try:\n        try:\n            url = D\n            raise E()\n        finally:\n            url = B\n    except E:\n        pass\n    GET\n",
+                &[A, B],
+            ),
             // No handler takes an error of the `else`.
             (
                 "    url = A\n    try:\n        n()\n    except E:\n        pass\n    else:\n        if n:\n            url = D\n            raise E()\n    GET\n",
@@ -232,6 +246,11 @@ fn python_abort_ends_the_path() {
         ("import flask", "flask.abort", true),
         ("from jobs import abort", "abort", false),
         ("import flask", "n.abort", false),
+        (
+            "from flask import abort\n    from jobs import abort",
+            "abort",
+            false,
+        ),
         ("def abort(x):\n        n(x)", "abort", false),
     ] {
         let body = format!("    {import}\n{}", load.replace("CALL", call));

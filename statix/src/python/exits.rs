@@ -26,38 +26,28 @@ pub(super) fn is_exit(node: Node, source: &str) -> bool {
     }
 }
 
-/// Does an import above `node` give `name` the `abort` of a framework?
+/// Is `name` the `abort` of a framework where `node` stands? Its nearest binding tells.
 fn is_abort(node: Node, name: &str, source: &str) -> bool {
     let (object, function) = name.rsplit_once('.').unwrap_or(("", name));
+    let bound = if object.is_empty() { name } else { object };
     let text = |node: Node| node_text(node, source).unwrap_or_default();
-    // Of `x as y`: `x` and `y`.
-    let names = |import: Node| -> Vec<(String, String)> {
-        let pair = |part: Node| {
-            let field = |field| part.child_by_field_name(field).map(text);
-            let name = field("name").unwrap_or_else(|| text(part));
-            (name.clone(), field("alias").unwrap_or(name))
-        };
-        let cursor = &mut import.walk();
-        import
-            .children_by_field_name("name", cursor)
-            .map(pair)
-            .collect()
-    };
     let is_framework = |module: &str| ABORTS.contains(&module);
-    let gives = |import: Node| match import.kind() {
-        "import_statement" => {
-            let is_object =
-                |(module, alias): &(String, String)| alias == object && is_framework(module);
-            function == "abort" && names(import).iter().any(is_object)
-        }
-        "import_from_statement" => {
-            let module = import.child_by_field_name("module_name").map(text);
-            object.is_empty()
-                && module.is_some_and(|module| is_framework(&module))
-                && names(import).contains(&("abort".to_string(), function.to_string()))
-        }
-        _ => false,
+    // Does this statement bind the name, and to the right one?
+    let binds = |stmt: Node| {
+        let cursor = &mut stmt.walk();
+        let named = stmt.children_by_field_name("name", cursor);
+        let mut parts = named.collect::<Vec<_>>().into_iter();
+        // Of `x as y`: `y`.
+        let part =
+            parts.find(|part| text(part.child_by_field_name("alias").unwrap_or(*part)) == bound)?;
+        let original = text(part.child_by_field_name("name").unwrap_or(part));
+        Some(match stmt.child_by_field_name("module_name") {
+            Some(module) => object.is_empty() && original == "abort" && is_framework(&text(module)),
+            None => function == "abort" && !object.is_empty() && is_framework(&original),
+        })
     };
-    std::iter::successors(node.parent(), Node::parent)
-        .any(|n| named_operands(n).into_iter().any(gives))
+    let mut around = std::iter::successors(node.parent(), Node::parent);
+    around
+        .find_map(|scope| named_operands(scope).into_iter().rev().find_map(binds))
+        .unwrap_or(false)
 }

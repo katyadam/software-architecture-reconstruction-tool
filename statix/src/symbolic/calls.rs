@@ -2,7 +2,7 @@
 
 use models::{Callable, ParsedCallable, ir::ast::Expr};
 
-use super::{Env, SymbolicEvaluator, VarType, values::without_missing_url};
+use super::{Env, SymbolicEvaluator, VarType};
 use crate::{
     call_site::Ends,
     env_lookup::{ENV_LOOKUP, ENV_READ, ENV_SHARED, EnvLookup},
@@ -133,7 +133,7 @@ impl<'a> SymbolicEvaluator<'a> {
 
         (
             parsed_callable.metadata.return_type.clone(),
-            result.map_or(Expr::Empty, without_missing_url),
+            result.unwrap_or(Expr::Empty),
         )
     }
 

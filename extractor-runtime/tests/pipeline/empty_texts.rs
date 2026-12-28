@@ -1,8 +1,6 @@
-//! `""` from a helper is an optional part of a URL behind a host, and no URL as its base (#277).
+//! `""` from a helper is an optional part of a URL behind a path, and no host (#277).
 
 use crate::pipeline::call_site_values::{java, python};
-
-const BETA: &str = "http://beta";
 
 /// Targets of `url`, where `find` returns `first` or else `last`, in Java and Python.
 fn targets(url: &str, first: &str, last: &str) -> [Vec<String>; 2] {
@@ -28,16 +26,10 @@ fn an_empty_path_is_a_value() {
 }
 
 #[test]
-fn an_empty_base_is_no_value() {
-    for (first, last) in [("", BETA), (BETA, "")] {
-        let got = targets(r#"find(n) + "/items""#, first, last);
-        let expected = ["http://beta/items"];
-        assert_eq!(got, [expected, expected], "{first:?} {last:?}");
-    }
-}
-
-#[test]
 fn an_empty_host_name_is_no_value() {
-    let got = targets(r#""http://" + find(n) + "/items""#, "", "beta");
-    assert_eq!(got, [["http://beta/items"], ["http://beta/items"]]);
+    for host in ["beta", "beta/api", "beta:80/api"] {
+        let got = targets(r#""http://" + find(n) + "/items""#, "", host);
+        let expected = [format!("http://{host}/items")];
+        assert_eq!(got, [expected.clone(), expected]);
+    }
 }

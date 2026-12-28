@@ -1170,7 +1170,7 @@ fn python_helper_gives_the_values_of_all_its_returns() {
         ("if n:\n        return '/a'\n    return ''", vec!["/a", ""]),
         (
             "if n:\n        return 'http://a'\n    return ''",
-            vec!["http://a"],
+            vec!["http://a", ""],
         ),
         (
             "if n:\n        return 'v1/'\n    return ''",

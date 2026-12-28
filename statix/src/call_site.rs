@@ -2,7 +2,10 @@
 
 use models::ir::ast::{Expr, SiteKind, Stmt};
 
-use crate::{bindings::collect_bound, handlers::passed_try};
+use crate::{
+    bindings::collect_bound,
+    handlers::{before_else, passed_try},
+};
 
 /// A place in a function.
 #[derive(Clone, Copy, Debug)]
@@ -27,7 +30,10 @@ pub(crate) fn path_to(
         at,
         runs_later,
         block_scope,
-        exact,
+        ends: Ends {
+            exact,
+            ..Ends::BEFORE_CALL
+        },
     };
     search.path(stmts).map(Path::into_statements)
 }
@@ -52,7 +58,7 @@ struct Search {
     at: u32,
     runs_later: bool,
     block_scope: bool,
-    exact: bool,
+    ends: Ends,
 }
 
 #[derive(Default)]
@@ -100,11 +106,7 @@ impl Search {
             },
             false => (i, false),
         };
-        let ends = Ends {
-            exact: self.exact,
-            ..Ends::BEFORE_CALL
-        };
-        let mut before = passed(&stmts[..reached], ends);
+        let mut before = passed(&stmts[..reached], self.ends);
         before.extend(passed(&stmts[reached..i], Ends::NOWHERE));
         before.extend(inner.before);
         let mut later = inner.later;
@@ -167,9 +169,7 @@ impl Search {
                 }
                 let mut path = self.path(catch_branch)?;
                 // The error can come from any place in the `try`, but not from its `else`.
-                let is_else = |stmt: &Stmt| matches!(stmt, Stmt::Site { kind, .. } if *kind == SiteKind::Else);
-                let end = try_branch.iter().position(is_else);
-                let mut before = self.each_optional(&try_branch[..end.unwrap_or(try_branch.len())]);
+                let mut before = self.each_optional(before_else(try_branch));
                 before.append(&mut path.before);
                 Some(Path { before, ..path })
             }
