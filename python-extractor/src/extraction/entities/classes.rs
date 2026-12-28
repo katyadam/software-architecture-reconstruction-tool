@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use models::ir::syntax::{DeclaredClass, DeclaredTypes};
 use statix::{
-    strings::hash_text,
+    python::function_hash,
     util::{named_operands, node_text_without_comments},
 };
 use tree_sitter::Node;
@@ -49,7 +49,7 @@ fn declared_classes(root: Node, code: &str) -> BTreeMap<String, DeclaredClass> {
         for member in body.map(named_operands).unwrap_or_default() {
             let method = member.child_by_field_name("definition").unwrap_or(member);
             if let Some(name) = name_of(method, "function_definition", code) {
-                let hash = hash_text(&code[method.byte_range()]);
+                let hash = function_hash(method, code);
                 mark_kind(class, name, member, code);
                 let hashes = class.methods.entry(name.to_string()).or_default();
                 hashes.push(hash);
@@ -90,12 +90,11 @@ fn add_variables(class: &mut DeclaredClass, statement: Node, code: &str) {
 /// Notes if the method `name` is a property, or abstract.
 fn mark_kind(class: &mut DeclaredClass, name: &str, member: Node, code: &str) {
     let method = member.child_by_field_name("definition").unwrap_or(member);
-    let source = &code[method.byte_range()];
     if is_property(member, code) {
         // Of two classes of the same name, no one knows which one counts.
         let is_first = !class.methods.contains_key(name);
         let hash = if is_first {
-            hash_text(source)
+            function_hash(method, code)
         } else {
             String::new()
         };
@@ -105,7 +104,7 @@ fn mark_kind(class: &mut DeclaredClass, name: &str, member: Node, code: &str) {
             std::iter::successors(member.prev_named_sibling(), Node::prev_named_sibling);
         let getter = before.find(|other| {
             let method = other.child_by_field_name("definition").unwrap_or(*other);
-            hash_text(&code[method.byte_range()]) == *hash
+            function_hash(method, code) == *hash
         });
         if getter.is_none_or(|getter| is_fed_by(&code[getter.byte_range()], member, code)) {
             hash.clear();

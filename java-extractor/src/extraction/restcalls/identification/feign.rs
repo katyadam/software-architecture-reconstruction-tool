@@ -6,6 +6,7 @@ use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::extraction::{
     constants::qualify,
+    enclosing_lookup::get_hashed_node_value,
     endpoints::{
         annotations::{
             annotation_args, are_annotations_specifying_endpoint, expand_annotations,
@@ -56,7 +57,7 @@ pub fn identify_feign_calls(
         }
         let rest_call = RestCall {
             function_name: header,
-            function_hash: statix::strings::hash_text(&code[method.byte_range()]),
+            function_hash: get_hashed_node_value(method, code),
             file_path: file_path.to_string(),
             source_span: SourceSpan::new(method.start_byte() as u32, method.end_byte() as u32),
             ..Default::default()

@@ -70,19 +70,30 @@ impl Callees<'_> {
         let all = self.files.iter().flat_map(|file| &file.callables);
         let all =
             all.filter(|c| !matches!(c.ast.statements[..], [] | [Stmt::Empty]) && is_named(c));
-        let all: Vec<_> = all.take(2).collect();
-        let is_known = match (&own[..], &all[..]) {
+        // Those of equal text do the same.
+        let mut all = all.peekable();
+        let first = all.peek().copied();
+        let is_like_first =
+            |c: &ParsedCallable| first.is_some_and(|first| c.metadata.has_text_of(&first.metadata));
+        let all: Option<Vec<_>> = all.map(|c| is_like_first(c).then_some(c)).collect();
+        let reached = |callees: &[&ParsedCallable]| {
+            let mut callees = callees.iter();
+            callees.any(|callee| (self.reaches)(object, callee))
+        };
+        let is_known = match (&own[..], all.as_deref()) {
             ([own], _) => {
                 return self.call(own.metadata.hash.clone(), None, args);
             }
             // No method of the source: the extractors make these calls.
-            ([], []) => KEEPS_TEXT.contains(&name) || name.starts_with('$') && name != UNSURE_CALL,
+            ([], Some([])) => {
+                KEEPS_TEXT.contains(&name) || name.starts_with('$') && name != UNSURE_CALL
+            }
             // The evaluator does not know the type of a field.
-            ([], [callee]) if KEEPS_TEXT.contains(&name) && (self.reaches)(object, callee) => {
+            ([], Some(all @ [callee, ..])) if KEEPS_TEXT.contains(&name) && reached(all) => {
                 let object = receiver.map(|r| self.resolve(r));
                 return self.call(callee.metadata.name.clone(), object, args);
             }
-            ([], [callee]) => (self.reaches)(object, callee),
+            ([], Some(all)) => reached(all),
             _ => false,
         };
         if !is_known {

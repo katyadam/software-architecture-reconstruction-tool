@@ -12,7 +12,6 @@ use super::parse_block;
 use crate::{
     error::ParseError,
     python::matcher::python_convert_full_header_to_mangled_name,
-    strings,
     util::{named_operands, node_field_text, node_text},
 };
 
@@ -168,8 +167,7 @@ fn make_nested_ref(
     let full_header = format!("{}{} -> {}", name, params, return_type);
     let key = python_convert_full_header_to_mangled_name(&full_header);
 
-    let func_text = func_node.utf8_text(source.as_bytes()).unwrap_or("");
-    let hash = strings::hash_text(func_text);
+    let hash = crate::python::function_hash(func_node, source);
 
     Some(NestedRef {
         key,

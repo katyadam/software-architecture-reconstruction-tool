@@ -339,7 +339,7 @@ fn java_types_that_share_a_name() {
     };
     let import = "import org.springframework.kafka.core.KafkaTemplate;\n";
     let code = format!("{import}{}{}", class("A", "a"), class("B", "b"));
-    assert!(known(&[("S.java", &code)]).is_empty());
+    assert_eq!(known(&[("S.java", &code)]), ["S.java: a", "S.java: b"]);
 
     let nested = "class A { static class Sender extends Base { } }\nclass B { static class Sender { KafkaTemplate<String, String> kafkaTemplate; void emit(String t) { kafkaTemplate.send(t, 1); } } }\nclass C { A.Sender sender; void go() { sender.emit(\"a\"); } }\n";
     assert!(known(&[("S.java", &format!("{import}{nested}"))]).is_empty());

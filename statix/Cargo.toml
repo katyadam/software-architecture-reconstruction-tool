@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 models = { workspace = true }
 
+memchr = "2.7"
 tree-sitter = { workspace = true }
 tree-sitter-java = { workspace = true }
 tree-sitter-python = { workspace = true }

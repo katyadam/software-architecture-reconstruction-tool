@@ -196,16 +196,67 @@ fn many_branches_stay_bounded() {
     assert!(!got.is_empty() && got.iter().all(|uri| uri.starts_with("http://a/c")));
 }
 
-/// Equal methods of two classes can't be told apart, so neither gets a helper's URL.
+/// Each of two equal methods calls the helper of its own class.
 #[test]
-fn equal_callers_stay_unknown() {
+fn equal_callers_of_two_classes() {
     let class = |name: &str| {
         format!(
             r#"class {name} {{ RestTemplate rest; Object call() {{ return rest.getForObject(url(), X.class); }} String url() {{ return "http://{name}/c"; }} }}"#
         )
     };
     let code = format!("package p;\n{}\n{}\n", class("a"), class("b"));
-    assert_eq!(targets(&[("svc/A.java", &code)]), ["{url()}", "{url()}"]);
+    assert_eq!(
+        targets(&[("svc/A.java", &code)]),
+        ["http://a/c", "http://b/c"]
+    );
+}
+
+/// Whichever of two equal implementations runs, the URL is the same.
+#[test]
+fn equal_implementations_of_an_interface() {
+    let code = r#"package p; interface Conf { String url(); }
+        class One implements Conf { public String url() { return "http://a/c"; } }
+        class Two implements Conf { public String url() { return "http://a/c"; } }
+        class Go { RestTemplate rest; Conf conf;
+            Object go() { return rest.getForObject(conf.url(), X.class); } }"#;
+    assert_eq!(targets(&[("svc/A.java", code)]), ["http://a/c"]);
+}
+
+/// Both can get the argument of a call on the interface.
+#[test]
+fn argument_for_equal_implementations() {
+    let class = |name: &str| {
+        format!(
+            "class {name} implements Sender {{ RestTemplate rest; public void emit(String host) {{ rest.getForObject(\"http://\" + host + \"/c\", X.class); }} }}\n"
+        )
+    };
+    let code = format!(
+        "package p; interface Sender {{ void emit(String host); }}\n{}{}class Go {{ Sender sender; void go() {{ sender.emit(\"a\"); }} }}",
+        class("One"),
+        class("Two")
+    );
+    let got = targets(&[("svc/A.java", &code)]);
+    assert_eq!(got, ["http://a/c", "http://a/c"]);
+}
+
+/// An anonymous class calls the method that the class around it inherits.
+#[test]
+fn inherited_helper_with_a_twin() {
+    let code = r#"package p; class Other { String url() { return "http://a/c"; } }
+        class Base { String url() { return "http://a/c"; } }
+        class Go extends Base { RestTemplate rest; void go() { run(new Runnable() {
+            public void run() { rest.getForObject(url(), X.class); } }); } }"#;
+    assert_eq!(targets(&[("svc/A.java", code)]), ["http://a/c"]);
+}
+
+/// The initialiser of a class in a method calls the helper of that class, not the one around it.
+#[test]
+fn initializer_of_a_local_class() {
+    let code = r#"package p; class A { RestTemplate rest; String url() { return "http://a/c"; }
+        void go() { rest.getForObject("http://c/c", X.class); class Job { String url() { return "http://b/c"; }
+            Object got = rest.getForObject(url(), X.class); } } }"#;
+    let got = targets(&[("svc/A.java", code)]);
+    assert_eq!(got, ["http://c/c", "{url()}"]);
 }
 
 /// The name `toString` alone does not say whose text it is.

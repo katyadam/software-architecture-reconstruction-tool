@@ -126,12 +126,12 @@ fn best_match<'a>(
 ) -> Option<String> {
     let source_file = source.callable.file_path.as_str();
     candidates
-        .map(|callable| {
-            let score = get_score(callable, call_statement);
+        .map(|callable| (get_score(callable, call_statement), callable))
+        .filter(|(score, _)| *score > 0)
+        .map(|(score, callable)| {
             let proximity = path_proximity(source_file, &callable.callable.file_path);
             (score, proximity, callable)
         })
-        .filter(|(score, _, _)| *score > 0)
         .min_by(|(score_a, near_a, a), (score_b, near_b, b)| {
             score_b
                 .cmp(score_a)

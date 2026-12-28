@@ -41,9 +41,7 @@ pub fn get_field_string_from_node<'tree>(
         .map(|n| code[n.start_byte()..n.end_byte()].to_string())
 }
 
-/// Returns a SHA-256 hex digest of the source text spanning `node`.
-/// Used to fingerprint code elements (e.g. callables) for deduplication across files.
-pub fn get_hashed_node_value<'tree>(node: Node<'tree>, code: &'tree str) -> String {
-    let value = &code[node.start_byte()..node.end_byte()];
-    statix::strings::hash_text(value)
+/// The hash that identifies the callable `node`, see [`statix::java::method_hash`].
+pub fn get_hashed_node_value(node: Node, code: &str) -> String {
+    statix::java::method_hash(node, code)
 }
