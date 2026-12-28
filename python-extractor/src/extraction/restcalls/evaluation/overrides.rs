@@ -64,15 +64,11 @@ fn find_replaced<'a>(names: &Names<'a>, files: &'a [TypedFileRecord]) -> Replace
         for (at, base) in lineage.iter().enumerate().skip(1) {
             let id = id_of(*base);
             let called = calls.entry(id).or_insert_with(|| own_calls(*base));
-            let method = |class, name| {
-                let method = names.method_of(class, name);
-                method.map(|(_, method)| std::ptr::from_ref(method))
-            };
             let methods = called.iter().copied();
             let methods = methods.filter(|name| {
-                let own = method(lineage[0], name);
-                own != method(*base, name)
-                    && (own.is_some() || !names.is_inherited(lineage[0], *base, name))
+                !names.has_same_method(lineage[0], *base, name)
+                    && (names.method_of(lineage[0], name).is_some()
+                        || !names.is_inherited(lineage[0], *base, name))
             });
             let is_declared = |name: &str| {
                 let mut nearer = lineage[..at].iter();

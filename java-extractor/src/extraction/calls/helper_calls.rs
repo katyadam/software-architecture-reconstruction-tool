@@ -290,6 +290,7 @@ impl<'t, 'a> Binder<'t, 'a> {
         });
         let types: Vec<_> = types.collect();
         let call = Call {
+            wanted: None,
             object: object.as_deref(),
             name,
             arguments: types.iter().map(Option::as_deref).collect(),

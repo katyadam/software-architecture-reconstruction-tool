@@ -116,13 +116,17 @@ impl<'a> Names<'a> {
         class: Class<'a>,
         files: &'a [TypedFileRecord],
     ) -> bool {
-        let of = |class| {
-            self.method_of(class, name)
-                .map(|(_, m)| std::ptr::from_ref(m))
-        };
         self.subclasses(class, files)
             .iter()
-            .any(|other| of(*other) != of(class))
+            .any(|other| !self.has_same_method(*other, class, name))
+    }
+
+    /// Does `name` run the same code on objects of `a` and `b`?
+    pub(super) fn has_same_method(&self, a: Class<'a>, b: Class<'a>, name: &str) -> bool {
+        match (self.method_of(a, name), self.method_of(b, name)) {
+            (Some((_, a)), Some((_, b))) => a.metadata.has_text_of(&b.metadata),
+            (a, b) => a.is_none() && b.is_none(),
+        }
     }
 
     /// The classes outside of tests with `class` as a base, also of a base. `files`: those of the

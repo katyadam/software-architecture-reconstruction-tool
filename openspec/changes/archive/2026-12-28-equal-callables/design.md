@@ -28,9 +28,9 @@ A copy of the text in a comment or in a longer function is no twin.
 
 ## Rules that ask for the only function of a name
 
-Before, the second of two equal functions was dropped, so a helper with a twin was still the only one of its name. Now both are there. Where all candidates have the same text, `Callable::has_text_of`, they count as one: implementations of a Java interface, a Python function defined in two others, and methods of two Python base classes. Without this, correct edges were lost. If equal Java implementations read a constant of their own class, only the value of the first one is found, as before.
+Before, the second of two equal functions was dropped, so a helper with a twin was still the only one of its name. Now both are there. Where all candidates have the same text, `Callable::has_text_of`, they count as one: implementations of a Java interface, Java helpers that are found by name, a Python function defined in two others, methods of two Python base classes, and a method that a Python subclass repeats. Without this, correct edges were lost. A call on the interface passes its arguments to each of its equal implementations. If equal Java implementations read a constant of their own class, only the value of the first one is found, as before.
 
-This was searched with all fixtures: each class got a twin, and base and change were compared.
+This was searched with all fixtures: each class got a twin, once unrelated and once as its subclass, and base and change were compared. Of 13 854 results, 13 118 are the same with an unrelated twin as without it (before: 11 474), and no correct edge is lost.
 
 ## `is_in_one_class`
 

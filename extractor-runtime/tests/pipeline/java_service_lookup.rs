@@ -222,6 +222,33 @@ fn equal_implementations_of_an_interface() {
     assert_eq!(targets(&[("svc/A.java", code)]), ["http://a/c"]);
 }
 
+/// Both can get the argument of a call on the interface.
+#[test]
+fn argument_for_equal_implementations() {
+    let class = |name: &str| {
+        format!(
+            "class {name} implements Sender {{ RestTemplate rest; public void emit(String host) {{ rest.getForObject(\"http://\" + host + \"/c\", X.class); }} }}\n"
+        )
+    };
+    let code = format!(
+        "package p; interface Sender {{ void emit(String host); }}\n{}{}class Go {{ Sender sender; void go() {{ sender.emit(\"a\"); }} }}",
+        class("One"),
+        class("Two")
+    );
+    let got = targets(&[("svc/A.java", &code)]);
+    assert_eq!(got, ["http://a/c", "http://a/c"]);
+}
+
+/// An anonymous class calls the method that the class around it inherits.
+#[test]
+fn inherited_helper_with_a_twin() {
+    let code = r#"package p; class Other { String url() { return "http://a/c"; } }
+        class Base { String url() { return "http://a/c"; } }
+        class Go extends Base { RestTemplate rest; void go() { run(new Runnable() {
+            public void run() { rest.getForObject(url(), X.class); } }); } }"#;
+    assert_eq!(targets(&[("svc/A.java", code)]), ["http://a/c"]);
+}
+
 /// The initialiser of a class in a method calls the helper of that class, not the one around it.
 #[test]
 fn initializer_of_a_local_class() {

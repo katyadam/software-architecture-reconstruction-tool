@@ -79,12 +79,16 @@ pub struct Callable {
 }
 
 impl Callable {
-    /// Is `other` in the same file and has the same text? Such functions differ only in the end of
-    /// their hashes, after the `-`.
+    /// Is `other` in the same file and has the same text?
     pub fn has_text_of(&self, other: &Self) -> bool {
-        self.file_path == other.file_path
-            && self.hash.split('-').next() == other.hash.split('-').next()
+        self.file_path == other.file_path && text_hash(&self.hash) == text_hash(&other.hash)
     }
+}
+
+/// The hash of the text of the function `hash`. Functions of equal text in one file differ only
+/// in the part after the `-`.
+pub fn text_hash(hash: &str) -> &str {
+    hash.split('-').next().unwrap_or(hash)
 }
 
 impl Display for Namespace {

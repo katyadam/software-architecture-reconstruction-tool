@@ -34,6 +34,8 @@ pub(crate) struct Call<'c> {
     pub object: Option<&'c str>,
     pub name: &'c str,
     pub arguments: Vec<Option<&'c str>>,
+    /// The one to find if the call can run several methods of equal text.
+    pub wanted: Option<&'c Callable>,
 }
 
 /// More than one method is possible.
@@ -134,10 +136,7 @@ impl<'a> Targets<'a> {
                     continue;
                 }
                 let own = self.declared_by((file, path), call)?;
-                if own.is_some_and(|own| found.is_some_and(|found| !is_same(own, found))) {
-                    return Err(Unsure);
-                }
-                found = found.or(own);
+                found = either(found, own, call)?;
             }
         }
         Ok(found)
@@ -161,10 +160,7 @@ impl<'a> Targets<'a> {
         let mut found: Option<Method> = None;
         for parent in supertypes(class.1, class.0, &self.index) {
             let method = self.inherited(parent, call, seen)?;
-            if method.is_some_and(|m| found.is_some_and(|found| !is_same(m, found))) {
-                return Err(Unsure);
-            }
-            found = found.or(method);
+            found = either(found, method, call)?;
         }
         Ok(found)
     }
@@ -261,6 +257,7 @@ impl<'a> FindCalls<'a> for Callers<'a> {
                 return false;
             }
             let written = Call {
+                wanted: Some(callee),
                 object: Some(object).filter(|object| !object.is_empty()),
                 name,
                 arguments: (call.arguments.iter())
@@ -358,10 +355,21 @@ fn is_variadic(parameter: &Parameter) -> bool {
     datatype.contains("...") || parameter.name.contains("...")
 }
 
-/// Methods of equal text do the same.
+/// The method that `call` runs if it can run both. Methods of equal text do the same.
 // ponytail: not if each reads a constant of its own class; compare what they read if that shows up.
-fn is_same(a: Method, b: Method) -> bool {
-    a.1.metadata.has_text_of(&b.1.metadata)
+fn either<'a>(
+    found: Option<Method<'a>>,
+    other: Option<Method<'a>>,
+    call: &Call,
+) -> Result<Option<Method<'a>>, Unsure> {
+    let (Some((_, a)), Some((_, b))) = (found, other) else {
+        return Ok(found.or(other));
+    };
+    match a.metadata.has_text_of(&b.metadata) {
+        true if call.wanted == Some(&b.metadata) => Ok(other),
+        true => Ok(found),
+        false => Err(Unsure),
+    }
 }
 
 pub(crate) fn is_same_type(a: Type, b: Type) -> bool {

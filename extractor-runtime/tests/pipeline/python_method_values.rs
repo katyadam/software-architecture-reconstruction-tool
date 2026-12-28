@@ -259,6 +259,17 @@ fn two_methods_with_the_same_nested_function() {
 }
 
 #[test]
+fn a_subclass_that_repeats_a_method() {
+    let client = "class Client:\n    def __init__(self, base):\n        self.base = base\n\n    def get(self):\n        USE(self.base + '/x')\n\n";
+    let make = "    def client(self):\n        return Client('http://a')\n\n";
+    let code = format!(
+        "{client}class C:\n{make}    def go(self):\n        self.client().get()\n\nclass D(C):\n{make}C().go()\nD().go()\n"
+    );
+    let [urls, _] = found(&code, &[]);
+    assert_eq!(urls, ["http://a/x"]);
+}
+
+#[test]
 fn two_functions_with_the_same_nested_helper() {
     let function = |name: &str| {
         format!(
