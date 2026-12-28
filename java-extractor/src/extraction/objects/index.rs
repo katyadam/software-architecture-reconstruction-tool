@@ -29,6 +29,9 @@ use crate::extraction::{
 /// An object of this class, which can be a subclass, and each set of files that makes it.
 pub(super) type MadeBy<'a> = (Class<'a>, Made, Vec<Files>);
 
+/// File, path, how many makers are followed and whether the objects are blank.
+type Key<'a> = (&'a str, &'a str, usize, bool);
+
 type Found<'a> = Rc<Vec<MadeBy<'a>>>;
 
 pub struct Objects<'a> {
@@ -43,8 +46,7 @@ pub struct Objects<'a> {
     derived: HashMap<&'a str, Vec<Class<'a>>>,
     /// The fields of other objects that code outside of tests assigns.
     assigned: BTreeSet<&'a str>,
-    /// By file, path, how many makers are followed and whether the objects are blank.
-    pub(super) made: RefCell<HashMap<(&'a str, &'a str, usize, bool), Found<'a>>>,
+    pub(super) made: RefCell<HashMap<Key<'a>, Found<'a>>>,
 }
 
 impl<'a> Objects<'a> {

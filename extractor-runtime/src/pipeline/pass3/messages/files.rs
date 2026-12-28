@@ -113,7 +113,7 @@ impl MessageFile<'_, '_> {
             };
             let given = evaluations.given(of, made, addresses);
             for (edge, passed) in found {
-                let is_given = !passed.is_empty() || given.contains(&address_of(&edge));
+                let is_given = given.contains(&address_of(&edge));
                 let origins = origins.iter().map(|origin| Origin {
                     files: &origin.files | &passed,
                     is_known: origin.is_known,
@@ -262,9 +262,11 @@ impl MessageFile<'_, '_> {
     }
 }
 
-/// All fields that say where `edge` leads.
-fn address_of(edge: &MessageEdge) -> Vec<Option<String>> {
-    let fields = DestinationField::ALL.iter().map(|field| edge.field(*field));
-    let fields = fields.chain([Some(edge.destination.as_str())]);
-    fields.map(|text| text.map(str::to_string)).collect()
+/// Where `edge` leads: its exchange if it has a name, else all its fields.
+fn address_of(edge: &MessageEdge) -> Vec<String> {
+    let is_named = |name: &String| !name.trim_matches(['"', '\'']).is_empty();
+    let fields = DestinationField::ALL.iter().filter_map(|f| edge.field(*f));
+    let fields = || fields.map(str::to_string).collect();
+    let exchange = edge.exchange.clone().filter(is_named);
+    exchange.map_or_else(fields, |name| vec![name])
 }

@@ -98,7 +98,22 @@ pub fn build(
     metrics: &mut Metrics,
 ) -> Points {
     let mut out = Points::default();
-    add_restcalls(ir, owners, substituter, metrics, &mut out);
+    let foreign = shared::foreign(&ir.restcall_sites, owners);
+    let guests = guests::guests(&ir.restcall_sites, owners);
+    for (at, c) in ir.restcalls.iter().enumerate() {
+        let ids = assigned(
+            &c.file_path,
+            Protocol::Http,
+            Side::Initiator,
+            owners,
+            metrics,
+        );
+        let target = substituter.apply(&c.target_uri);
+        let ids = guests::join(&guests, (at, ids), || guests::has_known_host(&target));
+        let calls = per_owner(ids, |id| rest_call(c.clone(), id, &target));
+        let is_own = |p: &ConnectionPoint| !foreign.contains(&(at, p.service.0.as_str()));
+        out.initiators.extend(calls.into_iter().filter(is_own));
+    }
     for e in &ir.endpoints {
         let ids = assigned(
             &e.file_path,
@@ -117,43 +132,10 @@ pub fn build(
         let address = || message::address(m, substituter);
         let is_known = || !matches!(address(), Address::Unresolved { .. });
         let ids_of = |ids| guests::join(&guests, (at, ids), is_known);
-        add_message(
-            (m, &is_own, &ids_of),
-            owners,
-            substituter,
-            metrics,
-            &mut out,
-        );
+        let edge = (m, is_own, ids_of);
+        add_message(edge, owners, substituter, metrics, &mut out);
     }
     out
-}
-
-fn add_restcalls(
-    ir: &EvaluatedIR,
-    owners: &Owners,
-    substituter: &Substituter,
-    metrics: &mut Metrics,
-    out: &mut Points,
-) {
-    let foreign = shared::foreign(&ir.restcall_sites, owners);
-    let guests = guests::guests(&ir.restcall_sites, owners);
-    for (at, c) in ir.restcalls.iter().enumerate() {
-        let ids = assigned(
-            &c.file_path,
-            Protocol::Http,
-            Side::Initiator,
-            owners,
-            metrics,
-        );
-        let target = substituter.apply(&c.target_uri);
-        let ids = guests::join(&guests, (at, ids), || guests::has_known_host(&target));
-        let calls = per_owner(ids, |id| rest_call(c.clone(), id, &target));
-        out.initiators.extend(
-            calls
-                .into_iter()
-                .filter(|p| !foreign.contains(&(at, p.service.0.as_str()))),
-        );
-    }
 }
 
 /// `is_own`: does the edge count for the service with this name? `ids_of`: the services of the
@@ -161,8 +143,8 @@ fn add_restcalls(
 fn add_message(
     (m, is_own, ids_of): (
         &MessageEdge,
-        &dyn Fn(&str) -> bool,
-        &dyn Fn(Vec<ServiceId>) -> Vec<ServiceId>,
+        impl Fn(&str) -> bool,
+        impl Fn(Vec<ServiceId>) -> Vec<ServiceId>,
     ),
     owners: &Owners,
     substituter: &Substituter,

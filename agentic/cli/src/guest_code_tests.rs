@@ -128,3 +128,41 @@ fn use_through_shared_code_is_use() {
     let got = points_of(&client(GET), ["pass", B], &[shared, main]);
     assert_eq!(got, ["alpha http://b/items", "omega http://b/items"]);
 }
+
+#[test]
+fn a_constant_destination_stays_whatever_else_is_given() {
+    let helper = "self._emit('t')\n\n    def _emit(self, topic):\n        producer.send(topic, 1)";
+    let exchange = "ch.basic_publish(exchange='e', routing_key=self.base, body=1)";
+    for (used, expected) in [
+        (
+            "requests.get(f'http://a:{self.base}/x')",
+            "alpha http://a:80/x",
+        ),
+        (
+            "requests.get(f'http://a.{self.base}/x')",
+            "alpha http://a.80/x",
+        ),
+        (helper, "alpha t"),
+        (exchange, "alpha e:80"),
+    ] {
+        let got = points_of(&client(used), ["pass", "C('80').load()"], &[]);
+        assert_eq!(got, [expected], "{used}");
+    }
+}
+
+#[test]
+fn a_call_that_leads_to_another_request_does_not_move() {
+    let shared = "import requests\n\n\ndef get(url):\n    requests.get(url + '/v1')\n";
+    let class = client("get(self.base + '/items')")
+        .replace("import pika", "from common.http import get\nimport pika");
+    let uses = "import common.http\n\nC('http://b').load()";
+    let got = points_of(
+        &class,
+        ["pass", "C('http://b').load()"],
+        &[("common/http.py", shared), ("omega/n.py", uses)],
+    );
+    assert!(
+        !got.contains(&"omega http://b/items".to_string()),
+        "{got:?}"
+    );
+}

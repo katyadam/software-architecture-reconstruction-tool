@@ -8,7 +8,7 @@ use models::configuration::assign_service;
 use models::interaction_kind::host_of;
 use models::ir::origins::{Files, Site};
 
-use super::{Owners, shared::has_own_value, shared::reaches};
+use super::{Owners, shared::has_own_value, shared::is_done, shared::reaches};
 
 /// Who runs a result beside its home, or instead of it.
 pub(super) struct Guests<'o> {
@@ -61,11 +61,12 @@ pub(super) fn guests<'o>(sites: &[Site], owners: &Owners<'o>) -> HashMap<usize, 
             }
             let is_moved = !origins.iter().any(|origin| is_run(&origin.files))
                 && (is_unused || has_own_value(&site.results[site.passed..], home, owners));
-            // As for shared code, callers tell what the function does for a service.
-            match at < site.passed {
-                true => called.extend(names.iter().copied()),
-                false => names.retain(|name| !called.contains(name)),
+            // As for shared code: callers tell what the function does for a service.
+            let is_passed = at < site.passed;
+            if is_passed {
+                called.extend(names.iter().copied());
             }
+            names.retain(|n| (is_passed || !called.contains(n)) && !is_done(site, n, owners));
             let guests = Guests {
                 home,
                 names,

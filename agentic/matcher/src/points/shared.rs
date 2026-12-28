@@ -23,14 +23,7 @@ pub(super) fn foreign<'o>(sites: &[Site], owners: &Owners<'o>) -> HashSet<(usize
             // Of callers, only the own ones run the code for the service. If none is known, the
             // code gives what it does without them.
             let is_called = passed.iter().any(counts);
-            // It is the function that the call runs that sends the request for the service.
-            let is_done = site.done_in.iter().any(|(file, files)| {
-                let mut running = owners
-                    .attribution
-                    .services_of(file, owners.services)
-                    .into_iter();
-                running.any(|owner| owner.name == service.name) && reaches(files, name, owners)
-            });
+            let is_done = is_done(site, name, owners);
             // The code of one service runs there, whoever makes the object.
             let is_known = is_shared && has_own_value(found, name, owners);
             let is_foreign = |(at, origins): &(usize, &Vec<Origin>)| {
@@ -45,6 +38,14 @@ pub(super) fn foreign<'o>(sites: &[Site], owners: &Owners<'o>) -> HashSet<(usize
         }
     }
     foreign
+}
+
+/// Is it the function that the call runs that sends the request for `service`?
+pub(super) fn is_done(site: &Site, service: &str, owners: &Owners) -> bool {
+    site.done_in.iter().any(|(file, files)| {
+        let running = owners.attribution.services_of(file, owners.services);
+        running.iter().any(|owner| owner.name == service) && reaches(files, service, owners)
+    })
 }
 
 /// Is it known what `service` gives the code? Otherwise any value can be the one it uses. A known

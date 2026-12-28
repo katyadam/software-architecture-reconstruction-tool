@@ -4,7 +4,7 @@
 
 `alpha` is the service whose folder has the call, `omega` another one. A result of the call counts for `omega` if all of this holds:
 
-1. The value is given: without the arguments of the constructor calls the result would be another one, or a caller passes it to the function.
+1. The value is given: a constructor call or a call of the function passes it. Without what they pass, the host of the request, or the exchange or else the whole destination of a message, would be another one. A path, method, port or routing key alone does not count.
 2. The address is known: the host of a request, or the destination of a message.
 3. `alpha` does not own or import all files that give the value. Otherwise `alpha` can run them itself.
 4. At least one of them is of `omega` and none of a third service. `omega` imports those that no service has.
@@ -25,7 +25,7 @@ It counts no longer for `alpha` if `alpha` also makes an object with a known val
 
 ## Limits
 
-- Values from files of two services, like a factory of `alpha` that `omega` calls, stay with `alpha`.
+- Values from files of two services, like a factory of `alpha` that `omega` calls, stay with `alpha`. So does a request in a method that another method of the client calls.
 - Values that only a file of no service gives, like a shared factory with a constant address, stay with `alpha`.
 - Constants of a subclass in `omega` stay with `alpha`.
 - If each service imports the other, `alpha` keeps the edge.

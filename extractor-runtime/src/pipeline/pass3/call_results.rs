@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use models::{
     ParsedCallable, RestCall,
+    interaction_kind::host_of,
     ir::{
         origins::{Element, Files, Found, Origin, add, merge},
         project::TypedFileRecord,
@@ -71,11 +72,11 @@ pub(super) fn passed_on<'a>(
     found
 }
 
-/// The host with its port in the URL of `call`, up to what is not known.
+/// The first name of the host of `call`: a port or domain beside it leads nowhere else.
 pub(super) fn known_host(call: &RestCall) -> String {
-    let (_, address) = (call.target_uri.split_once("://")).unwrap_or(("", &call.target_uri));
-    let host = address.split(['/', '?', '{', '}']).next();
-    host.unwrap_or_default().to_string()
+    let host = host_of(&call.target_uri);
+    let name = host.split(['.', '{', '}']).next();
+    name.unwrap_or(host).to_string()
 }
 
 /// The results on each of `objects`, with where they come from. `given`: the hosts,
@@ -124,16 +125,22 @@ pub(super) fn element_of(
         .any(|(call, _)| !found.iter().any(|(old, _)| old == call));
     let is_outside = |files: &Files| files.iter().any(|path| *path != file.file_path);
     let is_shared = passed.iter().flat_map(|(_, files)| files).any(is_outside);
-    let known = |files: Files| Origin {
-        files,
-        is_known: true,
-        is_given: true,
+    // Without the values of callers.
+    let own = found.iter().filter(|(_, o)| !o.iter().any(|o| o.is_given));
+    let own: BTreeSet<_> = own.map(|((call, _), _)| known_host(call)).collect();
+    let with_origins = |(call, files): (Evaluated, Vec<Files>)| {
+        let is_given = !own.contains(&known_host(&call.0));
+        let origins = files.into_iter().map(|files| Origin {
+            files,
+            is_known: true,
+            is_given,
+        });
+        (call, origins.collect())
     };
-    let origins = |files: Vec<Files>| files.into_iter().map(known).collect();
     let passed = passed.into_iter().filter(|_| is_new);
     Element {
         file: file.file_path.clone(),
-        passed: passed.map(|(call, files)| (call, origins(files))).collect(),
+        passed: passed.map(with_origins).collect(),
         found: if is_new && !is_shared { vec![] } else { found },
         done_in: vec![],
     }
