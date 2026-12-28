@@ -80,6 +80,8 @@ public interface ExampleClient {
 }
 ```
 
+A client also has the mappings of the interfaces it extends (`interface ExampleClient extends ExampleApi { }`), with its own host. The prefix of a parent, its constants and overrides count as in Java and Spring.
+
 ## MicroProfile
 
 - Used in Quarkus

@@ -25,7 +25,7 @@ use crate::extraction::{
     restcalls::{
         evaluation::url_sources,
         identification::{
-            client_types::project_types, feign::identify_feign_calls,
+            client_types::project_types, feign_calls::feign_calls,
             spring::SpringIdentificationStrategy, strategy::IdentificationStrategy,
         },
     },
@@ -140,10 +140,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         enums: vec![],
         raw_message_edges,
         route_facts,
-        raw_restcalls: identify_feign_calls(code, &tree, file_name, &declared_types)
-            .into_iter()
-            .map(Sited::from)
-            .collect(),
+        raw_restcalls: vec![],
         declared_types,
     })
 }
@@ -163,8 +160,8 @@ fn with_bodies(
     captured::record(tree, code, types, with_body.collect())
 }
 
-/// Pass 2: identify Spring REST calls from type-resolved call statements,
-/// after the Pass 1 (Feign) ones, and resolve the classes of Eventuate Tram and RabbitMQ messages.
+/// Pass 2: identify the REST calls of Feign clients, then the Spring ones from type-resolved call
+/// statements, and resolve the classes of Eventuate Tram and RabbitMQ messages.
 ///
 /// `SpringIdentificationStrategy` requires `CallStatement::invoked_on`, which is
 /// populated by `calls::evaluator::evaluate_invocations` during Pass 2. Running
@@ -185,7 +182,9 @@ pub fn identify(files: &mut [TypedFileRecord]) {
             (file.language == Language::Java).then(|| {
                 let mut calls = identify_in(file, &index);
                 let callables = url_sources::prepare(file, files, &index, &mut calls);
-                (calls, callables)
+                let mut identified = feign_calls(file, files, &index);
+                identified.extend(calls);
+                (identified, callables)
             })
         })
         .collect();
@@ -195,7 +194,7 @@ pub fn identify(files: &mut [TypedFileRecord]) {
             file.raw_message_edges = edges;
         }
         if let Some((calls, callables)) = identified {
-            file.raw_restcalls.extend(calls);
+            file.raw_restcalls = calls;
             file.callables = callables;
         }
     }

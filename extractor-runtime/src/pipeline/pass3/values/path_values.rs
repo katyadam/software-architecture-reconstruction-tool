@@ -60,7 +60,7 @@ impl<'a> PathValues<'a> {
         let parts = std::mem::take(&mut call.uri_parts);
         let values: Option<Vec<String>> = parts
             .iter()
-            .map(|part| self.eval(part, &call.file_path))
+            .map(|part| self.eval(&part.expr, &part.file_path))
             .collect();
         if let Some(values) = values.filter(|v| !v.is_empty()) {
             let url = values
