@@ -4,6 +4,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use models::{
     Assignment, AssignmentKey, CallStatement, Callable, Namespace, ParsedCallable, Scope,
+    callables::text_hash,
     ir::{
         language::Language,
         language_rules::{CallIn, FindCalls, FindMethods},
@@ -288,9 +289,10 @@ fn class_of<'a>(
 ) -> Option<(&'a str, &'a TypedFileRecord)> {
     // Assignments know their function by its header only.
     let mut calls = file.call_statements.iter().map(|c| &c.metadata);
+    let text = call.enclosing_function_hash.as_deref().map(text_hash);
     let is_ambiguous = calls.any(|c| {
         c.enclosing_function_name == call.enclosing_function_name
-            && c.enclosing_function_hash != call.enclosing_function_hash
+            && c.enclosing_function_hash.as_deref().map(text_hash) != text
     });
     let bindings = bindings_at(object, call, file);
     if object.contains('.') || is_ambiguous || bindings > 1 {

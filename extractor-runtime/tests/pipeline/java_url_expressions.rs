@@ -90,12 +90,12 @@ fn anonymous_class_reads_the_variables_around_it() {
         let found = anonymous(&hidden, class, members, inner);
         assert!(!found[0].contains("decoy"), "{class}: {found:?}");
     }
-    // Which one of two equal methods a call is in is not known.
+    // Two equal methods in one method.
     let run = "new Runnable() { public void run() { rest.getForObject(url, X.class); } }.run();";
     let twice = urls(&format!(
         "if (n > 0) {{ {known} {run} }} else {{ {hidden} {run} }}"
     ));
-    assert!(twice.iter().all(|url| url.contains('{')), "{twice:?}");
+    assert_eq!(twice, ["http://a/i", "http://decoy/i"]);
 }
 
 #[test]

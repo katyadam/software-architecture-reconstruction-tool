@@ -2,6 +2,7 @@ use std::sync::OnceLock;
 
 use crate::{
     extraction::{
+        enclosing_lookup::get_hashed_node_value,
         endpoints::{
             annotations::{
                 are_annotations_specifying_endpoint, expand_annotations,
@@ -51,7 +52,7 @@ impl Extractor<Endpoint> for EndpointsExtractor {
                     "callable_params" => stringified_params = Some(value),
                     "modifiers" => annotations = get_annotations_from_modifiers(capture.node, code),
                     "callable" => {
-                        function_hash = Some(statix::strings::hash_text(&value));
+                        function_hash = Some(get_hashed_node_value(capture.node, code));
                         // ponytail: re-reads the type's annotations per method (methods x
                         // annotation size); cache per type node id if that ever shows up.
                         declaring = declaring_type(capture.node, code);

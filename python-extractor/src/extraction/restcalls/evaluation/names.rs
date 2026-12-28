@@ -119,10 +119,12 @@ impl<'a> Names<'a> {
                 // The first base counts, unless a later one can be a subclass of it.
                 (Err(Unsure), Some(_)) => {}
                 (Err(Unsure), None) => return Err(Unsure),
-                (Ok(Some(method)), Some(first)) if !std::ptr::eq(method.1, first.1) => {
+                (Ok(Some(method)), Some(first))
+                    if !method.1.metadata.has_text_of(&first.1.metadata) =>
+                {
                     return Err(Unsure);
                 }
-                (Ok(method), _) => found = method,
+                (Ok(method), _) => found = found.or(method),
             }
         }
         Ok(found)

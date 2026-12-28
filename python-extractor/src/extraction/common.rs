@@ -99,7 +99,7 @@ pub(crate) fn find_enclosing_information(
 
         function_name_full = Some(format!("{}{} -> {}", name, params, return_type));
 
-        function_hash = Some(statix::strings::hash_text(node_text(f_node, code)));
+        function_hash = Some(statix::python::function_hash(f_node, code));
     }
 
     // 3. Process Class Information

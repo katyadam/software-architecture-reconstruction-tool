@@ -30,6 +30,7 @@ pub mod class_hierarchy;
 pub mod env_lookup;
 pub mod error;
 pub mod expr;
+mod function_hash;
 pub mod go;
 pub mod grpc_services;
 pub mod helper_text;
@@ -101,8 +102,7 @@ pub fn parse_java(tree: &Tree, code: &str) -> HashMap<String, ParsedCallable> {
             metadata: callable,
             ast,
         };
-        let text = method_node.utf8_text(code.as_bytes()).unwrap_or_default();
-        map.insert(crate::strings::hash_text(text), parsed.clone());
+        map.insert(java::method_hash(method_node, code), parsed.clone());
         map.insert(mangled_key, parsed);
     }
 
@@ -151,8 +151,7 @@ pub fn parse_python(tree: &Tree, code: &str) -> HashMap<String, ParsedCallable> 
         // Also key by full-function-text hash so that colliding mangled names
         // (e.g. multiple `_` route handlers with identical param types) each get
         // the correct AST. The hash matches `Callable.hash` from CallablesExtractor.
-        let function_text = function_node.utf8_text(code.as_bytes()).unwrap_or_default();
-        let hash_key = crate::strings::hash_text(function_text);
+        let hash_key = python::function_hash(function_node, code);
 
         let parameters = function_node
             .child_by_field_name("parameters")

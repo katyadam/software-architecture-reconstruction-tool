@@ -5,8 +5,8 @@ use tree_sitter::{Query, QueryCursor, StreamingIterator};
 
 use crate::{
     extraction::{
-        callables::enclosing_lookup::get_enclosing_element_name, extractor::Extractor,
-        queries::CALLABLES_QUERY,
+        callables::enclosing_lookup::get_enclosing_element_name,
+        enclosing_lookup::get_hashed_node_value, extractor::Extractor, queries::CALLABLES_QUERY,
     },
     parsing::parameters::parse_callable_params,
 };
@@ -47,7 +47,7 @@ impl Extractor<Callable> for CallablesExtractor {
                     "callable" => {
                         let enclosing_element_name = get_enclosing_element_name(capture.node, code);
                         namespace = Some(Namespace::Class(enclosing_element_name));
-                        hash = Some(statix::strings::hash_text(&value));
+                        hash = Some(get_hashed_node_value(capture.node, code));
                     }
                     "type_constructor" => is_constructor = true,
                     _ => (),

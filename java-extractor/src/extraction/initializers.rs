@@ -10,13 +10,15 @@ use models::{
         project::TypedFileRecord,
     },
 };
-use statix::{bindings::count_bindings, blocks::declare_unknown, parse_java_method};
+use statix::{
+    bindings::count_bindings, blocks::declare_unknown, parse_java_method, strings::hash_text,
+};
 use tree_sitter::{Node, Tree};
 
 use crate::extraction::{
     callables::enclosing_lookup::get_enclosing_element_name, calls::targets::paths_of,
-    enclosing_lookup::get_hashed_node_value, objects::initializer,
-    restcalls::evaluation::service_lookup::ServiceLookups, type_names::enclosing,
+    objects::initializer, restcalls::evaluation::service_lookup::ServiceLookups,
+    type_names::enclosing,
 };
 
 /// The name that the shared code has for code outside of functions. Calls and variables have the
@@ -49,8 +51,8 @@ pub(crate) fn initializer_header(node: Node) -> String {
 
 /// Two types can have an initialiser with the same text, but other constants.
 pub(crate) fn initializer_hash(node: Node, code: &str) -> String {
-    let text = get_hashed_node_value(node, code);
-    statix::strings::hash_text(&format!("{}:{text}", node.start_byte()))
+    let text = hash_text(&code[node.byte_range()]);
+    hash_text(&format!("{}:{text}", node.start_byte()))
 }
 
 /// The initialisers that `calls` are in.
