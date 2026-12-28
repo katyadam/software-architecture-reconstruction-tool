@@ -2,9 +2,10 @@ use crate::extraction::shared::{
     evaluate_expression_node, is_http_method_selector, parse_http_method_value, selector_name,
 };
 
+use super::closures::closure_router;
 use super::shared::{
-    ROUTER_PARAMETER_TYPES, call_arguments, closure_router, is_known_router_receiver,
-    is_router_parameter, looks_like_http_path, normalized_handler, router_variable,
+    ROUTER_PARAMETER_TYPES, call_arguments, is_known_router_receiver, is_router_parameter,
+    looks_like_http_path, normalized_handler, router_variable,
 };
 use super::{EndpointIdentificationStrategy, EndpointMatch, ExtractParams};
 
