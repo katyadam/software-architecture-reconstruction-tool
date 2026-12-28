@@ -2,7 +2,10 @@
 
 use tree_sitter::Node;
 
-use super::shared::{node_text, operands};
+use super::{
+    ir::assignment_pairs,
+    shared::{node_text, operands},
+};
 
 /// The names that `node` itself declares, each with its value: `n, url := next()` has none for
 /// `url`.
@@ -34,6 +37,33 @@ pub(super) fn declared(node: Node<'_>) -> Vec<(Node<'_>, Option<Node<'_>>)> {
     };
     let value = |(at, name)| (name, values.get(at).copied());
     names.into_iter().enumerate().map(value).collect()
+}
+
+/// The names that `node` gives a value, each with it.
+pub(super) fn assigned_pairs<'t>(node: Node<'t>, code: &'t str) -> Vec<(String, Node<'t>)> {
+    if !matches!(node.kind(), "var_spec" | "const_spec") {
+        return assignment_pairs(node, code);
+    }
+    let text = |name| node_text(name, code).to_string();
+    let names = declared(node).into_iter();
+    names.filter_map(|(n, v)| Some((text(n), v?))).collect()
+}
+
+/// `go func(url string) { .. }(url)`: the parameters keep the values from outside.
+pub(super) fn takes_its_name(parameter: Node, code: &str) -> bool {
+    let literal = parameter.parent().and_then(|list| list.parent());
+    let call = literal.and_then(|literal| literal.parent());
+    let arguments = call.and_then(|call| call.child_by_field_name("arguments"));
+    let arguments = arguments.map_or(Vec::new(), operands);
+    let is_argument = |name| {
+        arguments
+            .iter()
+            .any(|a| node_text(*a, code) == node_text(name, code))
+    };
+    parameter.kind() == "parameter_declaration"
+        && declared(parameter)
+            .iter()
+            .any(|(name, _)| is_argument(*name))
 }
 
 /// Whether `node` has variables of its own.
@@ -74,11 +104,11 @@ fn declares(block: Node, code: &str, name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::extraction::{extract_syntactic, resolve_package_constants};
 
     /// The arguments of the calls of `http.Get` in the first of `files`.
-    fn targets(files: &[&str]) -> Vec<String> {
+    pub(in crate::extraction) fn targets(files: &[&str]) -> Vec<String> {
         let records = files.iter().enumerate().map(|(at, code)| {
             let code = format!("package main\n\n{code}\n");
             let record = extract_syntactic(&code, &format!("p/{at}.go"));
@@ -167,7 +197,7 @@ mod tests {
     #[test]
     fn a_variable_of_a_block_ends_with_it() {
         let load = |body: &str| targets(&[&format!("func f() {{ {body}; http.Get(url) }}")]);
-        assert_eq!(load("url := \"A\"; if ok { url = \"B\" }"), ["B"]);
+        assert_eq!(load("url := \"A\"; if ok { url = \"B\" }"), ["B", "A"]);
         assert_eq!(load("url := \"A\"; if ok { url := \"B\"; g(url) }"), ["A"]);
         assert_eq!(load("url := \"A\"; if url := \"B\"; ok { g(url) }"), ["A"]);
     }

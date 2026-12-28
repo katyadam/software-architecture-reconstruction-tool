@@ -13,7 +13,7 @@ use models::{
 
 use super::{grpc_packages::GrpcPackages, struct_fields::Structs};
 use crate::extraction::{
-    grpc_message_edges, message_edge_strategies::identify_message_edges,
+    at, grpc_message_edges, message_edge_strategies::identify_message_edges,
     source_form::merged_source_bindings,
 };
 
@@ -48,6 +48,7 @@ impl GeneratedCalls {
         };
         let mut edges = Vec::new();
         let mut remote = HashMap::<usize, HashSet<usize>>::new();
+        let mut seen = HashSet::new();
         let go = files.iter().enumerate();
         for (file_at, file) in go.filter(|(_, f)| f.language == Language::Go) {
             for (call_at, call) in file.call_statements.iter().enumerate() {
@@ -56,6 +57,10 @@ impl GeneratedCalls {
                 };
                 if role == MessageRole::Producer {
                     remote.entry(file_at).or_default().insert(call_at);
+                }
+                // The same call with another argument.
+                if !seen.insert((file_at, at(call), destination.clone())) {
+                    continue;
                 }
                 let path = &file.file_path;
                 let edge = grpc_message_edges::edge(role, destination, &call.metadata, path);

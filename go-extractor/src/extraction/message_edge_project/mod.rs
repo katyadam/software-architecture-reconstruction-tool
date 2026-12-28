@@ -25,7 +25,7 @@ mod wrapped_literals;
 
 use grpc_stubs::{GeneratedCalls, RESOLVED};
 
-use super::{shared::package_path, source_form::source_call};
+use super::{shared::package_path, source_form::source_call, without_arguments};
 use imported_packages::ImportedPackages;
 
 /// Replaces Go message edges with concrete variants derived from project call
@@ -84,20 +84,13 @@ fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
                 {
                     return declared;
                 }
-                let mut resolved = Vec::new();
-                for invocation in matching_calls(edge, callable, source, snapshots) {
-                    for edge in &declared {
-                        resolved.extend(resolution::resolve_invocation(
-                            edge,
-                            callable,
-                            invocation,
-                            snapshots,
-                            &known_values,
-                            0,
-                            &mut HashSet::new(),
-                        ));
-                    }
-                }
+                let resolved = resolve_calls(
+                    edge,
+                    &declared,
+                    (callable, source),
+                    snapshots,
+                    &known_values,
+                );
                 if resolved.is_empty() {
                     declared
                 } else {
@@ -107,6 +100,40 @@ fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
             .map(Into::into)
             .collect();
     }
+}
+
+/// The edges of `declared`, made from `edge` in `callable` of `source`, for each call of it.
+fn resolve_calls(
+    edge: &MessageEdge,
+    declared: &[MessageEdge],
+    (callable, source): (&ParsedCallable, &FileSnapshot),
+    snapshots: &[FileSnapshot],
+    known_values: &HashMap<String, Vec<String>>,
+) -> Vec<MessageEdge> {
+    let mut resolved = Vec::new();
+    // By call, for the values that its other arguments can have.
+    let mut known = HashMap::<_, Vec<MessageEdge>>::new();
+    for invocation in matching_calls(edge, callable, source, snapshots) {
+        let span = &invocation.call.source_span;
+        let place = (&invocation.file.file_path, span.start_byte, span.end_byte);
+        let known = known.entry(place).or_default();
+        let mut found = Vec::new();
+        for edge in declared {
+            found.extend(resolution::resolve_invocation(
+                edge,
+                callable,
+                invocation,
+                snapshots,
+                known_values,
+                0,
+                &mut HashSet::new(),
+            ));
+        }
+        found.retain(|edge| !known.contains(&without_arguments(edge)));
+        known.extend(found.iter().map(without_arguments));
+        resolved.append(&mut found);
+    }
+    resolved
 }
 
 /// `remote`: by file, the calls that run in another service. `read` gives a file's text, for

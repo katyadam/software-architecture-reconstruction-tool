@@ -30,9 +30,13 @@ mod source_form;
 mod struct_types;
 pub(crate) mod vendored_modules;
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use models::{
+    MessageEdge, ParsedCallStatement,
     api::ExtractionError,
     assignments::{Assignment, AssignmentKey, Scope},
     ir::{language::Language, project::TypedFileRecord, syntax::FileRecord},
@@ -135,35 +139,55 @@ pub fn identify_with_package_context(
     package_globals: &HashMap<String, String>,
     package_callables: &[models::ParsedCallable],
 ) {
+    let mut seen = HashSet::new();
     file.raw_restcalls = file
         .call_statements
         .iter()
         .filter_map(|call| {
-            identify::identify_restcall(
-                file,
-                &call.metadata,
-                evaluator::Package {
-                    callables: package_callables,
-                    globals: package_globals,
-                },
-            )
+            let package = evaluator::Package {
+                callables: package_callables,
+                globals: package_globals,
+            };
+            let found = identify::identify_restcall(file, &call.metadata, package)?;
+            // Two values of its body are not two calls.
+            let key = (at(call), found.http_method, found.target_uri.clone());
+            seen.insert(key).then_some(found)
         })
         .map(Into::into)
         .collect();
     let calls = file.call_statements.iter();
-    file.raw_message_edges = distinct_edges(
-        calls.flat_map(|call| message_edge_strategies::identify_message_edges(file, call)),
-    )
+    file.raw_message_edges = distinct_edges(calls.flat_map(|call| {
+        let edges = message_edge_strategies::identify_message_edges(file, call);
+        edges.into_iter().map(|edge| (at(call), edge))
+    }))
     .into_iter()
     .map(Into::into)
     .collect();
 }
 
 /// A fluent chain `b.AddProducer(..).AddConsumer(..)` yields its inner call
-/// twice: as a call itself and inside the outer call's chain.
-fn distinct_edges(edges: impl Iterator<Item = models::MessageEdge>) -> Vec<models::MessageEdge> {
-    let mut seen = std::collections::HashSet::new();
-    edges.filter(|edge| seen.insert(edge.clone())).collect()
+/// twice: as a call itself and inside the outer call's chain. A call with several values of its
+/// message yields one edge. Each edge comes with the place of its call.
+fn distinct_edges(edges: impl Iterator<Item = (Place, MessageEdge)>) -> Vec<MessageEdge> {
+    let (mut seen, mut of_calls) = (HashSet::new(), HashSet::new());
+    let is_new = |(place, edge): &(Place, MessageEdge)| {
+        seen.insert(edge.clone()) && of_calls.insert((*place, without_arguments(edge)))
+    };
+    edges.filter(is_new).map(|(_, edge)| edge).collect()
+}
+
+fn without_arguments(edge: &MessageEdge) -> MessageEdge {
+    MessageEdge {
+        call_arguments: vec![],
+        ..edge.clone()
+    }
+}
+
+/// First and last byte of a call.
+type Place = (u32, u32);
+
+fn at(call: &ParsedCallStatement) -> Place {
+    (call.call_span.start_byte, call.call_span.end_byte)
 }
 
 /// Gives every file the constants and routers it reads from other files. Runs before anything else

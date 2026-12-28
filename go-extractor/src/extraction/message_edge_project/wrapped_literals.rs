@@ -15,7 +15,7 @@ use models::{
 };
 
 use crate::extraction::{
-    distinct_edges, message_edge_strategies::identify_message_edges, module_imports::Packages,
+    at, distinct_edges, message_edge_strategies::identify_message_edges, module_imports::Packages,
     source_form::literal_spans,
 };
 
@@ -179,9 +179,12 @@ fn edges(file: &TypedFileRecord, originals: &[ParsedCallStatement]) -> Vec<Messa
     let calls = file.call_statements.iter().zip(originals);
     distinct_edges(calls.flat_map(|(call, original)| {
         let edges = identify_message_edges(file, call).into_iter();
-        edges.map(|edge| MessageEdge {
-            call_arguments: original.metadata.arguments.clone(),
-            ..edge
+        edges.map(|edge| {
+            let edge = MessageEdge {
+                call_arguments: original.metadata.arguments.clone(),
+                ..edge
+            };
+            (at(call), edge)
         })
     }))
 }

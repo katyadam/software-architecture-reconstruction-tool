@@ -285,6 +285,28 @@ The text of a Go helper function or constructor SHALL be read with the package-l
 - **WHEN** the caller of `u()` has `base := "http://decoy"`
 - **THEN** the call targets `http://beta/i`
 
+### Requirement: Values of Go variables after branches
+A Go call SHALL have one target for each text that its arguments can have at the call, over all branches that lead there. A branch that returns, panics or exits SHALL NOT give values to the code after it. Values that one branch assigns together SHALL stay together.
+
+#### Scenario: Changed in a branch
+- **WHEN** a function runs `url := "http://beta/i"; if ok { url = "http://gamma/i" }; http.Get(url)`
+- **THEN** the call targets `http://beta/i` and `http://gamma/i`
+
+#### Scenario: Branch that returns
+- **WHEN** a function runs `url := "http://beta/i"; if ok { url = "http://decoy/i"; log(url); return }; http.Get(url)`
+- **THEN** the call targets `http://beta/i` only
+
+#### Scenario: Host and path change together
+- **WHEN** a function runs `h, p := "beta", "/a"; if ok { h, p = "gamma", "/b" }; http.Get("http://" + h + p)`
+- **THEN** the call targets `http://beta/a` and `http://gamma/b` only
+
+### Requirement: Go defaults of environment values
+A text SHALL NOT count beside a later value of the variable that is read from the environment.
+
+#### Scenario: Environment override
+- **WHEN** a function runs `url := "http://beta/i"; if v := os.Getenv("X"); v != "" { url = v }; http.Get(url)`
+- **THEN** the call does not target `http://beta/i`
+
 ### Requirement: Targets of helper calls in URLs
 A helper call in a Java or Python URL SHALL have the value of the method that it runs, equally inside the URL argument, through a local variable and in the body of another helper. A method with the same name in another class or module SHALL NOT replace it. If the declared type or the import shows that the call runs nothing of the project, no method of the project SHALL give its value. If neither can be told, a call through a variable or in a body SHALL be resolved by its name, and one inside the URL argument SHALL have a value only if its class or module can be reached from the call.
 
