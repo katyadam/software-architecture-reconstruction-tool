@@ -86,28 +86,29 @@ pub fn classify(
 /// 3. Else the host is a bare loopback address -> reflexive.
 /// 4. Else -> not reflexive.
 pub fn is_reflexive(target_uri: &str, own_urls: &[String], all_urls: &[String]) -> bool {
-    let base_uri = extract_base_uri(target_uri);
+    let base_uri = folded_base_uri(target_uri);
     if base_uri.is_empty() {
         return false;
     }
-    let base_uri = base_uri.to_ascii_lowercase();
-
     let host = host_of(target_uri);
     let port = &base_uri[host.len()..];
     let is_port_unknown = port.is_empty() || port.contains('{');
     if own_urls.iter().any(|url| {
-        extract_base_uri(url).to_ascii_lowercase() == base_uri
+        folded_base_uri(url) == base_uri
             || is_port_unknown && host_of(url).eq_ignore_ascii_case(host)
     }) {
         return true;
     }
-    if all_urls
-        .iter()
-        .any(|url| extract_base_uri(url).to_ascii_lowercase() == base_uri)
-    {
+    if all_urls.iter().any(|url| folded_base_uri(url) == base_uri) {
         return false;
     }
     REFLEXIVE_HOSTS.contains(&host_of(target_uri).to_ascii_lowercase().as_str())
+}
+
+/// `host:port` in lower case, without the dot at the end of the host.
+fn folded_base_uri(uri: &str) -> String {
+    let port = &extract_base_uri(uri)[written_host(uri).len()..];
+    format!("{}{port}", host_of(uri)).to_ascii_lowercase()
 }
 
 /// Extract the `host:port` substring from a URI (or just the host, when the
@@ -130,11 +131,17 @@ fn extract_base_uri(uri: &str) -> &str {
     }
 }
 
-/// Extract the host from a URI, without the scheme, userinfo, port, or path.
+/// Extract the host from a URI, without the scheme, userinfo, port, or path, and without the dot
+/// that can end a full DNS name.
 ///
 /// Returns `""` for a relative URI, which is never reflexive -- so relative
 /// targets keep behaving exactly as they do today.
 pub fn host_of(uri: &str) -> &str {
+    written_host(uri).trim_end_matches('.')
+}
+
+/// [`host_of`] with the dot at its end.
+pub(super) fn written_host(uri: &str) -> &str {
     let host_port = extract_base_uri(uri);
 
     // An IPv6 literal is bracketed, and its colons are not port separators.
@@ -153,7 +160,7 @@ pub fn host_of(uri: &str) -> &str {
 
 /// The port written in a URI; `None` for a missing or unknown one.
 pub fn port_of(uri: &str) -> Option<&str> {
-    extract_base_uri(uri)[host_of(uri).len()..]
+    extract_base_uri(uri)[written_host(uri).len()..]
         .strip_prefix(':')
         .filter(|port| port.parse::<u16>().is_ok())
 }

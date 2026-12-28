@@ -123,6 +123,7 @@
 - Java: URLs from a `switch` with values, `URI.create`, `new URI`, `new URL`, `UriComponentsBuilder`, `concat`, an assignment in the call or a variable around an anonymous class are read, and so are topics from statically imported helpers and from helpers that can return `null` (#247, #255, #285, #300)
 - Go: parameters and other names without a value hide a constant of the same file, a package variable that the code changes has no known value, constants of imported packages are found without a `go.mod`, calls in package variables count, a variable of a block ends with it, and a helper or constructor does not see the names of its caller (#229, #230, #231, #240, #270 in part)
 - Go: after `if`, `switch`, `select`, a loop or a function literal a variable has the values of all branches that lead there, not only the last one, and none of a branch that returned, panicked or exited (#270)
+- Go: a host that stands in the code as literal text limits a call as in Java and Python: `api.example.com` is no service, `beta.shop` only `beta`; the results show such a host with a dot at its end, `http://api.example.com.:80/items` (#279 in part)
 - `agentic`: a path segment with a hole matches only text that has its known start and end: `/order-items-{a}` no longer links `/order` (#320)
 
 # 0.6.0
