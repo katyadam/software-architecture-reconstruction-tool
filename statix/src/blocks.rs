@@ -38,6 +38,33 @@ pub(crate) fn may_stop_after_each(mut groups: Vec<Vec<Stmt>>) -> Vec<Stmt> {
     stmts
 }
 
+/// `stmts` without each `return` and `throw`.
+pub(crate) fn without_returns(stmts: Vec<Stmt>) -> Vec<Stmt> {
+    stmts
+        .into_iter()
+        .filter_map(|stmt| match stmt {
+            Stmt::Return(_) | Stmt::Raise => None,
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => Some(Stmt::If {
+                condition,
+                then_branch: without_returns(then_branch),
+                else_branch: else_branch.map(without_returns),
+            }),
+            Stmt::TryCatch {
+                try_branch,
+                catch_branch,
+            } => Some(Stmt::TryCatch {
+                try_branch: without_returns(try_branch),
+                catch_branch: without_returns(catch_branch),
+            }),
+            other => Some(other),
+        })
+        .collect()
+}
+
 /// Can `node` leave the loop run around it? Nodes of the kinds `own` have `break`s of their own.
 pub(crate) fn has_break(node: Node, own: &[&str]) -> bool {
     let has_label = |node| !named_operands(node).is_empty();

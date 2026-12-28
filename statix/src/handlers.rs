@@ -3,7 +3,8 @@
 use models::ir::ast::{SiteKind, Stmt};
 
 use crate::{
-    call_site::{Ends, either, end, has_return, only, passed},
+    blocks::without_returns,
+    call_site::{Ends, either, end, only, passed},
     symbolic::has_effect,
 };
 
@@ -19,9 +20,7 @@ pub(crate) fn passed_try(try_branch: &[Stmt], catch_branch: &[Stmt], ends: Ends)
                 catch_branch: catch_branch.to_vec(),
             }
         }
-        (true, false) if !has_return(try_branch) => {
-            only(&caught(try_branch, catch_branch, ends), ends)
-        }
+        (true, false) => only(&caught(try_branch, catch_branch, ends), ends),
         _ => Stmt::TryCatch {
             try_branch: passed(try_branch, ends),
             catch_branch: passed(&caught(try_branch, catch_branch, ends), ends),
@@ -41,7 +40,15 @@ pub(crate) fn before_else(try_branch: &[Stmt]) -> &[Stmt] {
 pub(crate) fn caught(try_branch: &[Stmt], catch_branch: &[Stmt], ends: Ends) -> Vec<Stmt> {
     let mut ways = vec![vec![]];
     if !end(catch_branch, ends) {
-        ways.extend(ways_to_errors(before_else(try_branch), ends));
+        let inside = before_else(try_branch);
+        ways.extend(ways_to_errors(inside, ends));
+        // Its last values have no other way, and what runs before its end can fail.
+        if end(try_branch, ends) {
+            let ends_here = |stmt: &Stmt| end(std::slice::from_ref(stmt), ends);
+            let at = inside.iter().position(ends_here).unwrap_or(inside.len());
+            let last = without_returns(finally_after(inside, at));
+            ways.push([&inside[..at], &last].concat());
+        }
     }
     let mut stmts = either(ways);
     stmts.extend_from_slice(catch_branch);
@@ -80,7 +87,7 @@ fn ways_to_errors(stmts: &[Stmt], ends: Ends) -> Vec<Vec<Stmt>> {
         let is_marker = |stmt: &Stmt| matches!(stmt, Stmt::Site { .. });
         let mut before = passed(&stmts[..i], ends);
         before.retain(|stmt| !is_marker(stmt));
-        let last = passed(&finally_after(stmts, i), ends);
+        let last = passed(&without_returns(finally_after(stmts, i)), ends);
         for way in ways {
             let way = [&before[..], &way, &last].concat();
             if !found.contains(&way) {

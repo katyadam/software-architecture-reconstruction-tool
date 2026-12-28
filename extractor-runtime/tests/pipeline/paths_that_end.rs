@@ -109,6 +109,15 @@ fn java_errors_lead_to_their_handlers() {
                 "String url = A; try { if (n > 0) { url = B; throw e; } } finally { GET; }",
                 &[A, B],
             ),
+            // The `try` always ends, but a call in it can fail before.
+            (
+                "for (String x : xs) { String url = A; try { url = B; run(url); continue; } catch (E e) { log(e); } GET; }",
+                &[A, B],
+            ),
+            (
+                "String url = A; try { if (n > 0) { url = D; run(url); return; } else { throw e; } } catch (E e) { log(e); } GET;",
+                &[A],
+            ),
             // The handler replaces the value of the error.
             (
                 "String url = A; try { if (n > 0) { url = D; throw e; } } catch (E e) { url = B; } GET;",
@@ -227,6 +236,14 @@ fn python_errors_lead_to_their_handlers() {
                 "    url = A\n    try:\n        try:\n            url = D\n            raise E()\n        finally:\n            url = B\n    except E:\n        pass\n    GET\n",
                 &[A, B],
             ),
+            (
+                "    url = A\n    try:\n        try:\n            raise E()\n        finally:\n            url = B\n            raise E()\n    except E:\n        x = 1\n    GET\n",
+                &[A, B],
+            ),
+            (
+                "    url = A\n    try:\n        url = B\n        n()\n    except E:\n        x = 1\n    else:\n        raise E()\n    GET\n",
+                &[A, B],
+            ),
             // No handler takes an error of the `else`.
             (
                 "    url = A\n    try:\n        n()\n    except E:\n        pass\n    else:\n        if n:\n            url = D\n            raise E()\n    GET\n",
@@ -246,6 +263,11 @@ fn python_abort_ends_the_path() {
         ("import flask", "flask.abort", true),
         ("from jobs import abort", "abort", false),
         ("import flask", "n.abort", false),
+        (
+            "from flask import abort\n    abort = n.stop",
+            "abort",
+            false,
+        ),
         (
             "from flask import abort\n    from jobs import abort",
             "abort",

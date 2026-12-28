@@ -8,7 +8,7 @@ use models::ir::ast::{SiteKind, Stmt};
 use tree_sitter::Node;
 
 use super::statements::{parse_block, parse_stmt, parse_stmt_or_block};
-use crate::blocks::{self, declare_unknown, forget, may_run};
+use crate::blocks::{self, declare_unknown, forget, may_run, without_returns};
 use crate::call_site::either;
 use crate::util::{named_operands, node_field_text, node_text, site};
 
@@ -28,6 +28,7 @@ pub(super) fn parse_nested(node: Node, source: &str) -> Vec<Stmt> {
         "lambda_expression" => {
             let mut stmts = vec![site(node, SiteKind::Later)];
             stmts.extend(lambda_parameters(node, source));
+            // They are not those of the method around it.
             stmts.extend(without_returns(parse_parts(node, source)));
             may_run(stmts)
         }
@@ -224,31 +225,4 @@ fn is_default(case: Node, source: &str) -> bool {
     case.named_children(&mut case.walk())
         .filter(|child| child.kind() == "switch_label")
         .any(|label| node_text(label, source).is_ok_and(|text| text.ends_with("default")))
-}
-
-/// A `return` or `throw` in a lambda is not one of the method around it.
-fn without_returns(stmts: Vec<Stmt>) -> Vec<Stmt> {
-    stmts
-        .into_iter()
-        .filter_map(|stmt| match stmt {
-            Stmt::Return(_) | Stmt::Raise => None,
-            Stmt::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => Some(Stmt::If {
-                condition,
-                then_branch: without_returns(then_branch),
-                else_branch: else_branch.map(without_returns),
-            }),
-            Stmt::TryCatch {
-                try_branch,
-                catch_branch,
-            } => Some(Stmt::TryCatch {
-                try_branch: without_returns(try_branch),
-                catch_branch: without_returns(catch_branch),
-            }),
-            other => Some(other),
-        })
-        .collect()
 }

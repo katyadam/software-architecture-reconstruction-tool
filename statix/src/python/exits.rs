@@ -2,6 +2,7 @@
 
 use tree_sitter::Node;
 
+use super::parser::bound_names;
 use crate::util::{named_operands, node_text};
 
 /// Modules whose `abort` always raises.
@@ -32,11 +33,12 @@ fn is_abort(node: Node, name: &str, source: &str) -> bool {
     let bound = if object.is_empty() { name } else { object };
     let text = |node: Node| node_text(node, source).unwrap_or_default();
     let is_framework = |module: &str| ABORTS.contains(&module);
-    // Does this statement bind the name, and to the right one?
-    let binds = |stmt: Node| {
+    // Does this statement import or define the name, and as the right one?
+    let named = |stmt: Node| {
+        let stmt = stmt.child_by_field_name("definition").unwrap_or(stmt);
         let cursor = &mut stmt.walk();
-        let named = stmt.children_by_field_name("name", cursor);
-        let mut parts = named.collect::<Vec<_>>().into_iter();
+        let parts: Vec<Node> = stmt.children_by_field_name("name", cursor).collect();
+        let mut parts = parts.into_iter();
         // Of `x as y`: `y`.
         let part =
             parts.find(|part| text(part.child_by_field_name("alias").unwrap_or(*part)) == bound)?;
@@ -45,6 +47,10 @@ fn is_abort(node: Node, name: &str, source: &str) -> bool {
             Some(module) => object.is_empty() && original == "abort" && is_framework(&text(module)),
             None => function == "abort" && !object.is_empty() && is_framework(&original),
         })
+    };
+    let binds = |stmt: Node| {
+        let others = || bound_names(stmt, stmt.kind() == "parameters", source);
+        named(stmt).or_else(|| others().contains(&bound.to_string()).then_some(false))
     };
     let mut around = std::iter::successors(node.parent(), Node::parent);
     around

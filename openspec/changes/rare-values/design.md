@@ -10,8 +10,11 @@ Now such a branch ends the way through the `try`. The statements on the way to e
 - A `raise` in the `else` of a `try` leads to no handler of it, but to one around it.
 - An error in an inner `try` can be one that its handler does not take: the types of errors are not compared. So its values reach the outer handler both through the inner one and past it. If the inner handler takes the error after all, one of them is wrong.
 - A `finally` behind the inner `try` runs before the outer handler.
+- If the `try` always ends, also by `return`, `break` or its `else`, its last values before that lead to the handler: what runs before its end can fail.
 - Topics count only if all their values are known. There a handler without an effect is left out, as before, because the unknown value from before the `try` would hide the known one. So `t = "a"; raise` before `t = "b"` still gives only `b` for a topic.
-- An assignment before a call that may fail, without a `raise`, is no way. That was so before.
+- Else an assignment before a call that may fail, without a `raise`, is no way. That was so before.
+
+This was checked with random functions of nested `try`, loops and branches, which were also run for real on all their ways. In about 5400 of them the false values fell by a fifth to a third. About one function in a hundred got a new false value, mostly as the types of errors are not compared. One correct value (in one function, as a body and as a helper) was lost: the base had it only by accident, from code that never leads there.
 
 ## `abort`
 
@@ -22,6 +25,8 @@ Now such a branch ends the way through the `try`. The statements on the way to e
 The evaluator dropped each early `return ""`, in Java also the last one, as `"" + "/items"` is a path without a host and links every service that serves it. So `return ""` as "no URL" is what this protects. It also dropped `""` as an optional end of a URL, where it is a real value.
 
 Now `""` stays if all other texts of the helper are paths that start with `/`. A text like `beta` or `beta/api` can be a host: `"http://" + find(n)` would get an empty one, so there nothing changes.
+
+A helper that returns `""` for a missing argument now also gives the URL without the path, even if the call passes a known text or tests the result. Behind a host this is the same service. Without a host it is one more path, which can link more services.
 
 ## Empty texts as a host: not solved
 

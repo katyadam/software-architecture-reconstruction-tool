@@ -262,7 +262,7 @@ pub(crate) fn finally_returns(stmts: &[Stmt]) -> bool {
     })
 }
 
-pub(crate) fn has_return(stmts: &[Stmt]) -> bool {
+fn has_return(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
         Stmt::Return(_) => true,
         Stmt::If {
