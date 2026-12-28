@@ -6,14 +6,17 @@ use models::{
     configuration::ServiceDescription,
     ir::{
         ast::Expr,
-        origins::{Element, Files, Site, join_sites},
+        origins::{Element, Site, join_sites},
         project::{ProjectIR, Sited, TypedFileRecord},
     },
 };
-use statix::{callables::IndexedCallables, objects::Object};
+use statix::{
+    callables::IndexedCallables,
+    objects::{MadeObject, Object},
+};
 
 use crate::pipeline::pass3::{
-    call_results::{element_of, found_on, passed_on},
+    call_results::{element_of, found_on, known_host, passed_on},
     callables::{FileEvaluation, build_merged_enums},
     callers::{call_sites::Callers, passed_values::PassedValues},
     environment::{
@@ -50,12 +53,11 @@ pub(super) fn evaluate_restcalls(
         env
     };
     let sure_env = |file: &TypedFileRecord| without_methods(env_of(file));
-    let (files, constants) = (&project_ir.files, external_constants);
-    let owners = services.unwrap_or_default();
-    let evaluations =
-        Evaluations::new(files, &global_callables, &env_of, constants, false).with(owners);
+    let files = &project_ir.files;
+    let given = (external_constants, services.unwrap_or_default());
+    let evaluations = Evaluations::new(files, &global_callables, &env_of, given, false);
     // Opens a file only for a call that gets its HTTP method from a value.
-    let sure = Evaluations::new(files, &global_callables, &sure_env, constants, true).with(owners);
+    let sure = Evaluations::new(files, &global_callables, &sure_env, given, true);
 
     let callers = Callers::new(project_ir);
     let passed = PassedValues::new(&evaluations, &callers, &merged_enums);
@@ -170,8 +172,13 @@ fn evaluate_call<'a>(
         Some(method) => method.settled(call),
         None => Some(call),
     };
-    let blank = |files: &[Files]| passed.evaluations.blank_objects((file, hash), files);
-    let found = found_on(&objects, &blank, &evaluate, &settled);
+    let hosts = |object: &Object| {
+        let at = (restcall.offset, object, None);
+        let calls = evaluate_single_restcall(&with_holes, at, &operands, evaluation, enums);
+        calls.iter().map(|(call, _)| known_host(call)).collect()
+    };
+    let given = |made: &MadeObject| passed.evaluations.given((file, hash), made, hosts);
+    let found = found_on(&objects, &given, &evaluate, &settled);
     let evaluate_passed = |object: &Object, function: &ParsedCallable| {
         let at = (restcall.offset, object, Some(function));
         evaluate_single_restcall(&with_holes, at, &operands, evaluation, enums)

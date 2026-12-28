@@ -79,3 +79,52 @@ fn unsure_cases_stay() {
     let got = points_of(&client(GET), ["pass", "pass"], &[("tools/run.py", &tool)]);
     assert_eq!(got, ["alpha http://b/items"]);
 }
+
+#[test]
+fn only_a_given_host_moves() {
+    let own = |used: &str| client("pass").replace("        pass", used);
+    for (used, call, expected) in [
+        // Only one of the addresses is given.
+        (
+            "        url = 'http://a/items'\n        if key:\n            url = self.base + '/items'\n        requests.get(url)",
+            B,
+            vec!["alpha http://a/items", "omega http://b/items"],
+        ),
+        (
+            "        requests.request(self.base, 'http://a/items')",
+            "C('POST').load()",
+            vec!["alpha http://a/items"],
+        ),
+        (
+            "        requests.get(f'http://a{self.base}')",
+            "C('/items').load()",
+            vec!["alpha http://a/items"],
+        ),
+        (
+            "        host = pick()\n        requests.get(\"http://\" + host + self.base)",
+            "C('/items').load()",
+            vec!["alpha http://host/items"],
+        ),
+    ] {
+        assert_eq!(
+            points_of(&own(used), ["pass", call], &[]),
+            expected,
+            "{used}"
+        );
+    }
+}
+
+#[test]
+fn a_guest_has_what_its_callers_pass() {
+    let class = client("requests.get(self.base + '/' + key)");
+    let got = points_of(&class, ["pass", "C('http://b').load('items')"], &[]);
+    assert_eq!(got, ["omega http://b/items"]);
+}
+
+#[test]
+fn use_through_shared_code_is_use() {
+    let shared = ("common/all.py", "from alpha.client import C\n\nx = [C]\n");
+    let main = ("alpha/main.py", "from common.all import x\n");
+    let got = points_of(&client(GET), ["pass", B], &[shared, main]);
+    assert_eq!(got, ["alpha http://b/items", "omega http://b/items"]);
+}

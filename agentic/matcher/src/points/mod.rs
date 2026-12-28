@@ -114,7 +114,8 @@ pub fn build(
     let guests = guests::guests(&ir.message_sites, owners);
     for (at, m) in ir.message_edges.iter().enumerate() {
         let is_own = |service: &str| !foreign.contains(&(at, service));
-        let is_known = || message::is_resolved(m, substituter);
+        let address = || message::address(m, substituter);
+        let is_known = || !matches!(address(), Address::Unresolved { .. });
         let ids_of = |ids| guests::join(&guests, (at, ids), is_known);
         add_message(
             (m, &is_own, &ids_of),

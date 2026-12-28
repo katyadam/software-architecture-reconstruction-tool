@@ -61,8 +61,8 @@ pub(crate) fn evaluate_message_edges(
     };
     let callers = Callers::new(project_ir);
     let files = &project_ir.files;
-    let evaluations = Evaluations::new(files, &global_callables, &env_of, external_constants, true)
-        .with(services);
+    let given = (external_constants, services);
+    let evaluations = Evaluations::new(files, &global_callables, &env_of, given, true);
     let files = MessageFiles {
         project_ir,
         resolver: &resolver,

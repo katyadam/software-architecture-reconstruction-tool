@@ -1,7 +1,9 @@
 //! The results of a call on the objects and with the values of callers, with where they come from.
 
+use std::collections::BTreeSet;
+
 use models::{
-    ParsedCallable,
+    ParsedCallable, RestCall,
     ir::{
         origins::{Element, Files, Found, Origin, add, merge},
         project::TypedFileRecord,
@@ -14,7 +16,7 @@ use crate::pipeline::pass3::{
     captured::functions_around,
     http_methods::UNKNOWN_METHOD,
     restcalls::Evaluated,
-    values::object_origins::{Blank, origins_of},
+    values::object_origins::origins_of,
 };
 
 pub(super) type Evaluate<'e> = &'e dyn Fn(&Object) -> Vec<Evaluated>;
@@ -69,23 +71,35 @@ pub(super) fn passed_on<'a>(
     found
 }
 
-/// The results on each of `objects`, with where they come from. `blank`: see [`origins_of`].
+/// The host with its port in the URL of `call`, up to what is not known.
+pub(super) fn known_host(call: &RestCall) -> String {
+    let (_, address) = (call.target_uri.split_once("://")).unwrap_or(("", &call.target_uri));
+    let host = address.split(['/', '?', '{', '}']).next();
+    host.unwrap_or_default().to_string()
+}
+
+/// The results on each of `objects`, with where they come from. `given`: the hosts,
+/// see [`known_host`], that the makers of an object give.
 pub(super) fn found_on(
     objects: &[MadeObject],
-    blank: Blank<'_>,
+    given: &dyn Fn(&MadeObject) -> BTreeSet<String>,
     evaluate: Evaluate<'_>,
     settled: Settle<'_>,
 ) -> Found<Evaluated> {
     let mut found: Found<Evaluated> = Vec::new();
     for made in objects {
         let calls = evaluate(&made.0);
-        let origins = origins_of(&calls, made, objects, blank, evaluate);
+        let origins = origins_of(&calls, made, objects, evaluate);
+        let given = given(made);
         let before = found.len();
         for result in calls {
+            let mut origins = origins.clone();
+            let is_given = given.contains(&known_host(&result.0));
+            origins.iter_mut().for_each(|o| o.is_given = is_given);
             let mut others = found[..before].iter_mut();
             match others.find(|(other, _)| !made.0.is_empty() && *other == result) {
-                Some((_, known)) => merge(known, origins.clone()),
-                None => found.push((result, origins.clone())),
+                Some((_, known)) => merge(known, origins),
+                None => found.push((result, origins)),
             }
         }
     }

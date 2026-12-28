@@ -58,7 +58,3 @@ pub fn address(edge: &MessageEdge, substituter: &Substituter) -> Address {
         },
     }
 }
-
-pub fn is_resolved(edge: &MessageEdge, substituter: &Substituter) -> bool {
-    !matches!(address(edge, substituter), Address::Unresolved { .. })
-}

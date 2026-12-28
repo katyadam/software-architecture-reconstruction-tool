@@ -6,27 +6,20 @@ use models::{
 };
 use statix::objects::{MadeObject, Object};
 
-/// The objects without what their makers give them, if one of these files, those of the makers, is of
-/// another service than the element.
-pub(crate) type Blank<'b> = &'b dyn Fn(&[Files]) -> Option<Vec<Object>>;
-
 /// The origins of `found`, what `evaluate` gives for `object`, one of `objects`. They are not known
-/// if it changes with a value that only another object has. `blank`: see [`Blank`].
+/// if it changes with a value that only another object has.
 pub(crate) fn origins_of<T: PartialEq>(
     found: &T,
     (object, files): &MadeObject,
     objects: &[MadeObject],
-    blank: Blank<'_>,
     mut evaluate: impl FnMut(&Object) -> T,
 ) -> Vec<Origin> {
     let filled = with_values_of(object, objects);
     let is_known = filled == *object || evaluate(&filled) == *found;
-    let mut is_blank = |blank: Vec<Object>| blank.iter().any(|object| evaluate(object) == *found);
-    let is_given = !object.is_empty() && blank(files).is_some_and(|blank| !is_blank(blank));
     let origin = |files: &Files| Origin {
         files: files.clone(),
         is_known,
-        is_given,
+        is_given: false,
     };
     files.iter().map(origin).collect()
 }

@@ -201,7 +201,7 @@ impl<'a> Finder<'a, '_> {
             let own = (call.metadata.function_name == "cls").then_some(class);
             for (mut args, mut origins) in self.arguments((file, call), own, depth - 1) {
                 if self.is_blank {
-                    args = args.into_iter().map(blank).collect();
+                    args.iter_mut().for_each(blank);
                 }
                 if own.is_some() {
                     for files in &mut origins {
@@ -249,17 +249,13 @@ impl<'a> Finder<'a, '_> {
 }
 
 /// The argument `value` of a call as if it was not known. Without a value the default counts.
-fn blank(value: Expr) -> Expr {
+fn blank(value: &mut Expr) {
     match value {
-        value if is_none(&value) => value,
         Expr::StructLiteral { type_name, fields } if type_name.as_deref() == Some(KEYWORD) => {
-            let fields = fields.into_iter();
-            Expr::StructLiteral {
-                type_name,
-                fields: fields.map(|(name, v)| (name, blank(v))).collect(),
-            }
+            fields.iter_mut().for_each(|(_, value)| blank(value));
         }
-        _ => Expr::Var(PASSED.to_string()),
+        value if is_none(value) => {}
+        value => *value = Expr::Var(PASSED.to_string()),
     }
 }
 

@@ -50,9 +50,10 @@ pub(super) fn guests<'o>(sites: &[Site], owners: &Owners<'o>) -> HashMap<usize, 
         let mut known = site.results.iter().flatten();
         let is_unused = !owners.attribution.imports(home, &site.file)
             && !known.any(|origin| !origin.files.is_empty() && is_run(&origin.files));
+        let mut called = BTreeSet::new();
         for (at, origins) in site.results.iter().enumerate() {
             let given = origins.iter().filter(|origin| origin.is_given);
-            let names: BTreeSet<_> = given
+            let mut names: BTreeSet<_> = given
                 .filter_map(|origin| guest(&origin.files, (home, &site.file), owners))
                 .collect();
             if names.is_empty() {
@@ -60,6 +61,11 @@ pub(super) fn guests<'o>(sites: &[Site], owners: &Owners<'o>) -> HashMap<usize, 
             }
             let is_moved = !origins.iter().any(|origin| is_run(&origin.files))
                 && (is_unused || has_own_value(&site.results[site.passed..], home, owners));
+            // As for shared code, callers tell what the function does for a service.
+            match at < site.passed {
+                true => called.extend(names.iter().copied()),
+                false => names.retain(|name| !called.contains(name)),
+            }
             let guests = Guests {
                 home,
                 names,

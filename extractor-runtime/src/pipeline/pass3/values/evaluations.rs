@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     rc::Rc,
 };
 
@@ -73,7 +73,7 @@ impl<'a> Evaluations<'a> {
         files: &'a [TypedFileRecord],
         callables: &'a IndexedCallables<'a>,
         env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
-        given: &'a HashMap<String, String>,
+        (given, services): (&'a HashMap<String, String>, &'a [ServiceDescription]),
         exact: bool,
     ) -> Self {
         Self {
@@ -81,7 +81,7 @@ impl<'a> Evaluations<'a> {
             callables,
             env_of,
             given,
-            services: &[],
+            services,
             exact,
             opened: RefCell::default(),
             found: RefCell::default(),
@@ -93,10 +93,6 @@ impl<'a> Evaluations<'a> {
             missing: Cell::new(usize::MAX),
             left: Cell::default(),
         }
-    }
-
-    pub fn with(self, services: &'a [ServiceDescription]) -> Self {
-        Self { services, ..self }
     }
 
     /// `None` for a language without evaluation.
@@ -151,25 +147,29 @@ impl<'a> Evaluations<'a> {
         objects
     }
 
-    /// See [`Blank`], for the function `hash` of `file`.
-    ///
-    /// [`Blank`]: super::object_origins::Blank
-    pub fn blank_objects(
+    /// Which of `addresses`, those that the function `hash` of `file` has on an object, it has only
+    /// with what the makers give the object. None if no maker is in another service.
+    pub fn given<T: Ord>(
         &self,
         (file, hash): (&'a TypedFileRecord, &str),
-        makers: &[Files],
-    ) -> Option<Vec<Object>> {
-        let mut makers = makers.iter().flatten();
+        (object, makers): &MadeObject,
+        mut addresses: impl FnMut(&Object) -> BTreeSet<T>,
+    ) -> BTreeSet<T> {
         let home = &file.file_path;
-        if self.services.is_empty() || makers.clone().all(|path| path == home) {
-            return None;
-        }
+        let mut makers = makers.iter().flatten().filter(|path| *path != home);
         let owner = |path: &str| assign_service(path, self.services).map(|service| &service.name);
-        let home = owner(home)?;
-        makers.find(|path| owner(path).is_some_and(|other| other != home))?;
-        let objects = self.objects_of(file, &[hash], false, true).remove(hash);
-        let objects = objects.into_iter().flatten().map(|(object, _)| object);
-        Some(objects.chain([Object::new()]).collect())
+        let is_foreign = |path: &String| owner(path).is_some_and(|o| Some(o) != owner(home));
+        if self.services.is_empty() || object.is_empty() || !makers.any(is_foreign) {
+            return BTreeSet::new();
+        }
+        let mut given = addresses(object);
+        let blank = self.objects_of(file, &[hash], false, true).remove(hash);
+        let blank = blank.into_iter().flatten().map(|(object, _)| object);
+        for object in blank.chain([Object::new()]) {
+            let own = addresses(&object);
+            given.retain(|address| !own.contains(address));
+        }
+        given
     }
 }
 

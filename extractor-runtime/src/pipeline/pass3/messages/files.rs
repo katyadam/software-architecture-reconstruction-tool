@@ -1,7 +1,7 @@
 //! The message edges of a file with the values that their variables can have.
 
 use models::{
-    MessageEdge, ParsedCallable,
+    DestinationField, MessageEdge, ParsedCallable,
     ir::{
         origins::{Files, Found, Origin, add},
         project::{ProjectIR, Sited, TypedFileRecord},
@@ -101,19 +101,23 @@ impl MessageFile<'_, '_> {
     pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Found<MessageEdge> {
         let objects = self.objects.get(&edge.function_hash).cloned();
         let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
-        let of = (self.file, edge.function_hash.as_str());
-        let evaluations = self.files.evaluations;
-        let blank = |files: &[Files]| evaluations.blank_objects(of, files);
         let mut edges = Vec::new();
         for made in &objects {
             let found = self.with_object(edge, &made.0, &[]);
             let evaluate = |object: &Object| self.with_object(edge, object, &[]);
-            let origins = origins_of(&found, made, &objects, &blank, evaluate);
+            let origins = origins_of(&found, made, &objects, evaluate);
+            let (of, evaluations) = ((self.file, &edge.function_hash[..]), self.files.evaluations);
+            let addresses = |object: &Object| {
+                let edges = self.with_object(edge, object, &[]).into_iter();
+                edges.map(|(edge, _)| address_of(&edge)).collect()
+            };
+            let given = evaluations.given(of, made, addresses);
             for (edge, passed) in found {
+                let is_given = !passed.is_empty() || given.contains(&address_of(&edge));
                 let origins = origins.iter().map(|origin| Origin {
                     files: &origin.files | &passed,
                     is_known: origin.is_known,
-                    is_given: origin.is_given || !passed.is_empty(),
+                    is_given,
                 });
                 add(&mut edges, edge, origins.collect());
             }
@@ -256,4 +260,11 @@ impl MessageFile<'_, '_> {
             constants,
         }
     }
+}
+
+/// All fields that say where `edge` leads.
+fn address_of(edge: &MessageEdge) -> Vec<Option<String>> {
+    let fields = DestinationField::ALL.iter().map(|field| edge.field(*field));
+    let fields = fields.chain([Some(edge.destination.as_str())]);
+    fields.map(|text| text.map(str::to_string)).collect()
 }
