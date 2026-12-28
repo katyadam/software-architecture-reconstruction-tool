@@ -86,27 +86,29 @@ pub fn classify(
 /// 3. Else the host is a bare loopback address -> reflexive.
 /// 4. Else -> not reflexive.
 pub fn is_reflexive(target_uri: &str, own_urls: &[String], all_urls: &[String]) -> bool {
-    let base_uri = extract_base_uri(target_uri);
+    let base_uri = folded_base_uri(target_uri);
     if base_uri.is_empty() {
         return false;
     }
     let host = host_of(target_uri);
-    let port = &base_uri[written_host(target_uri).len()..];
-    let base_uri = format!("{host}{port}").to_ascii_lowercase();
+    let port = &base_uri[host.len()..];
     let is_port_unknown = port.is_empty() || port.contains('{');
     if own_urls.iter().any(|url| {
-        extract_base_uri(url).to_ascii_lowercase() == base_uri
+        folded_base_uri(url) == base_uri
             || is_port_unknown && host_of(url).eq_ignore_ascii_case(host)
     }) {
         return true;
     }
-    if all_urls
-        .iter()
-        .any(|url| extract_base_uri(url).to_ascii_lowercase() == base_uri)
-    {
+    if all_urls.iter().any(|url| folded_base_uri(url) == base_uri) {
         return false;
     }
     REFLEXIVE_HOSTS.contains(&host_of(target_uri).to_ascii_lowercase().as_str())
+}
+
+/// `host:port` in lower case, without the dot at the end of the host.
+fn folded_base_uri(uri: &str) -> String {
+    let port = &extract_base_uri(uri)[written_host(uri).len()..];
+    format!("{}{port}", host_of(uri)).to_ascii_lowercase()
 }
 
 /// Extract the `host:port` substring from a URI (or just the host, when the

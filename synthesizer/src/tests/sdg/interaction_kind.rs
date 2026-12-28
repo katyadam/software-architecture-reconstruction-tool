@@ -296,11 +296,17 @@ mod tests {
 
     #[test]
     fn full_dns_name_is_the_same_host() {
-        let own = ["http://mds.shop:80".to_string()];
-        for target in ["http://mds.shop.:80/x", "http://mds.shop./x"] {
-            assert!(is_reflexive(target, &own, &own), "{target}");
+        for url in ["http://mds.shop:80", "http://mds.shop.:80"] {
+            let own = [url.to_string()];
+            for target in [
+                "http://mds.shop.:80/x",
+                "http://mds.shop./x",
+                "http://mds.shop:80",
+            ] {
+                assert!(is_reflexive(target, &own, &own), "{target}");
+            }
+            assert!(!is_reflexive("http://mds.shop.:81/x", &own, &own));
         }
-        assert!(!is_reflexive("http://mds.shop.:81/x", &own, &own));
     }
 
     #[test]

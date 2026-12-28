@@ -19,8 +19,10 @@ use super::{
 /// What the code says about the hosts that are looked for.
 #[derive(Default)]
 struct Evidence {
-    /// Hosts that stand as a whole in a string literal.
-    written: HashSet<String>,
+    /// Hosts that stand as a whole in the URL of a string literal.
+    in_urls: HashSet<String>,
+    /// Hosts that are a whole string literal, which can also be a key: `"order.host"`.
+    alone: HashSet<String>,
     /// Identifiers and names of environment variables.
     names: HashSet<String>,
 }
@@ -46,9 +48,11 @@ pub(super) fn mark(files: &mut [TypedFileRecord], read: impl Fn(&str) -> Option<
     let evidence = evidence.unwrap_or_default();
     let is_name = |text: &str| evidence.iter().any(|e| e.names.contains(text));
     let is_literal = |host: &str| {
+        let in_url = evidence.iter().any(|e| e.in_urls.contains(host));
+        let alone = evidence.iter().any(|e| e.alone.contains(host));
         !evidence.is_empty()
             && !is_name(host)
-            && (evidence.iter().any(|e| e.written.contains(host)) || !host.split('.').any(is_name))
+            && (in_url || alone && !host.split('.').all(is_name) || !host.split('.').any(is_name))
     };
     let literal: HashSet<&String> = hosts.iter().filter(|host| is_literal(host)).collect();
     let go = files.iter_mut().filter(|f| f.language == Language::Go);
@@ -60,13 +64,14 @@ pub(super) fn mark(files: &mut [TypedFileRecord], read: impl Fn(&str) -> Option<
     }
 }
 
-/// Only for such a host the matcher needs to know. An IP address holds no name, and the matcher
-/// reads `<service>.<namespace>.svc` without the mark.
+/// Only for such a host the matcher needs to know. An IP address holds no name, a value is missing
+/// in `.example.com`, and the matcher reads `<service>.<namespace>.svc` without the mark.
 fn can_hold_a_name(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
     let is_ip = labels.iter().all(|label| label.parse::<u8>().is_ok());
     let is_dns = |c: char| c.is_alphanumeric() && !c.is_uppercase() || matches!(c, '-' | '_' | '.');
-    labels.len() > 1 && !is_ip && labels.get(2) != Some(&"svc") && host.chars().all(is_dns)
+    let is_whole = labels.len() > 1 && !labels.contains(&"");
+    is_whole && !is_ip && labels.get(2) != Some(&"svc") && host.chars().all(is_dns)
 }
 
 /// `uri` with a dot behind its `host` if it `is_literal`, else without one.
@@ -92,8 +97,10 @@ fn evidence(code: &str, hosts: &BTreeSet<String>) -> Evidence {
     walk_named(tree.root_node(), &mut |node| match node.kind() {
         "interpreted_string_literal" | "raw_string_literal" => {
             let text = node_text(node, code).trim_matches(['"', '`']);
-            let written = hosts.iter().filter(|host| stands_in(host, text));
-            found.written.extend(written.cloned());
+            let in_url = hosts.iter().filter(|host| stands_in_url(host, text));
+            found.in_urls.extend(in_url.cloned());
+            let alone = hosts.iter().filter(|host| starts_with(text, host));
+            found.alone.extend(alone.cloned());
         }
         "call_expression" => found.names.extend(environment_name(node, code)),
         kind if kind.ends_with("identifier") => {
@@ -104,13 +111,16 @@ fn evidence(code: &str, hosts: &BTreeSet<String>) -> Evidence {
     found
 }
 
-/// Does `host` stand in `text` as a whole?
-fn stands_in(host: &str, text: &str) -> bool {
-    text.match_indices(host).any(|(at, _)| {
-        let (before, after) = (&text[..at], &text[at + host.len()..]);
+/// Does `host` stand in a URL of `text` as a whole?
+fn stands_in_url(host: &str, text: &str) -> bool {
+    text.split("//").skip(1).any(|url| starts_with(url, host))
+}
+
+/// Does `text` start with the whole `host`?
+fn starts_with(text: &str, host: &str) -> bool {
+    text.strip_prefix(host).is_some_and(|after| {
         let after = after.strip_prefix('.').unwrap_or(after);
-        (before.is_empty() || before.ends_with("//"))
-            && (after.is_empty() || after.starts_with(['/', ':', '?']))
+        after.is_empty() || after.starts_with(['/', ':', '?'])
     })
 }
 
@@ -203,6 +213,10 @@ mod tests {
                 r#""http://" + os.Getenv("beta.shop") + "/items""#,
                 "http://beta.shop/items",
             ),
+            (
+                r#""http://" + "" + ".example.com/items""#,
+                "http://.example.com/items",
+            ),
             // A dot of the code itself is no mark.
             (
                 r#""http://" + env + ".example.com./items""#,
@@ -211,6 +225,10 @@ mod tests {
         ] {
             assert_eq!(target("", "", url), bare);
         }
+        // The text of a field is also a key.
+        let top = "type conf struct { net string }\nvar p2 = viper.GetString(\"c.net\")";
+        let url = r#"fmt.Sprintf("http://%s/items", c.net)"#;
+        assert_eq!(target(top, "", url), "http://c.net/items");
     }
 
     #[test]
