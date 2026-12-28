@@ -43,8 +43,8 @@ pub struct Objects<'a> {
     derived: HashMap<&'a str, Vec<Class<'a>>>,
     /// The fields of other objects that code outside of tests assigns.
     assigned: BTreeSet<&'a str>,
-    /// By file, path and how many makers are followed.
-    pub(super) made: RefCell<HashMap<(&'a str, &'a str, usize), Found<'a>>>,
+    /// By file, path, how many makers are followed and whether the objects are blank.
+    pub(super) made: RefCell<HashMap<(&'a str, &'a str, usize, bool), Found<'a>>>,
 }
 
 impl<'a> Objects<'a> {

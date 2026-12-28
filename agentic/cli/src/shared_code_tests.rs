@@ -12,7 +12,7 @@ use crate::extract::extract;
 
 /// What each of the services alpha, omega and theta calls, sends and receives, as
 /// `<service> <target>`. `common/client.py` holds `shared`.
-fn points(shared: &str, files: &[(&str, &str)]) -> Vec<String> {
+pub(crate) fn points(shared: &str, files: &[(&str, &str)]) -> Vec<String> {
     let dir = tempfile::tempdir().expect("directory");
     for (path, code) in files.iter().chain([&("common/client.py", shared)]) {
         let path = dir.path().join(path);
@@ -47,7 +47,7 @@ fn points(shared: &str, files: &[(&str, &str)]) -> Vec<String> {
 }
 
 /// A client whose constructor gets `base`, with `<USE>` in a method.
-fn client(used: &str) -> String {
+pub(crate) fn client(used: &str) -> String {
     format!(
         "import pika\nimport requests\nfrom kafka import KafkaConsumer, KafkaProducer\n\n\
          producer = KafkaProducer()\nch = pika.BlockingConnection().channel()\n\n\n\
@@ -56,7 +56,7 @@ fn client(used: &str) -> String {
     )
 }
 
-const GET: &str = "requests.get(self.base + '/items')";
+pub(crate) const GET: &str = "requests.get(self.base + '/items')";
 
 fn uses(call: &str) -> String {
     format!("from common.client import C\n\n\ndef go(v):\n    {call}.load()\n")

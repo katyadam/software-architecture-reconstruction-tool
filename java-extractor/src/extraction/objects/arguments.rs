@@ -43,7 +43,7 @@ type Found<T> = Vec<(T, Vec<Files>)>;
 impl<'a> Finder<'a, '_> {
     /// The objects that the methods of `class` run on. `depth`: how many makers are followed.
     pub fn made(&self, class: Class<'a>, depth: usize) -> Rc<Vec<MadeBy<'a>>> {
-        let key = (class.0.file_path.as_str(), class.1, depth);
+        let key = (class.0.file_path.as_str(), class.1, depth, self.is_blank);
         if let Some(made) = self.objects.made.borrow().get(&key) {
             return made.clone();
         }
@@ -62,7 +62,10 @@ impl<'a> Finder<'a, '_> {
                 made.push((self.construct(class, None), vec![own]));
             }
             for maker in makers {
-                for (arguments, files) in self.arguments(maker, depth) {
+                for (mut arguments, files) in self.arguments(maker, depth) {
+                    if self.is_blank {
+                        arguments.texts.fill(None);
+                    }
                     add(&mut made, self.construct(class, Some(&arguments)), files);
                 }
             }

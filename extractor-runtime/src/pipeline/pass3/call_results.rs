@@ -14,7 +14,7 @@ use crate::pipeline::pass3::{
     captured::functions_around,
     http_methods::UNKNOWN_METHOD,
     restcalls::Evaluated,
-    values::object_origins::origins_of,
+    values::object_origins::{Blank, origins_of},
 };
 
 pub(super) type Evaluate<'e> = &'e dyn Fn(&Object) -> Vec<Evaluated>;
@@ -69,16 +69,17 @@ pub(super) fn passed_on<'a>(
     found
 }
 
-/// The results on each of `objects`, with where they come from.
+/// The results on each of `objects`, with where they come from. `blank`: see [`origins_of`].
 pub(super) fn found_on(
     objects: &[MadeObject],
+    blank: Blank<'_>,
     evaluate: Evaluate<'_>,
     settled: Settle<'_>,
 ) -> Found<Evaluated> {
     let mut found: Found<Evaluated> = Vec::new();
     for made in objects {
         let calls = evaluate(&made.0);
-        let origins = origins_of(&calls, made, objects, evaluate);
+        let origins = origins_of(&calls, made, objects, blank, evaluate);
         let before = found.len();
         for result in calls {
             let mut others = found[..before].iter_mut();
@@ -112,6 +113,7 @@ pub(super) fn element_of(
     let known = |files: Files| Origin {
         files,
         is_known: true,
+        is_given: true,
     };
     let origins = |files: Vec<Files>| files.into_iter().map(known).collect();
     let passed = passed.into_iter().filter(|_| is_new);

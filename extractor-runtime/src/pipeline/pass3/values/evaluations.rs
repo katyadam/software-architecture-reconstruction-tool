@@ -8,6 +8,7 @@ use std::{
 
 use models::{
     ParsedCallable,
+    configuration::{ServiceDescription, assign_service},
     ir::{ast::Expr, language::Language, origins::Files, project::TypedFileRecord},
 };
 use statix::{
@@ -46,6 +47,8 @@ pub(crate) struct Evaluations<'a> {
     callables: &'a IndexedCallables<'a>,
     env_of: &'a dyn Fn(&TypedFileRecord) -> Env,
     pub given: &'a HashMap<String, String>,
+    /// None if it does not matter who gives a value.
+    services: &'a [ServiceDescription],
     /// See `FileEvaluation`.
     exact: bool,
     opened: RefCell<HashMap<String, Option<Rc<FileEvaluation<'a>>>>>,
@@ -78,6 +81,7 @@ impl<'a> Evaluations<'a> {
             callables,
             env_of,
             given,
+            services: &[],
             exact,
             opened: RefCell::default(),
             found: RefCell::default(),
@@ -89,6 +93,10 @@ impl<'a> Evaluations<'a> {
             missing: Cell::new(usize::MAX),
             left: Cell::default(),
         }
+    }
+
+    pub fn with(self, services: &'a [ServiceDescription]) -> Self {
+        Self { services, ..self }
     }
 
     /// `None` for a language without evaluation.
@@ -114,6 +122,7 @@ impl<'a> Evaluations<'a> {
         file: &'a TypedFileRecord,
         functions: &[&str],
         with_arguments: bool,
+        is_blank: bool,
     ) -> HashMap<String, Vec<MadeObject>> {
         let mut finders = self.finders.borrow_mut();
         let finder = finders.entry(file.language).or_insert_with(|| {
@@ -123,7 +132,7 @@ impl<'a> Evaluations<'a> {
         let finder = finder.clone();
         drop(finders);
         finder.map_or_else(HashMap::new, |f| {
-            f.objects_of(file, functions, with_arguments, self)
+            f.objects_of(file, functions, with_arguments, is_blank, self)
         })
     }
 
@@ -134,12 +143,34 @@ impl<'a> Evaluations<'a> {
         if let Some(objects) = self.seen.borrow().get(&id) {
             return objects.clone();
         }
-        let mut objects = self.objects_of(file, &[hash], with_calls);
+        let mut objects = self.objects_of(file, &[hash], with_calls, false);
         let objects = objects.remove(hash).filter(|objects| !objects.is_empty());
         let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
         let objects = Rc::new(objects);
         self.seen.borrow_mut().insert(id, objects.clone());
         objects
+    }
+
+    /// See [`Blank`], for the function `hash` of `file`.
+    ///
+    /// [`Blank`]: super::object_origins::Blank
+    pub fn blank_objects(
+        &self,
+        (file, hash): (&'a TypedFileRecord, &str),
+        makers: &[Files],
+    ) -> Option<Vec<Object>> {
+        let owner = |path: &str| assign_service(path, self.services).map(|service| &service.name);
+        let home = owner(&file.file_path)?;
+        if makers
+            .iter()
+            .flatten()
+            .all(|path| owner(path) == Some(home))
+        {
+            return None;
+        }
+        let objects = self.objects_of(file, &[hash], false, true).remove(hash);
+        let objects = objects.into_iter().flatten().map(|(object, _)| object);
+        Some(objects.chain([Object::new()]).collect())
     }
 }
 

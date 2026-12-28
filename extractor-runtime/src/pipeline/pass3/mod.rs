@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use models::{
     RestCall,
+    configuration::ServiceDescription,
     ir::{evaluted::EvaluatedIR, project::ProjectIR},
 };
 
@@ -51,27 +52,27 @@ pub fn evaluate(
         external_constants,
         per_file_attrs,
         per_file_module_consts,
-        false,
+        None,
     )
     .0
 }
 
 /// `evaluate`, plus each REST call's operand bindings: `bindings[i]` belongs
 /// to `restcalls[i]`, and is empty unless that call stayed a residual. The sites tell which calls
-/// count for which service. `by_service`: see `evaluate_restcalls`.
+/// count for which service. `services`: see `evaluate_restcalls`.
 pub fn evaluate_with_bindings(
     project_ir: &ProjectIR,
     external_constants: &HashMap<String, String>,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
-    by_service: bool,
+    services: Option<&[ServiceDescription]>,
 ) -> (EvaluatedIR, Vec<OperandBindings>) {
     let (restcalls, restcall_sites) = restcalls::evaluate_restcalls(
         project_ir,
         external_constants,
         per_file_attrs,
         per_file_module_consts,
-        by_service,
+        services,
     );
     let (restcalls, bindings): (Vec<_>, Vec<_>) = restcalls.into_iter().unzip();
     let ir = assemble(
@@ -80,6 +81,7 @@ pub fn evaluate_with_bindings(
         external_constants,
         per_file_attrs,
         per_file_module_consts,
+        services.unwrap_or_default(),
     );
     let ir = EvaluatedIR {
         restcall_sites,
@@ -95,12 +97,14 @@ fn assemble(
     external_constants: &HashMap<String, String>,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
+    services: &[ServiceDescription],
 ) -> EvaluatedIR {
     let (message_edges, message_sites) = messages::edges::evaluate_message_edges(
         project_ir,
         external_constants,
         per_file_attrs,
         per_file_module_consts,
+        services,
     );
     let endpoints = route_prefixes::evaluate_endpoints(
         project_ir,

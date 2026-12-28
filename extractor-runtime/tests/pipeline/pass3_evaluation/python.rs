@@ -201,7 +201,7 @@ def fetch(case_id):
         &HashMap::new(),
         &HashMap::new(),
         &PerFileModuleConsts::default(),
-        true,
+        Some(&[]),
     );
     assert_eq!(bindings.len(), evaluated.restcalls.len());
     assert!(

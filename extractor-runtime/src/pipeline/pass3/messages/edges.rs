@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use models::{
     DestinationField, MessageDestinationKind, MessageEdge, MessageRole, Scope, UnresolvedField,
+    configuration::ServiceDescription,
     ir::{
         ast::Expr,
         origins::{Element, Site, join_sites},
@@ -45,6 +46,7 @@ pub(crate) fn evaluate_message_edges(
     external_constants: &HashMap<String, String>,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
+    services: &[ServiceDescription],
 ) -> (Vec<MessageEdge>, Vec<Site>) {
     let constants_env = ConstantsEnv::new(&project_ir.constants, external_constants);
     let resolver = Resolver::new(project_ir, external_constants);
@@ -59,7 +61,8 @@ pub(crate) fn evaluate_message_edges(
     };
     let callers = Callers::new(project_ir);
     let files = &project_ir.files;
-    let evaluations = Evaluations::new(files, &global_callables, &env_of, external_constants, true);
+    let evaluations = Evaluations::new(files, &global_callables, &env_of, external_constants, true)
+        .with(services);
     let files = MessageFiles {
         project_ir,
         resolver: &resolver,

@@ -1,6 +1,8 @@
 //! Agentic SDG reconstruction: static matching, then Jev with `--jev`.
 
 mod extract;
+#[cfg(test)]
+mod guest_code_tests;
 mod jev;
 mod legacy;
 mod output;

@@ -60,9 +60,9 @@ impl<'e, 'a> MessageFiles<'e, 'a> {
             .raw_message_edges
             .iter()
             .map(|e| e.function_hash.as_str());
-        let objects = self
-            .evaluations
-            .objects_of(file, &functions.collect::<Vec<_>>(), false);
+        let objects =
+            self.evaluations
+                .objects_of(file, &functions.collect::<Vec<_>>(), false, false);
         let mut edges = file.raw_message_edges.iter();
         let reads = |edge: &Sited<MessageEdge>| {
             let objects = objects.get(&edge.function_hash);
@@ -101,15 +101,19 @@ impl MessageFile<'_, '_> {
     pub fn with_values(&mut self, edge: &Sited<MessageEdge>) -> Found<MessageEdge> {
         let objects = self.objects.get(&edge.function_hash).cloned();
         let objects = objects.unwrap_or_else(|| vec![(Object::new(), vec![Files::new()])]);
+        let of = (self.file, edge.function_hash.as_str());
+        let evaluations = self.files.evaluations;
+        let blank = |files: &[Files]| evaluations.blank_objects(of, files);
         let mut edges = Vec::new();
         for made in &objects {
             let found = self.with_object(edge, &made.0, &[]);
             let evaluate = |object: &Object| self.with_object(edge, object, &[]);
-            let origins = origins_of(&found, made, &objects, evaluate);
+            let origins = origins_of(&found, made, &objects, &blank, evaluate);
             for (edge, passed) in found {
                 let origins = origins.iter().map(|origin| Origin {
                     files: &origin.files | &passed,
                     is_known: origin.is_known,
+                    is_given: origin.is_given || !passed.is_empty(),
                 });
                 add(&mut edges, edge, origins.collect());
             }
@@ -126,6 +130,7 @@ impl MessageFile<'_, '_> {
                 let origin = Origin {
                     files: Files::new(),
                     is_known: true,
+                    is_given: false,
                 };
                 add(&mut edges, edge, vec![origin]);
             }

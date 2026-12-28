@@ -35,7 +35,7 @@ pub(crate) fn evaluate_paths(
         external_constants,
         &per_file_attrs,
         &per_file_module_consts,
-        false,
+        None,
     );
     placeholders::resolve_message_edges(&mut evaluated_ir, &scopes);
     Ok((project_ir, evaluated_ir, bindings))

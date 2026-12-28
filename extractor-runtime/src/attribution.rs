@@ -20,6 +20,7 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
         .collect();
     let mut imported_by: HashMap<String, Vec<String>> = HashMap::new();
     let mut reached_by: HashMap<String, Vec<String>> = HashMap::new();
+    let mut used_at_home = HashSet::new();
     let all = import_graph(&project.files.iter().collect::<Vec<_>>());
     for sd in services {
         // Other services' files are neither taken nor followed, and their copies of a
@@ -46,6 +47,8 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
                 users.push(sd.name.clone());
             }
         };
+        let used = imported_by_others(seeds(), &graph);
+        used_at_home.extend(used.filter(|to| own.contains(to.as_str())).cloned());
         for file in reached(seeds(), &graph) {
             add(file, &mut imported_by);
         }
@@ -53,7 +56,9 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
             add(file, &mut reached_by);
         }
     }
-    Attribution::new(imported_by).with_reached(reached_by)
+    Attribution::new(imported_by)
+        .with_reached(reached_by)
+        .with_used_at_home(used_at_home)
 }
 
 /// A test file of `sd`: what only tests import is no part of the service.
@@ -83,6 +88,17 @@ fn import_graph(files: &[&TypedFileRecord]) -> HashMap<String, Vec<String>> {
         }
     }
     graph
+}
+
+/// The files that others among `files` import.
+fn imported_by_others<'g>(
+    files: impl Iterator<Item = &'g str>,
+    graph: &'g HashMap<String, Vec<String>>,
+) -> impl Iterator<Item = &'g String> {
+    files.flat_map(|from| {
+        let imported = graph.get(from).into_iter().flatten();
+        imported.filter(move |to| *to != from)
+    })
 }
 
 /// Files reached from `seeds`, without the seeds.

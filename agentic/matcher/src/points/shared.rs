@@ -49,7 +49,7 @@ pub(super) fn foreign<'o>(sites: &[Site], owners: &Owners<'o>) -> HashSet<(usize
 
 /// Is it known what `service` gives the code? Otherwise any value can be the one it uses. A known
 /// object in shared code says nothing if the service also makes one that is not known.
-fn has_own_value(results: &[Vec<Origin>], service: &str, owners: &Owners) -> bool {
+pub(super) fn has_own_value(results: &[Vec<Origin>], service: &str, owners: &Owners) -> bool {
     let own = results.iter().flatten();
     let own = own.filter(|o| !o.files.is_empty() && is_own(o, service, owners));
     let (known, unknown): (Vec<_>, Vec<_>) = own.partition(|o| o.is_known);
@@ -64,7 +64,8 @@ fn is_own(origin: &Origin, service: &str, owners: &Owners) -> bool {
     reaches(&origin.files, service, owners)
 }
 
-fn reaches(files: &Files, service: &str, owners: &Owners) -> bool {
+/// Does `service` own or import all of `files`?
+pub(super) fn reaches(files: &Files, service: &str, owners: &Owners) -> bool {
     let reaches = |file: &String| {
         let services = owners.services;
         owners.attribution.reaches(service, file, services)

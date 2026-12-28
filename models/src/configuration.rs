@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -155,6 +155,8 @@ pub struct Attribution {
     imported_by: HashMap<String, Vec<String>>,
     /// The same where imports lead through the files of other services too.
     reached_by: HashMap<String, Vec<String>>,
+    /// Files that another file of the same service imports, tests aside.
+    used_at_home: HashSet<String>,
     /// Host name -> the one service it stands for, beside the hosts of configured urls. In lower
     /// case, `-` for `_`.
     pub hosts: BTreeMap<String, String>,
@@ -170,6 +172,17 @@ impl Attribution {
 
     pub fn with_reached(self, reached_by: HashMap<String, Vec<String>>) -> Self {
         Self { reached_by, ..self }
+    }
+
+    pub fn with_used_at_home(self, used_at_home: HashSet<String>) -> Self {
+        Self {
+            used_at_home,
+            ..self
+        }
+    }
+
+    pub fn is_used_at_home(&self, file: &str) -> bool {
+        self.used_at_home.contains(file)
     }
 
     /// Whether the service with this name owns or imports `file`.

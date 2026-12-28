@@ -51,7 +51,7 @@ pub fn extract(
     env_lookups::bind(&mut attrs, &project, constants, &env);
     let module_consts = pass_module::resolve_all(&project, constants, &attrs);
     let (mut ir, bindings) =
-        evaluate_with_bindings(&project, constants, &attrs, &module_consts, true);
+        evaluate_with_bindings(&project, constants, &attrs, &module_consts, Some(services));
     placeholders::resolve_message_edges(&mut ir, &scopes);
     context_paths::apply_context_paths(&mut ir, &scopes);
     ir.config_routes = config_routes;
