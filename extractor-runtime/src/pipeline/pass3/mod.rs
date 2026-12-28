@@ -14,19 +14,15 @@ mod values;
 
 use std::collections::{HashMap, HashSet};
 
-use clients::typesafe::TypeSafeClient;
 use models::{
-    ConfigurationData, RestCall,
+    RestCall,
     ir::{evaluted::EvaluatedIR, project::ProjectIR},
 };
 
-use crate::pipeline::pass3::{
-    environment::pass_module::{MODULE_CALLABLE_NAME, PerFileModuleConsts},
-    llm_enhance::evaluate_restcalls_with_llm,
-};
+use crate::pipeline::pass3::environment::pass_module::{MODULE_CALLABLE_NAME, PerFileModuleConsts};
 
 pub use environment::{env_lookups, pass_attr, pass_module};
-pub use llm_enhance::{DdfaMode, Resolver};
+pub use llm_enhance::{DdfaMode, Resolver, evaluate_restcalls_with_llm};
 pub use operand_bindings::OperandBindings;
 
 /// Pass 3: Produce `EvaluatedIR` from `ProjectIR`.
@@ -50,7 +46,7 @@ pub fn evaluate(
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
     per_file_module_consts: &PerFileModuleConsts,
 ) -> EvaluatedIR {
-    evaluate_calls(
+    evaluate_with_bindings(
         project_ir,
         external_constants,
         per_file_attrs,
@@ -62,24 +58,8 @@ pub fn evaluate(
 
 /// `evaluate`, plus each REST call's operand bindings: `bindings[i]` belongs
 /// to `restcalls[i]`, and is empty unless that call stayed a residual. The sites tell which calls
-/// count for which service.
+/// count for which service. `by_service`: see `evaluate_restcalls`.
 pub fn evaluate_with_bindings(
-    project_ir: &ProjectIR,
-    external_constants: &HashMap<String, String>,
-    per_file_attrs: &HashMap<String, HashMap<String, String>>,
-    per_file_module_consts: &PerFileModuleConsts,
-) -> (EvaluatedIR, Vec<OperandBindings>) {
-    evaluate_calls(
-        project_ir,
-        external_constants,
-        per_file_attrs,
-        per_file_module_consts,
-        true,
-    )
-}
-
-/// `by_service`: see `evaluate_restcalls`.
-fn evaluate_calls(
     project_ir: &ProjectIR,
     external_constants: &HashMap<String, String>,
     per_file_attrs: &HashMap<String, HashMap<String, String>>,
@@ -106,46 +86,6 @@ fn evaluate_calls(
         ..ir
     };
     (ir, bindings)
-}
-
-/// Pass 3 with residual resolution by `resolver`.
-pub async fn evaluate_with_llm(
-    project_ir: ProjectIR,
-    external_constants: &HashMap<String, String>,
-    per_file_attrs: &HashMap<String, HashMap<String, String>>,
-    per_file_module_consts: &PerFileModuleConsts,
-    config: &ConfigurationData,
-    resolver: Resolver<'_>,
-    typesafe_client: Option<&TypeSafeClient>,
-) -> EvaluatedIR {
-    let (mut restcalls, bindings): (Vec<_>, Vec<_>) = restcalls::evaluate_restcalls(
-        &project_ir,
-        external_constants,
-        per_file_attrs,
-        per_file_module_consts,
-        false,
-    )
-    .0
-    .into_iter()
-    .unzip();
-
-    evaluate_restcalls_with_llm(
-        &mut restcalls,
-        &bindings,
-        config,
-        external_constants,
-        resolver,
-        typesafe_client,
-        &project_ir,
-    )
-    .await;
-    assemble(
-        &project_ir,
-        restcalls,
-        external_constants,
-        per_file_attrs,
-        per_file_module_consts,
-    )
 }
 
 /// Everything but the REST calls, evaluated from `project_ir`.

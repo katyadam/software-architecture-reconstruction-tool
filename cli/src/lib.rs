@@ -1,16 +1,15 @@
 use anyhow::{Context, Result};
 pub mod configured_java_impact;
+mod evaluation;
 pub mod go_impact_output;
 pub mod java_impact_inputs;
 pub mod messaging_links;
 use clients::typesafe::TypeSafeClient;
 use env_scraper::ScopedEnv;
+use evaluation::evaluate_paths;
 use extractor_runtime::call_graph::{CallGraphProvider, resolve_edges, wala::WalaJavaProvider};
 use extractor_runtime::pipeline::collect_files;
-use extractor_runtime::pipeline::pass3::{Resolver, evaluate_with_llm, pass_attr, pass_module};
-use extractor_runtime::pipeline::{
-    build_project_ir_of, collect_syntactic_records, evaluate, placeholders,
-};
+use extractor_runtime::pipeline::pass3::{Resolver, evaluate_restcalls_with_llm};
 use models::configuration::ServiceDescription;
 use models::{Callable, CodeElementsAggregate, ConfigurationData};
 use std::collections::HashMap;
@@ -30,37 +29,27 @@ pub async fn get_all_code_elements(
     resolver: Option<Resolver<'_>>,
     typesafe_client: Option<&TypeSafeClient>,
 ) -> Result<CodeElementsAggregate> {
+    let services = &config.service_descriptions;
     let paths = collect_files(project_dir)?;
-    let Some(resolver) = resolver else {
-        return get_code_elements_from_paths_with_progress(
-            paths,
+    let (project_ir, evaluated_ir, bindings) =
+        evaluate_paths(paths, external_constants, scraped, services, true)?;
+    let (mut elements, bindings) =
+        CodeElementsAggregate::from(evaluated_ir).without_done_elsewhere(services, bindings);
+    // It only fills in values: which calls are requests is settled before.
+    if let Some(resolver) = resolver {
+        println!("Evaluating residuals with resolver...");
+        evaluate_restcalls_with_llm(
+            &mut elements.restcalls,
+            &bindings,
+            config,
             external_constants,
-            scraped,
-            &config.service_descriptions,
-            true,
+            resolver,
+            typesafe_client,
+            &project_ir,
         )
-        .map(|elements| elements.without_done_elsewhere(&config.service_descriptions));
-    };
-    let scopes = placeholders::scopes(&paths);
-    let mut file_records = collect_syntactic_records(paths, true)?;
-    placeholders::bind_configuration(&mut file_records, &scopes);
-    let project_ir = build_project_ir_of(file_records, &config.service_descriptions);
-    let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
-    let per_file_module_consts =
-        pass_module::resolve_all(&project_ir, external_constants, &per_file_attrs);
-    println!("Evaluating residuals with resolver...");
-    let mut evaluated_ir = evaluate_with_llm(
-        project_ir,
-        external_constants,
-        &per_file_attrs,
-        &per_file_module_consts,
-        config,
-        resolver,
-        typesafe_client,
-    )
-    .await;
-    placeholders::resolve_message_edges(&mut evaluated_ir, &scopes);
-    Ok(CodeElementsAggregate::from(evaluated_ir))
+        .await;
+    }
+    Ok(elements)
 }
 
 /// Extracts code elements while optionally reporting per-file progress to stdout.
@@ -199,22 +188,13 @@ fn get_code_elements_from_paths_with_progress(
     services: &[ServiceDescription],
     report_progress: bool,
 ) -> Result<CodeElementsAggregate> {
-    let scopes = placeholders::scopes(&paths);
-    let mut file_records = collect_syntactic_records(paths, report_progress)?;
-    placeholders::bind_configuration(&mut file_records, &scopes);
-    let project_ir = build_project_ir_of(file_records, services);
-    let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
-    let per_file_module_consts =
-        pass_module::resolve_all(&project_ir, external_constants, &per_file_attrs);
-
-    let mut evaluated_ir = evaluate(
-        &project_ir,
+    let (_, evaluated_ir, _) = evaluate_paths(
+        paths,
         external_constants,
-        &per_file_attrs,
-        &per_file_module_consts,
-    );
-    placeholders::resolve_message_edges(&mut evaluated_ir, &scopes);
-
+        scraped,
+        services,
+        report_progress,
+    )?;
     Ok(CodeElementsAggregate::from(evaluated_ir))
 }
 
