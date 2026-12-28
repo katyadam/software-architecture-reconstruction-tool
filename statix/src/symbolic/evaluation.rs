@@ -107,7 +107,13 @@ impl<'a> SymbolicEvaluator<'a> {
         let block_scope = !ctx.matcher.assignment_declares();
         let path = site.and_then(|site| {
             let at = callable.ast.start + site.offset;
-            path_to(&callable.ast.statements, at, site.runs_later, block_scope)
+            path_to(
+                &callable.ast.statements,
+                at,
+                site.runs_later,
+                block_scope,
+                ctx.exact,
+            )
         });
         let mut evaluator = Self {
             env,

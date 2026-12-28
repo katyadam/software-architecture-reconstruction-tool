@@ -109,6 +109,24 @@ fn java_errors_lead_to_their_handlers() {
                 "String url = A; try { if (n > 0) { url = B; throw e; } } finally { GET; }",
                 &[A, B],
             ),
+            // The `try` always ends, but a call in it can fail before.
+            (
+                "for (String x : xs) { String url = A; try { url = B; run(url); continue; } catch (E e) { log(e); } GET; }",
+                &[A, B],
+            ),
+            (
+                "String url = A; try { if (n > 0) { url = D; run(url); return; } else { throw e; } } catch (E e) { log(e); } GET;",
+                &[A],
+            ),
+            // The handler replaces the value of the error.
+            (
+                "String url = A; try { if (n > 0) { url = D; throw e; } } catch (E e) { url = B; } GET;",
+                &[A, B],
+            ),
+            (
+                "String url = D; try { url = D; throw e; } catch (E e) { url = B; } GET;",
+                &[B],
+            ),
         ],
     );
 }
@@ -199,8 +217,68 @@ fn python_errors_lead_to_their_handlers() {
                 "    url = A\n    try:\n        url = B\n    except E:\n        pass\n    GET\n",
                 &[A, B],
             ),
+            // The value of the error is not the last one of the `try`.
+            (
+                "    try:\n        url = B\n        if n:\n            raise E()\n        url = A\n    except E:\n        pass\n    GET\n",
+                &[A, B],
+            ),
+            // The error leaves the inner `try`: from its `else`, as another one than its handler
+            // takes, and behind its `finally`.
+            (
+                "    url = A\n    try:\n        try:\n            n()\n        except E1:\n            pass\n        else:\n            url = B\n            raise E2()\n    except E2:\n        pass\n    GET\n",
+                &[A, B],
+            ),
+            (
+                "    url = A\n    try:\n        try:\n            if n:\n                url = B\n                raise E2()\n        except E1:\n            url = A\n    except E2:\n        pass\n    GET\n",
+                &[A, B],
+            ),
+            (
+                "    url = A\n    try:\n        try:\n            url = D\n            raise E()\n        finally:\n            url = B\n    except E:\n        pass\n    GET\n",
+                &[A, B],
+            ),
+            (
+                "    url = A\n    try:\n        try:\n            raise E()\n        finally:\n            url = B\n            raise E()\n    except E:\n        x = 1\n    GET\n",
+                &[A, B],
+            ),
+            (
+                "    url = A\n    try:\n        url = B\n        n()\n    except E:\n        x = 1\n    else:\n        raise E()\n    GET\n",
+                &[A, B],
+            ),
+            // No handler takes an error of the `else`.
+            (
+                "    url = A\n    try:\n        n()\n    except E:\n        pass\n    else:\n        if n:\n            url = D\n            raise E()\n    GET\n",
+                &[A],
+            ),
         ],
     );
+}
+
+/// Only the `abort` of a framework always raises.
+#[test]
+fn python_abort_ends_the_path() {
+    let load = "    url = A\n    if n:\n        url = D\n        CALL(404)\n    GET\n";
+    for (import, call, ends) in [
+        ("from flask import abort", "abort", true),
+        ("from flask import abort as http_abort", "http_abort", true),
+        ("import flask", "flask.abort", true),
+        ("from jobs import abort", "abort", false),
+        ("import flask", "n.abort", false),
+        (
+            "from flask import abort\n    abort = n.stop",
+            "abort",
+            false,
+        ),
+        (
+            "from flask import abort\n    from jobs import abort",
+            "abort",
+            false,
+        ),
+        ("def abort(x):\n        n(x)", "abort", false),
+    ] {
+        let body = format!("    {import}\n{}", load.replace("CALL", call));
+        let expected: &[&str] = if ends { &[A] } else { &[A, D] };
+        assert_targets(python, &[(&body, expected)]);
+    }
 }
 
 #[test]
@@ -235,6 +313,11 @@ fn a_topic_assigned_in_a_try_has_its_value() {
             "        t = n()\n        t = \"a\"\n        if m:\n            raise E(t)\n    except E:\n        pass\n",
             Some("a"),
         ),
+        // The value from before is not known.
+        (
+            "        t = \"a\"\n        if m:\n            raise E(t)\n        n()\n    except E:\n        n()\n",
+            Some("a"),
+        ),
         ("        t = \"a\"\n    except E:\n        t = m.x\n", None),
         ("        t = \"a\"\n    except E:\n        t = m\n", None),
         ("        n()\n    except E:\n        pass\n", None),
@@ -248,4 +331,29 @@ fn a_topic_assigned_in_a_try_has_its_value() {
             None => assert!(matches!(&edges[..], [(_, _, true)]), "{body}: {edges:?}"),
         }
     }
+}
+
+/// The ways to the handlers would grow exponentially here, and the test would not end (#271).
+#[test]
+fn deeply_nested_handlers_take_no_time() {
+    let (mut java_code, mut python_code) = ("run(url);".to_string(), "n()".to_string());
+    for k in 0..30 {
+        java_code = format!(
+            "try {{ {java_code} if (n == {k}) {{ url = B; throw e; }} }} catch (E e) {{ log(e); }}"
+        );
+        let inside = python_code.replace('\n', "\n    ");
+        python_code = format!(
+            "try:\n    {inside}\n    if n == {k}:\n        url = B\n        raise E()\nexcept E:\n    x = {k}"
+        );
+    }
+    let body = format!("String url = A; {java_code} GET;");
+    assert_targets(java, &[(&body, &[A, B])]);
+    let body = format!("url = A\n{python_code}\nGET").replace('\n', "\n    ");
+    assert_targets(python, &[(&format!("    {body}\n"), &[A, B])]);
+    let nested = python_code.replace('\n', "\n    ");
+    let helper = format!(
+        "    def find():\n        url = A\n        {}\n        return url\n    url = find()\n    GET\n",
+        nested.replace('\n', "\n    ")
+    );
+    assert_targets(python, &[(&helper, &[A, B])]);
 }

@@ -14,9 +14,8 @@ use super::{
 use crate::{
     blocks::{MAX_LEAVES, has_break, may_stop_after_each},
     error::ParseError,
-    python::blocks::{
-        for_calls_in_module, in_function, is_exit, parse_loop, parse_match, suppresses,
-    },
+    python::blocks::{for_calls_in_module, in_function, parse_loop, parse_match, suppresses},
+    python::exits::is_exit,
     python::loop_values::comprehension_targets,
     util::{named_operands, site},
 };

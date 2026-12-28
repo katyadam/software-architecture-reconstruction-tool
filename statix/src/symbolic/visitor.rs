@@ -11,6 +11,7 @@ use crate::{
     callees::KEEPS_TEXT,
     error::EvalError,
     expr::{concat_datatype, flatten_attr_to_dot_key},
+    handlers::{caught, skips_errors},
     text_calls::TEXT_CALL,
     visitor::Visitor,
 };
@@ -287,14 +288,19 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             return self.visit_statements(try_branch);
         }
 
-        let catch_ends = self.ends(catch_branch);
-        let ends = self.ends;
-        // A handler that goes on takes the values of an error with it.
-        self.ends = ends.map(|ends| ends.inside_try(catch_ends));
+        let (ends, catch_ends) = (self.ends, self.ends(catch_branch));
+        let skips = ends.is_some_and(|ends| skips_errors(try_branch, catch_branch, ends));
+        if let Some(ends) = self.ends.as_mut().filter(|_| skips) {
+            ends.raise = false;
+        }
         let try_ends = self.ends(try_branch);
         let (try_evaluator, try_ret) = self.run_block(try_branch)?;
         self.ends = ends;
-        let (catch_evaluator, catch_ret) = self.run_block(catch_branch)?;
+        // A handler that goes on takes the values of an error with it.
+        let ends = ends.filter(|_| !skips);
+        let caught = ends.map(|ends| caught(try_branch, catch_branch, ends));
+        let (catch_evaluator, catch_ret) =
+            self.run_block(caught.as_deref().unwrap_or(catch_branch))?;
 
         // None = no condition, so merge_branches always produces Expr::Joined
         self.leave_branches(

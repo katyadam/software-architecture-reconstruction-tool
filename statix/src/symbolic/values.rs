@@ -101,3 +101,24 @@ pub fn has_text(value: &Expr) -> bool {
         _ => true,
     }
 }
+
+pub(super) fn is_empty_text(value: &Expr) -> bool {
+    matches!(value, Expr::Literal(text) if text.is_empty())
+}
+
+/// Are the texts in `values` paths, and at least one of them empty? `beta/x` can start with a host.
+pub(super) fn are_optional_paths<'a>(values: impl Iterator<Item = &'a Expr>) -> bool {
+    let texts: Vec<&Expr> = values.flat_map(leaves).collect();
+    let is_path = |value: &&Expr| start(value).starts_with('/');
+    let mut known = texts.iter().filter(|value| has_text(value)).peekable();
+    texts.iter().any(|value| is_empty_text(value)) && known.peek().is_some() && known.all(is_path)
+}
+
+/// The text that `value` starts with, as far as it is known.
+fn start(value: &Expr) -> &str {
+    match value {
+        Expr::Literal(text) => text,
+        Expr::Concat(left, _) => start(left),
+        _ => "",
+    }
+}

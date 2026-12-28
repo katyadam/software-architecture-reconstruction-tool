@@ -1182,7 +1182,7 @@ fn python_helper_gives_the_values_of_all_its_returns() {
         ),
         (
             "u = 'a'\n    try:\n        u = 'b'\n        return n(u)\n    except E:\n        pass\n    return u",
-            vec!["b", "a"],
+            vec!["a", "b"],
         ),
         (
             "u = 'a'\n    try:\n        n()\n    except E:\n        u = 'b'\n        raise\n    finally:\n        return u",
@@ -1212,7 +1212,7 @@ fn python_helper_drops_the_values_of_paths_that_ended() {
         ),
         (
             "try:\n        if n:\n            u = 'b'\n            raise ValueError()\n    except ValueError:\n        n = 1",
-            vec!["b", "a"],
+            vec!["a", "b"],
         ),
         (
             "for i in n:\n        if i:\n            u = 'b'\n            break",

@@ -101,6 +101,7 @@
 - Python: names of `from x import *`, also through several modules and with `__all__`, for values and the services of shared code (#196); classes and functions that a package gives another name, `strip` of a name in an f-string (#291)
 - Java, Python: a helper call takes the method of the declared type or import, not another one of its name, inside the URL argument, through a local variable and in the body of a helper; a call on a library type or name takes none (#286). Java: overloads by the types of the arguments and objects in a `var`; Python: `find(n) + "items"` (#287)
 - Java, Python: functions of equal text in one file, as in two classes with their own constants, each have their own hash, statements and calls (#242)
+- Java, Python: a value from a branch that throws inside a `try` counts only through the handler of the error, Flask's `abort` ends the path, and `""` from a helper counts as an optional end of a URL (#271, #277 in part)
 - Python: URL parts glued without a slash, `f"{BASE}{path}"` (#322)
 - A word before a hole, `/users{query}`, is evidence for an endpoint (#318)
 - A path value that a call does not know links to the endpoint with a variable there, not to each fixed text of the same service: `/order/{id}` no longer links `/order/admin` beside `/order/{orderId}`; without a variable endpoint all links stay. Python: `<path:rest>` is `{rest:path}` in endpoint paths (#203)
