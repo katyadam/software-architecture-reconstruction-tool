@@ -2,7 +2,7 @@
 
 use models::ir::ast::{Expr, SiteKind, Stmt};
 
-use crate::bindings::collect_bound;
+use crate::{bindings::collect_bound, handlers::passed_try};
 
 /// A place in a function.
 #[derive(Clone, Copy, Debug)]
@@ -15,16 +15,19 @@ pub struct CallSite {
 
 /// The statements on the way to byte `at`, those of the branches around it spliced in.
 /// `None` if no statement has that byte. `block_scope`: a variable ends with its block.
+/// `exact`: only known values count.
 pub(crate) fn path_to(
     stmts: &[Stmt],
     at: u32,
     runs_later: bool,
     block_scope: bool,
+    exact: bool,
 ) -> Option<Vec<Stmt>> {
     let search = Search {
         at,
         runs_later,
         block_scope,
+        exact,
     };
     search.path(stmts).map(Path::into_statements)
 }
@@ -49,6 +52,7 @@ struct Search {
     at: u32,
     runs_later: bool,
     block_scope: bool,
+    exact: bool,
 }
 
 #[derive(Default)]
@@ -96,7 +100,11 @@ impl Search {
             },
             false => (i, false),
         };
-        let mut before = passed(&stmts[..reached], Ends::BEFORE_CALL);
+        let ends = Ends {
+            exact: self.exact,
+            ..Ends::BEFORE_CALL
+        };
+        let mut before = passed(&stmts[..reached], ends);
         before.extend(passed(&stmts[reached..i], Ends::NOWHERE));
         before.extend(inner.before);
         let mut later = inner.later;
@@ -206,11 +214,13 @@ pub(crate) fn declared(stmt: &Stmt) -> Option<&String> {
 #[derive(Clone, Copy)]
 pub(crate) struct Ends {
     /// `break` and `continue`: the path ends the run of the loop.
-    leave: bool,
+    pub(crate) leave: bool,
     /// `throw` and `raise`: no handler around them goes on.
-    raise: bool,
+    pub(crate) raise: bool,
     /// `return`, also with a handler around it that goes on: what runs before it can fail.
-    any_return: bool,
+    pub(crate) any_return: bool,
+    /// Only values that are known count, see [`crate::symbolic::AnalysisContext::exact`].
+    pub(crate) exact: bool,
 }
 
 impl Ends {
@@ -218,26 +228,21 @@ impl Ends {
         leave: true,
         raise: true,
         any_return: true,
+        exact: false,
     };
     /// Keeps all branches.
     const NOWHERE: Self = Self {
         leave: false,
         raise: false,
         any_return: false,
+        exact: false,
     };
     pub(crate) const BEFORE_NEXT_RUN: Self = Self {
         leave: false,
         raise: true,
         any_return: false,
+        exact: false,
     };
-
-    /// In a `try`, whose handler ends the path or goes on.
-    pub(crate) fn inside_try(self, handler_ends: bool) -> Self {
-        Self {
-            raise: self.raise && handler_ends,
-            ..self
-        }
-    }
 }
 
 /// Does no way through `stmts` lead behind them?
@@ -257,7 +262,7 @@ pub(crate) fn finally_returns(stmts: &[Stmt]) -> bool {
     })
 }
 
-fn has_return(stmts: &[Stmt]) -> bool {
+pub(crate) fn has_return(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
         Stmt::Return(_) => true,
         Stmt::If {
@@ -282,12 +287,8 @@ pub(crate) fn before_next_run(body: &[Stmt]) -> Vec<Stmt> {
 }
 
 /// `stmts` when control has passed them: a branch that always ends the path did not run.
-fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
-    let only = |branch: &[Stmt]| Stmt::If {
-        condition: Expr::Literal("true".to_string()),
-        then_branch: passed(branch, ends),
-        else_branch: None,
-    };
+pub(crate) fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
+    let only = |branch| only(branch, ends);
     stmts
         .iter()
         .map(|stmt| match stmt {
@@ -313,16 +314,19 @@ fn passed(stmts: &[Stmt], ends: Ends) -> Vec<Stmt> {
             Stmt::TryCatch {
                 try_branch,
                 catch_branch,
-            } => match end(catch_branch, ends) {
-                true if !end(try_branch, ends) => only(try_branch),
-                handlers_end => Stmt::TryCatch {
-                    try_branch: passed(try_branch, ends.inside_try(handlers_end)),
-                    catch_branch: passed(catch_branch, ends),
-                },
-            },
+            } => passed_try(try_branch, catch_branch, ends),
             other => other.clone(),
         })
         .collect()
+}
+
+/// `branch` as the only way.
+pub(crate) fn only(branch: &[Stmt], ends: Ends) -> Stmt {
+    Stmt::If {
+        condition: Expr::Literal("true".to_string()),
+        then_branch: passed(branch, ends),
+        else_branch: None,
+    }
 }
 
 /// Is `stmt` a block that the constants of the module do not count?
@@ -370,7 +374,7 @@ mod tests {
             kind: SiteKind::Statement,
         };
         let stmts = [site(10, 20), Stmt::Return(Expr::Empty), site(30, 40)];
-        let steps = |at| path_to(&stmts, at, false, true).map(|path| path.len());
+        let steps = |at| path_to(&stmts, at, false, true, false).map(|path| path.len());
         assert_eq!([steps(5), steps(25), steps(40)], [None; 3]);
         assert_eq!([steps(10), steps(30)], [Some(0), Some(2)]);
     }

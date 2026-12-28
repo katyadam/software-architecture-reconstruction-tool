@@ -79,19 +79,6 @@ pub(super) fn suppresses(with_stmt: Node, source: &str) -> bool {
         .is_some_and(|text| text.contains("suppress("))
 }
 
-/// A call that ends the program.
-pub(super) fn is_exit(node: Node, source: &str) -> bool {
-    let callee = node.child_by_field_name("function");
-    let Some(name) = callee.and_then(|callee| node_text(callee, source).ok()) else {
-        return false;
-    };
-    match name.as_str() {
-        "sys.exit" | "os._exit" => true,
-        "exit" | "quit" => !source.contains(&format!("def {name}(")),
-        _ => false,
-    }
-}
-
 /// `x = f(x)` in a block, where the new value is not known: the old one stays possible.
 pub(super) fn keeps_old_value(assignment: Node, value: &Expr, source: &str) -> bool {
     let is_unknown = match value {

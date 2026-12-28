@@ -101,3 +101,39 @@ pub fn has_text(value: &Expr) -> bool {
         _ => true,
     }
 }
+
+pub(super) fn is_empty_text(value: &Expr) -> bool {
+    matches!(value, Expr::Literal(text) if text.is_empty())
+}
+
+/// Are the texts in `values` paths or parts of one, and at least one of them empty?
+pub(super) fn are_optional_paths<'a>(values: impl Iterator<Item = &'a Expr>) -> bool {
+    let texts: Vec<&Expr> = values.flat_map(leaves).collect();
+    let is_path = |value: &&Expr| start(value).contains('/') && !start(value).contains("://");
+    let mut known = texts.iter().filter(|value| has_text(value)).peekable();
+    texts.iter().any(|value| is_empty_text(value)) && known.peek().is_some() && known.all(is_path)
+}
+
+/// `value` of a method without the `""` that it gives instead of a URL. A URL of the own machine
+/// does not tell which service is meant, so there `""` stays.
+pub(super) fn without_missing_url(value: Expr) -> Expr {
+    let is_url = |value: &&Expr| {
+        let host = start(value).split_once("://").map(|(_, host)| host);
+        host.is_some_and(|host| !host.starts_with("localhost") && !host.starts_with("127."))
+    };
+    let texts = leaves(&value);
+    if !texts.iter().any(|value| is_empty_text(value)) || !texts.iter().any(is_url) {
+        return value;
+    }
+    let texts = texts.into_iter().filter(|value| !is_empty_text(value));
+    one_of(texts.cloned().collect()).unwrap_or_default()
+}
+
+/// The text that `value` starts with, as far as it is known.
+fn start(value: &Expr) -> &str {
+    match value {
+        Expr::Literal(text) => text,
+        Expr::Concat(left, _) => start(left),
+        _ => "",
+    }
+}

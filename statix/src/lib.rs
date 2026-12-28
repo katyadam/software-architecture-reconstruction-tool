@@ -33,6 +33,7 @@ pub mod expr;
 mod function_hash;
 pub mod go;
 pub mod grpc_services;
+mod handlers;
 pub mod helper_text;
 pub mod identifiers;
 pub mod import_graph;

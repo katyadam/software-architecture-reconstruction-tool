@@ -6,7 +6,7 @@ use models::ir::ast::{Expr, Stmt};
 
 use super::{
     SymbolicEvaluator, has_text, is_none, one_of,
-    values::{distinct, joined},
+    values::{are_optional_paths, distinct, is_empty_text, joined},
 };
 use crate::{
     call_site::{declared, end, is_for_calls},
@@ -186,15 +186,21 @@ impl<'a> SymbolicEvaluator<'a> {
         if !is_partial && (self.ctx.last_return || is_unknown) {
             return Some(last);
         }
-        before.retain(has_text);
+        // `""` beside paths leaves an optional part of a URL out; else it says that there is none.
+        let is_optional = are_optional_paths(before.iter().chain([&last]));
+        let counts = |value: &Expr| has_text(value) || is_optional && is_empty_text(value);
+        if is_optional {
+            before = distinct(before);
+        }
+        before.retain(counts);
         if before.is_empty() {
             return Some(last);
         }
         if !is_partial {
             before = distinct(before);
-            before.retain(|value| has_text(value) || *value == Expr::Empty);
+            before.retain(|value| counts(value) || *value == Expr::Empty);
         }
-        before.extend(Some(last).filter(|last| !is_partial || has_text(last)));
+        before.extend(Some(last).filter(|last| !is_partial || counts(last)));
         one_of(before)
     }
 

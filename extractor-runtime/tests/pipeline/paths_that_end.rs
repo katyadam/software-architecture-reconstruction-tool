@@ -109,6 +109,15 @@ fn java_errors_lead_to_their_handlers() {
                 "String url = A; try { if (n > 0) { url = B; throw e; } } finally { GET; }",
                 &[A, B],
             ),
+            // The handler replaces the value of the error.
+            (
+                "String url = A; try { if (n > 0) { url = D; throw e; } } catch (E e) { url = B; } GET;",
+                &[A, B],
+            ),
+            (
+                "String url = D; try { url = D; throw e; } catch (E e) { url = B; } GET;",
+                &[B],
+            ),
         ],
     );
 }
@@ -199,8 +208,36 @@ fn python_errors_lead_to_their_handlers() {
                 "    url = A\n    try:\n        url = B\n    except E:\n        pass\n    GET\n",
                 &[A, B],
             ),
+            // The value of the error is not the last one of the `try`.
+            (
+                "    try:\n        url = B\n        if n:\n            raise E()\n        url = A\n    except E:\n        pass\n    GET\n",
+                &[A, B],
+            ),
+            // No handler takes an error of the `else`.
+            (
+                "    url = A\n    try:\n        n()\n    except E:\n        pass\n    else:\n        if n:\n            url = D\n            raise E()\n    GET\n",
+                &[A],
+            ),
         ],
     );
+}
+
+/// Only the `abort` of a framework always raises.
+#[test]
+fn python_abort_ends_the_path() {
+    let load = "    url = A\n    if n:\n        url = D\n        CALL(404)\n    GET\n";
+    for (import, call, ends) in [
+        ("from flask import abort", "abort", true),
+        ("from flask import abort as http_abort", "http_abort", true),
+        ("import flask", "flask.abort", true),
+        ("from jobs import abort", "abort", false),
+        ("import flask", "n.abort", false),
+        ("def abort(x):\n        n(x)", "abort", false),
+    ] {
+        let body = format!("    {import}\n{}", load.replace("CALL", call));
+        let expected: &[&str] = if ends { &[A] } else { &[A, D] };
+        assert_targets(python, &[(&body, expected)]);
+    }
 }
 
 #[test]
@@ -233,6 +270,11 @@ fn a_topic_assigned_in_a_try_has_its_value() {
         ),
         (
             "        t = n()\n        t = \"a\"\n        if m:\n            raise E(t)\n    except E:\n        pass\n",
+            Some("a"),
+        ),
+        // The value from before is not known.
+        (
+            "        t = \"a\"\n        if m:\n            raise E(t)\n        n()\n    except E:\n        n()\n",
             Some("a"),
         ),
         ("        t = \"a\"\n    except E:\n        t = m.x\n", None),
