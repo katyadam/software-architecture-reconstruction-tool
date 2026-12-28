@@ -215,10 +215,10 @@ fn equal_callers_of_two_classes() {
 #[test]
 fn initializer_of_a_local_class() {
     let code = r#"package p; class A { RestTemplate rest; String url() { return "http://a/c"; }
-        void go() { class Job { String url() { return "http://b/c"; }
+        void go() { rest.getForObject("http://c/c", X.class); class Job { String url() { return "http://b/c"; }
             Object got = rest.getForObject(url(), X.class); } } }"#;
     let got = targets(&[("svc/A.java", code)]);
-    assert!(!got.iter().any(|uri| uri.contains("http://a")), "{got:?}");
+    assert_eq!(got, ["http://c/c", "{url()}"]);
 }
 
 /// The name `toString` alone does not say whose text it is.
