@@ -358,8 +358,10 @@ fn is_variadic(parameter: &Parameter) -> bool {
     datatype.contains("...") || parameter.name.contains("...")
 }
 
+/// Methods of equal text do the same.
+// ponytail: not if each reads a constant of its own class; compare what they read if that shows up.
 fn is_same(a: Method, b: Method) -> bool {
-    std::ptr::eq(a.1, b.1)
+    a.1.metadata.has_text_of(&b.1.metadata)
 }
 
 pub(crate) fn is_same_type(a: Type, b: Type) -> bool {

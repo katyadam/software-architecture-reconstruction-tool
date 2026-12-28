@@ -259,6 +259,17 @@ fn two_methods_with_the_same_nested_function() {
 }
 
 #[test]
+fn two_functions_with_the_same_nested_helper() {
+    let function = |name: &str| {
+        format!(
+            "def {name}():\n    def url(path, host='http://a'):\n        return host + path\n    USE(url('/x'))\n\n"
+        )
+    };
+    let [urls, _] = found(&(function("one") + &function("two")), &[]);
+    assert_eq!(urls, ["http://a/x"]);
+}
+
+#[test]
 fn setters_and_fields_that_change_a_property() {
     // The value depends on `self.url = ..`.
     let setter = "class C:\n    def __init__(self):\n        self.url = 'http://a/x'\n\n    @property\n    def url(self):\n        return self._u or 'http://b/x'\n\n    @url.setter\n    def url(self, v):\n        self._u = v\n\n";

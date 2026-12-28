@@ -1,7 +1,7 @@
 //! The identity of a function: every extractor and parser takes it from here, so that calls,
 //! endpoints and syntax trees of a function find each other.
 
-use std::cell::LazyCell;
+use std::{cell::LazyCell, ops::Range};
 
 use memchr::memmem;
 use tree_sitter::Node;
@@ -12,39 +12,52 @@ use crate::strings::hash_text;
 const HEADER: usize = 48;
 
 /// The hash of the text of `function`. If functions in other places of the file have the same
-/// text, the names around it are in the hash too, and with `is_numbered` also its number among
-/// those with the same names around them; without, these are one function.
-pub(crate) fn hash_in_file<'t>(function: Node<'t>, code: &'t str, is_numbered: bool) -> String {
-    let text = &code[function.byte_range()];
-    let mut twins = twins(function, text, code).peekable();
-    if twins.peek().is_none() {
-        return hash_text(text);
+/// text, a hash of the names around it follows, see [`models::Callable::has_text_of`].
+///
+/// Functions of equal text and names are one function, unless `region` gives the bytes around a
+/// function that has all of these: then each has its number there.
+pub(crate) fn hash_in_file(
+    function: Node,
+    code: &str,
+    region: Option<fn(Node) -> Range<usize>>,
+) -> String {
+    let hash = hash_text(&code[function.byte_range()]);
+    let mut others = twins(function, code, 0..code.len()).peekable();
+    if others.peek().is_none() {
+        return hash;
     }
     let names = names_around(function, code);
     let is_near = |twin: &Node| names_around(*twin, code) == names;
-    let number = if is_numbered {
-        let before = twins.take_while(|twin| twin.start_byte() < function.start_byte());
-        before.filter(is_near).count()
-    } else if twins.all(|twin| is_near(&twin)) {
-        return hash_text(text);
-    } else {
-        0
+    let number = match region {
+        Some(region) => {
+            let before = region(function).start..function.start_byte();
+            twins(function, code, before).filter(is_near).count()
+        }
+        None if others.all(|twin| is_near(&twin)) => return hash,
+        None => 0,
     };
-    hash_text(&format!("{}#{number}:{text}", names.join(".")))
+    let place = hash_text(&format!("{}#{number}", names.join(".")));
+    format!("{hash}-{place}")
 }
 
-/// The other functions of the file with the text of `function`, in its order.
-fn twins<'t>(function: Node<'t>, text: &'t str, code: &'t str) -> impl Iterator<Item = Node<'t>> {
-    let length = text.len();
+/// The other functions in the bytes `within` of the file that have the text of `function`.
+// ponytail: a search per function; index the functions of a file once if huge files get slow.
+fn twins<'t>(
+    function: Node<'t>,
+    code: &'t str,
+    within: Range<usize>,
+) -> impl Iterator<Item = Node<'t>> {
+    let text = &code.as_bytes()[function.byte_range()];
     let root = LazyCell::new(move || std::iter::successors(Some(function), Node::parent).last());
-    let (code, text) = (code.as_bytes(), text.as_bytes());
+    let (offset, within) = (within.start, &code.as_bytes()[within]);
     // The header is enough to rule out nearly all places.
-    let starts = memmem::find_iter(code, &text[..length.min(HEADER)]);
-    let others = starts
-        .filter(move |start| *start != function.start_byte() && code[*start..].starts_with(text));
+    let starts = memmem::find_iter(within, &text[..text.len().min(HEADER)]);
+    let starts = starts.filter(|start| within[*start..].starts_with(text));
+    let others = starts.map(move |start| offset + start);
+    let others = others.filter(move |start| *start != function.start_byte());
     others.filter_map(move |start| {
-        let found = (*root)?.descendant_for_byte_range(start, start + length)?;
-        let is_whole = found.byte_range().len() == length && found.kind() == function.kind();
+        let found = (*root)?.descendant_for_byte_range(start, start + text.len())?;
+        let is_whole = found.byte_range().len() == text.len() && found.kind() == function.kind();
         is_whole.then_some(found)
     })
 }
@@ -106,6 +119,7 @@ mod tests {
         let [a, b] = ["A", "B"].map(|name| format!("class {name} {{ {LOAD} }}\n"));
         let hashes = java(&format!("{a}{b}"));
         assert_ne!(hashes[0], hashes[1]);
+        assert!(hashes.iter().all(|hash| hash.starts_with(&hash_text(LOAD))));
         assert!(!hashes.contains(&hash_text(LOAD)));
         // Neither the order of the classes nor the lines before them count.
         let moved = java(&format!("// new\n\n{b}class C {{ }}\n{a}"));

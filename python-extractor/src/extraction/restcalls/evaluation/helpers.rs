@@ -181,10 +181,14 @@ impl<'a> Names<'a> {
     }
 }
 
-/// The only function `name` of `file`.
+/// The only function `name` of `file`, or the first one if all have the same text.
 fn own_function<'a>(file: &'a TypedFileRecord, name: &str) -> Option<Helper<'a>> {
     let mut functions = file.callables.iter().filter(|c| is_function(c, name));
-    let callable = functions.next().filter(|_| functions.next().is_none())?;
+    let callable = functions.next()?;
+    let mut others = functions.map(|other| &other.metadata);
+    if !others.all(|other| other.has_text_of(&callable.metadata)) {
+        return None;
+    }
     Some(Helper {
         file,
         class: None,

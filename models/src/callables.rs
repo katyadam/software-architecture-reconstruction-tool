@@ -78,6 +78,15 @@ pub struct Callable {
     pub file_path: String,
 }
 
+impl Callable {
+    /// Is `other` in the same file and has the same text? Such functions differ only in the end of
+    /// their hashes, after the `-`.
+    pub fn has_text_of(&self, other: &Self) -> bool {
+        self.file_path == other.file_path
+            && self.hash.split('-').next() == other.hash.split('-').next()
+    }
+}
+
 impl Display for Namespace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

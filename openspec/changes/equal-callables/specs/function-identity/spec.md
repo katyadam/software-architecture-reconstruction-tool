@@ -19,6 +19,10 @@ A Java or Python function SHALL be identified by the hash of its text if no othe
 - **WHEN** two anonymous classes in one Java method have the same method, and the variable `url` around them differs
 - **THEN** each call has the value of the variable around it
 
+#### Scenario: Equal implementations
+- **WHEN** both implementations of a Java interface in one file have the same `url()`, which returns `"http://beta/items"`, and `conf.url()` is requested on the interface
+- **THEN** the REST call target is `http://beta/items`
+
 #### Scenario: Second definition in Python
 - **WHEN** a Python function is defined with the same text in the `if` and the `else` branch
 - **THEN** both definitions are one function

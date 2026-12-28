@@ -211,6 +211,17 @@ fn equal_callers_of_two_classes() {
     );
 }
 
+/// Whichever of two equal implementations runs, the URL is the same.
+#[test]
+fn equal_implementations_of_an_interface() {
+    let code = r#"package p; interface Conf { String url(); }
+        class One implements Conf { public String url() { return "http://a/c"; } }
+        class Two implements Conf { public String url() { return "http://a/c"; } }
+        class Go { RestTemplate rest; Conf conf;
+            Object go() { return rest.getForObject(conf.url(), X.class); } }"#;
+    assert_eq!(targets(&[("svc/A.java", code)]), ["http://a/c"]);
+}
+
 /// The initialiser of a class in a method calls the helper of that class, not the one around it.
 #[test]
 fn initializer_of_a_local_class() {
