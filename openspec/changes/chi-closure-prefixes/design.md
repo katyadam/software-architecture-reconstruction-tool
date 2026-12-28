@@ -7,11 +7,13 @@
 - **A chained `Route` nests.** `Route` of chi and Fiber returns the new subrouter: `r.Route("/a", f).Route("/b", g)` serves `g` under `/a/b`. The old spec said `/b`.
 - **Spans, not text.** The call before a method in a chain starts at the same byte, so middleware arguments need no parsing.
 
+- **16 levels instead of 8.** A closure is a level of its own, so a helper behind closures reaches 8 soon. The number of steps per endpoint stays bounded.
+
 ## Known limits
 
 - Two methods of one name in one file: the resolver knows functions by bare name, so they keep the old way.
 - `r := chi.NewRouter()` inside a closure whose parameter is also `r`: read as the parameter, as for direct routes before.
-- The same group text assigned in two closures of one function: an assignment has no position, so no closure prefix.
+- `x := r.Group("/y")` inside a Fiber closure (chi has no such call): an assignment has no position, so `x` has `/y` but not the closure's prefix, as before.
 - `users(r.With(auth))`, `users(r.Group("/p"))`, function variables and functions that return the closure.
 - `r.With(auth).Get(..)`, `x := r.With(auth)` and `x := r.Route(..)` give no endpoint, as before.
 

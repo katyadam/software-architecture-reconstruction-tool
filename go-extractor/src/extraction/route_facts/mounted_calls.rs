@@ -7,7 +7,7 @@ use models::ir::ast::{Expr, Stmt};
 use models::ir::{language::Language, project::TypedFileRecord};
 use models::{ParsedCallStatement, RouteFact, Scope};
 
-use super::{call_scope, is_test, prefix_text};
+use super::{call_scope, is_test, prefix_text, span};
 use crate::extraction::{
     endpoint_frameworks::{closure_routers, receiver_and_method, receiver_router},
     message_edge_project::callers::Callers,
@@ -49,7 +49,7 @@ pub(super) fn facts<'a>(
             file_path: child.file_path.clone(),
             child_scope: Scope::Function(function.metadata.signature.clone()),
             child: returned?,
-            call: None,
+            call: Some(span(mounted)),
         };
         Some((at, fact))
     });

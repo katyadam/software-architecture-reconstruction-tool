@@ -6,7 +6,7 @@ use std::ops::Deref;
 use models::ir::project::TypedFileRecord;
 use models::{Namespace, ParsedCallStatement, ParsedCallable, RouteFact, Scope};
 
-use super::{call_scope, is_test, prefix_text};
+use super::{call_scope, is_test, prefix_text, span};
 use crate::extraction::{
     endpoint_frameworks::{
         ClosureRouter, ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES, closure_routers,
@@ -53,26 +53,27 @@ pub(super) fn facts<'a>(
     for (at, file) in files.iter().enumerate().filter(|(_, f)| !is_test(f)) {
         let closures = closure_routers(&file.call_statements, &file.imports);
         for call in &file.call_statements {
-            let (named, given) = function_value(file, &closures, call).unzip();
-            let named = named.as_ref().unwrap_or(call);
-            let span = (call.call_span.start_byte, call.call_span.end_byte);
-            for (child, function, index) in helpers.iter().filter(|h| runs(named, file, h, callers))
-            {
-                let (parent, prefix) = given.clone().unwrap_or_else(|| {
-                    let router = named.raw_arguments.get(*index).map_or("", |r| r.trim());
-                    let parent = scoped_router(&closures, span.0, router);
-                    (parent, NO_PREFIX.to_string())
-                });
-                let fact = RouteFact::AttachIn {
-                    scope: call_scope(&call.metadata),
-                    parent,
-                    prefix,
-                    file_path: child.file_path.clone(),
-                    child_scope: Scope::Function(function.metadata.signature.clone()),
-                    child: function.metadata.parameters[*index].name.clone(),
-                    call: given.is_none().then_some(span),
-                };
-                facts.push((at, fact));
+            let value = function_value(file, &closures, call);
+            let value = value.iter().map(|(named, given)| (named, Some(given)));
+            for (named, given) in value.chain([(call, None)]) {
+                let run = helpers.iter().filter(|h| runs(named, file, h, callers));
+                facts.extend(run.map(|(child, function, index)| {
+                    let (parent, prefix) = given.cloned().unwrap_or_else(|| {
+                        let router = call.raw_arguments.get(*index).map_or("", |r| r.trim());
+                        let parent = scoped_router(&closures, call.call_span.start_byte, router);
+                        (parent, NO_PREFIX.to_string())
+                    });
+                    let fact = RouteFact::AttachIn {
+                        scope: call_scope(&call.metadata),
+                        parent,
+                        prefix,
+                        file_path: child.file_path.clone(),
+                        child_scope: Scope::Function(function.metadata.signature.clone()),
+                        child: function.metadata.parameters[*index].name.clone(),
+                        call: given.is_none().then(|| span(call)),
+                    };
+                    (at, fact)
+                }));
             }
         }
     }
@@ -95,9 +96,15 @@ fn function_value(
     let mut named = name.chars().all(in_name).then(|| call.clone())?;
     named.metadata.function_name = name.to_string();
     named.metadata.arguments.truncate(1);
-    let parent = receiver_router(closures, &file.call_statements, call, receiver);
-    let prefix = prefix_text(file, &call_scope(&call.metadata), prefix.trim())?;
-    Some((named, (parent, prefix)))
+    let given = match prefix_text(file, &call_scope(&call.metadata), prefix.trim()) {
+        Some(known) => (
+            receiver_router(closures, &file.call_statements, call, receiver),
+            known,
+        ),
+        // The routes keep their own path: the text is no router.
+        None => (prefix.to_string(), NO_PREFIX.to_string()),
+    };
+    Some((named, given))
 }
 
 /// Whether `call` of `file` runs the function of the helper.

@@ -2,7 +2,7 @@
 
 ## Why
 
-Routes in a chi closure lose the prefix of the closure when the closure hands its router on (#69): a helper `r.Route("/p", func(r chi.Router) { users(r) })`, a function in place of the closure `r.Route("/p", users)`, `r.With(auth).Route(..)`, a chained `r.Route(..).Route(..)` and a group assigned inside a closure. A helper that two packages have under one name gets the prefixes of both.
+Routes in a chi closure lose the prefix of the closure when the closure hands its router on (#69): a helper `r.Route("/p", func(r chi.Router) { users(r) })`, a function in place of the closure `r.Route("/p", users)` and, behind an outer prefix, `r.With(auth).Route(..)` and a chained `r.Route(..).Route(..)`. A helper that two packages have under one name gets the prefixes of both.
 
 ## What Changes
 

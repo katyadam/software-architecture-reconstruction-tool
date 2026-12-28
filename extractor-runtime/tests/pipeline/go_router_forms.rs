@@ -251,17 +251,31 @@ fn receivers_of_a_closure() {
 }
 
 #[test]
-fn group_variable_in_a_closure() {
-    let closure = |prefix: &str, name: &str| {
-        format!(
-            "r.Route(\"{prefix}\", func(r chi.Router) {{ {name} := r.Group(\"/y\"); users({name}) }})"
-        )
-    };
-    let one = chi_main(&closure("/a", "x"));
-    // Which of the two groups is `x` is not known.
-    let two = chi_main(&format!("{}\n\t{}", closure("/a", "x"), closure("/b", "z")));
+fn passed_routers_of_other_forms() {
+    let mounted = "func sub(r chi.Router) http.Handler {\n\tr.Get(\"/u\", h)\n\treturn r\n}";
+    let named_group = "type H struct{}\nfunc (x *H) Group(r chi.Router) { r.Get(\"/u\", h) }";
+    let in_group = "x := &H{}\n\tr.Route(\"/p\", func(r chi.Router) { x.Group(r) })";
+    let unknown = "r.Route(\"/p\", users)\n\tr.Route(cfg.Base, users)";
+    let nested =
+        |path: &str, inner: &str| format!("r.Route(\"{path}\", func(r chi.Router) {{ {inner} }})");
+    let group = |inner: &str| format!("r.Group(func(r chi.Router) {{ {inner} }})");
+    let deep = nested(
+        "/b",
+        &nested("/c", &group(&nested("/d", "r.Get(\"/u\", h)"))),
+    );
+    let deep = format!("func users(r chi.Router) {{\n\t{deep}\n}}");
+    let setup = nested("/v", &nested("/a", &group("users(r)")));
+    let setup = format!(
+        "func setup(r chi.Router) {{\n\t{setup}\n}}\n{}",
+        chi_main("setup(r)")
+    );
     check(&[
-        (&[&one, USERS], &["GET /a/y/u"]),
-        (&[&two, USERS], &["GET /y/u"]),
+        (
+            &[&chi_main("r.Mount(\"/p\", sub(chi.NewRouter()))"), mounted],
+            &["GET /p/u"],
+        ),
+        (&[&chi_main(in_group), named_group], &["GET /p/u"]),
+        (&[&chi_main(unknown), USERS], &["GET /p/u", "GET /u"]),
+        (&[&setup, &deep], &["GET /v/a/b/c/d/u"]),
     ]);
 }

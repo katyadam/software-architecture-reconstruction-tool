@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Go closure routers produce prefixes
-The system SHALL extract a route registered on the parameter of a function literal passed to `.Route(prefix, closure)` or `.Group(closure)`, when the parameter's type comes from a known router package. The route SHALL be served under the outer router's prefixes, then every enclosing closure's prefix, outermost first. A `.Group` closure SHALL add no prefix. A middleware call (`r.With(auth)`) SHALL stand for its receiver, and a chained call on `.Route(prefix, closure)` SHALL be made on the router of that closure. A group assigned inside a closure SHALL be served under the closure's prefix, if the function has the same group text in no other closure. A parameter SHALL shadow a same-named outer router. A prefix that cannot be resolved SHALL leave the declared route unchanged.
+The system SHALL extract a route registered on the parameter of a function literal passed to `.Route(prefix, closure)` or `.Group(closure)`, when the parameter's type comes from a known router package. The route SHALL be served under the outer router's prefixes, then every enclosing closure's prefix, outermost first. A `.Group` closure SHALL add no prefix. A middleware call (`r.With(auth)`) SHALL stand for its receiver, and a chained call on `.Route(prefix, closure)` SHALL be made on the router of that closure. A parameter SHALL shadow a same-named outer router. A prefix that cannot be resolved SHALL leave the declared route unchanged.
 
 #### Scenario: Closure shadows the outer router
 - **WHEN** a Go function has `r := chi.NewRouter()` and `r.Route("/p", func(r chi.Router) { r.Get("/x", h) })`
@@ -54,10 +54,6 @@ The system SHALL extract a route registered on the parameter of a function liter
 #### Scenario: Middleware before a closure
 - **WHEN** a Go function has `r.Route("/a", func(r chi.Router) { r.With(auth).Route("/p", func(r chi.Router) { r.Get("/x", h) }) })`
 - **THEN** the endpoint URI is `/a/p/x`
-
-#### Scenario: Group assigned inside a closure
-- **WHEN** a Go function has `r.Route("/a", func(r fiber.Router) { x := r.Group("/y"); x.Get("/x", h) })`
-- **THEN** the endpoint URI is `/a/y/x`
 
 ## ADDED Requirements
 

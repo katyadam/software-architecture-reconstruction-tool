@@ -15,7 +15,7 @@ use models::{
 };
 
 /// Max call/attach chain followed per endpoint.
-const MAX_DEPTH: usize = 8;
+const MAX_DEPTH: usize = 16;
 /// Max chains kept per router; non-literal prefixes do not collapse before pass 3.
 // ponytail: smallest chains kept, wider routers lose mounts; raise if a real project hits the warning.
 const MAX_CHAINS: usize = 256;

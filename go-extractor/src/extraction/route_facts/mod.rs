@@ -4,11 +4,9 @@ mod passed_routers;
 use std::{cell::LazyCell, path::Path};
 
 use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
-use models::{AssignmentKey, CallStatement, RouteFact, Scope};
+use models::{AssignmentKey, CallStatement, ParsedCallStatement, RouteFact, Scope};
 
-use super::endpoint_frameworks::{
-    ClosureRouter, closure_routers, receiver_and_method, receiver_router, scoped_router,
-};
+use super::endpoint_frameworks::{closure_routers, receiver_and_method, receiver_router};
 use super::message_edge_project::callers::Callers;
 use super::shared::PACKAGE_MEMBER;
 
@@ -22,7 +20,14 @@ pub(super) fn resolve(files: &mut [TypedFileRecord]) {
     let read = |path: &Path| std::fs::read_to_string(path).ok();
     let callers = LazyCell::new(|| Callers::new(files, &project, read));
     let mut facts = mounted_calls::facts(files, &callers);
-    facts.extend(passed_routers::facts(files, &callers));
+    // `r.Mount("/shop", Routes(chi.NewRouter()))`: what the call passes is not served itself.
+    let key = |(at, fact): &(usize, RouteFact)| match fact {
+        RouteFact::AttachIn { child, call, .. } => Some((*at, child.clone(), *call)),
+        _ => None,
+    };
+    let mounted: Vec<_> = facts.iter().map(key).collect();
+    let passed = passed_routers::facts(files, &callers).into_iter();
+    facts.extend(passed.filter(|fact| !mounted.contains(&key(fact))));
     for (at, fact) in facts {
         files[at].route_facts.push(fact);
     }
@@ -30,7 +35,6 @@ pub(super) fn resolve(files: &mut [TypedFileRecord]) {
 
 /// Router composition facts for Go: groups, gorilla subrouters, mounts, closure routers.
 pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
-    let closures = closure_routers(&file.call_statements, &file.imports);
     let assigned = file.assignments.iter().filter_map(|(key, a)| {
         let value = a.value.trim();
         ASSIGNED.iter().find_map(|(method, suffix)| {
@@ -51,10 +55,10 @@ pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
                 &key.scope
             };
             let child = key.variable_name.trim_start_matches(PACKAGE_MEMBER);
-            let parent = &group_parent(file, &closures, &key.scope, (parent, method, prefix));
             attach(file, scope, parent, child, prefix)
         })
     });
+    let closures = closure_routers(&file.call_statements, &file.imports);
     let closed = closures.iter().filter_map(|closure| {
         let calls = &file.call_statements;
         let parent = receiver_router(&closures, calls, closure.call, closure.receiver);
@@ -83,23 +87,9 @@ pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
     assigned.chain(closed).chain(mounted).collect()
 }
 
-/// The router `parent` of a group: that of the closure with the call, if there is only one.
-/// An assignment does not tell in which of two closures it is.
-fn group_parent(
-    file: &TypedFileRecord,
-    closures: &[ClosureRouter],
-    scope: &Scope,
-    (parent, method, prefix): (&str, &str, &str),
-) -> String {
-    let calls = file.call_statements.iter().filter(|call| {
-        receiver_and_method(call) == Some((parent, method))
-            && call.raw_arguments.first().map(|a| a.trim()) == Some(prefix.trim())
-            && call_scope(&call.metadata) == *scope
-    });
-    let routers = calls.map(|c| scoped_router(closures, c.call_span.start_byte, parent));
-    let mut routers: Vec<String> = routers.collect();
-    routers.dedup();
-    <[String; 1]>::try_from(routers).map_or_else(|_| parent.to_string(), |[only]| only)
+/// First and last byte of a call.
+fn span(call: &ParsedCallStatement) -> (u32, u32) {
+    (call.call_span.start_byte, call.call_span.end_byte)
 }
 
 fn is_test(file: &TypedFileRecord) -> bool {
