@@ -6,7 +6,7 @@ use models::{
 };
 use statix::objects::{MadeObject, Object};
 
-/// The objects without what their makers give them, if files among these, those of the makers, are of
+/// The objects without what their makers give them, if one of these files, those of the makers, is of
 /// another service than the element.
 pub(crate) type Blank<'b> = &'b dyn Fn(&[Files]) -> Option<Vec<Object>>;
 

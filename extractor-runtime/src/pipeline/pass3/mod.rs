@@ -125,16 +125,14 @@ fn assemble(
         .filter(|c| c.name != MODULE_CALLABLE_NAME || used.contains(c.hash.as_str()))
         .cloned()
         .collect();
+    let statements = files.iter().flat_map(|f| &f.call_statements);
     EvaluatedIR {
         entities: files.iter().flat_map(|f| f.entities.clone()).collect(),
         endpoints,
         restcalls,
         message_edges,
         callables,
-        call_statements: files
-            .iter()
-            .flat_map(|f| f.call_statements.iter().map(|c| c.metadata.clone()))
-            .collect(),
+        call_statements: statements.map(|c| c.metadata.clone()).collect(),
         resolved_call_edges: vec![],
         config_routes: vec![],
         pulled_hosts: vec![],

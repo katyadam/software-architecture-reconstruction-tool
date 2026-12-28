@@ -20,7 +20,6 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
         .collect();
     let mut imported_by: HashMap<String, Vec<String>> = HashMap::new();
     let mut reached_by: HashMap<String, Vec<String>> = HashMap::new();
-    let mut used_at_home = HashSet::new();
     let all = import_graph(&project.files.iter().collect::<Vec<_>>());
     for sd in services {
         // Other services' files are neither taken nor followed, and their copies of a
@@ -39,26 +38,25 @@ pub fn attribute(project: &ProjectIR, services: &[ServiceDescription]) -> Attrib
         let graph = import_graph(&visible);
         let seeds = || own.iter().copied().filter(|f| !is_test(f, sd));
         let add = |file: &str, users: &mut HashMap<String, Vec<String>>| {
-            if own.contains(file) {
-                return;
-            }
             let users = users.entry(file.to_string()).or_default();
             if !users.contains(&sd.name) {
                 users.push(sd.name.clone());
             }
         };
-        let used = imported_by_others(seeds(), &graph);
-        used_at_home.extend(used.filter(|to| own.contains(to.as_str())).cloned());
-        for file in reached(seeds(), &graph) {
+        let is_foreign = |file: &&str| !own.contains(file);
+        for file in reached(seeds(), &graph).into_iter().filter(is_foreign) {
             add(file, &mut imported_by);
         }
-        for file in reached(seeds(), &all) {
+        let of_home = imported_by_others(seeds(), &graph).filter(|file| own.contains(file));
+        for file in reached(seeds(), &all)
+            .into_iter()
+            .filter(is_foreign)
+            .chain(of_home)
+        {
             add(file, &mut reached_by);
         }
     }
-    Attribution::new(imported_by)
-        .with_reached(reached_by)
-        .with_used_at_home(used_at_home)
+    Attribution::new(imported_by).with_reached(reached_by)
 }
 
 /// A test file of `sd`: what only tests import is no part of the service.
@@ -94,11 +92,9 @@ fn import_graph(files: &[&TypedFileRecord]) -> HashMap<String, Vec<String>> {
 fn imported_by_others<'g>(
     files: impl Iterator<Item = &'g str>,
     graph: &'g HashMap<String, Vec<String>>,
-) -> impl Iterator<Item = &'g String> {
-    files.flat_map(|from| {
-        let imported = graph.get(from).into_iter().flatten();
-        imported.filter(move |to| *to != from)
-    })
+) -> impl Iterator<Item = &'g str> {
+    let imports = files.filter_map(|from| Some((from, graph.get(from)?)));
+    imports.flat_map(|(from, to)| to.iter().map(String::as_str).filter(move |to| *to != from))
 }
 
 /// Files reached from `seeds`, without the seeds.

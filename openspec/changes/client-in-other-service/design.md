@@ -7,7 +7,7 @@
 1. The value is given: without the arguments of the constructor calls the result would be another one, or a caller passes it to the function.
 2. The address is known: the host of a request, or the destination of a message.
 3. `alpha` does not own or import all files that give the value. Otherwise `alpha` can run them itself.
-4. The files among them that have an owner are all of `omega`. If none has one, `omega` is the only service that imports them all.
+4. At least one of them is of `omega` and none of a third service. `omega` imports those that no service has.
 5. `omega` imports the file of the call, tests aside.
 
 It counts no longer for `alpha` if `alpha` also makes an object with a known value, or if no other file of `alpha` imports the file of the call and `alpha` makes no object at all. Otherwise it stays for both: what `alpha` runs is not known.
@@ -26,6 +26,7 @@ It counts no longer for `alpha` if `alpha` also makes an object with a known val
 ## Limits
 
 - Values from files of two services, like a factory of `alpha` that `omega` calls, stay with `alpha`.
+- Values that only a file of no service gives, like a shared factory with a constant address, stay with `alpha`.
 - Constants of a subclass in `omega` stay with `alpha`.
 - If each service imports the other, `alpha` keeps the edge.
 - A parameter without a known caller in `alpha` still links `alpha` to each service with the path.

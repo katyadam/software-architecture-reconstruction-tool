@@ -159,15 +159,14 @@ impl<'a> Evaluations<'a> {
         (file, hash): (&'a TypedFileRecord, &str),
         makers: &[Files],
     ) -> Option<Vec<Object>> {
-        let owner = |path: &str| assign_service(path, self.services).map(|service| &service.name);
-        let home = owner(&file.file_path)?;
-        if makers
-            .iter()
-            .flatten()
-            .all(|path| owner(path) == Some(home))
-        {
+        let mut makers = makers.iter().flatten();
+        let home = &file.file_path;
+        if self.services.is_empty() || makers.clone().all(|path| path == home) {
             return None;
         }
+        let owner = |path: &str| assign_service(path, self.services).map(|service| &service.name);
+        let home = owner(home)?;
+        makers.find(|path| owner(path).is_some_and(|other| other != home))?;
         let objects = self.objects_of(file, &[hash], false, true).remove(hash);
         let objects = objects.into_iter().flatten().map(|(object, _)| object);
         Some(objects.chain([Object::new()]).collect())

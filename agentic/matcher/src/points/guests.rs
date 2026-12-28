@@ -18,29 +18,19 @@ pub(super) struct Guests<'o> {
     is_moved: bool,
 }
 
-impl Guests<'_> {
-    /// `ids`, the services of the file of the element, with the guests.
-    fn join(&self, mut ids: Vec<ServiceId>) -> Vec<ServiceId> {
-        // A message can count for the file of a caller.
-        if !ids.iter().any(|id| id.0 == self.home) {
-            return ids;
-        }
-        ids.retain(|id| !self.is_moved || id.0 != self.home);
-        ids.extend(self.names.iter().map(|name| ServiceId(name.to_string())));
-        ids
-    }
-}
-
 /// `ids`, the services of the file of the element `at`, with its guests if its address is known.
 pub(super) fn join(
     guests: &HashMap<usize, Guests>,
-    (at, ids): (usize, Vec<ServiceId>),
+    (at, mut ids): (usize, Vec<ServiceId>),
     is_known: impl Fn() -> bool,
 ) -> Vec<ServiceId> {
-    match guests.get(&at).filter(|_| is_known()) {
-        Some(guests) => guests.join(ids),
-        None => ids,
+    // A message can count for the file of a caller.
+    let is_at_home = |guests: &&Guests| ids.iter().any(|id| id.0 == guests.home) && is_known();
+    if let Some(guests) = guests.get(&at).filter(is_at_home) {
+        ids.retain(|id| !guests.is_moved || id.0 != guests.home);
+        ids.extend(guests.names.iter().map(|name| ServiceId(name.to_string())));
     }
+    ids
 }
 
 pub(super) fn has_known_host(target: &str) -> bool {
@@ -58,7 +48,7 @@ pub(super) fn guests<'o>(sites: &[Site], owners: &Owners<'o>) -> HashMap<usize, 
         let home = home.name.as_str();
         let is_run = |files: &Files| files.is_empty() || reaches(files, home, owners);
         let mut known = site.results.iter().flatten();
-        let is_unused = !owners.attribution.is_used_at_home(&site.file)
+        let is_unused = !owners.attribution.imports(home, &site.file)
             && !known.any(|origin| !origin.files.is_empty() && is_run(&origin.files));
         for (at, origins) in site.results.iter().enumerate() {
             let given = origins.iter().filter(|origin| origin.is_given);
@@ -81,24 +71,15 @@ pub(super) fn guests<'o>(sites: &[Site], owners: &Owners<'o>) -> HashMap<usize, 
     found
 }
 
-/// The one service that runs `file` of `home` with what `files` give: no file of another service
-/// is among them, and `home` does not run them all.
+/// The service that runs `file` of `home` with what `files` give: all of them that a service has are
+/// its own, and `home` does not run them.
 fn guest<'o>(files: &Files, (home, file): (&str, &str), owners: &Owners<'o>) -> Option<&'o str> {
-    if files.is_empty() || reaches(files, home, owners) {
-        return None;
-    }
-    let services = owners.services;
-    let makers = files.iter().filter_map(|f| assign_service(f, services));
-    let makers: BTreeSet<_> = makers.map(|service| service.name.as_str()).collect();
-    let is_guest = |name: &&str| {
-        makers.iter().all(|maker| maker == name)
-            && reaches(files, name, owners)
-            && owners.attribution.reaches(name, file, services)
-    };
-    let names = services.iter().map(|service| service.name.as_str());
-    let guests: BTreeSet<_> = names.filter(is_guest).collect();
-    match guests.len() {
-        1 => guests.into_iter().next(),
-        _ => None,
-    }
+    let makers = files.iter();
+    let mut makers = makers.filter_map(|path| assign_service(path, owners.services));
+    let guest = makers.next()?.name.as_str();
+    let is_guest = makers.all(|maker| maker.name == guest)
+        && reaches(files, guest, owners)
+        && owners.attribution.reaches(guest, file, owners.services)
+        && !reaches(files, home, owners);
+    is_guest.then_some(guest)
 }
