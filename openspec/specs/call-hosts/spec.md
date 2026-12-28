@@ -88,7 +88,7 @@ A REST call whose host is missing, partly unknown, no lower-case DNS name, an IP
 - **THEN** the target is `http://{env}.example.com/items`, and every other service that serves `/items` is linked
 
 #### Scenario: Host in Go code
-- **WHEN** Go code calls `http://env.example.com/items` or `http://beta.addr/items`, which can stem from the variables `env` and `beta.addr`
+- **WHEN** Go code calls `http://env.example.com/items` or `http://beta.addr/items`, where `env` is a variable and `beta.addr` a field without a value
 - **THEN** neither the public name nor `<host>.<namespace>` decides, and every other service that serves `/items` is linked
 
 ### Requirement: A version is no evidence for an unknown host
