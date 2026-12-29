@@ -110,7 +110,7 @@ pub(crate) fn module_properties(
             files,
             shared,
             uses,
-            inherits: inherits(&modules[i], &modules),
+            inherits: inherits(&modules[i].root, &modules),
         });
     }
     out

@@ -24,20 +24,20 @@ pub struct Module {
     pub shares: bool,
 }
 
-/// Whether a build file around `m` gives it dependencies on project modules, or is one itself.
-pub fn inherits(m: &Module, modules: &[Module]) -> bool {
+/// Whether a build around the one in `root` gives it dependencies on project modules, or is one
+/// itself: `project(':')`. A Maven and a Gradle build can share a directory.
+pub fn inherits(root: &str, modules: &[Module]) -> bool {
     let is_project = |dep: &String| modules.iter().any(|m| m.name == *dep);
-    let is_around = |o: &&Module| o.root != m.root && Path::new(&m.root).starts_with(&o.root);
-    let gives = |o: &Module| o.dependencies.iter().any(is_project) || inherits(o, modules);
-    let mut around = modules.iter().filter(is_around);
-    around.any(|o| m.uses_root() || o.shares || m.parent.as_ref() == Some(&o.name) && gives(o))
-}
-
-impl Module {
-    /// `project(':')`
-    fn uses_root(&self) -> bool {
-        self.dependencies.iter().any(String::is_empty)
-    }
+    let gives = |o: &Module| o.dependencies.iter().any(is_project) || inherits(&o.root, modules);
+    let is_around = |o: &&Module| o.root != root && Path::new(root).starts_with(&o.root);
+    let inherits_from = |o: &Module| {
+        o.shares
+            || modules.iter().filter(|m| m.root == root).any(|m| {
+                m.dependencies.iter().any(String::is_empty)
+                    || m.parent.as_ref() == Some(&o.name) && gives(o)
+            })
+    };
+    modules.iter().filter(is_around).any(inherits_from)
 }
 
 /// A module for a build file, `None` for other files.
@@ -108,13 +108,10 @@ fn maven_dependencies(text: &str) -> Vec<String> {
 
 /// Whether a block for all modules under this one names a project module.
 fn shares(text: &str) -> bool {
-    let blocks = ["subprojects", "allprojects"].into_iter();
-    let mut blocks = blocks.flat_map(|name| text.split(name).skip(1));
-    blocks.any(|rest| {
-        let body = rest.trim_start().strip_prefix('{');
-        let body = body.and_then(|body| body.get(..closing(body)?));
-        body.is_some_and(|body| !gradle_dependencies(body).is_empty())
-    })
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    let re = regex(&RE, r"\b(?:sub|all)projects\s*\{");
+    let mut blocks = re.into_iter().flat_map(|re| re.split(text).skip(1));
+    blocks.any(|rest| !gradle_dependencies(&rest[..closing(rest).unwrap_or(0)]).is_empty())
 }
 
 /// `project(':a:b')` and `project(path: ':b')`, by last path segment, empty for the root.
@@ -165,7 +162,7 @@ mod tests {
             let module = |dir: &str, text: &str| module(&format!("p/{dir}/{file}"), text);
             let modules = [around, module("common", ""), module("app", inner)];
             let modules: Vec<Module> = modules.into_iter().flatten().collect();
-            super::inherits(&modules[2], &modules)
+            super::inherits("p/app", &modules)
         };
         let gradle = |root: &str, inner: &str| inherits(root, inner, "build.gradle");
         let block = "subprojects {\n dependencies { api project(':common') }\n}";
