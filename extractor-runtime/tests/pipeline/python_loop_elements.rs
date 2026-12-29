@@ -81,6 +81,13 @@ fn lists_longer_than_the_generated_uris() {
     assert_eq!(known(&body), [""; 0]);
 }
 
+/// Its own elements are read in the loop that gives them values.
+#[test]
+fn elements_in_the_list_itself() {
+    let body = "s = x\n    for u in [s['a'], x['b'], 'http://b']:\n        s['a'] + u\n        GET(u + '/x')\n    for s in [s['url'], s['n']]:\n        GET(s['url'] + '/x')";
+    assert_eq!(known(body), ["http://b/x"]);
+}
+
 #[test]
 fn topics() {
     let code = "P = KafkaProducer()\n\ndef go(v):\n    for n, t in {'o': 'orders', 'p': 'payments'}.items():\n        P.send(t, v)\n";

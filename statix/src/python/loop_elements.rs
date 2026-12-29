@@ -32,7 +32,7 @@ pub(super) fn element_values(node: Node, source: &str) -> BTreeMap<String, Expr>
             if let Some(key) = part.child_by_field_name("subscript") {
                 value = entry(value, text(key), source)?;
             }
-            parse_expr(value, source).ok().filter(|_| is_text(&value))
+            is_text(&value).then(|| parse_expr(value, source).ok())?
         };
         let vals = Vec::from_iter(rows.iter().map(|row| value(row).unwrap_or_default()));
         let is_alone = reads.iter().all(|(other, apart)| *apart || is_same(*other));
