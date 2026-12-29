@@ -3,7 +3,7 @@
 ## Decisions
 
 - **Elements are values of names.** The parser already gives the target of a loop over literals all their texts. It now also binds the targets of a pattern and, under a name of its own, `s["url"]`. The evaluator, the callers and the messages need no change.
-- **One value of an element.** All values of a name are possible at the call, so two names would give each host each path. If the loop reads two of them where they can meet, neither has a value, as before. A value that only names what is set (`out[name] = ..`) or is an argument of `print` does not count.
+- **One value of an element.** All values of a name are possible at the call, so two names would give each host each path. If the loop reads two of them where they can meet, neither has a value, as before. A value that only names what is set (`out[name] = ..`) does not count.
 - **No run is left out.** A comparison or condition on an element can skip some of them: no values.
 - **Changes.** An element that the loop, another loop over the same variable or another name of it can change has no values. So has a list that code changes, as before.
 - **Unknown elements.** One without the key, with `**more` behind it or with a value that is no text stays unknown; the others count.
@@ -25,11 +25,15 @@ Java and Go are unchanged.
 
 ## Known limits
 
-- Two values of one element in a loop: `s["host"] + s["path"]`, also `log(name)` beside the call or `send(topic, value)`.
+- Two values of one element in a loop: `s["host"] + s["path"]`, also `print(name)` beside the call or `send(topic, value)`.
 - A helper that gets the element, `check(s)`, is unchanged: `alive.py` of empaia.
 - `s.get("url")`, `p[1]`, keys of a dictionary, `enumerate`, `zip`, dataclasses.
 - Values from constants, settings or the environment, a list of another file, in an attribute or built with `append`.
 - `send(s["topic"])` without a variable in between.
+
+- A condition on a variable made of the value, `u = s["url"]; if u != x`, is not seen, as in a loop over texts. One on the answer, `if get(s["url"]).ok`, counts as one on the element: no values.
+- Another loop that hands the element to a function, `fill(s)`, is not seen to change it.
+- Entries of a dictionary before one whose key is no text are unknown.
 
 ## Placement
 
