@@ -9,7 +9,7 @@ use super::loop_values::{assigned, is_text};
 use super::parser::{bound_names, parse_expr};
 use crate::{strings::unquote, util::named_operands};
 
-/// The variable that holds the value of `s["url"]`, the same for both quotes.
+/// The variable that holds the value of `s["url"]`; the hole of an f-string has it by its source.
 pub fn element_name(part: &str) -> String {
     part.replace(|c: char| !c.is_alphanumeric() && c != '_', "__")
 }
@@ -18,9 +18,8 @@ pub fn element_name(part: &str) -> String {
 /// source. Which are of one element is not kept: if the loop can combine two, they have none.
 pub(super) fn element_values(node: Node, source: &str) -> BTreeMap<String, Expr> {
     let text = |node: Node| &source[node.byte_range()];
-    let (rows, reads) = rows(node, source)
-        .zip(reads(node, source))
-        .unwrap_or_default();
+    let known = rows(node, source).and_then(|rows| Some((rows, reads(node, source)?)));
+    let (rows, reads) = known.unwrap_or_default();
     let mut found = BTreeMap::new();
     for (part, _) in &reads {
         let is_same = |other: Node| element_name(text(other)) == element_name(text(*part));
@@ -66,8 +65,9 @@ fn rows<'t>(node: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t>>>> {
     let field = |name| call.and_then(|call| call.child_by_field_name(name));
     let method = field("attribute").map_or("", |name| &source[name.byte_range()]);
     let mut list = field("object").unwrap_or(right);
-    if list.kind() == "identifier" {
-        list = assigned(list, source).filter(|_| !changes_elements(list, source))?;
+    let name = list;
+    if name.kind() == "identifier" {
+        list = assigned(list, source)?;
     }
     let is_single = node.child_by_field_name("left")?.kind() == "identifier";
     let is_read = match list.kind() {
@@ -90,7 +90,8 @@ fn rows<'t>(node: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t>>>> {
     };
     let elements = named_operands(list);
     // Generated URIs end there too: a longer list has no values, not only its first ones.
-    (is_read && elements.len() <= 256).then(|| elements.into_iter().map(row).collect())
+    let is_read = is_read && elements.len() <= 256 && !changes_elements(name, source);
+    is_read.then(|| elements.into_iter().map(row).collect())
 }
 
 /// The value at the literal `key` of a dictionary: the last one counts, and `**more` can have it.

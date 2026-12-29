@@ -31,7 +31,6 @@ pub(super) fn loop_targets(
     }
     for (part, value) in elements {
         targets.push(bind(element_name(&part), value.clone(), scope_vars));
-        // By its source for the holes of an f-string.
         targets.push(bind(part, value, scope_vars));
     }
     targets
