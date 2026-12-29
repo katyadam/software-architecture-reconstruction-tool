@@ -91,6 +91,14 @@ A REST call whose host is missing, partly unknown, no lower-case DNS name, an IP
 - **WHEN** Go code calls `http://env.example.com/items` or `http://beta.addr/items`, where `env` is a variable and `beta.addr` a field without a value
 - **THEN** neither the public name nor `<host>.<namespace>` decides, and every other service that serves `/items` is linked
 
+#### Scenario: Service of a cluster name in Go code
+- **WHEN** Go code calls `"http://" + beta + ".shop.svc/items"`, where `beta` is a parameter, and no string literal of the Go code starts with the label `beta`
+- **THEN** the target is `http://{beta}.shop.svc/items`, and every other service that serves `/items` is linked
+
+#### Scenario: Literal service in Go code
+- **WHEN** Go code calls `fmt.Sprintf("http://beta.%s.svc/items", env)`, where `env` has no value, and another variable is called `beta`
+- **THEN** only `beta` is linked
+
 ### Requirement: A version is no evidence for an unknown host
 A REST call whose host does not limit it to a service SHALL be matched by its path to an endpoint only if they share more than version segments. A version segment SHALL be `v` or `V`, a digit, and then only digits and dots. The known text of a segment with a hole SHALL count if it agrees and a version is shared too. The fuzzy fallback of `cli` SHALL NOT run for a call that a path match refused for this reason; for other calls it is unchanged. A call whose host limits it to a service SHALL be matched as before. `cli` and `agentic-cli` SHALL use the same rule.
 
