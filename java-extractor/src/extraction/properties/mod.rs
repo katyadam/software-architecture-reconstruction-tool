@@ -62,9 +62,7 @@ pub fn scopes_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> P
         if !m.properties.is_empty() || !configured.iter().any(is_inside) {
             m.properties.extend(added);
         }
-        if !m.properties.is_empty() {
-            out.add(&m.root, m.properties);
-        }
+        out.add(&m.root, m.properties);
     }
     out
 }
@@ -208,6 +206,33 @@ mod tests {
         assert_eq!(s.resolve("p/order/src/main/java/A.java", "${k}"), "own");
         assert_eq!(s.resolve("p/common/src/main/java/C.java", "${k}"), "shared");
         assert_eq!(s.resolve("p/stock/src/main/java/S.java", "${t}"), "t");
+    }
+
+    #[test]
+    fn module_inside_another() {
+        let files = HashMap::from([
+            ("p/pom.xml".to_string(), pom("root", &[])),
+            (
+                "p/src/main/resources/application.yml".to_string(),
+                "k: root".to_string(),
+            ),
+            ("p/a/pom.xml".to_string(), pom("a", &[])),
+            ("p/uses/pom.xml".to_string(), pom("uses", &["root"])),
+            ("p/uses/build.gradle".to_string(), String::new()),
+        ]);
+        let paths: Vec<String> = files.keys().cloned().collect();
+        let s = scopes_with(&paths, |p| files.get(p).cloned());
+        for (dir, has_own) in [
+            ("a", false),
+            ("a/sub", false),
+            ("sub", true),
+            ("uses", true),
+        ] {
+            let file = format!("p/{dir}/A.java");
+            assert_eq!(s.resolve(&file, "${k}"), "root");
+            let own = s.own_scope(&file).is_some_and(|own| own.contains_key("k"));
+            assert_eq!(own, has_own, "{dir}");
+        }
     }
 
     #[test]
