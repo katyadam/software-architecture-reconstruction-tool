@@ -8,15 +8,20 @@ use tree_sitter::Node;
 use super::{
     block_scopes::{declared, is_scope},
     shared::{node_text, operands, walk_named},
+    unknown_bases::url_words,
 };
 
 /// Key of the package variables: a Go type always has a name.
 pub(super) const PACKAGE_VARIABLES: &str = "";
 
 /// Struct name -> field -> source text of its type, and the same for the package
-/// variables, whose type may only show in the initializer, under [`PACKAGE_VARIABLES`].
+/// variables, whose type may only show in the initializer, under [`PACKAGE_VARIABLES`]. With the
+/// words of URLs.
 pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
-    let mut types = DeclaredTypes::default();
+    let mut types = DeclaredTypes {
+        url_words: url_words(root, code),
+        ..DeclaredTypes::default()
+    };
     for declaration in root.named_children(&mut root.walk()) {
         let children: Vec<Node> = declaration
             .named_children(&mut declaration.walk())

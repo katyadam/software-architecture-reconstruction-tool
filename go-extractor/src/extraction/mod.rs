@@ -29,6 +29,7 @@ pub mod route_facts;
 mod shared;
 mod source_form;
 mod struct_types;
+mod unknown_bases;
 pub(crate) mod vendored_modules;
 
 use std::{
@@ -206,9 +207,10 @@ pub fn identify_project_restcalls(files: &mut [TypedFileRecord]) {
     project::identify_restcalls(files);
 }
 
-/// Tells literal hosts from those with a name without a value.
-pub fn mark_literal_hosts(files: &mut [TypedFileRecord]) {
+/// Tells literal hosts and bases of URLs from those with a name without a value.
+pub fn mark_unknown_hosts(files: &mut [TypedFileRecord]) {
     literal_hosts::mark(files, |path| std::fs::read_to_string(path).ok());
+    unknown_bases::mark(files);
 }
 
 pub fn resolve_project_message_edges(files: &mut [TypedFileRecord]) {

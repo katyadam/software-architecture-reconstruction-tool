@@ -132,6 +132,7 @@
 - Go: after `if`, `switch`, `select`, a loop or a function literal a variable has the values of all branches that lead there, not only the last one, and none of a branch that returned, panicked or exited (#270)
 - Go: a host that stands in the code as literal text limits a call as in Java and Python: `api.example.com` is no service, `beta.shop` only `beta`; the results show such a host with a dot at its end, `http://api.example.com.:80/items` (#279 in part)
 - Go: `"http://" + beta + ".shop.svc/items"` with a parameter `beta` without a value linked only the service `beta`; now the path decides, and the results show the host as `{beta}.shop.svc` (#279)
+- Go: a base url without a value, `http.Get(c.base + "/items")`, was read as the first word of the path, so the call had no edge; now the path decides, and the results show `{c.base}/items`
 - `agentic`: a path segment with a hole matches only text that has its known start and end: `/order-items-{a}` no longer links `/order` (#320)
 
 # 0.6.0

@@ -168,7 +168,7 @@ fn starts_with(text: &str, host: &str) -> bool {
 
 /// `HOST` of `os.Getenv("HOST")` and of helpers such as `getEnv("HOST", "beta")`, and whether the
 /// function surely reads a variable: `urlForEnv("beta")` can also give a host.
-fn environment_name<'a>(call: Node<'a>, code: &str) -> Option<(Node<'a>, bool)> {
+pub(super) fn environment_name<'a>(call: Node<'a>, code: &str) -> Option<(Node<'a>, bool)> {
     let function = selector_name(call.child_by_field_name("function")?, code)?;
     let name = *operands(call.child_by_field_name("arguments")?).first()?;
     let function = function.to_ascii_lowercase();

@@ -68,12 +68,12 @@ fn constant_of_another_file_of_the_package() {
 
 #[test]
 fn constant_of_another_package_is_no_value() {
-    assert_eq!(target("BASE_URL", &[]), "BASE_URL/x");
-    assert_eq!(target("baseURL", &[]), "baseURL/x");
+    assert_eq!(target("BASE_URL", &[]), "{BASE_URL}/x");
+    assert_eq!(target("baseURL", &[]), "{baseURL}/x");
     // The external test package of the same directory, and a test file of the package.
     for package in ["main_test", "main"] {
         let test = format!("package {package}\n\nconst baseURL = \"http://t\"\n");
-        assert_eq!(target("baseURL", &[("a/a_test.go", &test)]), "baseURL/x");
+        assert_eq!(target("baseURL", &[("a/a_test.go", &test)]), "{baseURL}/x");
     }
 }
 
@@ -104,9 +104,9 @@ fn constant_of_an_imported_package() {
     assert_eq!(target("conf.BaseURL", &[conf, other]), "http://b/x");
     // A field with the constant's name, and a parameter with the package's.
     let field = "\t_ = conf.BaseURL\n\thttp.Get(c.BaseURL + \"/x\")";
-    assert_eq!(call("c Settings", field, &[conf]), "c.BaseURL/x");
+    assert_eq!(call("c Settings", field, &[conf]), "{c.BaseURL}/x");
     let hidden = "\thttp.Get(conf.BaseURL + \"/x\")";
-    assert_eq!(call("conf Settings", hidden, &[conf]), "conf.BaseURL/x");
+    assert_eq!(call("conf Settings", hidden, &[conf]), "{conf.BaseURL}/x");
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn different_values_under_build_tags_are_no_value() {
     let windows = |host: &str| format!("package main\n\nconst baseURL = \"http://{host}\"\n");
     assert_eq!(
         target("baseURL", &[linux, ("a/c_windows.go", &windows("w"))]),
-        "baseURL/x"
+        "{baseURL}/x"
     );
     assert_eq!(
         target("baseURL", &[linux, ("a/c_windows.go", &windows("b"))]),
@@ -137,7 +137,7 @@ fn changed_variable_is_no_value() {
         let conf = conf(change);
         assert_eq!(
             target("baseURL", &[("a/conf.go", &conf)]),
-            "baseURL/x",
+            "{baseURL}/x",
             "{change}"
         );
     }
@@ -170,13 +170,13 @@ fn local_name_hides_the_constant() {
             "http://l/x"
         );
     }
-    assert_eq!(call("baseURL string", get, &conf), "baseURL/x");
+    assert_eq!(call("baseURL string", get, &conf), "{baseURL}/x");
     let range = format!("\tfor _, baseURL := range all() {{{get}\n\t}}");
     assert!(!call("", &range, &conf).contains("http://b"));
     for declaration in ["n, baseURL := parse()", "var baseURL string"] {
         assert_eq!(
             call("", &format!("\t{declaration}{get}"), &conf),
-            "baseURL/x"
+            "{baseURL}/x"
         );
     }
 }
@@ -226,7 +226,7 @@ fn hidden_names_of_other_forms() {
     let pair = format!("\tconst host, baseURL = \"h\", \"http://l\"\n\t{get}");
     assert_eq!(call("", &pair, &conf), "http://l/x");
     let built = "\tvar url = baseURL + \"/x\"\n\thttp.Get(url)";
-    assert_eq!(call("baseURL string", built, &conf), "baseURL/x");
+    assert_eq!(call("baseURL string", built, &conf), "{baseURL}/x");
 }
 
 #[test]
@@ -256,10 +256,13 @@ fn values_the_extractor_cannot_evaluate_keep_their_constants() {
     );
     assert!(call("", trim, &[conf]).contains("http://b/"));
     let address = "package main\n\nvar BASE_URL = os.Getenv(\"HOST\") + \":8080\"\n";
-    assert_eq!(target("BASE_URL", &[("a/conf.go", address)]), "HOST:8080/x");
+    assert_eq!(
+        target("BASE_URL", &[("a/conf.go", address)]),
+        "{HOST:8080}/x"
+    );
     // A grouped variable without a value keeps its name.
     let group = "package main\n\nvar (\n\tbaseURL string\n)\n";
-    assert_eq!(target("baseURL", &[("a/conf.go", group)]), "baseURL/x");
+    assert_eq!(target("baseURL", &[("a/conf.go", group)]), "{baseURL}/x");
 }
 
 #[test]
@@ -305,7 +308,7 @@ fn fields_of_package_variables_are_not_shared() {
     let conf = "package main\n\nvar cfg Config\n\nfunc init() {\n\tcfg.URL = \"http://a\"\n}\n";
     assert_eq!(
         call("cfg Settings", get, &[("a/conf.go", conf)]),
-        "cfg.URL/x"
+        "{cfg.URL}/x"
     );
     // The other file cannot know which `Host` is meant either.
     let conf = "package main\n\nvar baseURL = \"http://\" + settings.Host\n";
@@ -323,7 +326,7 @@ fn redeclared_names_do_not_read_the_constant() {
     let own = format!("\tbaseURL := baseURL + \"/v1\"\n\t{get}");
     assert_ne!(call("", &own, &conf), "http://b/x");
     let pair = format!("\tvar n, baseURL = parse()\n\t{get}");
-    assert_eq!(call("", &pair, &conf), "baseURL/x");
+    assert_eq!(call("", &pair, &conf), "{baseURL}/x");
 }
 
 #[test]
@@ -334,7 +337,7 @@ fn variable_changed_by_a_loop_or_known_on_one_platform_is_no_value() {
         "select {\n\tcase baseURL = <-urls:\n\t}",
     ] {
         let conf = format!("{head}\t{change}\n}}\n");
-        assert_eq!(target("baseURL", &[("a/conf.go", &conf)]), "baseURL/x");
+        assert_eq!(target("baseURL", &[("a/conf.go", &conf)]), "{baseURL}/x");
     }
     let linux = (
         "a/c_linux.go",
@@ -344,7 +347,7 @@ fn variable_changed_by_a_loop_or_known_on_one_platform_is_no_value() {
         "a/c_windows.go",
         "package main\n\nvar baseURL = lookup(\"host\")\n",
     );
-    assert_eq!(target("baseURL", &[linux, windows]), "baseURL/x");
+    assert_eq!(target("baseURL", &[linux, windows]), "{baseURL}/x");
 }
 
 #[test]
