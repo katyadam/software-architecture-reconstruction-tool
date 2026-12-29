@@ -25,7 +25,7 @@ A name is one whose parts are identifiers of the code: `u`, `c.base`, also befor
 - `client.Get(key + "/items")` counts as an HTTP call by the name `client`, also for a cache client. It now links like any other, as in Python.
 
 
-- `u + ":80/items"` stays bare if a literal of the code is a start of `u`, and so does `os.Getenv(KEY) + "/items"` if `KEY` is a constant: its value is a literal.
+- `u + ":80/items"` stays bare if a literal of the code is a start of `u`, and so does `os.Getenv(KEY) + "/items"` if the constant `KEY` is replaced by its value, which is a literal. Neither had a link before.
 
 ## Placement
 
