@@ -2,6 +2,7 @@ mod blocks;
 pub mod env_lookup;
 mod exits;
 pub mod imports;
+pub mod loop_elements;
 mod loop_values;
 pub mod matcher;
 pub mod own_class;

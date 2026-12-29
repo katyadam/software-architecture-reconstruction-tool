@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use models::ir::ast::{Expr, Stmt};
 use tree_sitter::Node;
 
+use super::loop_elements::{element_name, element_values};
 use super::parser::{bind, bound_names, parse_expr};
 use crate::util::{named_operands, node_text};
 
@@ -21,10 +22,21 @@ pub(super) fn loop_targets(
         .child_by_field_name("right")
         .filter(|_| left.kind() == "identifier")
         .and_then(|iterable| texts(iterable, source));
-    bound_names(left, true, source)
-        .into_iter()
-        .map(|name| bind(name, values.clone().unwrap_or_default(), scope_vars))
-        .collect()
+    let mut elements = element_values(node, source);
+    let mut targets = Vec::new();
+    for name in bound_names(left, true, source) {
+        let value = values
+            .clone()
+            .or(elements.remove(&name))
+            .unwrap_or_default();
+        targets.push(bind(name, value, scope_vars));
+    }
+    for (part, value) in elements {
+        targets.push(bind(element_name(&part), value.clone(), scope_vars));
+        // By its source for the holes of an f-string.
+        targets.push(bind(part, value, scope_vars));
+    }
+    targets
 }
 
 /// The targets of the comprehension `node` that go over known texts.
@@ -62,13 +74,13 @@ fn texts(node: Node, source: &str) -> Option<Expr> {
     Some(Expr::Joined { vals })
 }
 
-fn is_text(element: &Node) -> bool {
+pub(super) fn is_text(element: &Node) -> bool {
     matches!(element.kind(), "string" | "concatenated_string")
 }
 
 /// The only value that the innermost function that binds the variable `name`, or else the module,
 /// gives it. `None` if code there can change it.
-fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
+pub(super) fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
     let is_name = |node: Node| source[node.byte_range()] == source[name.byte_range()];
     let own = node_text(name, source).ok()?;
     let around = std::iter::successors(name.parent(), Node::parent);
@@ -100,10 +112,12 @@ fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
 // ponytail: `fill(NAMES)` and `other = NAMES` are not seen; they can add values.
 fn is_changed(scope: Node, own: &str, source: &str) -> bool {
     let is_name = |node: &Node| &source[node.byte_range()] == own;
+    let is_view = |node: &Node| matches!(&source[node.byte_range()], "items" | "values" | "keys");
     let mut pending = vec![(scope, false)];
     while let Some((node, is_hidden)) = pending.pop() {
         let operands = named_operands(node);
         let changes = match node.kind() {
+            "attribute" if operands.last().is_some_and(is_view) => false,
             "attribute" | "subscript" => !is_hidden && operands.first().is_some_and(is_name),
             "global_statement" | "nonlocal_statement" => operands.iter().any(is_name),
             _ => false,
