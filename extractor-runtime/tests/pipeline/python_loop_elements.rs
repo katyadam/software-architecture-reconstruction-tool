@@ -81,6 +81,16 @@ fn lists_longer_than_the_generated_uris() {
     assert_eq!(known(&body), [""; 0]);
 }
 
+/// What a loop does with its elements does not count for another one over an equal literal.
+#[test]
+fn equal_literals() {
+    let list = "[{'url': 'http://b'}, {'url': 'http://g'}]";
+    let body = format!(
+        "for s in {list}:\n        s['url'] = x\n    for s in {list}:\n        GET(s['url'] + '/x')"
+    );
+    assert_eq!(known(&body), ["http://b/x", "http://g/x"]);
+}
+
 /// Its own elements are read in the loop that gives them values.
 #[test]
 fn elements_in_the_list_itself() {

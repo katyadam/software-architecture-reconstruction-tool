@@ -1,11 +1,11 @@
 //! The texts that a loop or a comprehension goes over.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use models::ir::ast::{Expr, Stmt};
 use tree_sitter::Node;
 
-use super::loop_elements::{element_name, element_values};
+use super::loop_elements::{self, element_name};
 use super::parser::{bind, bound_names, parse_expr};
 use crate::util::{named_operands, node_text};
 
@@ -13,6 +13,7 @@ use crate::util::{named_operands, node_text};
 pub(super) fn loop_targets(
     node: Node,
     source: &str,
+    mut elements: BTreeMap<String, Expr>,
     scope_vars: &mut HashSet<String>,
 ) -> Vec<Stmt> {
     let Some(left) = node.child_by_field_name("left") else {
@@ -22,12 +23,10 @@ pub(super) fn loop_targets(
         .child_by_field_name("right")
         .filter(|_| left.kind() == "identifier")
         .and_then(|iterable| texts(iterable, source));
-    let mut elements = element_values(node, source);
     let mut targets = Vec::new();
     for name in bound_names(left, true, source) {
-        let own = elements.remove(&name);
-        let value = values.clone().or(own).unwrap_or_default();
-        targets.push(bind(name, value, scope_vars));
+        let value = elements.remove(&name).or_else(|| values.clone());
+        targets.push(bind(name, value.unwrap_or_default(), scope_vars));
     }
     for (part, value) in elements {
         targets.push(bind(element_name(&part), value.clone(), scope_vars));
@@ -37,11 +36,12 @@ pub(super) fn loop_targets(
 }
 
 /// The targets of the comprehension `node` that go over known texts.
-pub(super) fn comprehension_targets(node: Node, source: &str) -> Vec<Stmt> {
+pub(super) fn comprehension_targets(node: Node, source: &str, vars: &HashSet<String>) -> Vec<Stmt> {
     let clauses = named_operands(node).into_iter();
     let clauses = clauses.filter(|clause| clause.kind() == "for_in_clause");
     clauses
-        .flat_map(|clause| loop_targets(clause, source, &mut HashSet::new()))
+        .map(|clause| (clause, loop_elements::values(clause, source, vars)))
+        .flat_map(|(clause, known)| loop_targets(clause, source, known, &mut HashSet::new()))
         .filter(|target| matches!(target, Stmt::Declaration { value, .. } if *value != Expr::Empty))
         .collect()
 }
@@ -112,7 +112,7 @@ fn is_changed(scope: Node, own: &str, source: &str) -> bool {
     let is_view = |node: &Node| matches!(&source[node.byte_range()], "items" | "values" | "keys");
     let mut pending = vec![(scope, false)];
     while let Some((node, is_hidden)) = pending.pop() {
-        let operands = named_operands(node);
+        let mut operands = named_operands(node);
         let changes = match node.kind() {
             "attribute" if operands.last().is_some_and(is_view) => false,
             "attribute" | "subscript" => !is_hidden && operands.first().is_some_and(is_name),
@@ -124,6 +124,7 @@ fn is_changed(scope: Node, own: &str, source: &str) -> bool {
         }
         let is_hidden =
             is_hidden || node.kind() == "function_definition" && bindings(node, own, source) > 0;
+        operands.retain(|operand| source[operand.byte_range()].contains(own));
         pending.extend(operands.into_iter().map(|operand| (operand, is_hidden)));
     }
     false

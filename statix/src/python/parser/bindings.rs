@@ -42,6 +42,7 @@ pub(super) fn parse_assignment(
         }]);
     };
     let mut value = parse_expr(right, source)?;
+    crate::python::loop_elements::settle(&mut value, scope_vars);
     if chain.len() > 1 {
         value = lenient(value, scope_vars);
     }

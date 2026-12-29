@@ -7,7 +7,7 @@ use models::ir::ast::{Expr, SiteKind, Stmt};
 use tree_sitter::Node;
 
 use super::{
-    loop_elements::{element_name, element_values},
+    loop_elements::{self, element_mark, element_name},
     loop_values::loop_targets,
     parser::{OWN_BREAKS, Side, bind_unknown, bound_before, bound_if, bound_names, parse_block},
 };
@@ -138,7 +138,9 @@ pub(super) fn parse_finally(
 
 /// `for` and `while`, with their `else`.
 pub(super) fn parse_loop(node: Node, source: &str, scope_vars: &mut HashSet<String>) -> Vec<Stmt> {
-    let targets = loop_targets(node, source, scope_vars);
+    let elements = loop_elements::values(node, source, scope_vars);
+    scope_vars.extend(elements.keys().map(|part| element_mark(part)));
+    let targets = loop_targets(node, source, elements.clone(), scope_vars);
     let block = node.child_by_field_name("body");
     let mut body: Vec<Stmt> = block
         .map(|block| site(block, SiteKind::Loop))
@@ -167,9 +169,9 @@ pub(super) fn parse_loop(node: Node, source: &str, scope_vars: &mut HashSet<Stri
     let last = block.and_then(|block| last_target(&targets, block, source));
     stmts.extend(may_repeat(body, counters(node, source), false));
     stmts.extend(last);
-    if targets.len() > 1 {
-        let parts = element_values(node, source).into_keys();
-        let names = parts.flat_map(|part| [element_name(&part), part]);
+    for part in elements.into_keys().filter(|_| targets.len() > 1) {
+        scope_vars.remove(&element_mark(&part));
+        let names = [element_name(&part), part];
         stmts.extend(names.map(|name| bind_unknown(name, scope_vars)));
     }
     if other.is_none() {

@@ -95,8 +95,8 @@ pub fn with_holes(template: &str) -> String {
 /// Name for the value of the URL argument; no Python name starts like this.
 const URL: &str = "$url";
 
-/// The URL of `call` if it has a call, a `%` or a known element in it. From the argument
-/// itself: the template has lost quotes.
+/// The URL of `call` if it has a call, a `%` or an element in it. From the argument: the template has
+/// lost quotes.
 pub fn call_operands(
     call: &RestCall,
     file: &TypedFileRecord,

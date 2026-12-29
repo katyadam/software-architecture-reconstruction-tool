@@ -6,6 +6,7 @@
 - **One value of an element.** All values of a name are possible at the call, so two names would give each host each path. If the loop reads two of them where they can meet, neither has a value, as before. A value that only names what is set (`out[name] = ..`) does not count.
 - **No run is left out.** A comparison or condition on an element can skip some of them: no values.
 - **Changes.** An element that the loop, another loop over the same variable or another name of it can change has no values. So has a list that code changes, as before.
+- **Once per loop and module.** The lists that code changes are found once for the module, and a loop works out its values once: it marks the names that have one, and the statements in it look the marks up. Without this the time grew with the reads times the loops of the module.
 - **Unknown elements.** One without the key, with `**more` behind it or with a value that is no text stays unknown; the others count.
 - **At most 256 elements**, as many as URIs are generated. A longer list has no values, so none is dropped.
 - **Behind the loop** the values are unknown.

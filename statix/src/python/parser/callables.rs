@@ -34,7 +34,7 @@ pub(crate) fn find_function_nodes(root: Node) -> Vec<Node> {
 /// contains only the assignment/declaration/if/try/return nodes the symbolic
 /// evaluator understands.
 pub fn parse_python_module_body(root: Node, source: &str) -> CallableAst {
-    let mut scope_vars = HashSet::new();
+    let mut scope_vars = crate::python::loop_elements::changed_marks(root, source);
     let statements = parse_block(root, source, &mut scope_vars).unwrap_or_default();
     CallableAst {
         statements,
@@ -43,7 +43,11 @@ pub fn parse_python_module_body(root: Node, source: &str) -> CallableAst {
     }
 }
 
-pub(crate) fn parse_python_function(node: Node, code: &str) -> Result<CallableAst, ParseError> {
+pub(crate) fn parse_python_function(
+    node: Node,
+    code: &str,
+    mut declared_vars: HashSet<String>,
+) -> Result<CallableAst, ParseError> {
     let params_node = node
         .child_by_field_name("parameters")
         .ok_or(ParseError::FieldNotFound("parameters".to_string()))?;
@@ -54,7 +58,6 @@ pub(crate) fn parse_python_function(node: Node, code: &str) -> Result<CallableAs
         .child_by_field_name("body")
         .ok_or(ParseError::FieldNotFound("body".to_string()))?;
 
-    let mut declared_vars = HashSet::new();
     for param in &params {
         declared_vars.insert(param.name.clone());
     }

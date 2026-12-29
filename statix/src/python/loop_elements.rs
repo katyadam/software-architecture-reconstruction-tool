@@ -1,6 +1,6 @@
 //! What a loop over a literal reads of its elements: its targets, or `s["url"]` of them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use models::ir::ast::Expr;
 use tree_sitter::Node;
@@ -14,15 +14,39 @@ pub fn element_name(part: &str) -> String {
     part.replace(|c: char| !c.is_alphanumeric() && c != '_', "__")
 }
 
-/// The values of each target and each `s["url"]` that the loop or clause `node` reads, by its
-/// source. Which are of one element is not kept: if the loop can combine two, they have none.
-pub(super) fn element_values(node: Node, source: &str) -> BTreeMap<String, Expr> {
+/// What `s["url"]` is until [`settle`]; no variable has this name.
+pub(super) fn element_mark(part: &str) -> String {
+    format!("${}", element_name(part))
+}
+
+/// Gives each `s["url"]` in `value` its variable if `marks` has it. Else it is unknown.
+pub(super) fn settle(value: &mut Expr, marks: &HashSet<String>) {
+    let parts: Vec<&mut Expr> = match value {
+        Expr::Var(mark) if mark.starts_with('$') => {
+            let name = marks.contains(mark).then(|| mark.split_off(1));
+            return *value = name.map_or(Expr::Empty, Expr::Var);
+        }
+        Expr::Concat(left, right) => vec![left, right],
+        Expr::Attr { object, .. } => vec![object],
+        Expr::StructLiteral { fields, .. } => fields.iter_mut().map(|(_, v)| v).collect(),
+        Expr::Call {
+            receiver: r, args, ..
+        } => args.iter_mut().chain(r.as_deref_mut()).collect(),
+        _ => vec![],
+    };
+    parts.into_iter().for_each(|part| settle(part, marks));
+}
+
+/// The values of each target and `s["url"]` in the loop `node`; none if it can combine two of them.
+pub(super) fn values(node: Node, source: &str, marks: &HashSet<String>) -> BTreeMap<String, Expr> {
     let text = |node: Node| &source[node.byte_range()];
-    let known = rows(node, source).and_then(|rows| Some((rows, reads(node, source)?)));
+    let list = node.child_by_field_name("right");
+    let list = list.filter(|list| !marks.contains(&list_mark(*list, source)));
+    let known = list.and_then(|_| Some((rows(node, source)?, reads(node, source)?)));
     let (rows, reads) = known.unwrap_or_default();
-    let mut found = BTreeMap::new();
-    for (part, _) in &reads {
-        let is_same = |other: Node| element_name(text(other)) == element_name(text(*part));
+    let mixed = reads.iter().filter(|(_, is_apart)| !is_apart);
+    let mixed = BTreeSet::from_iter(mixed.map(|(part, _)| element_name(text(*part))));
+    let found = reads.iter().filter_map(|(part, _)| {
         let object = part.child_by_field_name("value").unwrap_or(*part);
         let is_object = |name: &Node| text(*name) == text(object);
         let column = targets(node).iter().position(is_object);
@@ -34,21 +58,11 @@ pub(super) fn element_values(node: Node, source: &str) -> BTreeMap<String, Expr>
             is_text(&value).then(|| parse_expr(value, source).ok())?
         };
         let vals = Vec::from_iter(rows.iter().map(|row| value(row).unwrap_or_default()));
-        let is_alone = reads.iter().all(|(other, apart)| *apart || is_same(*other));
-        if is_alone && vals.iter().any(|value| *value != Expr::Empty) {
-            found.insert(text(*part).to_string(), Expr::Joined { vals });
-        }
-    }
-    found
-}
-
-/// The variable for the subscript `node`, if a loop around it gives it values.
-pub(super) fn element_variable(node: Node, source: &str) -> Option<String> {
-    let part = &source[node.byte_range()];
-    let mut around = std::iter::successors(node.parent(), Node::parent)
-        .take_while(|n| !matches!(n.kind(), "function_definition" | "lambda"));
-    let is_known = around.any(|node| element_values(node, source).contains_key(part));
-    is_known.then(|| element_name(part))
+        let is_alone = mixed.iter().all(|name| *name == element_name(text(*part)));
+        let is_known = is_alone && vals.iter().any(|value| *value != Expr::Empty);
+        is_known.then(|| (text(*part).to_string(), Expr::Joined { vals }))
+    });
+    found.collect()
 }
 
 fn targets(node: Node) -> Vec<Node> {
@@ -65,8 +79,7 @@ fn rows<'t>(node: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t>>>> {
     let field = |name| call.and_then(|call| call.child_by_field_name(name));
     let method = field("attribute").map_or("", |name| &source[name.byte_range()]);
     let mut list = field("object").unwrap_or(right);
-    let name = list;
-    if name.kind() == "identifier" {
+    if list.kind() == "identifier" {
         list = assigned(list, source)?;
     }
     let is_single = node.child_by_field_name("left")?.kind() == "identifier";
@@ -90,8 +103,7 @@ fn rows<'t>(node: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t>>>> {
     };
     let elements = named_operands(list);
     // Generated URIs end there too: a longer list has no values, not only its first ones.
-    let is_read = is_read && elements.len() <= 256 && !changes_elements(name, source);
-    is_read.then(|| elements.into_iter().map(row).collect())
+    (is_read && elements.len() <= 256).then(|| elements.into_iter().map(row).collect())
 }
 
 /// The value at the literal `key` of a dictionary: the last one counts, and `**more` can have it.
@@ -105,18 +117,26 @@ fn entry<'t>(dictionary: Node<'t>, key: &str, source: &str) -> Option<Node<'t>> 
     None
 }
 
-/// Can code change the elements of the variable `list`, in a loop or by another name?
-fn changes_elements(list: Node, source: &str) -> bool {
-    let name = &source[list.byte_range()];
-    let is_over = |node: Node| match node.child_by_field_name("right") {
-        Some(right) if node.kind().starts_with("for") => super::blocks::reads(right, name, source),
-        Some(right) => source[right.byte_range()].split('.').next() == Some(name),
-        None => false,
-    };
-    let is_kept = |node: Node| node.kind() != "assignment" && reads(node, source).is_some();
-    let module = std::iter::successors(Some(list), Node::parent).last();
-    let mut nodes = descendants(module.unwrap_or(list)).into_iter();
-    nodes.any(|node| is_over(node) && !is_kept(node))
+/// The marks of the lists whose elements code can change, in a loop or by another name.
+pub(crate) fn changed_marks(module: Node, source: &str) -> HashSet<String> {
+    let (mut lists, mut changed) = (HashSet::new(), HashSet::new());
+    let nodes = descendants(module).into_iter();
+    for (node, right) in nodes.filter_map(|n| Some((n, n.child_by_field_name("right")?))) {
+        let is_loop = node.kind().starts_with("for");
+        lists.extend(is_loop.then(|| list_mark(right, source)));
+        if node.kind() == "assignment" || is_loop && reads(node, source).is_none() {
+            let is_name = |n: &Node| is_loop && n.kind() == "identifier" || !is_loop && *n == right;
+            let names = descendants(right).into_iter().filter(is_name);
+            changed.extend(names.map(|name| list_mark(name, source)));
+        }
+    }
+    &lists & &changed
+}
+
+/// For `S` and `S.items()` the same.
+fn list_mark(list: Node, source: &str) -> String {
+    let name = source[list.byte_range()].split('.').next();
+    format!("$ {}", name.unwrap_or_default())
 }
 
 fn descendants(node: Node) -> Vec<Node> {
@@ -124,8 +144,7 @@ fn descendants(node: Node) -> Vec<Node> {
     std::iter::once(node).chain(below).collect()
 }
 
-/// The targets and `s["url"]` that the loop reads, each with whether it is apart from the others:
-/// see [`is_apart`]. `None` if the loop can change them, or leave out a run because of them.
+/// The targets and `s["url"]` in a loop, each with [`is_apart`]. `None` if it can change or skip one.
 fn reads<'t>(node: Node<'t>, source: &str) -> Option<Vec<(Node<'t>, bool)>> {
     let text = |node: Node| &source[node.byte_range()];
     let left = node.child_by_field_name("left")?;
@@ -138,13 +157,12 @@ fn reads<'t>(node: Node<'t>, source: &str) -> Option<Vec<(Node<'t>, bool)>> {
     }
     // Only its quotes are replaced, so no other key has the same variable.
     let is_word = |key: Node| element_name(text(key)).len() == text(key).len() + 2;
+    let is_name = |n: &Node| n.kind() == "identifier" && names.iter().any(|name| name == text(*n));
     let mut parts = Vec::new();
-    for node in descendants(scope) {
+    for node in descendants(scope).into_iter().filter(is_name) {
         let around = node.parent()?;
         let is_field = |name| around.child_by_field_name(name) == Some(node);
-        let is_label = is_field("attribute") || is_field("name");
-        let is_name = node.kind() == "identifier" && names.iter().any(|name| name == text(node));
-        if !is_name || is_label || node == left || around == left {
+        if is_field("attribute") || is_field("name") || node == left || around == left {
             continue;
         }
         let method = around.child_by_field_name("attribute").map(text);
@@ -170,9 +188,8 @@ fn is_apart(part: Node, scope: Node) -> Option<bool> {
             "comparison_operator" | "boolean_operator" | "not_operator" => return None,
             _ if is_field("condition") || is_field("subject") => return None,
             "assignment" | "augmented_assignment" if is_field("left") => {
-                let key = node.child_by_field_name("subscript")?;
-                let is_key = key.byte_range().contains(&part.start_byte());
-                return is_key.then_some(true);
+                let key = node.child_by_field_name("subscript")?.byte_range();
+                return key.contains(&part.start_byte()).then_some(true);
             }
             _ => node = around,
         }

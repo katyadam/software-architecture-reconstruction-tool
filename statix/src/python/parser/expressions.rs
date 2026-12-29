@@ -6,10 +6,11 @@ use models::ir::ast::Expr;
 use tree_sitter::Node;
 
 use super::{bindings::lenient, choices::parse_choice};
+use crate::python::loop_elements::{element_mark, settle};
 use crate::{
     error::ParseError,
     or_value::OR_CALL,
-    python::{env_lookup::env_lookup, loop_elements::element_variable, ts_language},
+    python::{env_lookup::env_lookup, ts_language},
     text_calls::TEXT_CALL,
     util::{named_operands, node_field_text, node_text, node_text_without_comments},
 };
@@ -44,7 +45,9 @@ pub(super) fn parse_with(
     if root.has_error() {
         return None;
     }
-    read(root.named_child(0)?.named_child(0)?, &code).ok()
+    let mut value = read(root.named_child(0)?.named_child(0)?, &code).ok()?;
+    settle(&mut value, &HashSet::new());
+    Some(value)
 }
 
 pub(crate) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
@@ -73,7 +76,7 @@ pub(crate) fn parse_expr(node: Node, source: &str) -> Result<Expr, ParseError> {
         "call" => parse_call(node, source),
         "binary_operator" => parse_binary(node, source),
         "named_expression" => parse_walrus(node, source),
-        "subscript" => Ok(element_variable(node, source).map_or(Expr::Empty, Expr::Var)),
+        "subscript" => Ok(Expr::Var(element_mark(&source[node.byte_range()]))),
         _ => Ok(Expr::Empty),
     }
 }

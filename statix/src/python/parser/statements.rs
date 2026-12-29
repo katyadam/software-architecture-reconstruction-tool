@@ -12,10 +12,11 @@ use super::{
     walrus::{bound_before, bound_in_scope},
 };
 use crate::{
-    blocks::{MAX_LEAVES, has_break, may_stop_after_each},
+    blocks::{MAX_LEAVES, each_value, has_break, may_stop_after_each},
     error::ParseError,
     python::blocks::{for_calls_in_module, in_function, parse_loop, parse_match, suppresses},
     python::exits::is_exit,
+    python::loop_elements::settle,
     python::loop_values::comprehension_targets,
     util::{named_operands, site},
 };
@@ -33,8 +34,10 @@ pub(crate) fn parse_block(
     let mut cursor = node.walk();
 
     for child in node.named_children(&mut cursor) {
+        let start = stmts.len();
         enter_statement(child, source, scope_vars, &mut stmts);
         parse_statement(child, source, scope_vars, &mut stmts)?;
+        each_value(&mut stmts[start..], &mut |_, v| settle(v, scope_vars));
         if groups.len() < MAX_LEAVES && has_break(child, &OWN_BREAKS) {
             groups.push(std::mem::take(&mut stmts));
         }
@@ -63,7 +66,7 @@ fn enter_statement(
         };
         let mut inside = vec![site(scope, kind)];
         inside.extend(unread(scope, source));
-        inside.extend(comprehension_targets(scope, source));
+        inside.extend(comprehension_targets(scope, source, scope_vars));
         inside.extend(bound_in_scope(scope, source));
         inside.push(site(scope, SiteKind::Statement));
         // What it binds is gone after it.
