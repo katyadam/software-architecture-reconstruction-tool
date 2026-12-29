@@ -165,6 +165,8 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         if function.metadata.parameters.is_empty() || calls.is_empty() {
             return vec![];
         }
+        // Holders of the same object that are not known can pass any value.
+        let has_others = calls.iter().any(|call| self.callers.is_on_given(*call));
         let matters = parameters_that_matter(&function, objects, evaluate);
         let possible = possible_objects(&function, file, sources);
         if matters.is_empty() && possible.is_empty() {
@@ -189,7 +191,7 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         let mut found = results_for(given, objects, evaluate);
         let mut parameters = function.metadata.parameters.iter();
         let has_default = |p: &Parameter| !matters.contains(&p.name) || text_default(p).is_some();
-        if !has_objects && parameters.all(has_default) {
+        if has_others || !has_objects && parameters.all(has_default) {
             add_alone(&mut found, objects, evaluate);
         }
         found
