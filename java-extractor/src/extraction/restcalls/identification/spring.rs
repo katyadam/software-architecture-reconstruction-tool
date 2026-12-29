@@ -5,16 +5,11 @@ use crate::extraction::restcalls::identification::{
 };
 
 /// Shared matcher: the first client library that recognises a call turns it into a `RestCall`.
-#[derive(Default)]
 pub struct SpringIdentificationStrategy {
     project_types: ProjectTypes,
 }
 
 impl SpringIdentificationStrategy {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// `project_types`: the project's own receiver types in the file of the calls.
     pub fn with_project_types(project_types: ProjectTypes) -> Self {
         Self { project_types }

@@ -11,5 +11,4 @@ mod imports;
 mod integration;
 mod kafka_records;
 mod message_edges;
-mod restcalls;
 pub mod utils;
