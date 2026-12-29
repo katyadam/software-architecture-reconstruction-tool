@@ -92,18 +92,22 @@ impl SymbolicEvaluator<'_> {
     }
 
     /// `left + right` of Python as the f-string of both: what is unknown in one is a hole if the
-    /// other is a text. `None`: both are known, neither is a text, or only exact values count.
+    /// other is a text, and a known value counts alone. `None`: both are known, neither is a
+    /// text, or only exact values count.
     pub(crate) fn text_with_holes(
         &self,
         (left, right): (&Expr, &Expr),
         sources: (&Expr, &Expr),
     ) -> Option<Expr> {
-        let is_known = |side: &Expr| leaves(side).iter().all(|v| matches!(v, Expr::Literal(_)));
-        let is_open = !is_known(left) || !is_known(right);
+        let is_known = |value: &&Expr| matches!(value, Expr::Literal(_));
+        let is_open = !leaves(left).iter().chain(&leaves(right)).all(is_known);
         if self.ctx.exact || !self.ctx.matcher.assignment_declares() || !is_open {
             return None;
         }
-        let part = |value, source| text_or(Some(value), &self.hole(source));
+        let part = |value: &Expr, source| {
+            let known = leaves(value).into_iter().filter(is_known).cloned();
+            one_of(known.collect()).unwrap_or_else(|| text_or(Some(value), &self.hole(source)))
+        };
         (is_text(left) || is_text(right))
             .then(|| concat(vec![part(left, sources.0), part(right, sources.1)]))
     }

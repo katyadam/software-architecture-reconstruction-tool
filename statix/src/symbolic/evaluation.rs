@@ -11,6 +11,7 @@ use crate::{
     call_site::{CallSite, path_to},
     error::EvalError,
     expr::{param_default_expr, text_default},
+    helper_text::JOIN_CALL,
     python::own_class::{OF_CLASS_CALL, ON_CLASS_CALL},
     visitor::Visitor,
 };
@@ -148,9 +149,12 @@ impl<'a> SymbolicEvaluator<'a> {
     /// is unknown: the URL generators read all else.
     fn bind_operand(&mut self, text: &str, operand: &Expr) {
         let is_bound = self.env.get(text).is_some_and(|(_, old)| has_text(old));
-        let marks_unknown = matches!(operand, Expr::Concat(..))
-            && self.ctx.matcher.assignment_declares()
-            && !self.ctx.exact;
+        let is_sum = match operand {
+            Expr::Concat(..) => self.ctx.matcher.assignment_declares(),
+            Expr::Call { name, .. } => name == JOIN_CALL,
+            _ => false,
+        };
+        let marks_unknown = is_sum && !self.ctx.exact;
         if is_bound || !marks_unknown && !self.calls_for_text(operand) {
             return;
         }

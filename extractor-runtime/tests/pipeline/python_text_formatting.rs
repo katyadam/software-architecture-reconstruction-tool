@@ -54,6 +54,40 @@ fn an_unknown_value_is_a_hole() {
 }
 
 #[test]
+fn a_sum_with_an_unknown_part_is_a_text_with_a_hole() {
+    let before = "def text(v):\n    return repr(v)";
+    for (sum, expected) in [
+        ("HOST + '/items/' + item", "http://beta/items/{item}"),
+        (
+            "HOST + '/items/' + text(item)",
+            "http://beta/items/{text()}",
+        ),
+        ("d.rstrip('/') + '/items'", "{d}/items"),
+        (
+            "d.strip().removesuffix('/') + '/items'",
+            "{unknown()}/items",
+        ),
+        ("text(d).rstrip('/') + '/items'", "{unknown()}/items"),
+        (
+            "(HOST + '/').removesuffix('/') + '/items'",
+            "http://beta/items",
+        ),
+    ] {
+        for body in [
+            format!("url = {sum}\n    requests.get(url)"),
+            format!("requests.get({sum})"),
+        ] {
+            assert_eq!(found(before, &body), [expected], "{body}");
+        }
+    }
+    // A number is no text, and a topic has to be known.
+    let sums = "n = item + 1\n    requests.get(f'/items/{n}')\n    topic = d + '-x'\n    ";
+    let got = found("", &format!("{sums}producer.send(topic, b'1')"));
+    assert_eq!(got[0], "/items/{n}");
+    assert!(!got.iter().any(|name| name.contains("{d}")), "{got:?}");
+}
+
+#[test]
 fn a_function_that_gets_the_path() {
     for text in ["'{}{}'.format(HOST, path)", "'%s%s' % (HOST, path)"] {
         let wrapper = format!("def call(path):\n    requests.get({text})");

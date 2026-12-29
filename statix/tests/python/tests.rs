@@ -171,7 +171,7 @@ def build_url(self) -> str:
 }
 
 #[test]
-fn python_concat_with_param_produces_concat_expr() {
+fn python_concat_with_param_has_a_hole() {
     let code = r#"
 def build_url(self, host: str) -> str:
     path = "/api"
@@ -187,20 +187,8 @@ def build_url(self, host: str) -> str:
     )
     .expect("evaluation should succeed");
 
-    if let Expr::Concat(lhs, rhs) = &result.return_value {
-        assert_eq!(
-            **lhs,
-            Expr::Var("host".to_string()),
-            "left side should be the unresolved param variable"
-        );
-        assert_eq!(
-            **rhs,
-            Expr::Literal("/api".to_string()),
-            "right side should be the resolved literal"
-        );
-    } else {
-        panic!("Expected Expr::Concat, got {:?}", result.return_value);
-    }
+    let expected = Expr::Literal("{host}/api".to_string());
+    assert_eq!(result.return_value, expected);
 }
 
 // ── Parser: if-branch joining ─────────────────────────────────────────────────
@@ -415,22 +403,9 @@ def get_full_url(service: str) -> str:
     )
     .expect("evaluation should succeed");
 
-    // `service` has type "str" matching make_url's param type "str".
-    // The matcher resolves make_url and inlines its body. The callee returns
-    // Concat(Literal("http://"), Var("service")) — partially folded since
-    // the arg is an unresolved variable, not a literal.
-    if let Expr::Concat(lhs, _) = &result.return_value {
-        assert_eq!(
-            **lhs,
-            Expr::Literal("http://".to_string()),
-            "the callee's literal prefix should be preserved after inlining"
-        );
-    } else {
-        panic!(
-            "Expected Expr::Concat from the resolved callee's body, got {:?}",
-            result.return_value
-        );
-    }
+    // `service` has type "str" like the parameter of make_url, so the matcher inlines its body.
+    let expected = Expr::Literal("http://{service}".to_string());
+    assert_eq!(result.return_value, expected);
 }
 
 #[test]

@@ -127,11 +127,11 @@ fn unsure_methods_give_no_url() {
 }
 
 #[test]
-fn unknown_parts_need_a_known_base() {
+fn unknown_parts_are_holes() {
     let methods = "    def attribute(self):\n        return self.url + '/items'\n
     def host(self):\n        host = self.lookup()\n        return f'http://{host}/items'\n";
     let got = in_class("self.attribute()", "", methods, "", &[]);
-    assert_eq!(got, [["self.attribute()"], ["url"]]);
+    assert_eq!(got, [["{self.url}/items"], ["{self.url}/items"]]);
     let got = in_class("f'{self.attribute()}/x'", "", methods, "", &[]);
     assert_eq!(got, [["{self.attribute()}/x"], ["{self.attribute()}/x"]]);
     // Not the variable `host` of the caller.

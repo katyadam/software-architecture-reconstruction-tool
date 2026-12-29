@@ -111,7 +111,7 @@ fn all_values_of_a_helper_count() {
 }
 
 #[test]
-fn unknown_calls_stay_as_they_are() {
+fn unknown_calls_give_no_text() {
     let find = "String find(int n) { return System.getenv(\"X\"); }";
     for (url, expected) in [
         ("find(n) + \"/items\"", "{find(n)}/items"),
@@ -125,7 +125,7 @@ fn unknown_calls_stay_as_they_are() {
     }
     let find = "def find(n):\n    return n.url\n\ndef key(n):\n    return 'items'\n\ndef path(n):\n    return 'items/' + n";
     for (url, expected) in [
-        ("find(n) + '/items'", &["/items"] as &[_]),
+        ("find(n) + '/items'", &["{find()}/items"] as &[_]),
         ("find(n)", &["find(n)"]),
         // Lookups in a dictionary.
         ("key(n)", &["key(n)"]),
