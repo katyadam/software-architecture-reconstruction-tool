@@ -55,6 +55,7 @@ fn make_call_statement(
         function_span: None,
         raw_arguments: vec![],
         literal_arguments: vec![],
+        assigned_to: None,
     }
 }
 

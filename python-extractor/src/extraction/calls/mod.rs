@@ -36,6 +36,7 @@ impl<'a> PythonCallStatement<'a> {
                 .collect(),
             metadata: self.call_statement,
             literal_arguments: vec![],
+            assigned_to: None,
         }
     }
 }

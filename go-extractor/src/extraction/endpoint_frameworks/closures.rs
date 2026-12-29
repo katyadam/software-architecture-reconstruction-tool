@@ -1,6 +1,7 @@
 //! Routers that a function literal gets as its parameter.
 
-use models::{Import, ParsedCallStatement};
+use models::ir::project::TypedFileRecord;
+use models::{Import, ParsedCallStatement, source_code::SourceSpan};
 use tree_sitter::Node;
 
 use super::{
@@ -99,24 +100,54 @@ pub(crate) fn scoped_router(closures: &[ClosureRouter<'_>], position: u32, name:
 /// `r.Route("/a", closure)` returns the router of its closure.
 pub(crate) fn receiver_router(
     closures: &[ClosureRouter<'_>],
-    calls: &[ParsedCallStatement],
+    file: &TypedFileRecord,
     call: &ParsedCallStatement,
     receiver: &str,
 ) -> String {
     let span = &call.call_span;
-    let before = calls.iter().filter(|other| {
+    let before = file.call_statements.iter().filter(|other| {
         let other = &other.call_span;
         other.start_byte == span.start_byte && other.end_byte < span.end_byte
     });
     let Some(before) = before.max_by_key(|other| other.call_span.end_byte) else {
-        return scoped_router(closures, span.start_byte, receiver);
+        return named_router(closures, file, call, receiver);
     };
     if let Some((receiver, "With")) = receiver_and_method(before) {
-        return receiver_router(closures, calls, before, receiver);
+        return receiver_router(closures, file, before, receiver);
     }
     let mut earlier = closures.iter();
     let closure = earlier.find(|c| c.call.call_span == before.call_span);
     closure.map_or_else(|| receiver.to_string(), ClosureRouter::variable)
+}
+
+/// The router that `name` stands for where `call` uses it: `r` after `name := r.With(auth)`.
+pub(crate) fn named_router(
+    closures: &[ClosureRouter<'_>],
+    file: &TypedFileRecord,
+    call: &ParsedCallStatement,
+    name: &str,
+) -> String {
+    let user = call.call_span.start_byte;
+    let holds = |span: &SourceSpan, at: u32| span.start_byte <= at && at < span.end_byte;
+    let made = file.call_statements.iter().rev().find(|made| {
+        // A closure between them can have a parameter of the name.
+        let is_hiding = |c: &ClosureRouter| {
+            let span = &c.call.call_span;
+            c.parameter == name && holds(span, user) && !holds(span, made.call_span.end_byte)
+        };
+        let variable = made.assigned_to.as_ref().filter(|(n, _)| n == name);
+        variable.is_some_and(|(_, seen)| holds(seen, user)) && !closures.iter().any(is_hiding)
+    });
+    let router = made.map(|made| match receiver_and_method(made) {
+        Some((receiver, "With")) => receiver_router(closures, file, made, receiver),
+        _ => name.to_string(),
+    });
+    match router {
+        // `x := chi.NewRouter().With(auth)`: only `x` names the router.
+        Some(router) if router.ends_with(')') => name.to_string(),
+        Some(router) if !file.imports.iter().any(|i| i.module_alias == router) => router,
+        _ => scoped_router(closures, user, name),
+    }
 }
 
 /// Synthetic variable of the closure router the call is made on, if any.
@@ -124,8 +155,9 @@ pub(super) fn closure_router(function_node: Node, params: &ExtractParams<'_>) ->
     let receiver = function_node
         .child_by_field_name("operand")
         .filter(|operand| operand.kind() == "identifier" && !is_hidden(*operand, params))?;
+    let position = receiver.start_byte() as u32;
     let receiver = node_text(receiver, params.code);
-    let scoped = scoped_router(params.closures, params.node.start_byte() as u32, receiver);
+    let scoped = scoped_router(params.closures, position, receiver);
     (scoped != receiver).then_some(scoped)
 }
 

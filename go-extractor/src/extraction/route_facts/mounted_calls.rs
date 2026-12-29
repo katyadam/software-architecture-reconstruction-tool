@@ -7,7 +7,7 @@ use models::{ParsedCallStatement, RouteFact, Scope};
 
 use super::{call_scope, is_test, prefix_text, span};
 use crate::extraction::{
-    endpoint_frameworks::{closure_routers, receiver_and_method, receiver_router},
+    endpoint_frameworks::{closure_routers, named_router, receiver_and_method, receiver_router},
     message_edge_project::callers::Callers,
 };
 
@@ -34,16 +34,21 @@ pub(super) fn facts(files: &[TypedFileRecord], callers: &Callers) -> Vec<(usize,
             Stmt::Return(Expr::Var(name)) => Some(name.clone()),
             _ => None,
         });
+        let scope = Some(&function.metadata.signature);
+        // A call comes after those in its closures, so the last one is in none.
+        let mut calls = child.call_statements.iter();
+        let last = calls.rfind(|c| c.metadata.enclosing_function_name.as_ref() == scope)?;
+        let own = closure_routers(&child.call_statements, &child.imports);
         let (file, scope) = (&files[at], call_scope(&mount.metadata));
         let closures = closure_routers(&file.call_statements, &file.imports);
         let parent = receiver_and_method(mount)?.0;
         let fact = RouteFact::AttachIn {
-            parent: receiver_router(&closures, &file.call_statements, mount, parent),
+            parent: receiver_router(&closures, file, mount, parent),
             prefix: prefix_text(file, &scope, mount.raw_arguments[0].trim())?,
             scope,
             file_path: child.file_path.clone(),
             child_scope: Scope::Function(function.metadata.signature.clone()),
-            child: returned?,
+            child: named_router(&own, child, last, &returned?),
             call: Some(span(mounted)),
         };
         Some((at, fact))

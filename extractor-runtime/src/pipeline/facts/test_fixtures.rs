@@ -174,6 +174,7 @@ fn call(function_name: &str, arg: &str, enclosing: &str) -> ParsedCallStatement 
         function_span: None,
         raw_arguments: vec![],
         literal_arguments: vec![],
+        assigned_to: None,
     }
 }
 

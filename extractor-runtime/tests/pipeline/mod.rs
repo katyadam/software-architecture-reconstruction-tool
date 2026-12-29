@@ -12,6 +12,7 @@ mod feign_inheritance;
 mod framework_endpoints;
 mod go_package_constants;
 mod go_router_forms;
+mod go_router_middleware;
 mod grpc_services;
 mod helper_targets;
 mod http_wrappers;

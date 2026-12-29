@@ -7,8 +7,8 @@ use models::{Namespace, ParsedCallStatement, ParsedCallable, RouteFact, Scope};
 use super::{call_scope, is_test, mounted_calls::mounted_call, prefix_text, span};
 use crate::extraction::{
     endpoint_frameworks::{
-        ClosureRouter, ROUTER_CONSTRUCTORS, ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES,
-        closure_routers, is_router_type, receiver_and_method, receiver_router, scoped_router,
+        ClosureRouter, ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES, closure_routers,
+        is_router_type, named_router, receiver_and_method, receiver_router,
     },
     message_edge_project::callers::{Callers, is_local},
 };
@@ -57,7 +57,12 @@ pub(super) fn facts(files: &[TypedFileRecord], callers: &Callers) -> Vec<(usize,
                 let run =
                     run.filter(|_| is_one_value(&named.metadata.function_name, file, &closures));
                 facts.extend(run.map(|(child, function, index)| {
-                    let own = || (argument(call, *index, &closures), NO_PREFIX.to_string());
+                    // `users(r.With(auth))`, also on two lines
+                    let passed = call.raw_arguments.get(*index).map_or("", |r| r.trim());
+                    let passed = passed.split("With(").next().unwrap_or(passed);
+                    let passed = passed.trim_end_matches(['.', ' ']);
+                    let router = || named_router(&closures, file, call, passed);
+                    let own = || (router(), NO_PREFIX.to_string());
                     let (parent, prefix) = given.cloned().unwrap_or_else(own);
                     let fact = RouteFact::AttachIn {
                         scope: call_scope(&call.metadata),
@@ -74,16 +79,6 @@ pub(super) fn facts(files: &[TypedFileRecord], callers: &Callers) -> Vec<(usize,
         }
     }
     facts
-}
-
-/// The router that `call` passes. `r := chi.NewRouter()` in a closure hides its parameter.
-fn argument(call: &ParsedCallStatement, index: usize, closures: &[ClosureRouter]) -> String {
-    let router = call.raw_arguments.get(index).map_or("", |r| r.trim());
-    let is_new = |value: &str| ROUTER_CONSTRUCTORS.iter().any(|new| value.starts_with(new));
-    if own_values(closures, router).into_iter().any(is_new) {
-        return router.to_string();
-    }
-    scoped_router(closures, call.call_span.start_byte, router)
 }
 
 /// Two closures may each have an `h` for `h.Routes(r)`, of two types.
@@ -123,7 +118,7 @@ fn function_value(
     named.metadata.function_name = name.to_string();
     named.metadata.arguments.truncate(1);
     let known = prefix_text(file, &call_scope(&call.metadata), prefix.trim());
-    let parent = receiver_router(closures, &file.call_statements, call, receiver);
+    let parent = receiver_router(closures, file, call, receiver);
     // Without a known prefix the routes keep their own path: the text is no router.
     let unknown = (prefix.to_string(), NO_PREFIX.to_string());
     let given = known.map_or(unknown, |known| (parent, known));

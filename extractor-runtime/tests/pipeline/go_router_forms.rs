@@ -30,7 +30,7 @@ fn endpoints(files: &[(&str, &str)]) -> Vec<String> {
     found
 }
 
-fn check(cases: &[(&[&str], &[&str])]) {
+pub(super) fn check(cases: &[(&[&str], &[&str])]) {
     for (codes, expected) in cases {
         let names = ["a.go", "b.go", "c.go"];
         let files: Vec<_> = names.into_iter().zip(codes.iter().copied()).collect();
@@ -179,7 +179,7 @@ fn mount_in_a_test_file_serves_nothing() {
 }
 
 /// `main` with a chi router `r` and `body`.
-fn chi_main(body: &str) -> String {
+pub(super) fn chi_main(body: &str) -> String {
     format!("func main() {{\n\tr := chi.NewRouter()\n\t{body}\n}}")
 }
 

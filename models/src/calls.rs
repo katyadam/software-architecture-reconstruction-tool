@@ -45,6 +45,8 @@ pub struct ParsedCallStatement {
     pub raw_arguments: Vec<String>,
     /// Go only: whether each evaluated argument is the content of a string literal.
     pub literal_arguments: Vec<bool>,
+    /// Go only: the variable that holds the router which the call makes, and the bytes that see it.
+    pub assigned_to: Option<(String, SourceSpan)>,
 }
 
 impl ParsedCallStatement {
