@@ -22,6 +22,7 @@ pub fn routes(path: &str, text: &str) -> Vec<ConfigRoute> {
                 file_path: path.to_string(),
                 owner_root: None,
                 path: prefix,
+                target_path: None,
                 hint: TargetHint::None,
                 framework: FRAMEWORK.to_string(),
                 target: RouteTarget::Url(addresses.get(&cluster)?.clone()),

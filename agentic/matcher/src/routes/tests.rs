@@ -19,6 +19,7 @@ fn route(service: &str, target: RouteTarget) -> ConfigRoute {
         file_path: format!("p/{service}/src/main/resources/application.yml"),
         owner_root: None,
         path: Some("/x/**".into()),
+        target_path: None,
         hint: Default::default(),
         framework: "zuul".into(),
         target,
@@ -197,4 +198,73 @@ fn routes_to_one_loopback_address_share_their_paths() {
         ..r
     });
     assert!(run(&hintless).is_empty());
+}
+
+/// `<file> <uri>` of each receiver, `-` for a link without one.
+fn reached(paths: &[Option<&str>], endpoints: Vec<Endpoint>) -> Vec<String> {
+    let config = ConfigurationData {
+        service_descriptions: ["gw", "order", "stock"].map(svc).to_vec(),
+    };
+    let mut ir = ir(endpoints, vec![], vec![]);
+    let of_path = |path: &Option<&str>| ConfigRoute {
+        path: path.map(str::to_string),
+        target_path: path.map(str::to_string),
+        ..route("gw", RouteTarget::ServiceId("order".into()))
+    };
+    ir.config_routes = paths.iter().map(of_path).collect();
+    let (m, metrics) = match_static(&ir, &config, &Attribution::default(), &[]).expect("matches");
+    assert_eq!(metrics.routes.linked, paths.len());
+    let [d] = &m.sdg.dependencies[..] else {
+        panic!("one dependency: {:?}", m.sdg.dependencies);
+    };
+    let receiver = |l: &agentic_models::Link| match &l.receiver {
+        Some(r) => crate::http::path(r).to_string(),
+        None => "-".into(),
+    };
+    d.links.iter().map(receiver).collect()
+}
+
+fn at(service: &str, uri: &str) -> Endpoint {
+    Endpoint {
+        uri: uri.into(),
+        ..ep(service)
+    }
+}
+
+#[test]
+fn route_names_the_endpoints_it_reaches() {
+    let all = || {
+        let of_order = ["/orders", "/orders-archive", "/orders/{id}", "/{id}/x"];
+        let mut all = of_order.map(|uri| at("order", uri)).to_vec();
+        all.push(at("stock", "/orders"));
+        all
+    };
+    for (paths, want) in [
+        (&[Some("/orders/**")][..], &["/orders", "/orders/{id}"][..]),
+        (&[Some("/orders")], &["/orders"]),
+        (&[Some("/orders/7")], &["/orders/{id}"]),
+        (
+            &[Some("/**")],
+            &["/orders", "/orders-archive", "/orders/{id}", "/{id}/x"],
+        ),
+        (&[Some("/stock/**")], &["-"]),
+        (&[None], &["-"]),
+        (
+            &[Some("/orders-archive"), Some("/orders/*"), None],
+            &["-", "/orders-archive", "/orders/{id}"],
+        ),
+    ] {
+        assert_eq!(reached(paths, all()), want, "{paths:?}");
+    }
+}
+
+#[test]
+fn many_routes_and_endpoints() {
+    let paths: Vec<String> = (0..500).map(|i| format!("/r{i}/**")).collect();
+    let paths: Vec<_> = paths.iter().map(|p| Some(p.as_str())).collect();
+    let endpoint = |i| at("order", &format!("/r{}/e{i}", i % 500));
+    assert_eq!(
+        reached(&paths, (0..5000).map(endpoint).collect()).len(),
+        5000
+    );
 }

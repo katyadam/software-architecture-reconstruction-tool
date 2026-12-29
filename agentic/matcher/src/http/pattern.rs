@@ -6,13 +6,13 @@ use super::segments::{has_evidence, segments, unifies};
 use super::{bare_segments, path};
 
 /// Whether the path of `endpoint` is one that the route pattern covers, with the evidence that
-/// a call to an unknown host needs: `/**` or `/{version}/**` alone covers nothing.
-pub fn covers(pattern: &str, endpoint: &ConnectionPoint) -> bool {
-    covers_segments(pattern, segments(path(endpoint)))
-        || bare_segments(endpoint).is_some_and(|s| covers_segments(pattern, s))
+/// a REST call needs: for an unknown host `/**` or `/{version}/**` alone covers nothing.
+pub fn covers(pattern: &str, endpoint: &ConnectionPoint, host_known: bool) -> bool {
+    let covers = |s| covers_segments(pattern, s, host_known);
+    covers(segments(path(endpoint))) || bare_segments(endpoint).is_some_and(covers)
 }
 
-fn covers_segments(pattern: &str, mut s: Vec<&str>) -> bool {
+fn covers_segments(pattern: &str, mut s: Vec<&str>, host_known: bool) -> bool {
     let mut c = segments(pattern);
     // `/**` and `/{*rest}` stand for everything below.
     if c.pop_if(|last| *last == "**" || last.starts_with("{*"))
@@ -20,5 +20,5 @@ fn covers_segments(pattern: &str, mut s: Vec<&str>) -> bool {
     {
         s.truncate(c.len());
     }
-    unifies(&c, &s) && has_evidence(&c, &s, false)
+    unifies(&c, &s) && has_evidence(&c, &s, host_known)
 }

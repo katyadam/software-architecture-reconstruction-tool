@@ -53,12 +53,38 @@ fn route(fields: &[(&str, &str)]) -> Option<Found> {
         Some(name) => RouteTarget::ServiceId(name.trim_end_matches('/').to_string()),
         None => RouteTarget::Url(uri.to_string()),
     };
-    let filters = fields.iter().filter(|(f, _)| f.starts_with("filters"));
+    let mut filters: Vec<_> = fields
+        .iter()
+        .filter(|(f, _)| f.starts_with("filters"))
+        .collect();
+    filters.sort_by_key(|(f, _)| index(f));
+    let filters = || filters.iter().map(|(_, value)| *value);
+    let path = path(fields);
     Some(Found {
-        path: path(fields),
-        hint: hint(filters.map(|(_, value)| *value)),
+        target_path: path.clone().and_then(|p| filters().try_fold(p, filtered)),
+        path,
+        hint: hint(filters()),
         target,
     })
+}
+
+/// `path` after one filter; `None` for a rewrite whose result is not known.
+fn filtered(path: String, filter: &str) -> Option<String> {
+    if hint(std::iter::once(filter)) == TargetHint::PortAndPath {
+        return Some(path);
+    }
+    match filter.split_once('=')? {
+        ("StripPrefix", n) => {
+            let left: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+            // `/**` stands for any number of segments.
+            let rest = left.iter().position(|s| *s == "**" || s.starts_with("{*"));
+            let n = n.trim().parse::<usize>().ok()?;
+            let n = n.min(rest.unwrap_or(left.len()));
+            Some(format!("/{}", left[n..].join("/")))
+        }
+        ("PrefixPath", prefix) => Some(format!("{}{path}", prefix.trim())),
+        _ => None,
+    }
 }
 
 /// The most that the default filters leave to every route.
@@ -106,12 +132,11 @@ fn path(fields: &[(&str, &str)]) -> Option<String> {
     })
 }
 
-/// `n` of `predicates[n]...`, so `[10]` sorts after `[2]`.
+/// `n` of `predicates[n]...` or `filters[n]...`, so `[10]` sorts after `[2]`.
 fn index(field: &str) -> usize {
     field
-        .trim_start_matches("predicates[")
-        .split(']')
-        .next()
+        .split(['[', ']'])
+        .nth(1)
         .and_then(|n| n.parse().ok())
         .unwrap_or(usize::MAX)
 }
@@ -130,6 +155,7 @@ mod tests {
     fn found(path: Option<&str>, target: RouteTarget) -> Found {
         Found {
             path: path.map(str::to_string),
+            target_path: path.map(str::to_string),
             hint: TargetHint::PortAndPath,
             target,
         }
@@ -162,6 +188,33 @@ mod tests {
                 (&format!("spring.cloud.gateway.routes[0].{key}"), value),
             ]);
             assert_eq!(routes(&p)[0].hint, want, "{value}");
+        }
+    }
+
+    #[test]
+    fn path_after_the_filters() {
+        for (path, filters, want) in [
+            ("/api/orders/**", &["StripPrefix=1"][..], Some("/orders/**")),
+            ("/api/**", &["StripPrefix=3"], Some("/**")),
+            ("/api/x", &["StripPrefix=3"], Some("/")),
+            (
+                "/api/orders/**",
+                &["TokenRelay", "StripPrefix=1", "PrefixPath=/v1"],
+                Some("/v1/orders/**"),
+            ),
+            (
+                "/orders/**",
+                &["PrefixPath=/v1", "StripPrefix=1"],
+                Some("/orders/**"),
+            ),
+            ("/orders/**", &["StripPrefix=${N}"], None),
+            ("/orders/**", &["RewritePath=/a/(?<x>.*), /$\\{x}"], None),
+            ("/orders/**", &["SetPath=/a"], None),
+            ("/orders/**", &["RedirectTo=302, https://a.com"], None),
+        ] {
+            let filters = filters.iter().copied();
+            let got = filters.clone().try_fold(path.to_string(), filtered);
+            assert_eq!(got.as_deref(), want, "{path} {filters:?}");
         }
     }
 

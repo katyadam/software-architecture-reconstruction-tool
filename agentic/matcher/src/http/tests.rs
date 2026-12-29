@@ -565,8 +565,8 @@ fn application_path_can_be_left_out() {
     assert!(is_found("http://proxy/ctx/orders/7"));
     assert!(!is_found("http://proxy/ctx/api/orders/7"));
     assert!(!is_found("http://proxy/orders/7"));
-    assert!(covers("/ctx/orders/**", &eps[0].0));
-    assert!(!covers("/orders/**", &eps[0].0));
+    assert!(covers("/ctx/orders/**", &eps[0].0, false));
+    assert!(!covers("/orders/**", &eps[0].0, false));
 }
 
 #[test]

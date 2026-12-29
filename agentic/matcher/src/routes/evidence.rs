@@ -94,7 +94,7 @@ fn port_owners<'s>(address: &str, services: &'s [ServiceDescription]) -> BTreeSe
 fn serving<'e>(path: &str, gateway: &str, endpoints: &[&'e ConnectionPoint]) -> BTreeSet<&'e str> {
     endpoints
         .iter()
-        .filter(|e| http::covers(path, e))
+        .filter(|e| http::covers(path, e, false))
         .map(|e| e.service.0.as_str())
         .filter(|name| *name != gateway)
         .collect()
