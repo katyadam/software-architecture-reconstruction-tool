@@ -2,7 +2,7 @@
 //! bare text, `c.base/items`, like the first word of a path. It becomes a hole, `{c.base}/items`,
 //! so that the path decides.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use models::{
     ir::{language::Language, project::TypedFileRecord},
@@ -13,11 +13,14 @@ use statix::strings::strip_quotes;
 use tree_sitter::Node;
 
 use super::{
+    files::is_generated,
     literal_hosts::environment_name,
     parse_go_tree,
     shared::{is_addition, node_text, selector_name, walk_named},
 };
 
+/// Files for one thread: a few are read faster than threads start.
+const MIN_FILES: usize = 64;
 /// Longest literal that is found at the start of joined text. `v2 := v1 + v1` doubles a text at each
 /// step, so not every start of it is looked up.
 const MAX_START: usize = 100;
@@ -40,9 +43,12 @@ pub(super) fn mark(files: &mut [TypedFileRecord], read: impl Fn(&str) -> Option<
     if !calls.any(|call| split_base(&call.target_uri).is_some()) {
         return;
     }
-    let paths: Vec<&str> = go().map(|file| file.file_path.as_str()).collect();
+    // Nothing is taken from generated files, so they hold no part of a URL.
+    let paths = go().map(|file| file.file_path.as_str());
+    let paths: Vec<&str> = paths.filter(|p| !is_generated(Path::new(p))).collect();
     let evidence = paths
         .par_iter()
+        .with_min_len(MIN_FILES)
         .map(|path| Some(evidence(&read(path)?)))
         .try_reduce(Evidence::default, |mut all, other| {
             all.names.extend(other.names);
