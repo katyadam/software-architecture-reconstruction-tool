@@ -79,9 +79,13 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
     }
 
     fn visit_concat(&mut self, left: &Expr, right: &Expr) -> Result<Self::Out, Self::Error> {
+        let sources = (left, right);
         let (left_type, left) = self.visit_operand(left)?;
         let (right_type, right) = self.visit_operand(right)?;
         let (left, right) = (self.text_part(left), self.text_part(right));
+        if let Some(text) = self.text_with_holes((&left, &right), sources) {
+            return Ok((Some("String".to_string()), text));
+        }
 
         let concat_datatype = concat_datatype(&left_type, &right_type);
 

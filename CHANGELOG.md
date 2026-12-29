@@ -115,6 +115,7 @@
 - Python: `send`, `subscribe` and the like are no Kafka calls on an object that surely comes from another library, like a socket, a websocket, an MQTT or Redis client or a signal (#261)
 - Python: adjacent string literals (`"/items" "/list"`) are one text everywhere, also in routes, router prefixes and defaults of parameters, and with parentheses around them (#222)
 - Python: a variable of the function or of one around it hides the module constant with its name, in topics and URLs
+- Python: `+` with an unknown part gives a text with a hole, as an f-string does: `u = "http://beta/x/" + id`, also with `url=u`, and `base.rstrip("/") + path` (#114 in part)
 - Go: third-party modules that `go mod vendor` copied into `vendor` are not analysed; own modules there still are
 - `agentic`: Java REST calls in field initialisers, `static { }` and `{ }` blocks, lambdas in fields and compact constructors give an edge (#237); there, `cli` too evaluates constants, fields and local variables, and Kafka sends get their topic from a local variable. Fields of enums, records and interfaces belong to their type (#238)
 - Java: an inherited constant (`Child.P`, or `P` in a subclass) has its value in routes, URLs, topics and queues, in Java's lookup order; one that several types give stays unknown (#192)

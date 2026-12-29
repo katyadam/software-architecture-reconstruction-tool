@@ -12,7 +12,14 @@ use crate::matcher::parse_callable_header_manual;
 
 /// Library methods whose result is their object, as far as a URL goes: the evaluator takes it
 /// for every unknown method.
-pub const KEEPS_TEXT: &[&str] = &["strip", "rstrip", "lstrip", "trim", "toString"];
+pub const KEEPS_TEXT: &[&str] = &[
+    "strip",
+    "rstrip",
+    "lstrip",
+    "removesuffix",
+    "trim",
+    "toString",
+];
 
 /// Name for a call that runs no known method: the evaluator would take another one of its name.
 pub const UNSURE_CALL: &str = "$unsure";

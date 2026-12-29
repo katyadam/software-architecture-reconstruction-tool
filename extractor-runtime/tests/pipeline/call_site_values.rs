@@ -155,10 +155,10 @@ fn python_calls_see_the_values_before_them() {
             "    url = A\n    if n:\n        url = B\n        return\n    try:\n        n()\n    finally:\n        GET\n",
             &[A],
         ),
-        // Without a known value the call stays.
+        // Without a known value it is a hole.
         (
             "    try:\n        url = n + \"/a\"\n        n()\n        url = n + \"/b\"\n    except ValueError:\n        GET\n",
-            &["url"],
+            &["{n()}/a", "{n()}/b"],
         ),
         // No error: the handler did not run.
         (

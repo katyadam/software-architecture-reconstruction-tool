@@ -94,7 +94,6 @@ fn a_service_without_a_known_value_keeps_all() {
         let all = ["theta a/items", "theta b/items"].map(String::from);
         assert!(all.iter().all(|p| got.contains(p)), "{got:?}");
     }
-    // The name of the attribute is not in the target.
     let local = "url = self.base + '/items'\n        requests.get(url)";
     let got = points_of(local, ["C('a')", "C('b')", "C(v.url)"]);
     assert_eq!(
@@ -104,7 +103,7 @@ fn a_service_without_a_known_value_keeps_all() {
             "omega b/items",
             "theta a/items",
             "theta b/items",
-            "theta url"
+            "theta {self.base}/items"
         ]
     );
 }
@@ -159,7 +158,8 @@ fn a_common_result_says_nothing_about_the_others() {
     };
     assert_eq!(of("alpha "), ["a/items", "f/items"].into());
     assert_eq!(of("omega "), ["b/items", "f/items"].into());
-    assert_eq!(of("theta "), ["a/items", "b/items", "f/items"].into());
+    let open = "{self.base}/items";
+    assert_eq!(of("theta "), ["a/items", "b/items", "f/items", open].into());
 }
 
 #[test]

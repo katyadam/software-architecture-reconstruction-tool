@@ -896,7 +896,7 @@ fn inline_concat_unresolved_local_becomes_hole() {
 #[test]
 fn inline_concat_with_other_operands() {
     let lookup = inline_client("", "lookup(item) + \"/y\"");
-    assert_eq!(rest_target(&lookup), "/y");
+    assert_eq!(rest_target(&lookup), "{unknown()}/y");
     let formatted = inline_client(INLINE_HEADER, "BASE + \"/a/%s\" % item");
     assert_eq!(rest_target(&formatted), "http://svc:8000/a/{item}");
 }
