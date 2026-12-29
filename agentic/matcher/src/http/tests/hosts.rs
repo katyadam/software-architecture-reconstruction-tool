@@ -127,3 +127,67 @@ fn bare_go_variable_is_no_name() {
     assert_eq!(limit("http://my_stock/items"), None);
     assert_eq!(limit("http://my-stock/items"), Some(1));
 }
+
+#[test]
+fn local_port_tells_a_service() {
+    let services = [
+        with_urls("alpha", &["http://alpha:90"]),
+        with_urls("beta", &["http://beta:80"]),
+        with_urls("decoy", &["http://decoy:80"]),
+    ];
+    let ports = [("8080", "alpha"), ("8081", "beta"), ("8082", "decoy")];
+    let ports = ports.map(|(p, s)| (p.to_string(), s.to_string())).into();
+    let known = Services::new(&services).with_local_ports(&ports);
+    let eps: Vec<_> = services
+        .iter()
+        .map(|sd| ep(sd, HttpMethod::GET, "/items"))
+        .collect();
+    for (url, want) in [
+        ("http://localhost:8081/items", &["beta"][..]),
+        ("http://127.0.0.1:8081/items", &["beta"]),
+        ("http://LOCALHOST:8082/items", &["decoy"]),
+        ("http://localhost:8081/other", &[]),
+        ("http://localhost:8080/items", &["alpha"]),
+        // As without ports: the caller itself.
+        ("http://localhost:9999/items", &["alpha"]),
+        ("http://localhost/items", &["alpha"]),
+        ("http://localhost:{port}/items", &["alpha"]),
+        ("http://localhost:80{port}/items", &["alpha"]),
+        ("http://localhost:8081{path}/items", &[]),
+        ("http://alpha:80{port}/items", &["alpha"]),
+        // A port on another host says nothing about this one.
+        ("http://{host}:8081/items", &["beta", "decoy"]),
+    ] {
+        let mut call = call(HttpMethod::GET, url);
+        call.service = ServiceId("alpha".into());
+        let found = candidates(&call, url, &refs(&eps), &known);
+        let found: Vec<_> = found.iter().map(|(e, _)| e.service.0.as_str()).collect();
+        assert_eq!(found, want, "{url}");
+    }
+}
+
+#[test]
+fn local_ports_leave_configured_urls_alone() {
+    let ports = [("8080", "alpha"), ("8081", "beta"), ("8082", "decoy")];
+    let ports = ports.map(|(p, s)| (p.to_string(), s.to_string())).into();
+    for (local, url, want) in [
+        ("beta", "http://localhost/items", "beta"),
+        ("beta", "http://localhost:8082/items", "decoy"),
+        ("alpha", "http://localhost/items", "alpha"),
+        ("alpha", "http://localhost:8081/items", "beta"),
+    ] {
+        let services = ["alpha", "beta", "decoy"].map(|name| match name == local {
+            true => with_urls(name, &["http://localhost"]),
+            false => with_urls(name, &[]),
+        });
+        let known = Services::new(&services).with_local_ports(&ports);
+        let eps = services
+            .each_ref()
+            .map(|sd| ep(sd, HttpMethod::GET, "/items"));
+        let mut call = call(HttpMethod::GET, url);
+        call.service = ServiceId("alpha".into());
+        let found = candidates(&call, url, &refs(&eps), &known);
+        let found: Vec<_> = found.iter().map(|(e, _)| e.service.0.as_str()).collect();
+        assert_eq!(found, [want], "{local} {url}");
+    }
+}

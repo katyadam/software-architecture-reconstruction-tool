@@ -544,6 +544,7 @@ async fn run_with(
             constants: &w.env,
             receivers: &receivers,
         },
+        attribution: &Default::default(),
         bindings: &bound,
     };
     resolve(&[p], &ctx, script, log).await.expect("resolve")

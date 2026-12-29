@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use agentic_models::ConnectionPoint;
-use models::interaction_kind::{host_of, limiting_host, port_of};
+use agentic_models::{ConnectionPoint, ServiceId};
+use models::interaction_kind::{host_of, is_reflexive, limiting_host, port_of};
 use models::ir::language::Language;
 
+use crate::routes::is_loopback;
 use crate::services::Services;
 
 /// Names of the services that `call` can reach by its host; `None` if only the path can tell.
@@ -23,7 +24,7 @@ pub(super) fn limit<'a>(
         let mut owners = services.with_url(at_host);
         // Services can share a host, such as `localhost`.
         if let Some(port) = port_of(target) {
-            let at_port = services.with_url(|u| at_host(u) && port_of(u) == Some(port));
+            let at_port = services.with_port_url(|u| at_host(u) && port_of(u) == Some(port));
             if at_port.len() == 1 {
                 owners = at_port;
             }
@@ -41,6 +42,13 @@ pub(super) fn limit<'a>(
         Some(service) => Some([service.as_str()].into()),
         None => host.map(|_| BTreeSet::new()),
     }
+}
+
+/// `http://localhost:8081{name}` with the port of another service: no path of the caller.
+pub(super) fn is_glued(target: &str, own: &ServiceId, services: &Services) -> bool {
+    let base = target.split_once('{').map_or("", |(base, _)| base);
+    let is_own = is_reflexive(base, services.urls(own, base), services.all_urls());
+    port_of(target).is_none() && port_of(base).is_some() && is_loopback(base) && !is_own
 }
 
 /// `http://beta` for a cluster name with an unknown namespace or domain, `beta.{ns}.svc.{domain}`.

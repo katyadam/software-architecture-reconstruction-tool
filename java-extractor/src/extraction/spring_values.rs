@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use models::{
     DestinationField, MessageEdge,
-    interaction_kind::{is_reflexive, limiting_host},
+    interaction_kind::{is_reflexive, limiting_host, port_of},
     ir::{
         ast::{Expr, Stmt},
         project::Sited,
@@ -22,6 +22,7 @@ use crate::extraction::{
         declaring_type::{enclosing_type, type_path},
     },
     fields::{assigned_target, descendants, field_text, is_record_component, modifiers},
+    properties::server_port,
 };
 
 const VALUE: &str = "@Value";
@@ -276,7 +277,11 @@ pub fn bind(records: &mut [FileRecord], scopes: &PropertyScopes) {
         for (scope, settings) in settings {
             for (name, setting) in settings.into_iter().filter(|(_, s)| s.is_fixed) {
                 let properties = scopes.scope(&record.file_path);
-                let Some(value) = known_value(&setting.text, properties, &record.file_path) else {
+                let text = expand_known(&setting.text, properties);
+                let is_local = is_local_service(&text, properties, scopes);
+                let Some(value) =
+                    Some(text).filter(|v| tells_service(v, &record.file_path, is_local))
+                else {
                     continue;
                 };
                 if let Some(constants) = types.constants.get_mut(&scope) {
@@ -298,18 +303,23 @@ pub fn bind(records: &mut [FileRecord], scopes: &PropertyScopes) {
     }
 }
 
-/// `text` with the values of its placeholders. `None` also for a loopback or public host: it says
-/// where a local run or the world finds a service, so only the path tells which one it is.
-fn known_value(text: &str, properties: Option<&Properties>, file: &str) -> Option<String> {
-    Some(expand_known(text, properties)).filter(|value| tells_service(value, file))
+/// `http://localhost:81` if the port tells a service, other than the one that reads `properties`.
+fn is_local_service(value: &str, properties: Option<&Properties>, scopes: &PropertyScopes) -> bool {
+    let Some(port) = port_of(value) else {
+        return false;
+    };
+    let is_own = properties.and_then(server_port).as_deref() == Some(port);
+    !is_own && scopes.local_ports.contains(port) && is_reflexive(value, &[], &[])
 }
 
 /// Can `text`, the value of a field or parameter `name`, be the one of a URL or destination?
 pub(super) fn is_usable(name: &str, text: &str, file: &str) -> bool {
-    !names_secret(name) && tells_service(text, file)
+    !names_secret(name) && tells_service(text, file, false)
 }
 
-fn tells_service(value: &str, file: &str) -> bool {
+/// Not for a loopback or public host, unless it `is_local_service`: it says where a local run or
+/// the world finds a service, so only the path tells which one it is.
+fn tells_service(value: &str, file: &str, is_local: bool) -> bool {
     let url = match value.contains("://") {
         true => value.to_string(),
         false => format!("http://{value}"),
@@ -318,8 +328,8 @@ fn tells_service(value: &str, file: &str) -> bool {
         value.contains(['"', '\\', '\n']) || value.contains(OPEN) || value.contains(EXPRESSION);
     // Without port or path it can be a topic: `shop.orders.eu`.
     let is_bare = !value.contains([':', '/']);
-    let is_elsewhere =
-        is_reflexive(&url, &[], &[]) || !is_bare && limiting_host(&url, file, &[]).is_some();
+    let is_elsewhere = !is_local && is_reflexive(&url, &[], &[])
+        || !is_bare && limiting_host(&url, file, &[]).is_some();
     // What is left of a password with a `/`: `http://user:pa/ss@host`.
     let authority = value.rsplit("://").next().and_then(|a| a.split('/').next());
     let port = authority.and_then(|a| a.rsplit_once(':'));

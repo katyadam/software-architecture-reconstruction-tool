@@ -7,9 +7,11 @@ mod context_path;
 mod libraries;
 mod modules;
 mod parse;
+mod server_port;
 mod shared;
 
 pub use context_path::context_path;
+pub use server_port::server_port;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
