@@ -3,9 +3,12 @@
 use tree_sitter::Node;
 
 use super::HTTPUTIL;
-use super::bindings::{Binding, assigned, assigned_in, binding, uses};
-use super::enclosing_declaration;
-use super::project::{Place, Source};
+use crate::extraction::project_types::{
+    bindings::{
+        Binding, assigned, assigned_in, binding, enclosing_declaration, fields, names, uses,
+    },
+    project::{Place, Source},
+};
 use crate::extraction::shared::{node_text, operands, walk_named};
 
 pub(super) struct Creation<'a> {
@@ -90,20 +93,6 @@ fn rewriters_in<'a>(literal: Node<'a>, code: &str) -> Vec<Node<'a>> {
         .collect()
 }
 
-/// Name and value of the keyed ones of the elements of a literal.
-pub(super) fn fields<'a, 'c>(
-    elements: impl Iterator<Item = Node<'a>>,
-    code: &'c str,
-) -> impl Iterator<Item = (&'c str, Node<'a>)> {
-    elements
-        .filter(|element| element.kind() == "keyed_element")
-        .filter_map(move |element| {
-            let key = element.child_by_field_name("key")?;
-            let value = element.child_by_field_name("value")?;
-            Some((node_text(key, code), operands(value).first().copied()?))
-        })
-}
-
 /// The rewriters that are set on the variable or field of the proxy: `proxy.Director = ..`.
 fn later_rewriters<'a>(creation: Node<'a>, code: &str) -> Vec<Option<Node<'a>>> {
     let mut found = Vec::new();
@@ -164,7 +153,7 @@ fn hosts<'a>(rewriter: Node<'a>, code: &str) -> Option<Vec<Node<'a>>> {
     let request = parameters
         .unwrap_or_default()
         .first()
-        .and_then(|p| super::bindings::names(*p).first().copied());
+        .and_then(|p| names(*p).first().copied());
     let Some(request) = request.map(|name| node_text(name, code)) else {
         // `func(*http.Request) {}`
         return Some(Vec::new());

@@ -11,7 +11,7 @@ use super::{ExtractParams, ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES, is
 use crate::extraction::{
     block_scopes,
     package_routers::router_key,
-    reverse_proxies::bindings::{Binding, binding},
+    project_types::bindings::{Binding, binding},
     shared::{node_text, operands, selector_name},
 };
 

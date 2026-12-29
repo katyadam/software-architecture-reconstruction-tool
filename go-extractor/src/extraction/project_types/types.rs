@@ -2,8 +2,7 @@
 
 use tree_sitter::Node;
 
-use super::bindings::{Binding, assigned, binding, names};
-use super::creations::fields;
+use super::bindings::{Binding, assigned, binding, fields, names};
 use super::project::{Place, Project, Source};
 use crate::extraction::{
     shared::{node_text, operands, walk_named},
@@ -12,21 +11,25 @@ use crate::extraction::{
 
 /// A struct of the project.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Struct {
+pub(in crate::extraction) struct Struct {
     dir: String,
     name: String,
 }
 
 impl<'a> Project<'a> {
     /// Whether `name` stands for an imported package where it is used.
-    pub(super) fn is_import(&self, name: Place) -> bool {
+    pub(in crate::extraction) fn is_import(&self, name: Place) -> bool {
         name.node.kind() == "identifier"
             && name.file.module_of(name.text()).is_some()
             && matches!(binding(name.node, &name.file.code), Binding::Outer)
     }
 
     /// The struct that `datatype`, as written in `file`, names, or points to.
-    pub(super) fn named_type(&self, datatype: &str, file: &Source) -> Option<Struct> {
+    pub(in crate::extraction) fn named_type(
+        &self,
+        datatype: &str,
+        file: &Source,
+    ) -> Option<Struct> {
         let datatype = datatype.trim_start_matches(['*', '&']);
         let (dir, name) = match datatype.split_once('.') {
             Some((alias, name)) => (self.imported_dir(alias, file.record)?, name),
@@ -49,7 +52,7 @@ impl<'a> Project<'a> {
     }
 
     /// The struct that `value` is, or points to.
-    pub(super) fn type_of(&'a self, value: Place<'a>) -> Option<Struct> {
+    pub(in crate::extraction) fn type_of(&'a self, value: Place<'a>) -> Option<Struct> {
         self.type_within(value, 16)
     }
 
@@ -123,7 +126,11 @@ impl<'a> Project<'a> {
     }
 
     /// The declaration of `field` in a struct.
-    pub(super) fn field(&'a self, holder: &Struct, field: &str) -> Option<Place<'a>> {
+    pub(in crate::extraction) fn field(
+        &'a self,
+        holder: &Struct,
+        field: &str,
+    ) -> Option<Place<'a>> {
         let file = self.source(self.declaration(holder)?)?;
         let is = |node: Node, name: &str| node_text(node, &file.code) == name;
         let mut found = None;
@@ -145,7 +152,11 @@ impl<'a> Project<'a> {
 
     /// Every value that code gives to `field` of a struct. `None` if one cannot be told, as in
     /// a literal without field names.
-    pub(super) fn field_values(&'a self, holder: &Struct, field: &str) -> Option<Vec<Place<'a>>> {
+    pub(in crate::extraction) fn field_values(
+        &'a self,
+        holder: &Struct,
+        field: &str,
+    ) -> Option<Vec<Place<'a>>> {
         let mut found = Vec::new();
         let mut is_open = false;
         for at in self.files_seeing(&holder.dir) {
@@ -257,7 +268,7 @@ impl<'a> Project<'a> {
     }
 
     /// The fields of project structs that hold a `holder` or a pointer to it.
-    pub(super) fn fields_of_type<'s>(
+    pub(in crate::extraction) fn fields_of_type<'s>(
         &'a self,
         holder: &'s Struct,
     ) -> impl Iterator<Item = Place<'a>> + 's

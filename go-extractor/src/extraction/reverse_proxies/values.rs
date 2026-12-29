@@ -7,9 +7,11 @@ use models::placeholders::OPEN;
 use statix::strings::unquote;
 use tree_sitter::Node;
 
-use super::bindings::{Binding, assigned_hosts, binding, is_given_away, value as value_of};
-use super::project::{Place, Project};
-use super::types::Struct;
+use crate::extraction::project_types::bindings::{
+    Binding, assigned_hosts, binding, fields, is_given_away, value as value_of,
+};
+use crate::extraction::project_types::project::{Place, Project};
+use crate::extraction::project_types::types::Struct;
 use crate::extraction::shared::{apply_sprintf, is_addition, operands};
 
 pub(super) enum Unknown {
@@ -77,7 +79,7 @@ impl<'a> Project<'a> {
             return None;
         }
         let elements = operands(literal.field("body")?.node).into_iter();
-        let mut fields = super::creations::fields(elements, &literal.file.code);
+        let mut fields = fields(elements, &literal.file.code);
         let (_, host) = fields.find(|(name, _)| *name == "Host")?;
         Some(literal.at(host))
     }

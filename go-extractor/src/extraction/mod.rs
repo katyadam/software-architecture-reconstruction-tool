@@ -22,6 +22,7 @@ mod package_constants;
 mod package_resolution;
 mod package_routers;
 mod project;
+mod project_types;
 mod rabbitmq;
 pub mod restcalls;
 pub mod reverse_proxies;

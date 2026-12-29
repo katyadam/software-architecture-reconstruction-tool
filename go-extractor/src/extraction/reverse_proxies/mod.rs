@@ -1,22 +1,20 @@
 //! Reverse proxies of `net/http/httputil` as `models::ConfigRoute`. The target may be written
 //! where the proxy is made or come from the callers of that function, each with its own path.
 
-pub(super) mod bindings;
 mod creations;
-mod project;
 mod registrations;
-mod types;
 mod values;
 
 use std::path::Path;
 
 use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
 use models::{ConfigRoute, RouteTarget, TargetHint};
-use tree_sitter::Node;
 
 use creations::{Creation, creations};
-use project::{Place, Project};
+
 use values::Unknown;
+
+use super::project_types::project::{Place, Project};
 
 const FRAMEWORK: &str = "go-reverse-proxy";
 const HTTPUTIL: &str = "net/http/httputil";
@@ -94,12 +92,6 @@ fn routes_of<'a>(creation: &Creation<'a>, project: &'a Project<'a>) -> Vec<Confi
 fn with_paths(paths: Vec<String>) -> impl Iterator<Item = Option<String>> {
     let unknown = paths.is_empty().then_some(None);
     paths.into_iter().map(Some).chain(unknown)
-}
-
-/// The function or method declaration around `node`.
-fn enclosing_declaration(node: Node<'_>) -> Option<Node<'_>> {
-    std::iter::successors(Some(node), Node::parent)
-        .find(|n| matches!(n.kind(), "function_declaration" | "method_declaration"))
 }
 
 impl<'a> Project<'a> {
