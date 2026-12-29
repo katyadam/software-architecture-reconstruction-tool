@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+
 use models::{
-    Callable, ParsedCallable, RestCall,
+    Assignment, AssignmentKey, Callable, Endpoint, Entity, Import, ParsedCallStatement,
+    ParsedCallable, RestCall,
     api::ExtractionError,
     ir::{
         language::Language,
@@ -77,44 +80,15 @@ fn file_types(root: Node, code: &str) -> models::ir::syntax::DeclaredTypes {
 }
 
 pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, ExtractionError> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_java::LANGUAGE.into())
-        .map_err(|_| ExtractionError::Process("Error loading Java grammar".into()))?;
-
-    let tree = parser
-        .parse(code, None)
-        .ok_or_else(|| ExtractionError::Process("Error parsing code".into()))?;
-    reject_deep_tree(&tree)?;
-
-    let mut assignments = None;
-    let mut imports = None;
-    let mut endpoints = None;
-    let mut entities = None;
-    let mut callables = None;
-    let mut calls = None;
-
-    rayon::scope(|s| {
-        s.spawn(|_| assignments = Some(get_assignments_map(&tree, code)));
-        s.spawn(|_| imports = Some(ImportsExtractor.extract(code, &tree, file_name)));
-        s.spawn(|_| endpoints = Some(file_endpoints(code, &tree, file_name)));
-        s.spawn(|_| entities = Some(EntitiesExtractor.extract(code, &tree, file_name)));
-        s.spawn(|_| callables = Some(CallablesExtractor.extract(code, &tree, file_name)));
-        s.spawn(|_| calls = Some(CallStatementsExtractor.extract_parsed(code, &tree)));
-    });
-
-    let assignments = assignments
-        .ok_or_else(|| ExtractionError::Process("Assignments extraction failed".into()))?;
-    let imports =
-        imports.ok_or_else(|| ExtractionError::Process("Imports extraction failed".into()))?;
-    let mut endpoints =
-        endpoints.ok_or_else(|| ExtractionError::Process("Endpoints extraction failed".into()))?;
-    let entities =
-        entities.ok_or_else(|| ExtractionError::Process("Entities extraction failed".into()))?;
-    let callables =
-        callables.ok_or_else(|| ExtractionError::Process("Callables extraction failed".into()))?;
-    let mut calls =
-        calls.ok_or_else(|| ExtractionError::Process("Calls extraction failed".into()))?;
+    let tree = parse(code)?;
+    let Elements {
+        assignments,
+        imports,
+        mut endpoints,
+        entities,
+        callables,
+        mut calls,
+    } = extract_elements(code, &tree, file_name)?;
 
     let mut declared_types = file_types(tree.root_node(), code);
     declared_types.sent = message_edges::rabbitmq_payloads::sent(&tree, code);
@@ -142,6 +116,70 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         route_facts,
         raw_restcalls: vec![],
         declared_types,
+    })
+}
+
+/// The tree of `code`, unless it is too deep for the walks of the extractors.
+fn parse(code: &str) -> Result<Tree, ExtractionError> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_java::LANGUAGE.into())
+        .map_err(|_| ExtractionError::Process("Error loading Java grammar".into()))?;
+
+    let tree = parser
+        .parse(code, None)
+        .ok_or_else(|| ExtractionError::Process("Error parsing code".into()))?;
+    reject_deep_tree(&tree)?;
+    Ok(tree)
+}
+
+/// What the extractors find in a file, each on its own.
+struct Elements {
+    assignments: HashMap<AssignmentKey, Assignment>,
+    imports: Vec<Import>,
+    endpoints: Vec<Endpoint>,
+    entities: Vec<Entity>,
+    callables: Vec<Callable>,
+    calls: Vec<ParsedCallStatement>,
+}
+
+/// Runs the extractors that need only the tree, in parallel.
+fn extract_elements(code: &str, tree: &Tree, file_name: &str) -> Result<Elements, ExtractionError> {
+    let mut assignments = None;
+    let mut imports = None;
+    let mut endpoints = None;
+    let mut entities = None;
+    let mut callables = None;
+    let mut calls = None;
+
+    rayon::scope(|s| {
+        s.spawn(|_| assignments = Some(get_assignments_map(tree, code)));
+        s.spawn(|_| imports = Some(ImportsExtractor.extract(code, tree, file_name)));
+        s.spawn(|_| endpoints = Some(file_endpoints(code, tree, file_name)));
+        s.spawn(|_| entities = Some(EntitiesExtractor.extract(code, tree, file_name)));
+        s.spawn(|_| callables = Some(CallablesExtractor.extract(code, tree, file_name)));
+        s.spawn(|_| calls = Some(CallStatementsExtractor.extract_parsed(code, tree)));
+    });
+
+    let assignments = assignments
+        .ok_or_else(|| ExtractionError::Process("Assignments extraction failed".into()))?;
+    let imports =
+        imports.ok_or_else(|| ExtractionError::Process("Imports extraction failed".into()))?;
+    let endpoints =
+        endpoints.ok_or_else(|| ExtractionError::Process("Endpoints extraction failed".into()))?;
+    let entities =
+        entities.ok_or_else(|| ExtractionError::Process("Entities extraction failed".into()))?;
+    let callables =
+        callables.ok_or_else(|| ExtractionError::Process("Callables extraction failed".into()))?;
+    let calls = calls.ok_or_else(|| ExtractionError::Process("Calls extraction failed".into()))?;
+
+    Ok(Elements {
+        assignments,
+        imports,
+        endpoints,
+        entities,
+        callables,
+        calls,
     })
 }
 
