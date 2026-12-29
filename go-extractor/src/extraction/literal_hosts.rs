@@ -1,7 +1,8 @@
 //! Marks the hosts of REST calls that hold no name without a value. Go extraction writes such a
-//! name as bare text: `env.example.com` for `env + ".example.com"`.
+//! name as bare text: `env.example.com` for `env + ".example.com"`. In a cluster name only the
+//! service matters: it becomes a hole, `{name}.shop.svc`, if it is such a name.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use models::{
     interaction_kind::host_of,
@@ -23,6 +24,8 @@ struct Evidence {
     in_urls: HashSet<String>,
     /// Hosts that are a whole string literal, which can also be a key: `"order.host"`.
     alone: HashSet<String>,
+    /// First labels of string literals and of the URLs in them, `beta` of `"http://beta.%s.svc"`.
+    starts: HashSet<String>,
     /// Identifiers and names of environment variables.
     names: HashSet<String>,
 }
@@ -54,34 +57,51 @@ pub(super) fn mark(files: &mut [TypedFileRecord], read: impl Fn(&str) -> Option<
             && !is_name(host)
             && (in_url || alone && !host.split('.').all(is_name) || !host.split('.').any(is_name))
     };
-    let literal: HashSet<&String> = hosts.iter().filter(|host| is_literal(host)).collect();
+    let is_open =
+        |service: &str| is_name(service) && !evidence.iter().any(|e| e.starts.contains(service));
+    let marked: HashMap<&String, String> = hosts
+        .iter()
+        .map(|host| match cluster_service(host) {
+            Some(service) if is_open(service) => {
+                (host, host.replacen(service, &format!("{{{service}}}"), 1))
+            }
+            None if is_literal(host) => (host, format!("{host}.")),
+            _ => (host, host.clone()),
+        })
+        .collect();
     let go = files.iter_mut().filter(|f| f.language == Language::Go);
     for call in go.flat_map(|file| &mut file.raw_restcalls) {
         let host = host_of(&call.target_uri).to_string();
-        if hosts.contains(&host) {
-            call.item.target_uri = with_mark(&call.target_uri, &host, literal.contains(&host));
+        if let Some(marked) = marked.get(&host) {
+            call.item.target_uri = with_host(&call.target_uri, &host, marked);
         }
     }
 }
 
-/// Only for such a host the matcher needs to know. An IP address holds no name, a value is missing
-/// in `.example.com`, and the matcher reads `<service>.<namespace>.svc` without the mark.
+/// Only for such a host the matcher needs to know. An IP address holds no name, and a value is
+/// missing in `.example.com`.
 fn can_hold_a_name(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
     let is_ip = labels.iter().all(|label| label.parse::<u8>().is_ok());
     let is_dns = |c: char| c.is_alphanumeric() && !c.is_uppercase() || matches!(c, '-' | '_' | '.');
     let is_whole = labels.len() > 1 && !labels.contains(&"");
-    is_whole && !is_ip && labels.get(2) != Some(&"svc") && host.chars().all(is_dns)
+    is_whole && !is_ip && host.chars().all(is_dns)
 }
 
-/// `uri` with a dot behind its `host` if it `is_literal`, else without one.
-fn with_mark(uri: &str, host: &str, is_literal: bool) -> String {
+/// `beta` of `beta.shop.svc` and `beta.shop.svc.cluster.local`.
+fn cluster_service(host: &str) -> Option<&str> {
+    let mut labels = host.split('.');
+    let service = labels.next()?;
+    (labels.nth(1) == Some("svc")).then_some(service)
+}
+
+/// `uri` with `marked` for its `host` and the dot that can follow it.
+fn with_host(uri: &str, host: &str, marked: &str) -> String {
     let Some((before, after)) = uri.split_once(host) else {
         return uri.to_string();
     };
     let after = after.strip_prefix('.').unwrap_or(after);
-    let dot = if is_literal { "." } else { "" };
-    format!("{before}{host}{dot}{after}")
+    format!("{before}{marked}{after}")
 }
 
 fn evidence(code: &str, hosts: &BTreeSet<String>) -> Evidence {
@@ -94,6 +114,8 @@ fn evidence(code: &str, hosts: &BTreeSet<String>) -> Evidence {
     let Ok(tree) = parse_go_tree(code) else {
         return found;
     };
+    // Literals that are no value: import paths, tags and names of environment variables.
+    let mut no_values = HashSet::new();
     walk_named(tree.root_node(), &mut |node| match node.kind() {
         "interpreted_string_literal" | "raw_string_literal" => {
             let text = node_text(node, code).trim_matches(['"', '`']);
@@ -101,14 +123,34 @@ fn evidence(code: &str, hosts: &BTreeSet<String>) -> Evidence {
             found.in_urls.extend(in_url.cloned());
             let alone = hosts.iter().filter(|host| starts_with(text, host));
             found.alone.extend(alone.cloned());
+            if !no_values.contains(&node.id()) {
+                found.starts.extend(text.split("//").map(first_label));
+            }
         }
-        "call_expression" => found.names.extend(environment_name(node, code)),
+        "import_spec" => no_values.extend(node.child_by_field_name("path").map(|n| n.id())),
+        "field_declaration" => no_values.extend(node.child_by_field_name("tag").map(|n| n.id())),
+        "call_expression" => {
+            if let Some((name, is_lookup)) = environment_name(node, code) {
+                no_values.extend(is_lookup.then_some(name.id()));
+                let text = strip_quotes(node_text(name, code));
+                found.names.insert(text.to_string());
+            }
+        }
         kind if kind.ends_with("identifier") => {
             found.names.insert(node_text(node, code).to_string());
         }
         _ => {}
     });
     found
+}
+
+/// `beta` of `beta.%s.svc/items`, `user:%s@beta.shop.svc` and `beta%s`.
+fn first_label(url: &str) -> String {
+    host_of(&format!("http://{url}"))
+        .split(['.', '%'])
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Does `host` stand in a URL of `text` as a whole?
@@ -124,12 +166,14 @@ fn starts_with(text: &str, host: &str) -> bool {
     })
 }
 
-/// `HOST` of `os.Getenv("HOST")` and of helpers such as `getEnv("HOST", "beta")`.
-fn environment_name(call: Node, code: &str) -> Option<String> {
+/// `HOST` of `os.Getenv("HOST")` and of helpers such as `getEnv("HOST", "beta")`, and whether the
+/// function surely reads a variable: `urlForEnv("beta")` can also give a host.
+fn environment_name<'a>(call: Node<'a>, code: &str) -> Option<(Node<'a>, bool)> {
     let function = selector_name(call.child_by_field_name("function")?, code)?;
     let name = *operands(call.child_by_field_name("arguments")?).first()?;
-    let is_read = function.to_ascii_lowercase().contains("env");
-    is_read.then(|| strip_quotes(node_text(name, code)).to_string())
+    let function = function.to_ascii_lowercase();
+    let is_lookup = matches!(function.as_str(), "getenv" | "lookupenv");
+    function.contains("env").then_some((name, is_lookup))
 }
 
 #[cfg(test)]
@@ -229,6 +273,37 @@ mod tests {
         let top = "type conf struct { net string }\nvar p2 = viper.GetString(\"c.net\")";
         let url = r#"fmt.Sprintf("http://%s/items", c.net)"#;
         assert_eq!(target(top, "", url), "http://c.net/items");
+    }
+
+    #[test]
+    fn service_of_a_cluster_name() {
+        let open = "http://{env}.shop.svc:80/items";
+        for url in [
+            r#"fmt.Sprintf("http://%s.shop.svc:80/items", env)"#,
+            r#""http://" + os.Getenv("env") + ".shop.svc:80/items""#,
+        ] {
+            assert_eq!(target("", "", url), open);
+            // The text is also the start of a literal, so it can be a value.
+            for value in ["env", "env:80", "http://env", "//u:%s@env.shop", "env%s"] {
+                let top = format!("const other = \"{value}\"");
+                let known = "http://env.shop.svc:80/items";
+                assert_eq!(target(&top, "", url), known, "{value}");
+            }
+        }
+        // Neither a tag nor an import path is a value.
+        let tag = "type of struct { port string `env:\"PORT\"` }";
+        let url = r#""http://" + env + ".shop.svc:80/items""#;
+        assert_eq!(target(tag, "", url), open);
+        let top =
+            "func urlForEnv(name string) string { return \"http://\" + name + \".shop.svc\" }";
+        let url = r#"urlForEnv("beta") + "/items""#;
+        assert_eq!(target(top, "", url), "http://beta.shop.svc/items");
+        let field = r#"fmt.Sprintf("http://%s.svc/items", c.net)"#;
+        assert_eq!(target("", "", field), "http://{c}.net.svc/items");
+        // Only the namespace has no value, and `beta` is also a variable.
+        let url = r#"fmt.Sprintf("http://beta.%s.svc.cluster.local/items", env)"#;
+        let marked = "http://beta.env.svc.cluster.local/items";
+        assert_eq!(target("var beta = 1", "", url), marked);
     }
 
     #[test]
