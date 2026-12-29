@@ -125,7 +125,7 @@ fn scope<'a>(
 
     if hosts::is_glued(target, own, services) {
         (vec![], true)
-    } else if is_reflexive(target, services.urls(own), services.all_urls()) {
+    } else if is_reflexive(target, services.urls(own, target), services.all_urls()) {
         (same_method().filter(|e| e.service == *own).collect(), true)
     } else if let Some(limit) = hosts::limit(call, target, services) {
         let is_in = |e: &&ConnectionPoint| limit.contains(e.service.0.as_str());
@@ -216,7 +216,7 @@ pub fn request_kind(
             target_path,
             target_uri: target,
         },
-        services.urls(&call.service),
+        services.urls(&call.service, target),
         services.all_urls(),
     );
     // A service can call itself by a name that is in no url.

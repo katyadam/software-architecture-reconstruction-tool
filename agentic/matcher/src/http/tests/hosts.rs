@@ -165,3 +165,29 @@ fn local_port_tells_a_service() {
         assert_eq!(found, want, "{url}");
     }
 }
+
+#[test]
+fn local_ports_leave_configured_urls_alone() {
+    let ports = [("8080", "alpha"), ("8081", "beta"), ("8082", "decoy")];
+    let ports = ports.map(|(p, s)| (p.to_string(), s.to_string())).into();
+    for (local, url, want) in [
+        ("beta", "http://localhost/items", "beta"),
+        ("beta", "http://localhost:8082/items", "decoy"),
+        ("alpha", "http://localhost/items", "alpha"),
+        ("alpha", "http://localhost:8081/items", "beta"),
+    ] {
+        let services = ["alpha", "beta", "decoy"].map(|name| match name == local {
+            true => with_urls(name, &["http://localhost"]),
+            false => with_urls(name, &[]),
+        });
+        let known = Services::new(&services).with_local_ports(&ports);
+        let eps = services
+            .each_ref()
+            .map(|sd| ep(sd, HttpMethod::GET, "/items"));
+        let mut call = call(HttpMethod::GET, url);
+        call.service = ServiceId("alpha".into());
+        let found = candidates(&call, url, &refs(&eps), &known);
+        let found: Vec<_> = found.iter().map(|(e, _)| e.service.0.as_str()).collect();
+        assert_eq!(found, [want], "{local} {url}");
+    }
+}

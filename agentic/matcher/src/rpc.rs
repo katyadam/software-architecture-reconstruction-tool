@@ -62,7 +62,7 @@ pub fn request_kind(call: &ConnectionPoint, services: &Services) -> InteractionK
             target_path: &path,
             target_uri: "",
         },
-        services.urls(&call.service),
+        services.urls(&call.service, ""),
         services.all_urls(),
     )
 }
