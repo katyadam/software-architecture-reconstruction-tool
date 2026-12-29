@@ -10,7 +10,7 @@ A name is one whose parts are identifiers of the code: `u`, `c.base`, also befor
 
 ## Decisions
 
-- **Late, on the text, as for cluster hosts (#279).** Assignments keep evaluated text without quotes, so the call no longer knows what was a literal. A hole written during evaluation stopped later passes from filling in a value. After identification the only later pass is the uri generator; it drops the braces if the start of the base got a value, for example from the deployment: `{HOST:80}/items` -> `http://beta:80/items`.
+- **Late, on the text, as for cluster hosts (#279).** Assignments keep evaluated text without quotes, so the call no longer knows what was a literal. A hole written during evaluation stopped later passes from filling in a value. After identification the only later pass is the uri generator; it drops the braces if the start of the base got a value, for example from the deployment: `{HOST:80}/items` -> `http://beta:80/items`. The substitution of external constants (`models/src/substitute.rs`) does the same for a url.
 - **The words are collected with the other elements of a file,** not from the files on disk as for hosts: a second parse cost up to 15 % on small projects, and files uploaded to the `extractor-runtime` service are not on disk.
 - **A doubt keeps the result of today.**
 - **Only the base.** Names in the path stay bare text, also with a known host.
@@ -24,6 +24,8 @@ A name is one whose parts are identifiers of the code: `u`, `c.base`, also befor
 - A value that a constructor or a caller passes is not looked up: `newClient("http://beta:8080")` links every service with the path.
 - `client.Get(key + "/items")` counts as an HTTP call by the name `client`, also for a cache client. It now links like any other, as in Python.
 
+
+- `u + ":80/items"` stays bare if a literal of the code is a start of `u`, and so does `os.Getenv(KEY) + "/items"` if `KEY` is a constant: its value is a literal.
 
 ## Placement
 

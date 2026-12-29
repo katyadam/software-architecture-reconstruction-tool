@@ -62,8 +62,7 @@ pub fn extract_syntactic(text: &str, file_path: &str) -> Result<FileRecord, Extr
 fn extract(text: &str, file_path: &str, outer: &OuterNames) -> Result<FileRecord, ExtractionError> {
     let tree = parse_go_tree(text)?;
     let root = tree.root_node();
-    let mut declared_types = struct_types::declared_types(root, text);
-    declared_types.url_words = unknown_bases::url_words(root, text);
+    let declared_types = struct_types::declared_types(root, text);
     let (mut callables, mut call_statements) = (Vec::new(), Vec::new());
     let mut assignments = global_assignments(outer);
     let imports = imports::collect_imports(root, text);

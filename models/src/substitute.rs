@@ -41,14 +41,20 @@ impl Substituter {
         let Some(re) = &self.re else {
             return target.to_string();
         };
-        re.replace_all(target, |caps: &Captures| {
+        let result = re.replace_all(target, |caps: &Captures| {
             let key = caps[0].trim_start_matches('{').trim_end_matches('}');
             self.values
                 .get(key)
                 .cloned()
                 .unwrap_or_else(|| caps[0].to_string())
-        })
-        .into_owned()
+        });
+        // A part of the base got its value, `{u:80}/x`: a url is no hole.
+        match result.strip_prefix('{').and_then(|t| t.split_once('}')) {
+            Some((base, path)) if base.contains("://") && result != target => {
+                format!("{base}{path}")
+            }
+            _ => result.into_owned(),
+        }
     }
 }
 
@@ -80,6 +86,14 @@ mod tests {
     fn name_inside_word_kept() {
         let s = sub(&[("HOST", "h")]);
         assert_eq!(s.apply("HOSTNAME/x"), "HOSTNAME/x");
+    }
+
+    #[test]
+    fn url_in_a_hole_replaces_it() {
+        let s = sub(&[("u", "http://mds")]);
+        assert_eq!(s.apply("{u:80}/v3"), "http://mds:80/v3");
+        assert_eq!(s.apply("{c.u}/v3"), "c.http://mds/v3");
+        assert_eq!(s.apply("{f(\"http://a\")}/v3"), "{f(\"http://a\")}/v3");
     }
 
     #[test]
