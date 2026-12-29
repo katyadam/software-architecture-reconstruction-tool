@@ -39,7 +39,7 @@ impl PropertyScopes {
         self.scopes.iter()
     }
 
-    /// The deepest scope whose root contains `file`.
+    /// The deepest scope whose root contains `file`; of two for one root, one with properties.
     pub fn scope(&self, file: &str) -> Option<&Properties> {
         let file = normalize(file);
         self.scopes
@@ -48,7 +48,7 @@ impl PropertyScopes {
                 file.strip_prefix(root.as_str())
                     .is_some_and(|rest| rest.starts_with('/'))
             })
-            .max_by_key(|(root, _)| root.len())
+            .max_by_key(|(root, props)| (root.len(), !props.is_empty()))
             .map(|(_, props)| props)
     }
 
