@@ -120,6 +120,7 @@ mod tests {
             file_path: file.into(),
             owner_root: None,
             path: None,
+            target_path: None,
             hint: Default::default(),
             framework: "envoy".into(),
             target: RouteTarget::Url(target.into()),

@@ -12,6 +12,9 @@ pub struct ConfigRoute {
     pub owner_root: Option<String>,
     /// Path pattern, e.g. `/orders/**`, when the route has one.
     pub path: Option<String>,
+    /// `path` as the target gets it, when the adapter can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_path: Option<String>,
     #[serde(default, skip_serializing_if = "TargetHint::is_none")]
     pub hint: TargetHint,
     /// Who declared it, e.g. `zuul`, `spring-cloud-gateway`, `nginx`.

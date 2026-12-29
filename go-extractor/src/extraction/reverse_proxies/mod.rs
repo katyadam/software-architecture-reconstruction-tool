@@ -75,6 +75,7 @@ fn routes_of<'a>(creation: &Creation<'a>, project: &'a Project<'a>) -> Vec<Confi
                         owner_root: None,
                         path,
                         // The target may get another path than the gateway.
+                        target_path: None,
                         hint: TargetHint::Port,
                         framework: FRAMEWORK.to_string(),
                         target: RouteTarget::Url(text.clone()),

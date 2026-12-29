@@ -15,6 +15,7 @@ use models::{ConfigRoute, RouteTarget, TargetHint};
 
 use std::collections::BTreeSet;
 
+use crate::http;
 use crate::metrics::Metrics;
 use crate::points::Owners;
 
@@ -60,12 +61,47 @@ pub fn plan(
             Some((target, Some(WHY.into())))
         });
         match found {
-            Some((t, why)) if t != *id => out.links.push((t, link(route, point, why))),
+            Some((t, why)) if t != *id => {
+                metrics.routes.linked += 1;
+                let links = links(route, &t, link(route, point, why), &endpoints);
+                out.links.extend(links.into_iter().map(|l| (t.clone(), l)));
+            }
             _ => metrics.routes.unresolved += 1,
         }
     }
-    metrics.routes.linked += out.links.len();
     out
+}
+
+/// `link` once per endpoint of `target` that the route reaches, or as it is if none is known.
+fn links(
+    route: &ConfigRoute,
+    target: &ServiceId,
+    link: Link,
+    endpoints: &[&ConnectionPoint],
+) -> Vec<Link> {
+    let Some(path) = &route.target_path else {
+        return vec![link];
+    };
+    let reached = endpoints
+        .iter()
+        .filter(|e| e.service == *target && http::covers(path, e, true));
+    let reached: Vec<_> = reached.collect();
+    // `/orders/new` goes to an endpoint of that name, not to `/orders/{id}`.
+    let exact = reached.iter().filter(|e| http::path(e) == path);
+    let exact: Vec<_> = exact.map(|e| http::method(e)).collect();
+    let is_literal = http::is_literal(path);
+    let is_shadowed = |e: &ConnectionPoint| {
+        is_literal && http::path(e) != path && exact.contains(&http::method(e))
+    };
+    let named: Vec<Link> = reached
+        .iter()
+        .filter(|e| !is_shadowed(e))
+        .map(|e| Link {
+            receiver: Some((**e).clone()),
+            ..link.clone()
+        })
+        .collect();
+    if named.is_empty() { vec![link] } else { named }
 }
 
 /// Every route with each service that owns its file; routes without one are counted.

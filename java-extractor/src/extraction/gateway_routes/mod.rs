@@ -8,6 +8,7 @@ mod zuul;
 
 use std::path::PathBuf;
 
+use models::placeholders::OPEN;
 use models::{ConfigRoute, RouteTarget, TargetHint};
 
 use super::properties::{ModuleProperties, module_properties, normalized, read_file};
@@ -16,6 +17,7 @@ use super::properties::{ModuleProperties, module_properties, normalized, read_fi
 #[derive(Debug, PartialEq)]
 struct Found {
     path: Option<String>,
+    target_path: Option<String>,
     hint: TargetHint,
     target: RouteTarget,
 }
@@ -50,14 +52,20 @@ fn explicit(m: &ModuleProperties, read: &impl Fn(&str) -> Option<String>) -> Vec
     // Each file on its own: in the merged properties one profile hides the filters of another.
     let default = files.iter().map(|(.., p)| scg::default_hint(p)).min();
     let default = default.unwrap_or_default();
+    // A default filter runs among those of the route, in an order that is not read.
+    let is_known = |p: &String| default == TargetHint::PortAndPath && !p.contains(OPEN);
     let mut out = Vec::new();
     for (file, owner_root, props) in files {
-        let found = [(ZUUL, zuul::routes(&props)), (SCG, scg::routes(&props))];
+        let found = [
+            (ZUUL, zuul::routes(&props, &m.properties)),
+            (SCG, scg::routes(&props)),
+        ];
         for (framework, routes) in found {
             out.extend(routes.into_iter().map(|r| ConfigRoute {
                 file_path: file.clone(),
                 owner_root: owner_root.clone(),
                 path: r.path,
+                target_path: r.target_path.filter(is_known),
                 hint: r.hint.min(default),
                 framework: framework.to_string(),
                 target: r.target,
@@ -85,6 +93,7 @@ fn discovered(
             file_path: p.clone(),
             owner_root: None,
             path: None,
+            target_path: None,
             hint: TargetHint::None,
             framework: ZUUL.to_string(),
             target: RouteTarget::Discovered,
@@ -189,5 +198,6 @@ mod tests {
         let got = run(&f);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].hint, TargetHint::Port);
+        assert_eq!(got[0].target_path, None);
     }
 }
