@@ -44,12 +44,24 @@ impl<'a> FindMethods<'a> for Methods<'a> {
             "self" if self.0.is_replaced(name, own, self.1) => None,
             "self" => self.0.method_of(own, name),
             _ if object.starts_with("self.") => {
-                let class = self.0.class_in(own, object, self.1)?;
+                let made = self.0.class_in(own, object, self.1);
+                let class = made.or_else(|| self.0.class_given_to(own, object))?;
                 self.0.method_of(class, name)
             }
             _ => None,
         };
         found.map(|(_, method)| method)
+    }
+
+    fn is_given(&self, object: &str, (file, call): (&'a TypedFileRecord, &CallStatement)) -> bool {
+        let class = call.enclosing_class_name.as_deref();
+        let own = class.and_then(|class| file.declared_types.classes.get_key_value(class));
+        own.is_some_and(|(class, _)| {
+            let own = (file, class.as_str());
+            object.starts_with("self.")
+                && self.0.class_in(own, object, self.1).is_none()
+                && self.0.class_given_to(own, object).is_some()
+        })
     }
 
     fn methods_on_result(

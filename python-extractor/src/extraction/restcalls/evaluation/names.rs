@@ -32,6 +32,8 @@ pub(super) struct Names<'a> {
     pub(super) subclasses: RefCell<HashMap<ClassId<'a>, Rc<Vec<Class<'a>>>>>,
     /// See [`Names::class_in`]; by class and attribute.
     pub(super) attributes: RefCell<HashMap<(ClassId<'a>, String), Option<Class<'a>>>>,
+    /// See [`Names::class_given_to`]; by class and attribute.
+    pub(super) given: RefCell<HashMap<(ClassId<'a>, String), Option<Class<'a>>>>,
     /// See [`super::object_values::Values::returned_object`]; by function, and arguments with
     /// the object.
     pub(super) returned_objects: Results<(HelperId<'a>, String), Option<Expr>>,
@@ -59,6 +61,7 @@ impl<'a> Names<'a> {
             lineages: OnceCell::new(),
             subclasses: RefCell::default(),
             attributes: RefCell::default(),
+            given: RefCell::default(),
             returned_objects: Results::default(),
             returned: Results::default(),
             callables: OnceCell::new(),

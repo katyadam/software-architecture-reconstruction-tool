@@ -50,6 +50,11 @@ pub type CallIn<'a> = (&'a TypedFileRecord, &'a ParsedCallStatement);
 pub trait FindCalls<'a> {
     /// The calls that run `callee`.
     fn calls_of(&self, callee: &Callable) -> Vec<CallIn<'a>>;
+
+    /// Is `call` on an object that others can hold as well, without a known class? Default: no.
+    fn is_on_given(&self, _call: CallIn<'a>) -> bool {
+        false
+    }
 }
 
 pub trait FindMethods<'a> {
@@ -68,6 +73,9 @@ pub trait FindMethods<'a> {
         name: &str,
         call: (&'a TypedFileRecord, &CallStatement),
     ) -> Option<&'a ParsedCallable>;
+
+    /// Does the object in the attribute `object` come from outside of its class?
+    fn is_given(&self, object: &str, call: (&'a TypedFileRecord, &CallStatement)) -> bool;
 
     /// The methods `name` that the call can run on `object`, an expression that gives an object: a
     /// function can return those of several classes.

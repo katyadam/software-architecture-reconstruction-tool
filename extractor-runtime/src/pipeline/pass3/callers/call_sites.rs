@@ -55,6 +55,13 @@ impl<'p> Callers<'p> {
         calls.retain(|(file, _)| is_test(&callee.file_path) || !is_test(&file.file_path));
         calls
     }
+
+    /// See [`FindCalls::is_on_given`]. Only for a call that [`Self::calls_of`] gave.
+    pub fn is_on_given(&self, (file, call): CallIn<'p>) -> bool {
+        let by_language = self.by_language.borrow();
+        let finder = by_language.get(&file.language);
+        finder.is_some_and(|finder| finder.is_on_given((file, call)))
+    }
 }
 
 /// Names and imports tell what a call runs.
@@ -112,6 +119,13 @@ impl<'p> FindCalls<'p> for ByName<'p> {
                     || self.runs_method(call, callee, file)
             })
             .collect()
+    }
+
+    fn is_on_given(&self, (file, call): CallIn<'p>) -> bool {
+        let object = call.metadata.function_name.rsplit_once('.');
+        let methods = self.methods.as_ref().zip(object);
+        methods
+            .is_some_and(|(methods, (object, _))| methods.is_given(object, (file, &call.metadata)))
     }
 }
 
