@@ -1,7 +1,7 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap};
 
 use models::{
-    ParsedCallable,
+    Assignment, AssignmentKey, Callable, Endpoint, Entity, Import, ParsedCallable,
     api::ExtractionError,
     ir::{
         ast::CallableAst,
@@ -34,6 +34,58 @@ use crate::extraction::{
 
 pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, ExtractionError> {
     let (code, tree) = &parse(code)?;
+    let Elements {
+        assignments,
+        imports,
+        endpoints,
+        entities,
+        callables,
+        calls,
+    } = extract_elements(code, tree, file_name)?;
+
+    let enums = EnumIdentificator::identify_from_entities(&entities);
+
+    let mut parsed_callables = with_bodies(callables, tree, code);
+    parsed_callables.push(build_module_callable(tree, code, file_name));
+
+    let call_statements = calls
+        .into_iter()
+        .map(PythonCallStatement::into_parsed)
+        .collect::<Vec<_>>();
+
+    Ok(FileRecord {
+        file_path: file_name.to_string(),
+        language: Language::Python,
+        imports,
+        entities,
+        endpoints,
+        callables: parsed_callables,
+        call_statements,
+        assignments,
+        enums,
+        raw_message_edges: vec![],
+        route_facts: vec![],
+        declared_types: declared_types(tree.root_node(), code),
+        raw_restcalls: vec![],
+    })
+}
+
+/// What the extractors find in a file, each on its own.
+struct Elements<'a> {
+    assignments: HashMap<AssignmentKey, Assignment>,
+    imports: Vec<Import>,
+    endpoints: Vec<Endpoint>,
+    entities: Vec<Entity>,
+    callables: Vec<Callable>,
+    calls: Vec<PythonCallStatement<'a>>,
+}
+
+/// Runs the extractors that need only the tree, in parallel.
+fn extract_elements<'a>(
+    code: &'a str,
+    tree: &'a Tree,
+    file_name: &'a str,
+) -> Result<Elements<'a>, ExtractionError> {
     let params = ExtractParams::new(tree, code).file_name(file_name);
 
     let mut assignments = None;
@@ -67,14 +119,23 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         callables.ok_or_else(|| ExtractionError::Process("Callables extraction failed".into()))?;
     let calls = calls.ok_or_else(|| ExtractionError::Process("Calls extraction failed".into()))?;
 
-    let enums = EnumIdentificator::identify_from_entities(&entities);
+    Ok(Elements {
+        assignments,
+        imports,
+        endpoints,
+        entities,
+        callables,
+        calls,
+    })
+}
 
-    // Build ParsedCallable list: combine rich Callable metadata with parsed ASTs.
+/// `callables` with their statements; none for one that was not parsed.
+fn with_bodies(callables: Vec<Callable>, tree: &Tree, code: &str) -> Vec<ParsedCallable> {
     // parse_python keys its map by function-body hash so that anonymous functions
     // with identical type signatures (e.g. multiple `_` route handlers) each get
     // the correct AST. Look up by callable.hash to exploit this guarantee.
     let mut parsed_callables_map = parse_python(tree, code);
-    let mut parsed_callables: Vec<ParsedCallable> = callables
+    callables
         .into_iter()
         .map(|callable| {
             let ast = parsed_callables_map
@@ -90,30 +151,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
                 ast,
             }
         })
-        .collect();
-
-    parsed_callables.push(build_module_callable(tree, code, file_name));
-
-    let call_statements = calls
-        .into_iter()
-        .map(PythonCallStatement::into_parsed)
-        .collect::<Vec<_>>();
-
-    Ok(FileRecord {
-        file_path: file_name.to_string(),
-        language: Language::Python,
-        imports,
-        entities,
-        endpoints,
-        callables: parsed_callables,
-        call_statements,
-        assignments,
-        enums,
-        raw_message_edges: vec![],
-        route_facts: vec![],
-        declared_types: declared_types(tree.root_node(), code),
-        raw_restcalls: vec![],
-    })
+        .collect()
 }
 
 /// `plain_source`, unless the tree is too deep for the walks of the extractors.
