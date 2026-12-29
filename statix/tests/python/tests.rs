@@ -187,7 +187,7 @@ def build_url(self, host: str) -> str:
     )
     .expect("evaluation should succeed");
 
-    let expected = Expr::Literal("{host}/api".to_string());
+    let expected = Expr::Literal("{host()}/api".to_string());
     assert_eq!(result.return_value, expected);
 }
 
@@ -404,7 +404,7 @@ def get_full_url(service: str) -> str:
     .expect("evaluation should succeed");
 
     // `service` has type "str" like the parameter of make_url, so the matcher inlines its body.
-    let expected = Expr::Literal("http://{service}".to_string());
+    let expected = Expr::Literal("http://{host()}".to_string());
     assert_eq!(result.return_value, expected);
 }
 

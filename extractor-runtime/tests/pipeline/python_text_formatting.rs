@@ -57,31 +57,42 @@ fn an_unknown_value_is_a_hole() {
 fn a_sum_with_an_unknown_part_is_a_text_with_a_hole() {
     let before = "def text(v):\n    return repr(v)";
     for (sum, expected) in [
-        ("HOST + '/items/' + item", "http://beta/items/{item}"),
         (
-            "HOST + '/items/' + text(item)",
-            "http://beta/items/{text()}",
+            "HOST + '/items/' + str(item)",
+            "http://beta/items/{unknown()}",
         ),
-        ("d.rstrip('/') + '/items'", "{d}/items"),
-        ("d.strip().removesuffix('/') + '/items'", "{d}/items"),
+        ("d.rstrip('/') + '/items'", "{d()}/items"),
+        ("d.strip().removesuffix('/') + '/items'", "{d()}/items"),
         ("text(d).rstrip('/') + '/items'", "{rstrip()}/items"),
+        ("d.strip() + item + '/items'", "{d()}{item()}/items"),
         (
             "(HOST + '/').removesuffix('/') + '/items'",
             "http://beta/items",
         ),
     ] {
-        for body in [
-            format!("url = {sum}\n    requests.get(url)"),
-            format!("requests.get({sum})"),
-        ] {
+        let variable = format!("url = {sum}\n    requests.get(url)");
+        for body in [variable, format!("requests.get({sum})")] {
             assert_eq!(found(before, &body), [expected], "{body}");
         }
     }
+    // The hole is for the value that the name had.
+    let rebound = "url = d + '/items'\n    d = 'http://z'\n    requests.get(url)";
+    assert_eq!(found("", rebound), ["{d()}/items"]);
     // A number is no text, and a topic has to be known.
-    let sums = "n = item + 1\n    requests.get(f'/items/{n}')\n    topic = d + '-x'\n    ";
-    let got = found("", &format!("{sums}producer.send(topic, b'1')"));
-    assert_eq!(got[0], "/items/{n}");
-    assert!(!got.iter().any(|name| name.contains("{d}")), "{got:?}");
+    for number in ["1", "1_000", "0x10"] {
+        let get = format!("n = item + {number}\n    requests.get(f'/items/{{n}}')");
+        assert_eq!(found("", &get), ["/items/{n}"], "{number}");
+    }
+    let topic = found("", "topic = d + '-x'\n    producer.send(topic, b'1')");
+    assert!(!topic.iter().any(|name| name.contains("-x")), "{topic:?}");
+}
+
+/// As with an f-string in the constructor.
+#[test]
+fn an_object_made_with_an_unknown_base_keeps_the_path() {
+    let class = "class K:\n    def __init__(self, host):\n        self.b = 'http://' + host\n\n    def load(self):\n        requests.get(self.b + '/items')";
+    let got = found(class, "K(d.url).load()");
+    assert_eq!(got, ["http://{host()}/items"]);
 }
 
 #[test]

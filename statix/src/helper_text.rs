@@ -63,10 +63,13 @@ fn join(name: &str, parts: &[(Option<Expr>, Expr)]) -> Option<Expr> {
     (name == FILL_CALL || values.any(is_text)).then_some(joined)
 }
 
-/// Can `value` be a text? A number is none, as in `page + 1`.
+/// Can `value` be a text? A number is none, as in `page + 1` or `page + 0x10`.
 pub(crate) fn is_text(value: &Expr) -> bool {
-    let is_text =
-        |v: &&Expr| matches!(v, Expr::Literal(t) if !is_none(v) && t.parse::<f64>().is_err());
+    let is_number = |text: &str| {
+        let is_part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.');
+        text.starts_with(|c: char| c.is_ascii_digit()) && text.chars().all(is_part)
+    };
+    let is_text = |v: &&Expr| matches!(v, Expr::Literal(t) if !is_none(v) && !is_number(t));
     leaves(value).iter().any(is_text)
 }
 

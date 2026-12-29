@@ -158,7 +158,7 @@ fn python_calls_see_the_values_before_them() {
         // Without a known value it is a hole.
         (
             "    try:\n        url = n + \"/a\"\n        n()\n        url = n + \"/b\"\n    except ValueError:\n        GET\n",
-            &["{n}/a", "{n}/b"],
+            &["{n()}/a", "{n()}/b"],
         ),
         // No error: the handler did not run.
         (
