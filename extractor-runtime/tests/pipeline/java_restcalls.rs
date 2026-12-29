@@ -1,39 +1,27 @@
-use java_extractor::{
-    extraction::{
-        assignments::map::get_assignments_map,
-        calls::{evaluator::evaluate_invocations, extractor::CallStatementsExtractor},
-        extractor::Extractor,
-        restcalls::{
-            evaluation::spring::SpringEvaluationStrategy,
-            identification::spring::SpringIdentificationStrategy,
-            selection::{selector::Selector, spring::SpringSelector},
-        },
-    },
-    s,
-};
-use models::{Argument, HttpMethod, RestCall, source_code::SourceSpan};
-use statix::parse_java;
+//! REST calls of whole Java files.
+use std::collections::HashMap;
 
-use crate::java::utils::{get_tree, load_file, parse_file};
+use extractor_runtime::pipeline::{
+    build_project_ir, evaluate, pass3::pass_module::PerFileModuleConsts,
+};
+use java_extractor::{extraction::extract_syntactic, s};
+use models::{Argument, HttpMethod, RestCall, source_code::SourceSpan};
+use statix::util::load_file;
+
+/// The REST calls in the example `name` of the Java extractor.
+fn restcalls_in(name: &str) -> Vec<RestCall> {
+    let code = load_file(&format!("../java-extractor/examples/{name}")).unwrap();
+    let record = extract_syntactic(&code, &format!("./examples/{name}")).unwrap();
+    let none = HashMap::new();
+    let ir = build_project_ir(vec![record]);
+    evaluate(&ir, &none, &HashMap::new(), &PerFileModuleConsts::default()).restcalls
+}
 
 #[test]
 fn test_spring_restcalls_without_dfa() {
-    let filename = s!("./examples/CancelServiceImpl.java");
-    let code = load_file(&filename).unwrap();
-    let tree = get_tree(&code);
-    let mut calls = CallStatementsExtractor.extract(&code, &tree, &filename);
-    let assignments_map = get_assignments_map(&tree, &code);
-    evaluate_invocations(&mut calls, &assignments_map);
+    let restcalls = restcalls_in("CancelServiceImpl.java");
 
-    let method_asts = parse_java(&tree, &code);
-    let restcalls = SpringSelector::new(
-        SpringIdentificationStrategy::new(),
-        SpringEvaluationStrategy::new(method_asts),
-    )
-    .select_restcall_statements(&calls, &filename)
-    .expect("Evaluation should not fail!");
-
-    let expected = vec![
+    let mut expected = vec![
         RestCall {
             function_name: s!("boolean sendEmail(NotifyInfo notifyInfo, HttpHeaders headers)"),
             function_hash: s!("8920b5600d64f9685efc83eb9367d881d398720c7a49e1e34d9b3cfbec57f41f"),
@@ -171,7 +159,7 @@ fn test_spring_restcalls_without_dfa() {
             ],
             http_method: HttpMethod::GET,
             target_uri: s!(
-                "http://ts-inside-payment-service/api/v1/inside_pay_service/inside_payment/drawback/{userId}/{money}"
+                "http://ts-inside-payment-service/api/v1/inside_pay_service/inside_payment/drawback/{userId}/0.00"
             ),
             file_path: s!("./examples/CancelServiceImpl.java"),
             source_span: SourceSpan {
@@ -297,25 +285,16 @@ fn test_spring_restcalls_without_dfa() {
             uri_parts: vec![],
         },
     ];
+    // `calculateRefund` gives the money: an unknown `return` beside known ones gives no value.
+    let expired = "http://ts-inside-payment-service/api/v1/inside_pay_service/inside_payment/drawback/{userId}/0";
+    expected.insert(4, expected[3].clone_from_target_uri(expired));
 
     assert_eq!(restcalls, expected);
 }
 
 #[test]
 fn test_double_pointing_spring_restcalls() {
-    let filename = s!("./examples/DoublePointingRestCalls.java");
-    let (code, tree) = parse_file(&filename);
-    let mut calls = CallStatementsExtractor.extract(&code, &tree, &filename);
-    let assignments_map = get_assignments_map(&tree, &code);
-    evaluate_invocations(&mut calls, &assignments_map);
-
-    let method_asts = parse_java(&tree, &code);
-    let restcalls = SpringSelector::new(
-        SpringIdentificationStrategy::new(),
-        SpringEvaluationStrategy::new(method_asts),
-    )
-    .select_restcall_statements(&calls, &filename)
-    .expect("Evaluation should not fail!");
+    let restcalls = restcalls_in("DoublePointingRestCalls.java");
 
     assert_eq!(
         restcalls.len(),
@@ -435,19 +414,7 @@ fn test_double_pointing_spring_restcalls() {
 
 #[test]
 fn test_restcall_edge_cases() {
-    let filename = s!("./examples/RestCallEdgeCases.java");
-    let (code, tree) = parse_file(&filename);
-    let mut calls = CallStatementsExtractor.extract(&code, &tree, &filename);
-    let assignments_map = get_assignments_map(&tree, &code);
-    evaluate_invocations(&mut calls, &assignments_map);
-
-    let method_asts = parse_java(&tree, &code);
-    let restcalls = SpringSelector::new(
-        SpringIdentificationStrategy::new(),
-        SpringEvaluationStrategy::new(method_asts),
-    )
-    .select_restcall_statements(&calls, &filename)
-    .expect("Evaluation should not fail!");
+    let restcalls = restcalls_in("RestCallEdgeCases.java");
 
     assert_eq!(
         restcalls.len(),

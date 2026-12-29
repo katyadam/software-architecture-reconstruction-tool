@@ -26,6 +26,7 @@ mod java_http_methods;
 mod java_initializers;
 mod java_nested_blocks;
 mod java_objects;
+mod java_restcalls;
 mod java_routes;
 mod java_service_lookup;
 mod java_text_values;
