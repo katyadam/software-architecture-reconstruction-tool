@@ -12,8 +12,8 @@ use extractor_runtime::pipeline::pass3::{
     OperandBindings, env_lookups, evaluate_with_bindings, pass_attr, pass_module,
 };
 use extractor_runtime::pipeline::{
-    build_project_ir_of, collect_files, collect_syntactic_records, context_paths, placeholders,
-    routes,
+    build_project_ir_of, collect_files, collect_syntactic_records, context_paths, local_ports,
+    placeholders, routes,
 };
 use models::RestCall;
 use models::configuration::{Attribution, ServiceDescription};
@@ -34,7 +34,9 @@ pub fn extract(
     constants: &HashMap<String, String>,
 ) -> Result<Extracted> {
     let paths = collect_files(project)?;
-    let scopes = placeholders::scopes(&paths);
+    let mut scopes = placeholders::scopes(&paths);
+    let local_ports = local_ports::owners(services, &scopes);
+    scopes.local_ports = local_ports.keys().cloned().collect();
     let env = ScopedEnv::scrape(project).with_deployment(project, services);
     let pulled_hosts = pulled_hosts(project, services);
     let mut config_routes = routes::collect(&paths, &scopes, &env);
@@ -45,6 +47,7 @@ pub fn extract(
     config_routes.extend(routes::from_code(&project.files, &env, constants));
     let mut attribution = attribute(&project, services);
     attribution.hosts = env.deployment().hosts.clone();
+    attribution.local_ports = local_ports;
     let mut attrs = pass_attr::resolve_all(&project, constants);
     // Only drops the names the user set: no scraped value becomes a project constant.
     let env = env.layer_under(&mut constants.clone());

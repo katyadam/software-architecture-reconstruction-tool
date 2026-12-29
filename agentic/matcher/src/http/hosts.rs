@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use agentic_models::ConnectionPoint;
-use models::interaction_kind::{host_of, limiting_host, port_of};
+use agentic_models::{ConnectionPoint, ServiceId};
+use models::interaction_kind::{host_of, is_reflexive, limiting_host, port_of};
 use models::ir::language::Language;
 
 use crate::services::Services;
@@ -41,6 +41,13 @@ pub(super) fn limit<'a>(
         Some(service) => Some([service.as_str()].into()),
         None => host.map(|_| BTreeSet::new()),
     }
+}
+
+/// `http://localhost:8081{name}` with the port of another service: no path of the caller.
+pub(super) fn is_glued(target: &str, own: &ServiceId, services: &Services) -> bool {
+    let is_own = |url: &str| is_reflexive(url, services.urls(own), services.all_urls());
+    let base = target.split_once('{').map_or("", |(base, _)| base);
+    port_of(target).is_none() && port_of(base).is_some() && is_own(target) && !is_own(base)
 }
 
 /// `http://beta` for a cluster name with an unknown namespace or domain, `beta.{ns}.svc.{domain}`.

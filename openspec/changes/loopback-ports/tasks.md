@@ -1,0 +1,4 @@
+- [x] 1. Measure port facts and loopback calls in the corpora
+- [x] 2. Port owners, settings and matcher, with tests
+- [x] 3. Fixture `ex.py`, both tools
+- [x] 4. Checks and review

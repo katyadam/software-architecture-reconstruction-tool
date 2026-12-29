@@ -3,7 +3,7 @@
 
 mod secrets;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use secrets::{names_secret, without_secrets};
 
@@ -19,6 +19,8 @@ const MAX_DEPTH: usize = 8;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PropertyScopes {
     scopes: Vec<(String, Properties)>,
+    /// Ports of the local host that tell a service.
+    pub local_ports: BTreeSet<String>,
 }
 
 impl PropertyScopes {
@@ -30,6 +32,11 @@ impl PropertyScopes {
 
     pub fn is_empty(&self) -> bool {
         self.scopes.is_empty()
+    }
+
+    /// Module roots with their properties.
+    pub fn iter(&self) -> impl Iterator<Item = &(String, Properties)> {
+        self.scopes.iter()
     }
 
     /// The deepest scope whose root contains `file`.

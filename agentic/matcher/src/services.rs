@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use agentic_models::ServiceId;
 use models::configuration::ServiceDescription;
+use models::interaction_kind::LOOPBACK_HOSTS;
 
 pub struct Services<'a> {
     /// The urls of all config entries with a name.
@@ -38,6 +39,19 @@ impl<'a> Services<'a> {
             host_urls: hosts.keys().map(|name| format!("http://{name}")).collect(),
             ..self
         }
+    }
+
+    /// Adds the addresses on the local host, port -> service, to the urls.
+    pub fn with_local_ports(mut self, ports: &BTreeMap<String, String>) -> Self {
+        for (port, service) in ports {
+            let Some(urls) = self.urls.get_mut(service.as_str()) else {
+                continue;
+            };
+            let local = LOOPBACK_HOSTS.map(|host| format!("http://{host}:{port}"));
+            urls.extend(local.clone());
+            self.all_urls.extend(local);
+        }
+        self
     }
 
     /// Configured urls; none for an unassigned (`""`) or unknown service.

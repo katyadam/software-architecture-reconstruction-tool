@@ -50,4 +50,4 @@ mod call_host;
 mod classify;
 
 pub use call_host::{is_pulled, limiting_host};
-pub use classify::{InteractionSignals, classify, host_of, is_reflexive, port_of};
+pub use classify::{InteractionSignals, LOOPBACK_HOSTS, classify, host_of, is_reflexive, port_of};

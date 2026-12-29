@@ -13,7 +13,7 @@ use crate::ir::language::Language;
 /// No bare `"::1"` here: `host_of` splits an unbracketed base uri at the
 /// first colon, so a bare `::1` can never come out of it -- only the
 /// bracketed `"[::1]"` form is reachable. Adding `"::1"` back would be dead.
-const REFLEXIVE_HOSTS: &[&str] = &["localhost", "127.0.0.1", "0.0.0.0", "[::1]"];
+pub const LOOPBACK_HOSTS: [&str; 4] = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"];
 
 /// Final path segments that mean a liveness or health probe.
 const HEALTH_SEGMENTS: &[&str] = &[
@@ -102,7 +102,7 @@ pub fn is_reflexive(target_uri: &str, own_urls: &[String], all_urls: &[String]) 
     if all_urls.iter().any(|url| folded_base_uri(url) == base_uri) {
         return false;
     }
-    REFLEXIVE_HOSTS.contains(&host_of(target_uri).to_ascii_lowercase().as_str())
+    LOOPBACK_HOSTS.contains(&host_of(target_uri).to_ascii_lowercase().as_str())
 }
 
 /// `host:port` in lower case, without the dot at the end of the host.

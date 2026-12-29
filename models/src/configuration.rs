@@ -159,6 +159,8 @@ pub struct Attribution {
     /// Host name -> the one service it stands for, beside the hosts of configured urls. In lower
     /// case, `-` for `_`.
     pub hosts: BTreeMap<String, String>,
+    /// Port on the local host -> the one service that has it.
+    pub local_ports: BTreeMap<String, String>,
 }
 
 impl Attribution {
