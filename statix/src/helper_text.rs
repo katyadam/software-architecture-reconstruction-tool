@@ -9,8 +9,8 @@ use crate::{
 };
 
 /// Callee names for a `+` whose arguments are each part and, after it, the text that stands for
-/// the part if it is unknown. With `JOIN_CALL` the parts up to the path have to be known, or the
-/// value is that of the `+`; `FILL_CALL` takes every part.
+/// the part if it is unknown. With `JOIN_CALL` one part has to be a text, or the value is that
+/// of the `+`; `FILL_CALL` takes every part.
 pub const JOIN_CALL: &str = "$join";
 pub const FILL_CALL: &str = "$fill";
 
@@ -59,8 +59,15 @@ fn join(name: &str, parts: &[(Option<Expr>, Expr)]) -> Option<Expr> {
                 _ => each_concat(&left, &right),
             }
         })?;
-    let has_base = |text: &&Expr| matches!(text, Expr::Literal(text) if has_base(text));
-    (name == FILL_CALL || leaves(&joined).iter().all(has_base)).then_some(joined)
+    let mut values = parts.iter().filter_map(|(value, _)| value.as_ref());
+    (name == FILL_CALL || values.any(is_text)).then_some(joined)
+}
+
+/// Can `value` be a text? A number is none, as in `page + 1`.
+pub(crate) fn is_text(value: &Expr) -> bool {
+    let is_text =
+        |v: &&Expr| matches!(v, Expr::Literal(t) if !is_none(v) && t.parse::<f64>().is_err());
+    leaves(value).iter().any(is_text)
 }
 
 /// Is a part of the text `value` unknown?
@@ -86,16 +93,6 @@ pub(crate) fn text_or(value: Option<&Expr>, hole: &Expr) -> Expr {
     }
 }
 
-/// Is `text` known up to its end or to the path of its URL?
-fn has_base(text: &str) -> bool {
-    let Some((known, _)) = text.split_once('{') else {
-        return true;
-    };
-    known
-        .split_once("://")
-        .is_some_and(|(_, rest)| rest.find('/').is_some_and(|at| at > 0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,16 +102,18 @@ mod tests {
     }
 
     #[test]
-    fn a_hole_needs_a_known_base() {
+    fn a_hole_needs_a_text() {
         let base = |value| (value, text("{find()}"));
         let id = || (Some(Expr::Empty), text("{id}"));
         let path = || (Some(text("/items/")), Expr::Empty);
         let beta = Some(text("http://beta:8080"));
         let joined = Some(text("http://beta:8080/items/{id}"));
-        assert_eq!(join(JOIN_CALL, &[base(beta.clone()), path(), id()]), joined);
-        assert_eq!(join(JOIN_CALL, &[base(beta), id()]), None);
-        assert_eq!(join(JOIN_CALL, &[base(None), path()]), None);
-        assert_eq!(join(JOIN_CALL, &[path(), id()]), None);
+        assert_eq!(join(JOIN_CALL, &[base(beta), path(), id()]), joined);
+        let open = Some(text("{find()}/items/"));
+        assert_eq!(join(JOIN_CALL, &[base(None), path()]), open);
+        assert_eq!(join(JOIN_CALL, &[base(None), id()]), None);
+        let one = (Some(text("1")), Expr::Empty);
+        assert_eq!(join(JOIN_CALL, &[id(), one]), None);
         assert_eq!(join(FILL_CALL, &[path(), id()]), Some(text("/items/{id}")));
     }
 }

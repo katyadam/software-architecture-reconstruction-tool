@@ -3,9 +3,10 @@
 use models::ir::ast::Expr;
 
 use crate::{
+    callees::KEEPS_TEXT,
     env_lookup::ENV_LOOKUP,
     expr::flatten_attr_to_dot_key,
-    helper_text::text_or,
+    helper_text::{is_text, text_or},
     symbolic::{
         SymbolicEvaluator, VarType, each_concat, is_name, is_none, is_own_field, leaves, one_of,
     },
@@ -90,6 +91,23 @@ impl SymbolicEvaluator<'_> {
         }
     }
 
+    /// `left + right` of Python as the f-string of both: what is unknown in one is a hole if the
+    /// other is a text. `None`: both are known, neither is a text, or only exact values count.
+    pub(crate) fn text_with_holes(
+        &self,
+        (left, right): (&Expr, &Expr),
+        sources: (&Expr, &Expr),
+    ) -> Option<Expr> {
+        let is_known = |side: &Expr| leaves(side).iter().all(|v| matches!(v, Expr::Literal(_)));
+        let is_open = !is_known(left) || !is_known(right);
+        if self.ctx.exact || !self.ctx.matcher.assignment_declares() || !is_open {
+            return None;
+        }
+        let part = |value, source| text_or(Some(value), &self.hole(source));
+        (is_text(left) || is_text(right))
+            .then(|| concat(vec![part(left, sources.0), part(right, sources.1)]))
+    }
+
     /// The text for `expr` where it has no value. `()`: no name that the caller of this method
     /// could have too.
     fn hole(&self, expr: &Expr) -> Expr {
@@ -102,6 +120,12 @@ impl SymbolicEvaluator<'_> {
                 [Expr::Literal(variable), ..] => self.ctx.matcher.lookup_source(variable),
                 _ => UNKNOWN.to_string(),
             },
+            // `base.rstrip("/")` is `base`, as far as a URL goes.
+            Expr::Call {
+                name,
+                receiver: Some(object),
+                ..
+            } if KEEPS_TEXT.contains(&name.as_str()) => return self.hole(object),
             _ => UNKNOWN.to_string(),
         };
         let is_foreign =

@@ -18,6 +18,10 @@ pub(super) fn text_method(name: &str) -> Option<TextMethod> {
         "strip" => |text, args| strip(text, args, |t, c| t.trim_matches(c)),
         "lstrip" => |text, args| strip(text, args, |t, c| t.trim_start_matches(c)),
         "rstrip" => |text, args| strip(text, args, |t, c| t.trim_end_matches(c)),
+        "removesuffix" => |text, args| match args {
+            [Expr::Literal(end)] => Some(vec![literal(text.strip_suffix(&**end).unwrap_or(text))]),
+            _ => None,
+        },
         _ => return None,
     })
 }
@@ -251,6 +255,8 @@ mod tests {
             ),
             ("'a'.replace(X, H)", "a"),
             ("'/a//'.rstrip('/')", "/a"),
+            ("'/a//'.removesuffix('/')", "/a/"),
+            ("'/a'.removesuffix('/')", "/a"),
             ("'/a/'.strip('/')", "a"),
             ("'/'.join([H, X, 'a'])", "beta/{X}/a"),
             ("'/' + '-'.join(ids)", "/{ids}"),

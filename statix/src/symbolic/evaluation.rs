@@ -144,10 +144,14 @@ impl<'a> SymbolicEvaluator<'a> {
     }
 
     /// Binds `text`, the source of an operand, to the value a variable would get from it here.
-    /// Only if a known method that it calls gives a text: the URL generators read all else.
+    /// Only if a known method that it calls gives a text, or for a `+` of Python, which marks what
+    /// is unknown: the URL generators read all else.
     fn bind_operand(&mut self, text: &str, operand: &Expr) {
         let is_bound = self.env.get(text).is_some_and(|(_, old)| has_text(old));
-        if is_bound || !self.calls_for_text(operand) {
+        let marks_unknown = matches!(operand, Expr::Concat(..))
+            && self.ctx.matcher.assignment_declares()
+            && !self.ctx.exact;
+        if is_bound || !marks_unknown && !self.calls_for_text(operand) {
             return;
         }
         let Ok((dtype, value)) = self.visit_expr(operand) else {
