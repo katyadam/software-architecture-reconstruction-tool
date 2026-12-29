@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::{
     Assignment, AssignmentKey, Endpoint, Entity, Import, MessageEdge, ParsedCallStatement,
@@ -92,6 +92,19 @@ pub struct DeclaredTypes {
     pub source: String,
     /// gRPC services that a `.proto` file, or generated code that is not extracted, defines.
     pub grpc_services: Vec<GrpcService>,
+    /// Go only.
+    pub url_words: UrlWords,
+}
+
+/// What a file says about the words of a URL: does `items` in one come from a string?
+#[derive(Debug, Default)]
+pub struct UrlWords {
+    /// Identifiers.
+    pub names: HashSet<String>,
+    /// Environment variables that are read: the text of a lookup is the name.
+    pub variables: HashSet<String>,
+    /// Words of string literals up to a verb: `api` and `/item-` of `"api/item-%s"`.
+    pub literals: HashSet<String>,
 }
 
 /// A class with `@ApplicationPath`.

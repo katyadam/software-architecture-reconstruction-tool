@@ -2,94 +2,69 @@
 //! bare text, `c.base/items`, like the first word of a path. It becomes a hole, `{c.base}/items`,
 //! so that the path decides.
 
-use std::{collections::HashSet, path::Path};
-
 use models::{
-    ir::{language::Language, project::TypedFileRecord},
+    ir::{language::Language, project::TypedFileRecord, syntax::UrlWords},
     path_words::shares_word,
 };
-use rayon::prelude::*;
 use statix::strings::strip_quotes;
 use tree_sitter::Node;
 
 use super::{
-    files::is_generated,
     literal_hosts::environment_name,
-    parse_go_tree,
     shared::{is_addition, node_text, selector_name, walk_named},
 };
 
-/// Files for one thread: a few are read faster than threads start.
-const MIN_FILES: usize = 64;
 /// Longest literal that is found at the start of joined text. `v2 := v1 + v1` doubles a text at each
 /// step, so not every start of it is looked up.
 const MAX_START: usize = 100;
 
-/// What the code says about the words of a URL.
-#[derive(Default)]
-struct Evidence {
-    /// Identifiers.
-    names: HashSet<String>,
-    /// Environment variables: the text of a lookup is the name.
-    variables: HashSet<String>,
-    /// Words of string literals up to a verb: `api` and `/item-` of `"api/item-%s"`.
-    words: HashSet<String>,
-}
-
-/// `read` gives a file's text; if one is missing, no base is marked.
-pub(super) fn mark(files: &mut [TypedFileRecord], read: impl Fn(&str) -> Option<String> + Sync) {
-    let go = || files.iter().filter(|file| file.language == Language::Go);
-    let mut calls = go().flat_map(|file| &file.raw_restcalls);
+/// Marks the bases in the REST calls of a project.
+pub(super) fn mark(files: &mut [TypedFileRecord]) {
+    let calls = files.iter().filter(|f| f.language == Language::Go);
+    let mut calls = calls.flat_map(|file| &file.raw_restcalls);
     if !calls.any(|call| split_base(&call.target_uri).is_some()) {
         return;
     }
-    // Nothing is taken from generated files, so they hold no part of a URL.
-    let paths = go().map(|file| file.file_path.as_str());
-    let paths: Vec<&str> = paths.filter(|p| !is_generated(Path::new(p))).collect();
-    let evidence = paths
-        .par_iter()
-        .with_min_len(MIN_FILES)
-        .map(|path| Some(evidence(&read(path)?)))
-        .try_reduce(Evidence::default, |mut all, other| {
-            all.names.extend(other.names);
-            all.variables.extend(other.variables);
-            all.words.extend(other.words);
-            Some(all)
-        });
-    let Some(evidence) = evidence else {
-        return;
-    };
+    let mut project = UrlWords::default();
+    for file in files.iter_mut() {
+        let words = std::mem::take(&mut file.declared_types.url_words);
+        project.names.extend(words.names);
+        project.variables.extend(words.variables);
+        project.literals.extend(words.literals);
+    }
     let go = files.iter_mut().filter(|f| f.language == Language::Go);
     for call in go.flat_map(|file| &mut file.raw_restcalls) {
-        if let Some(marked) = evidence.with_hole(&call.target_uri) {
+        if let Some(marked) = with_hole(&call.target_uri, &project) {
             call.item.target_uri = marked;
         }
     }
 }
 
-impl Evidence {
-    /// `{u}/items` for `u/items`. `None` if the base can be known, or no word of the path is.
-    fn with_hole(&self, uri: &str) -> Option<String> {
-        let (base, path) = split_base(uri)?;
-        let is_known = |word: &str| self.is_literal("", word) || self.is_literal("/", word);
-        let mut words = path.split(['?', '#']).next()?.split('/');
-        let is_marked = !self.is_literal("", base)
-            && words.any(|word| shares_word(word, word) && is_known(word));
-        // The hole is one segment of the path.
-        let base = base.replace(['/', '?', '#'], "_");
-        is_marked.then(|| format!("{{{base}}}{path}"))
-    }
+/// `{u}/items` for `u/items`. `None` if the base can be known, or no word of the path is.
+fn with_hole(uri: &str, project: &UrlWords) -> Option<String> {
+    let (base, path) = split_base(uri)?;
+    let is_known = |word: &str| is_literal(project, "", word) || is_literal(project, "/", word);
+    let mut words = path.split(['?', '#']).next()?.split('/');
+    let is_marked = !is_literal(project, "", base)
+        && words.any(|word| shares_word(word, word) && is_known(word));
+    // The hole is one segment of the path.
+    let base = base.replace(['/', '?', '#'], "_");
+    is_marked.then(|| format!("{{{base}}}{path}"))
+}
 
-    /// Can `text` after `before` come from a string literal? Else it is source text without a value:
-    /// `c.base`, `base()`, or `uv` for `u + v`.
-    fn is_literal(&self, before: &str, text: &str) -> bool {
-        let has_word = |end: usize| self.words.contains(&format!("{before}{}", &text[..end]));
-        let name = text.split(['(', '[']).next().unwrap_or_default();
-        let is_name = name.split('.').all(|part| self.names.contains(part));
-        let mut ends = text.char_indices().skip(1).take(MAX_START);
-        !self.variables.contains(text)
-            && (has_word(text.len()) || !is_name && ends.any(|(end, _)| has_word(end)))
-    }
+/// Can `text` after `before` come from a string literal? Else it is source text without a value:
+/// `c.base`, `base()`, or `uv` for `u + v`.
+fn is_literal(project: &UrlWords, before: &str, text: &str) -> bool {
+    let has_word = |end: usize| {
+        project
+            .literals
+            .contains(&format!("{before}{}", &text[..end]))
+    };
+    let name = text.split(['(', '[']).next().unwrap_or_default();
+    let is_name = name.split('.').all(|part| project.names.contains(part));
+    let mut ends = text.char_indices().skip(1).take(MAX_START);
+    !project.variables.contains(text)
+        && (has_word(text.len()) || !is_name && ends.any(|(end, _)| has_word(end)))
 }
 
 /// `c.base` and `/items` of `c.base/items`, if the target starts like a name of the code.
@@ -107,12 +82,10 @@ fn split_base(uri: &str) -> Option<(&str, &str)> {
         .then_some((base, path))
 }
 
-fn evidence(code: &str) -> Evidence {
-    let mut found = Evidence::default();
-    let Ok(tree) = parse_go_tree(code) else {
-        return found;
-    };
-    walk_named(tree.root_node(), &mut |node| match node.kind() {
+/// The words of the URLs that a file can make.
+pub(super) fn url_words(root: Node, code: &str) -> UrlWords {
+    let mut found = UrlWords::default();
+    walk_named(root, &mut |node| match node.kind() {
         "interpreted_string_literal" | "raw_string_literal" => {
             let text = node_text(node, code).trim_matches(['"', '`']);
             if is_url_text(node, text, code) {
@@ -120,7 +93,7 @@ fn evidence(code: &str) -> Evidence {
                     let start = word.split('%').next().filter(|start| !start.is_empty());
                     let before = if index == 0 { "" } else { "/" };
                     let word = start.map(|start| format!("{before}{start}"));
-                    found.words.extend(word);
+                    found.literals.extend(word);
                 }
             }
         }
@@ -172,7 +145,7 @@ mod tests {
         );
         let mut files = vec![extract_syntactic(&code, "main.go").unwrap().into()];
         files.iter_mut().for_each(identify);
-        mark(&mut files, |_| Some(code.clone()));
+        mark(&mut files);
         files[0].raw_restcalls.remove(0).item.target_uri
     }
 

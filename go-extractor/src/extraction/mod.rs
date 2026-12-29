@@ -62,7 +62,8 @@ pub fn extract_syntactic(text: &str, file_path: &str) -> Result<FileRecord, Extr
 fn extract(text: &str, file_path: &str, outer: &OuterNames) -> Result<FileRecord, ExtractionError> {
     let tree = parse_go_tree(text)?;
     let root = tree.root_node();
-    let declared_types = struct_types::declared_types(root, text);
+    let mut declared_types = struct_types::declared_types(root, text);
+    declared_types.url_words = unknown_bases::url_words(root, text);
     let (mut callables, mut call_statements) = (Vec::new(), Vec::new());
     let mut assignments = global_assignments(outer);
     let imports = imports::collect_imports(root, text);
@@ -209,9 +210,8 @@ pub fn identify_project_restcalls(files: &mut [TypedFileRecord]) {
 
 /// Tells literal hosts and bases of URLs from those with a name without a value.
 pub fn mark_unknown_hosts(files: &mut [TypedFileRecord]) {
-    let read = |path: &str| std::fs::read_to_string(path).ok();
-    literal_hosts::mark(files, read);
-    unknown_bases::mark(files, read);
+    literal_hosts::mark(files, |path| std::fs::read_to_string(path).ok());
+    unknown_bases::mark(files);
 }
 
 pub fn resolve_project_message_edges(files: &mut [TypedFileRecord]) {
