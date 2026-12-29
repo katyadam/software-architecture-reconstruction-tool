@@ -10,7 +10,7 @@ use python_extractor::extraction::parse::extract_syntactic;
 const URL: &str = "http://beta/items";
 const ID: &str = "http://beta/items/{item}";
 
-fn targets(files: &[(&str, &str)]) -> Vec<String> {
+pub(super) fn targets(files: &[(&str, &str)]) -> Vec<String> {
     let records = files
         .iter()
         .map(|(path, code)| extract_syntactic(code, path).expect("extraction should succeed"));

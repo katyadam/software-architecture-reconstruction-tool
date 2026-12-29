@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use models::{Argument, CallStatement, HttpMethod, RestCall};
-use statix::python::env_lookup::env_lookup_in;
+use statix::{python::env_lookup::env_lookup_in, strings::unquote};
 
 use crate::extraction::restcalls::identification::{
     HTTP_METHODS, request, strategy::IdentificationStrategy,
@@ -46,7 +46,16 @@ pub(super) fn url_at(arguments: &[Argument], position: usize) -> Option<&str> {
 pub(crate) fn is_call_without_path(raw: &str) -> bool {
     let callee = raw.split_once('(').map(|(callee, _)| callee);
     let is_call = callee.is_some_and(is_dotted_name) && raw.ends_with(')');
-    (is_call || is_formatted_literal(raw)) && raw.contains(QUOTES) && !raw.contains('/')
+    let is_hole = raw.contains(['{', '}']) && is_element(raw);
+    (is_call || is_hole || is_formatted_literal(raw)) && raw.contains(QUOTES) && !raw.contains('/')
+}
+
+/// `s["url"]`, also as a hole; not a lookup, which is known by its name.
+fn is_element(raw: &str) -> bool {
+    let raw = raw.trim_matches(['{', '}']);
+    let parts = raw.strip_suffix(']').and_then(|raw| raw.split_once('['));
+    parts.is_some_and(|(name, key)| is_dotted_name(name) && unquote(key).is_some())
+        && env_lookup_in(raw).is_none()
 }
 
 /// `"..".format(..)` or `".." % ..`.
@@ -74,7 +83,7 @@ fn has_call(raw: &str) -> bool {
 
 /// Target of an HTTP call with `raw` as its URL. `None` for text that cannot be a URI.
 pub(super) fn target_uri(raw: &str) -> Option<String> {
-    if env_lookup_in(raw).is_some() {
+    if env_lookup_in(raw).is_some() || is_element(raw) {
         return Some(format!("{{{raw}}}"));
     }
     if let Some(target) = concat_target(raw) {

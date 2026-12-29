@@ -41,6 +41,7 @@ mod python_assignment_forms;
 mod python_attribute_forms;
 mod python_attributes;
 mod python_indirect_arguments;
+mod python_loop_elements;
 mod python_made_objects;
 mod python_method_values;
 mod python_module_calls;

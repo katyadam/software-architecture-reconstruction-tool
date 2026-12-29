@@ -1,10 +1,11 @@
 //! The texts that a loop or a comprehension goes over.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use models::ir::ast::{Expr, Stmt};
 use tree_sitter::Node;
 
+use super::loop_elements::{self, element_name};
 use super::parser::{bind, bound_names, parse_expr};
 use crate::util::{named_operands, node_text};
 
@@ -12,6 +13,7 @@ use crate::util::{named_operands, node_text};
 pub(super) fn loop_targets(
     node: Node,
     source: &str,
+    mut elements: BTreeMap<String, Expr>,
     scope_vars: &mut HashSet<String>,
 ) -> Vec<Stmt> {
     let Some(left) = node.child_by_field_name("left") else {
@@ -21,18 +23,25 @@ pub(super) fn loop_targets(
         .child_by_field_name("right")
         .filter(|_| left.kind() == "identifier")
         .and_then(|iterable| texts(iterable, source));
-    bound_names(left, true, source)
-        .into_iter()
-        .map(|name| bind(name, values.clone().unwrap_or_default(), scope_vars))
-        .collect()
+    let mut targets = Vec::new();
+    for name in bound_names(left, true, source) {
+        let value = elements.remove(&name).or_else(|| values.clone());
+        targets.push(bind(name, value.unwrap_or_default(), scope_vars));
+    }
+    for (part, value) in elements {
+        targets.push(bind(element_name(&part), value.clone(), scope_vars));
+        targets.push(bind(part, value, scope_vars));
+    }
+    targets
 }
 
 /// The targets of the comprehension `node` that go over known texts.
-pub(super) fn comprehension_targets(node: Node, source: &str) -> Vec<Stmt> {
+pub(super) fn comprehension_targets(node: Node, source: &str, vars: &HashSet<String>) -> Vec<Stmt> {
     let clauses = named_operands(node).into_iter();
     let clauses = clauses.filter(|clause| clause.kind() == "for_in_clause");
     clauses
-        .flat_map(|clause| loop_targets(clause, source, &mut HashSet::new()))
+        .map(|clause| (clause, loop_elements::values(clause, source, vars)))
+        .flat_map(|(clause, known)| loop_targets(clause, source, known, &mut HashSet::new()))
         .filter(|target| matches!(target, Stmt::Declaration { value, .. } if *value != Expr::Empty))
         .collect()
 }
@@ -62,13 +71,13 @@ fn texts(node: Node, source: &str) -> Option<Expr> {
     Some(Expr::Joined { vals })
 }
 
-fn is_text(element: &Node) -> bool {
+pub(super) fn is_text(element: &Node) -> bool {
     matches!(element.kind(), "string" | "concatenated_string")
 }
 
 /// The only value that the innermost function that binds the variable `name`, or else the module,
 /// gives it. `None` if code there can change it.
-fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
+pub(super) fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
     let is_name = |node: Node| source[node.byte_range()] == source[name.byte_range()];
     let own = node_text(name, source).ok()?;
     let around = std::iter::successors(name.parent(), Node::parent);
@@ -100,10 +109,12 @@ fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
 // ponytail: `fill(NAMES)` and `other = NAMES` are not seen; they can add values.
 fn is_changed(scope: Node, own: &str, source: &str) -> bool {
     let is_name = |node: &Node| &source[node.byte_range()] == own;
+    let is_view = |node: &Node| matches!(&source[node.byte_range()], "items" | "values" | "keys");
     let mut pending = vec![(scope, false)];
     while let Some((node, is_hidden)) = pending.pop() {
-        let operands = named_operands(node);
+        let mut operands = named_operands(node);
         let changes = match node.kind() {
+            "attribute" if operands.last().is_some_and(is_view) => false,
             "attribute" | "subscript" => !is_hidden && operands.first().is_some_and(is_name),
             "global_statement" | "nonlocal_statement" => operands.iter().any(is_name),
             _ => false,
@@ -113,6 +124,7 @@ fn is_changed(scope: Node, own: &str, source: &str) -> bool {
         }
         let is_hidden =
             is_hidden || node.kind() == "function_definition" && bindings(node, own, source) > 0;
+        operands.retain(|operand| source[operand.byte_range()].contains(own));
         pending.extend(operands.into_iter().map(|operand| (operand, is_hidden)));
     }
     false

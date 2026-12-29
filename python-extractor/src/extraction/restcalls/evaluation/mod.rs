@@ -6,6 +6,7 @@ mod foreign_calls;
 mod generated_constructors;
 pub mod helper_calls;
 mod helpers;
+mod loop_elements;
 mod made_objects;
 mod maker_arguments;
 mod makings;
