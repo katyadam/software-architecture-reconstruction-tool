@@ -16,6 +16,7 @@ use statix::{
 };
 use tree_sitter::Node;
 
+use super::reverse_proxies::bindings::router_holder;
 use super::{
     block_scopes::{assigned_pairs, declared, is_scope, takes_its_name},
     ir::references_binding,
@@ -244,6 +245,7 @@ impl<'a> Calls<'a> {
             ),
             call_span: span(node),
             function_span: calls.function_span.clone(),
+            assigned_to: router_holder(node, calls.code),
         });
     }
 
@@ -279,6 +281,7 @@ impl<'a> Calls<'a> {
                 metadata: call_metadata(name, vec![value], calls.callable),
                 call_span: span(node),
                 function_span: calls.function_span.clone(),
+                assigned_to: None,
             }
         });
     }

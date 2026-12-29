@@ -3,6 +3,7 @@ use crate::extraction::shared::{
 };
 
 use super::closures::closure_router;
+use super::receivers::without_middleware;
 use super::shared::{
     ROUTER_PARAMETER_TYPES, call_arguments, is_known_router_receiver, is_router_parameter,
     looks_like_http_path, normalized_handler, router_variable,
@@ -15,7 +16,7 @@ impl EndpointIdentificationStrategy for ChiStrategy {
     fn identify(&self, params: &ExtractParams<'_>) -> Option<EndpointMatch> {
         let function_node = params.node.child_by_field_name("function")?;
         // Closure first: `receiver_origin` would pick up a same-named outer router.
-        let router = || match closure_router(function_node, params) {
+        let router = |function_node| match closure_router(function_node, params) {
             Some(router) => Some(Some(router)),
             None if is_known_router_receiver(
                 function_node,
@@ -28,6 +29,7 @@ impl EndpointIdentificationStrategy for ChiStrategy {
             }
             None => None,
         };
+        let router = || router(without_middleware(function_node, params)?);
         let selector = selector_name(function_node, params.code)?;
         let arguments = call_arguments(params.node);
 

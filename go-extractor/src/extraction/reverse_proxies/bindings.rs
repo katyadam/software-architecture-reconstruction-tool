@@ -2,7 +2,11 @@
 
 use tree_sitter::Node;
 
+use models::source_code::SourceSpan;
+
 use super::enclosing_declaration;
+use crate::extraction::block_scopes::{self, assigned_pairs, is_scope};
+use crate::extraction::endpoint_frameworks::ROUTER_CONSTRUCTORS;
 use crate::extraction::shared::{node_text, operands, walk_named};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -154,6 +158,29 @@ fn local<'a>(scope: Node<'a>, user: Node, name: &str, code: &str) -> Option<Bind
         _ => None,
     };
     Some(Binding::Local { value, datatype })
+}
+
+/// `x`, and the bytes that see it, if `x := r.With(auth)` or `x := chi.NewRouter()` is all.
+pub(in crate::extraction) fn router_holder(call: Node, code: &str) -> Option<(String, SourceSpan)> {
+    let makes_router = |call: Node| {
+        let function = call.child_by_field_name("function");
+        let f = function.map_or("", |f| node_text(f, code));
+        f.ends_with("With") || ROUTER_CONSTRUCTORS.contains(&&*format!("{f}("))
+    };
+    let declaration = makes_router(call).then(|| call.parent()?.parent())??;
+    let mut pairs = assigned_pairs(declaration, code).into_iter();
+    let (name, _) = pairs.find(|(_, value)| *value == call)?;
+    let scope = std::iter::successors(Some(declaration), Node::parent).find(|n| is_scope(*n))?;
+    let seen = SourceSpan::new(call.end_byte() as u32, scope.end_byte() as u32);
+    // `x := s` or a loop in a block hides it; closures with a parameter are known.
+    let hides =
+        |(n, v): (Node, Option<Node>)| node_text(n, code) == name && !v.is_some_and(makes_router);
+    let mut is_only = assigned_in(scope, &name, code).is_empty();
+    walk_named(scope, &mut |node| {
+        let is_parameter = node.kind() == "parameter_declaration";
+        is_only &= is_parameter || !block_scopes::declared(node).into_iter().any(hides);
+    });
+    is_only.then_some((name, seen))
 }
 
 /// The values that the assignments in `scope` give to `target`, `None` for an unknown one.

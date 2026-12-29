@@ -140,6 +140,7 @@ impl CallStatementsExtractor {
                 call_span,
                 function_span,
                 literal_arguments: vec![],
+                assigned_to: None,
             });
         }
         calls

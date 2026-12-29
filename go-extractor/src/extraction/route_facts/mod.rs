@@ -4,7 +4,9 @@ mod passed_routers;
 use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
 use models::{AssignmentKey, CallStatement, ParsedCallStatement, RouteFact, Scope};
 
-use super::endpoint_frameworks::{closure_routers, receiver_and_method, receiver_router};
+use super::endpoint_frameworks::{
+    closure_routers, named_router, receiver_and_method, receiver_router,
+};
 use super::message_edge_project::callers::Callers;
 use super::shared::PACKAGE_MEMBER;
 
@@ -50,8 +52,7 @@ pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
     });
     let closures = closure_routers(&file.call_statements, &file.imports);
     let closed = closures.iter().filter_map(|closure| {
-        let calls = &file.call_statements;
-        let parent = receiver_router(&closures, calls, closure.call, closure.receiver);
+        let parent = receiver_router(&closures, file, closure.call, closure.receiver);
         attach(
             file,
             &call_scope(&closure.call.metadata),
@@ -71,8 +72,9 @@ pub fn route_facts(file: &TypedFileRecord) -> Vec<RouteFact> {
         if method != "Mount" || !is_identifier(child) {
             return None;
         }
-        let parent = receiver_router(&closures, &file.call_statements, call, parent);
-        attach(file, &call_scope(c), &parent, child, prefix)
+        let parent = receiver_router(&closures, file, call, parent);
+        let child = named_router(&closures, file, call, child);
+        attach(file, &call_scope(c), &parent, &child, prefix)
     });
     assigned.chain(closed).chain(mounted).collect()
 }

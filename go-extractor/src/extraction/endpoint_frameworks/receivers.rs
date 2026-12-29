@@ -5,15 +5,63 @@ use std::collections::HashMap;
 use models::{Assignment, AssignmentKey, Scope};
 use tree_sitter::Node;
 
+use super::closures::closure_router;
+use super::shared::is_router_parameter;
 use super::{ExtractParams, ROUTER_PARAMETER_TYPES, SERVE_MUX_PARAMETER_TYPES, is_router_type};
 use crate::extraction::{
     block_scopes,
     package_routers::router_key,
     reverse_proxies::bindings::{Binding, binding},
-    shared::{node_text, operands},
+    shared::{node_text, operands, selector_name},
 };
 
 type Assignments = HashMap<AssignmentKey, Assignment>;
+
+/// `r.With` for `r.With(auth).Get`, and for `x.Get` after `x := r.With(auth)`: a selector on the
+/// router itself. `With` of chi returns the same router with more middleware.
+pub(super) fn without_middleware<'a>(
+    function_node: Node<'a>,
+    params: &ExtractParams<'a>,
+) -> Option<Node<'a>> {
+    let code = params.code;
+    let operand = |selector: Node<'a>| selector.child_by_field_name("operand");
+    let with = |call: Node<'a>| {
+        let function = call.child_by_field_name("function")?;
+        // `mw.With(r, auth)` is another function.
+        let router = node_text(operand(function)?, code);
+        let is_package = params.imports.iter().any(|i| i.module_alias == router);
+        let is_with = selector_name(function, code).as_deref() == Some("With");
+        (is_with && !is_package).then_some(function)
+    };
+    let first_with = |router| std::iter::successors(with(router), |s| with(operand(*s)?)).last();
+    let made_from = |selector: &Node<'a>| {
+        let variable = operand(*selector).filter(|o| o.kind() == "identifier")?;
+        let name = node_text(variable, code);
+        let mut assigned = params.assignments.values();
+        assigned.find(|a| a.variable_name == name && a.value.contains("With("))?;
+        let Binding::Local { value, .. } = binding(variable, code) else {
+            return None;
+        };
+        let declaration = value?.parent()?.parent()?;
+        let with = first_with(value.filter(|_| declaration.kind() != "assignment_statement")?)?;
+        (operand(with)?.kind() != "call_expression").then_some(with)
+    };
+    let first = first_with(operand(function_node)?).unwrap_or(function_node);
+    // ponytail: each variable searches its function, so 3 in a row at most.
+    let last = std::iter::successors(Some(first), made_from).take(4).last();
+    last.filter(|s| *s == function_node || is_own_router(*s, params))
+}
+
+/// `r` of `r.With` does not only have the name of a router elsewhere in the file.
+fn is_own_router(with: Node, params: &ExtractParams) -> bool {
+    let router = with.child_by_field_name("operand");
+    let router = router.map(|router| binding(router, params.code));
+    matches!(
+        router,
+        Some(Binding::Outer | Binding::Local { value: Some(_), .. })
+    ) || closure_router(with, params).is_some()
+        || is_router_parameter(with, params, ROUTER_PARAMETER_TYPES)
+}
 
 /// Value of `receiver`, a variable or field that the package declares as a router, or a group of
 /// one. In `s.router`, `s` must have a type of the package, also as `s := newServer()`.
