@@ -42,7 +42,7 @@ pub(super) fn values(node: Node, source: &str, marks: &HashSet<String>) -> BTree
     let text = |node: Node| &source[node.byte_range()];
     let list = node.child_by_field_name("right");
     let list = list.filter(|list| !marks.contains(&list_mark(*list, source)));
-    let known = list.and_then(|_| Some((rows(node, source)?, reads(node, source)?)));
+    let known = list.and_then(|list| Some((rows(node, list, source)?, reads(node, source)?)));
     let (rows, reads) = known.unwrap_or_default();
     let mixed = reads.iter().filter(|(_, is_apart)| !is_apart);
     let mixed = BTreeSet::from_iter(mixed.map(|(part, _)| element_name(text(*part))));
@@ -51,7 +51,9 @@ pub(super) fn values(node: Node, source: &str, marks: &HashSet<String>) -> BTree
         let is_object = |name: &Node| text(*name) == text(object);
         let column = targets(node).iter().position(is_object);
         let value = |row: &Vec<Node>| {
-            let mut value = *row.get(column?)?;
+            let mut value = *row
+                .get(column?)
+                .filter(|_| row.len() == targets(node).len())?;
             if let Some(key) = part.child_by_field_name("subscript") {
                 value = entry(value, text(key), source)?;
             }
@@ -73,8 +75,7 @@ fn targets(node: Node) -> Vec<Node> {
 }
 
 /// What each run of the loop gives its targets; nothing in a run where that is not known.
-fn rows<'t>(node: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t>>>> {
-    let right = node.child_by_field_name("right")?;
+fn rows<'t>(node: Node, right: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t>>>> {
     let call = right.child_by_field_name("function");
     let field = |name| call.and_then(|call| call.child_by_field_name(name));
     let method = field("attribute").map_or("", |name| &source[name.byte_range()]);
@@ -91,15 +92,13 @@ fn rows<'t>(node: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t>>>> {
     let row = |element: Node<'t>| {
         let key = element.child_by_field_name("key");
         let value = key.and_then(|key| entry(list, &source[key.byte_range()], source));
-        let row = match method {
+        match method {
             "items" => key.into_iter().chain(value).collect(),
             "values" => value.into_iter().collect(),
             _ if is_single => vec![element],
-            _ => named_operands(element),
-        };
-        let has_parts = matches!(element.kind(), "tuple" | "list" | "pair");
-        let is_known = row.len() == targets(node).len() && (is_single || has_parts);
-        if is_known { row } else { vec![] }
+            _ if matches!(element.kind(), "tuple" | "list") => named_operands(element),
+            _ => vec![],
+        }
     };
     let elements = named_operands(list);
     // Generated URIs end there too: a longer list has no values, not only its first ones.
@@ -119,18 +118,30 @@ fn entry<'t>(dictionary: Node<'t>, key: &str, source: &str) -> Option<Node<'t>> 
 
 /// The marks of the lists whose elements code can change, in a loop or by another name.
 pub(crate) fn changed_marks(module: Node, source: &str) -> HashSet<String> {
-    let (mut lists, mut changed) = (HashSet::new(), HashSet::new());
-    let nodes = descendants(module).into_iter();
-    for (node, right) in nodes.filter_map(|n| Some((n, n.child_by_field_name("right")?))) {
-        let is_loop = node.kind().starts_with("for");
-        lists.extend(is_loop.then(|| list_mark(right, source)));
-        if node.kind() == "assignment" || is_loop && reads(node, source).is_none() {
-            let is_name = |n: &Node| is_loop && n.kind() == "identifier" || !is_loop && *n == right;
-            let names = descendants(right).into_iter().filter(is_name);
-            changed.extend(names.map(|name| list_mark(name, source)));
+    let mark = |node: Node| list_mark(node, source);
+    let mut nodes = descendants(module);
+    nodes.retain(|n| n.kind() == "assignment" || n.kind().starts_with("for_"));
+    let is_list = |n: &Node| matches!(n.kind(), "list" | "tuple" | "set" | "dictionary");
+    let is_set = |n: &&Node| n.child_by_field_name("right").as_ref().is_some_and(is_list);
+    let lists = nodes
+        .iter()
+        .filter(is_set)
+        .filter_map(|n| n.child_by_field_name("left"));
+    let lists = HashSet::<_>::from_iter(lists.map(mark));
+    let mut changed = HashSet::new();
+    for node in nodes {
+        let is_loop = node.kind() != "assignment";
+        let mut names = node
+            .child_by_field_name("right")
+            .map_or(vec![], descendants);
+        // Another name is for the whole list: `other = S`, not `other = f(S)`.
+        names.truncate(if is_loop { names.len() } else { 1 });
+        names.retain(|n| (!is_loop || n.kind() == "identifier") && lists.contains(&mark(*n)));
+        if !names.is_empty() && (!is_loop || reads(node, source).is_none()) {
+            changed.extend(names.into_iter().map(mark));
         }
     }
-    &lists & &changed
+    changed
 }
 
 /// For `S` and `S.items()` the same.
@@ -140,8 +151,14 @@ fn list_mark(list: Node, source: &str) -> String {
 }
 
 fn descendants(node: Node) -> Vec<Node> {
-    let below = named_operands(node).into_iter().flat_map(descendants);
-    std::iter::once(node).chain(below).collect()
+    let (mut cursor, mut nodes, mut is_new) = (node.walk(), vec![], true);
+    loop {
+        nodes.extend(is_new.then(|| cursor.node()));
+        is_new = is_new && cursor.goto_first_child() || cursor.goto_next_sibling();
+        if !is_new && !cursor.goto_parent() {
+            return nodes;
+        }
+    }
 }
 
 /// The targets and `s["url"]` in a loop, each with [`is_apart`]. `None` if it can change or skip one.

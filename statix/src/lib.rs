@@ -123,9 +123,8 @@ pub fn parse_java_method(method_node: &Node, code: &str) -> Result<CallableAst, 
 /// get their own AST entry. The hash is computed identically to the callable
 /// extractor so that `Callable.hash` can be used as the lookup key.
 pub fn parse_python(tree: &Tree, code: &str) -> HashMap<String, ParsedCallable> {
-    let root_node = tree.root_node();
-    let changed = python::loop_elements::changed_marks(root_node, code);
-    let function_nodes = find_function_nodes(root_node);
+    let changed = python::loop_elements::changed_marks(tree.root_node(), code);
+    let function_nodes = find_function_nodes(tree.root_node());
     let mut map = HashMap::new();
 
     for function_node in function_nodes {
