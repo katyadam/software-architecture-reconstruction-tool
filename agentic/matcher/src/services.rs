@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use agentic_models::ServiceId;
-use models::configuration::ServiceDescription;
+use models::configuration::{Attribution, ServiceDescription};
 use models::interaction_kind::LOOPBACK_HOSTS;
 
 pub struct Services<'a> {
@@ -31,6 +31,12 @@ impl<'a> Services<'a> {
             hosts: BTreeMap::new(),
             host_urls: vec![],
         }
+    }
+
+    pub fn attributed(config: &'a [ServiceDescription], attribution: &Attribution) -> Self {
+        Self::new(config)
+            .with_hosts(&attribution.hosts)
+            .with_local_ports(&attribution.local_ports)
     }
 
     pub fn with_hosts(self, hosts: &BTreeMap<String, String>) -> Self {
