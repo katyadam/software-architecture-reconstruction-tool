@@ -19,10 +19,16 @@ pub fn generate_target_uris(
 }
 
 fn substitute_template_tokens(template: &str, analysis: &AnalysisResult) -> String {
-    // `{base}/items`: the base had no value before.
-    let hole = template.strip_prefix('{').and_then(|t| t.split_once('}'));
-    let base = hole.and_then(|(name, path)| Some((resolve_token(name, analysis)?, path)));
-    let (mut result, template) = base.unwrap_or((String::new(), template));
+    // `{base}/items`: a value for the start of the base was found later than the hole.
+    if let Some((base, path)) = template.strip_prefix('{').and_then(|t| t.split_once('}')) {
+        let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.');
+        let start = base.split(|c| !is_name(c)).next().unwrap_or_default();
+        if resolve_token(start, analysis).is_some() {
+            let [base, path] = [base, path].map(|t| substitute_template_tokens(t, analysis));
+            return base + &path;
+        }
+    }
+    let mut result = String::new();
     let mut token = String::new();
 
     for ch in template.chars() {
@@ -126,6 +132,8 @@ mod tests {
         };
         let uris = |template| generate_target_uris(template, &analysis, &HashMap::new());
         assert_eq!(uris("{u}/items"), ["http://beta/items"]);
+        assert_eq!(uris("{u:80}/items"), ["http://beta:80/items"]);
+        assert_eq!(uris("{c.base:u}/items"), ["{c.base:http://beta}/items"]);
         assert_eq!(uris("{c.base}/items"), ["{c.base}/items"]);
     }
 }

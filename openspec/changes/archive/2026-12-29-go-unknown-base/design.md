@@ -6,11 +6,11 @@ The base is the text of the target before its first `/`, if it starts like a nam
 1. It cannot come from a string literal of the Go code: no literal has it as its first word (`"u"`, `"u/a"`, `"u%s"`) and, unless it is a name, none is its start (`"item-"` for `item-id`).
 2. A word of the path can come from a literal and is no version. Else nothing is known, and Java and Python give no edge either.
 
-A name is one whose parts are identifiers of the code: `u`, `c.base`, also before `(` or `[`: `base()`, `c.urls["b"]`. A literal that is one word counts only where it can be a part of a URL, not as a key, an index or an argument of a function like `log.Println`.
+A name is one whose parts are identifiers of the code: `u`, `c.base`, also before `(` or `[`: `base()`, `c.urls["b"]`. A literal that is one word counts only where it can be a part of a URL, not as a key, an index or an argument of a function like `log.Println`. The name of a variable that `Getenv` or `LookupEnv` reads is never a literal of a URL.
 
 ## Decisions
 
-- **Late, on the text, as for cluster hosts (#279).** Assignments keep evaluated text without quotes, so the call no longer knows what was a literal. A hole written during evaluation stopped later passes from filling in a value. After identification the only later pass is the uri generator; it replaces `{u}` as a whole if `u` got a value, for example from the deployment.
+- **Late, on the text, as for cluster hosts (#279).** Assignments keep evaluated text without quotes, so the call no longer knows what was a literal. A hole written during evaluation stopped later passes from filling in a value. After identification the only later pass is the uri generator; it drops the braces if the start of the base got a value, for example from the deployment: `{HOST:80}/items` -> `http://beta:80/items`.
 - **A doubt keeps the result of today.**
 - **Only the base.** Names in the path stay bare text, also with a known host.
 - **The hole is one segment:** `/`, `?` and `#` in it become `_`.
@@ -22,6 +22,8 @@ A name is one whose parts are identifiers of the code: `u`, `c.base`, also befor
 - `u + "/" + items` becomes `{u}/items` if a literal of the code also has the word `items`.
 - A value that a constructor or a caller passes is not looked up: `newClient("http://beta:8080")` links every service with the path.
 - `client.Get(key + "/items")` counts as an HTTP call by the name `client`, also for a cache client. It now links like any other, as in Python.
+
+- The evidence is read from the files on disk, as for hosts. Files uploaded to the `extractor-runtime` service are not there, so nothing is marked.
 
 ## Placement
 

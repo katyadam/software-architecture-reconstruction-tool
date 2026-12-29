@@ -9,9 +9,11 @@ use models::{
     path_words::shares_word,
 };
 use rayon::prelude::*;
+use statix::strings::strip_quotes;
 use tree_sitter::Node;
 
 use super::{
+    literal_hosts::environment_name,
     parse_go_tree,
     shared::{is_addition, node_text, selector_name, walk_named},
 };
@@ -25,6 +27,8 @@ const MAX_START: usize = 100;
 struct Evidence {
     /// Identifiers.
     names: HashSet<String>,
+    /// Environment variables: the text of a lookup is the name.
+    variables: HashSet<String>,
     /// Words of string literals up to a verb: `api` and `/item-` of `"api/item-%s"`.
     words: HashSet<String>,
 }
@@ -42,6 +46,7 @@ pub(super) fn mark(files: &mut [TypedFileRecord], read: impl Fn(&str) -> Option<
         .map(|path| Some(evidence(&read(path)?)))
         .try_reduce(Evidence::default, |mut all, other| {
             all.names.extend(other.names);
+            all.variables.extend(other.variables);
             all.words.extend(other.words);
             Some(all)
         });
@@ -76,7 +81,8 @@ impl Evidence {
         let name = text.split(['(', '[']).next().unwrap_or_default();
         let is_name = name.split('.').all(|part| self.names.contains(part));
         let mut ends = text.char_indices().skip(1).take(MAX_START);
-        has_word(text.len()) || !is_name && ends.any(|(end, _)| has_word(end))
+        !self.variables.contains(text)
+            && (has_word(text.len()) || !is_name && ends.any(|(end, _)| has_word(end)))
     }
 }
 
@@ -86,12 +92,13 @@ fn split_base(uri: &str) -> Option<(&str, &str)> {
     let mut depth = 0i32;
     let end = uri.find(|c| {
         depth += i32::from(matches!(c, '(' | '[')) - i32::from(matches!(c, ')' | ']'));
-        c == '/' && depth == 0
+        depth == 0 && matches!(c, '/' | '?' | '#')
     })?;
     let (base, path) = uri.split_at(end);
     let is_name = base.starts_with(|c: char| c.is_alphabetic() || c == '_');
     let is_url = base.ends_with(':') || base.contains("://");
-    (is_name && !is_url && !base.contains(['{', '}'])).then_some((base, path))
+    (is_name && !is_url && path.starts_with('/') && !base.contains(['{', '}']))
+        .then_some((base, path))
 }
 
 fn evidence(code: &str) -> Evidence {
@@ -110,6 +117,11 @@ fn evidence(code: &str) -> Evidence {
                     found.words.extend(word);
                 }
             }
+        }
+        "call_expression" => {
+            let name = environment_name(node, code).filter(|(_, is_lookup)| *is_lookup);
+            let name = name.map(|(name, _)| strip_quotes(node_text(name, code)));
+            found.variables.extend(name.map(|name| name.to_string()));
         }
         kind if kind.ends_with("identifier") => {
             found.names.insert(node_text(node, code).to_string());
@@ -174,6 +186,10 @@ mod tests {
         ] {
             assert_eq!(target("", url), marked);
         }
+        // The name of a variable of the environment is no word of a path.
+        let top = "const kind = \"ORDER\"\nvar needed = []string{\"ORDER_URL\"}";
+        let url = r#"os.Getenv("ORDER_URL") + "/items""#;
+        assert_eq!(target(top, url), "{ORDER_URL}/items");
         // The word is also a key, a message, a tag or a later word of a path.
         for top in [
             "var x = map[string]string{\"u\": \"1\"}",
@@ -213,6 +229,7 @@ mod tests {
         for (url, bare) in [
             ("u", "u"),
             ("u + id", "uid"),
+            (r#"u + "?a=/items""#, "u?a=/items"),
             (r#"u + "/" + id"#, "u/id"),
             (r#"u + "/" + id + "?a=/i""#, "u/id?a=/i"),
             (
