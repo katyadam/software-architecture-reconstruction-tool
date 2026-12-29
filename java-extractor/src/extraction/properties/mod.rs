@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use models::placeholders::{Properties, PropertyScopes};
 
-use modules::{Module, inherits, module};
+use modules::{Module, module};
 
 const RESOURCES: &str = "/src/main/resources/";
 const BUILD_FILES: &[&str] = &["pom.xml", "build.gradle", "build.gradle.kts"];
@@ -34,8 +34,6 @@ pub(crate) struct ModuleProperties {
     pub shared: Vec<String>,
     /// Indexes of the modules it depends on, directly or not, and its own.
     uses: BTreeSet<usize>,
-    /// The build around it gives it dependencies.
-    inherits: bool,
 }
 
 /// Scopes for the project files `paths`, read from disk.
@@ -59,18 +57,12 @@ pub fn scopes_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> P
     let configured = modules.iter().filter(|m| !m.properties.is_empty());
     let configured: Vec<String> = configured.map(|m| m.root.clone()).collect();
     for (mut m, added) in modules.into_iter().zip(added) {
-        // ponytail: it then has all properties of the module around it, also those it does not
-        // depend on; put the inherited modules on its classpath if a project needs that.
+        // Without properties it has those of the module around it.
         let is_inside = |root: &String| root.is_empty() || Path::new(&m.root).starts_with(root);
-        let is_inside = configured.iter().any(is_inside);
-        if m.properties.is_empty() && m.inherits && is_inside {
-            continue;
+        if !m.properties.is_empty() || !configured.iter().any(is_inside) {
+            m.properties.extend(added);
         }
-        m.properties.extend(added);
-        // An empty scope hides that of the module around it.
-        if !m.properties.is_empty() || is_inside {
-            out.add(&m.root, m.properties);
-        }
+        out.add(&m.root, m.properties);
     }
     out
 }
@@ -110,7 +102,6 @@ pub(crate) fn module_properties(
             files,
             shared,
             uses,
-            inherits: inherits(&modules[i].root, &modules),
         });
     }
     out
@@ -218,21 +209,29 @@ mod tests {
     }
 
     #[test]
-    fn properties_of_the_module_around() {
-        let app = |dir: &str| format!("{dir}/src/main/resources/application.yml");
+    fn module_inside_another() {
         let files = HashMap::from([
             ("p/pom.xml".to_string(), pom("root", &[])),
-            (app("p"), "k: root".to_string()),
+            (
+                "p/src/main/resources/application.yml".to_string(),
+                "k: root".to_string(),
+            ),
             ("p/a/pom.xml".to_string(), pom("a", &[])),
             ("p/uses/pom.xml".to_string(), pom("uses", &["root"])),
-            ("p/both/pom.xml".to_string(), pom("both", &["root"])),
-            ("p/both/build.gradle".to_string(), String::new()),
+            ("p/uses/build.gradle".to_string(), String::new()),
         ]);
         let paths: Vec<String> = files.keys().cloned().collect();
         let s = scopes_with(&paths, |p| files.get(p).cloned());
-        assert!(!s.resolves("p/a/src/main/java/A.java", "${k}"));
-        for dir in ["src", "sub", "uses", "both"] {
-            assert_eq!(s.resolve(&format!("p/{dir}/A.java"), "${k}"), "root");
+        for (dir, has_own) in [
+            ("a", false),
+            ("a/sub", false),
+            ("sub", true),
+            ("uses", true),
+        ] {
+            let file = format!("p/{dir}/A.java");
+            assert_eq!(s.resolve(&file, "${k}"), "root");
+            let own = s.own_scope(&file).is_some_and(|own| own.contains_key("k"));
+            assert_eq!(own, has_own, "{dir}");
         }
     }
 

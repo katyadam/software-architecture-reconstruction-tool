@@ -39,16 +39,27 @@ impl PropertyScopes {
         self.scopes.iter()
     }
 
-    /// The deepest scope whose root contains `file`; of two for one root, one with properties.
+    /// The deepest scope with properties whose root contains `file`.
     pub fn scope(&self, file: &str) -> Option<&Properties> {
+        self.deepest(file, |properties| !properties.is_empty())
+    }
+
+    /// The scope of the module of `file`, also if it is empty: what a module says about itself
+    /// does not hold for one inside it.
+    pub fn own_scope(&self, file: &str) -> Option<&Properties> {
+        self.deepest(file, |_| true)
+    }
+
+    fn deepest(&self, file: &str, is_wanted: fn(&Properties) -> bool) -> Option<&Properties> {
         let file = normalize(file);
         self.scopes
             .iter()
-            .filter(|(root, _)| {
+            .filter(|(root, properties)| {
                 file.strip_prefix(root.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
+                    .is_some_and(|rest| rest.starts_with('/') && is_wanted(properties))
             })
-            .max_by_key(|(root, props)| (root.len(), !props.is_empty()))
+            // A Maven and a Gradle build can share a root.
+            .max_by_key(|(root, properties)| (root.len(), !properties.is_empty()))
             .map(|(_, props)| props)
     }
 

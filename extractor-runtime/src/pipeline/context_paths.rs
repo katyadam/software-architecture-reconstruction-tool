@@ -16,7 +16,7 @@ pub fn apply_application_paths(project: &mut ProjectIR, services: &[ServiceDescr
 pub fn apply_context_paths(ir: &mut EvaluatedIR, scopes: &PropertyScopes) {
     for e in &mut ir.endpoints {
         e.bare_uri = without_application(e);
-        let Some(props) = scopes.scope(&e.file_path) else {
+        let Some(props) = scopes.own_scope(&e.file_path) else {
             continue;
         };
         let Some(raw) = java_extractor::extraction::properties::context_path(props) else {
