@@ -19,7 +19,10 @@ pub fn generate_target_uris(
 }
 
 fn substitute_template_tokens(template: &str, analysis: &AnalysisResult) -> String {
-    let mut result = String::new();
+    // `{base}/items`: the base had no value before.
+    let hole = template.strip_prefix('{').and_then(|t| t.split_once('}'));
+    let base = hole.and_then(|(name, path)| Some((resolve_token(name, analysis)?, path)));
+    let (mut result, template) = base.unwrap_or((String::new(), template));
     let mut token = String::new();
 
     for ch in template.chars() {
@@ -112,5 +115,17 @@ mod tests {
                 &"http://localhost:8082/api/customers/customerID/basketItems".to_string()
             )
         );
+    }
+
+    #[test]
+    fn late_value_replaces_the_hole_of_a_base() {
+        let value = |text: &str| (None, Expr::Literal(text.to_string()));
+        let analysis = AnalysisResult {
+            return_value: Expr::Empty,
+            final_env: HashMap::from([("u".to_string(), value("http://beta"))]),
+        };
+        let uris = |template| generate_target_uris(template, &analysis, &HashMap::new());
+        assert_eq!(uris("{u}/items"), ["http://beta/items"]);
+        assert_eq!(uris("{c.base}/items"), ["{c.base}/items"]);
     }
 }
