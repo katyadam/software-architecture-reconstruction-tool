@@ -33,6 +33,10 @@ Java and Go are unchanged.
 
 - A condition on a variable made of the value, `u = s["url"]; if u != x`, is not seen, as in a loop over texts. One on the answer, `if get(s["url"]).ok`, counts as one on the element: no values.
 - Another loop that hands the element to a function, `fill(s)`, is not seen to change it.
+- A value that one URL has twice, `f"http://{n}/{n}"`, is combined with those of other elements, as in a loop over texts.
+- `rows = list(services)` is not seen as another name of the elements.
+- Another loop over the same variable with a condition on the element counts as one that changes it: no values.
+- `s["url"]` in the URL of a call in a loop outside of functions, and keys with other signs than letters, digits and `_`.
 - Entries of a dictionary before one whose key is no text are unknown.
 
 ## Placement

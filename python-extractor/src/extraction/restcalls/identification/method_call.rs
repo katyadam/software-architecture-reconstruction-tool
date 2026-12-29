@@ -46,7 +46,7 @@ pub(super) fn url_at(arguments: &[Argument], position: usize) -> Option<&str> {
 pub(crate) fn is_call_without_path(raw: &str) -> bool {
     let callee = raw.split_once('(').map(|(callee, _)| callee);
     let is_call = callee.is_some_and(is_dotted_name) && raw.ends_with(')');
-    (is_call || is_formatted_literal(raw) || raw.starts_with('{') && is_element(raw))
+    (is_call || is_formatted_literal(raw) || raw.contains(['{', '}']) && is_element(raw))
         && raw.contains(QUOTES)
         && !raw.contains('/')
 }

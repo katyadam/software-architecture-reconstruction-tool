@@ -61,6 +61,9 @@ fn unknown_values() {
         "for u in {'b': 'http://b', **x}.values():\n        GET(u + '/x')",
         "for s in [{'a-b': 'http://b', 'a_b': 'http://g'}]:\n        GET(s['a-b'])\n        GET(s['a_b'])",
         "for h, p in PAIRS:\n        print(GET(h + p))",
+        "for s in [{'a-b': 'http://b', 'a.b': 'http://g'}]:\n        GET(s['a-b'])\n        GET(s['a.b'])",
+        "for n, u in [x['http://b']]:\n        GET(u + '/x')",
+        "rows = SERVICES.copy()\n    for r in rows:\n        r['url'] = x\n    for s in SERVICES:\n        GET(s['url'] + '/x')",
         "for u in URLS.values():\n        u = x\n        GET(u + '/x')",
         // Behind the loop.
         "for s in SERVICES:\n        print(s['url'])\n    GET(s['url'] + '/x')",

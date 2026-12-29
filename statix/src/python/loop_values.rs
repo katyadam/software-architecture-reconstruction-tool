@@ -25,10 +25,8 @@ pub(super) fn loop_targets(
     let mut elements = element_values(node, source);
     let mut targets = Vec::new();
     for name in bound_names(left, true, source) {
-        let value = values
-            .clone()
-            .or(elements.remove(&name))
-            .unwrap_or_default();
+        let own = elements.remove(&name);
+        let value = values.clone().or(own).unwrap_or_default();
         targets.push(bind(name, value, scope_vars));
     }
     for (part, value) in elements {
