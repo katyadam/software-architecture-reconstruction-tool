@@ -23,6 +23,7 @@
 - `agentic`: RabbitMQ messages reach the consumers of queues bound to the exchange, by the routing rules of direct, fanout and topic exchanges; Go: exchange types, queue variables (`q.Name`), `ConsumeWithContext` (#127, #310)
 - Python: RabbitMQ bindings and exchange types, queue variables, server-named queues, `aio_pika`, names from `BaseSettings` parameters and from calls on a class (`Orders.publish(..)`) (#139)
 - `agentic`: gateway routes to `localhost` or to a placeholder without a value find their service by port and path (#119)
+- `agentic`: explicit Zuul and Spring Cloud Gateway routes name the endpoints that they reach, after `stripPrefix`, `StripPrefix` and `PrefixPath` (#162)
 - Java: domain events, commands and saga replies of Eventuate Tram, linked by channel and message class (#134)
 - Java: Spring Cloud Stream, `StreamBridge.send` and functional beans, linked by the destinations of their bindings (#136)
 - Java: Spring Data REST, repository interfaces have endpoints for collection, items and query methods, with annotation paths, `exported = false` and base path (#214)

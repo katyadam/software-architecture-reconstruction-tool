@@ -13,7 +13,7 @@
 
 A list of endpoints on one link would need a new field in `Link` that every consumer has to know.
 
-**The adapter computes the target path.** `ConfigRoute.target_path` is neutral; the matcher knows no filter. Zuul: all before the first wildcard is stripped, unless `stripPrefix: false`; the path of a `url` comes first. Spring Cloud Gateway: `StripPrefix=n` and `PrefixPath` in filter order. Any other rewrite, a redirect, a rewriting default filter, a kept `zuul.prefix` or an unknown placeholder: not known. nginx, Envoy and Go proxies do not record what the target gets: not known.
+**The adapter computes the target path.** `ConfigRoute.target_path` is neutral; the matcher knows no filter. Zuul: all before the first wildcard is stripped, unless `stripPrefix: false`; the path of a `url` comes first. Spring Cloud Gateway: `StripPrefix=n` and `PrefixPath` in filter order. Any other rewrite, a redirect, a rewriting default filter, a kept `zuul.prefix`, several patterns, a `Method=` predicate or a placeholder: not known. Zuul strip settings of all files of the module count. nginx, Envoy and Go proxies do not record what the target gets: not known.
 
 **Matching** reuses `http::covers`, with the evidence rule for a known host. Endpoint paths already hold the context path.
 
@@ -28,4 +28,5 @@ A list of endpoints on one link would need a new field in `Link` that every cons
 
 - A route that sends every path (`/**` after the strip) names every endpoint of its service. The output grows with the endpoints reached.
 - `/{version}/**` shares no literal with an endpoint: service link, as for REST calls.
-- Only the first pattern of a `Path=` predicate is read, and no `Method=` predicate.
+- Placeholders with a value are expanded after extraction, so such a route keeps its service link.
+- A handler served below several application paths can be named once for each.

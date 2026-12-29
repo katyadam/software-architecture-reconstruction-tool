@@ -14,7 +14,7 @@ use models::interaction_kind::{InteractionSignals, classify, is_reflexive};
 use models::path_variables::fits_unknown_better;
 
 use crate::services::Services;
-pub use pattern::covers;
+pub use pattern::{covers, is_literal};
 use segments::{
     has_evidence, has_word_evidence, is_var, literals, match_tag, segments, tail, unifies,
 };

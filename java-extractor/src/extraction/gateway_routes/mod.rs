@@ -56,7 +56,10 @@ fn explicit(m: &ModuleProperties, read: &impl Fn(&str) -> Option<String>) -> Vec
     let is_known = |p: &String| default == TargetHint::PortAndPath && !p.contains(OPEN);
     let mut out = Vec::new();
     for (file, owner_root, props) in files {
-        let found = [(ZUUL, zuul::routes(&props)), (SCG, scg::routes(&props))];
+        let found = [
+            (ZUUL, zuul::routes(&props, &m.properties)),
+            (SCG, scg::routes(&props)),
+        ];
         for (framework, routes) in found {
             out.extend(routes.into_iter().map(|r| ConfigRoute {
                 file_path: file.clone(),

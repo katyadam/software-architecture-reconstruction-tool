@@ -61,11 +61,22 @@ fn route(fields: &[(&str, &str)]) -> Option<Found> {
     let filters = || filters.iter().map(|(_, value)| *value);
     let path = path(fields);
     Some(Found {
-        target_path: path.clone().and_then(|p| filters().try_fold(p, filtered)),
+        target_path: path
+            .clone()
+            .filter(|_| is_only_path(fields))
+            .and_then(|p| filters().try_fold(p, filtered)),
         path,
         hint: hint(filters()),
         target,
     })
+}
+
+/// Whether the route has one path pattern and takes every method.
+fn is_only_path(fields: &[(&str, &str)]) -> bool {
+    let predicates = fields.iter().filter(|(f, _)| f.starts_with("predicates["));
+    let values = || predicates.clone().map(|(_, value)| *value);
+    let paths = values().filter(|v| v.starts_with("Path=") || v.starts_with('/'));
+    paths.flat_map(|v| v.split(',')).count() < 2 && !values().any(|v| v.starts_with("Method"))
 }
 
 /// `path` after one filter; `None` for a rewrite whose result is not known.
@@ -76,8 +87,8 @@ fn filtered(path: String, filter: &str) -> Option<String> {
     match filter.split_once('=')? {
         ("StripPrefix", n) => {
             let left: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-            // `/**` stands for any number of segments.
-            let rest = left.iter().position(|s| *s == "**" || s.starts_with("{*"));
+            // `**` and `{*rest}` stand for any number of segments.
+            let rest = left.iter().position(|s| s.get(1..2) == Some("*"));
             let n = n.trim().parse::<usize>().ok()?;
             let n = n.min(rest.unwrap_or(left.len()));
             Some(format!("/{}", left[n..].join("/")))
@@ -188,6 +199,25 @@ mod tests {
                 (&format!("spring.cloud.gateway.routes[0].{key}"), value),
             ]);
             assert_eq!(routes(&p)[0].hint, want, "{value}");
+        }
+    }
+
+    #[test]
+    fn target_path_needs_one_pattern_for_all_methods() {
+        for (key, value, want) in [
+            ("[1]", "After=x", Some("/a/**")),
+            ("[1]", "Method=GET,POST", None),
+            ("[1].name", "Method", None),
+            ("[1]", "Path=/b/**", None),
+            ("[0]", "Path=/a/**,/b/**", None),
+        ] {
+            let mut p = props(&[
+                ("spring.cloud.gateway.routes[0].uri", "lb://a"),
+                ("spring.cloud.gateway.routes[0].predicates[0]", "Path=/a/**"),
+            ]);
+            let key = format!("spring.cloud.gateway.routes[0].predicates{key}");
+            p.insert(key, value.into());
+            assert_eq!(routes(&p)[0].target_path.as_deref(), want, "{value}");
         }
     }
 

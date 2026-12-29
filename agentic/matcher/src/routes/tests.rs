@@ -234,24 +234,40 @@ fn at(service: &str, uri: &str) -> Endpoint {
 #[test]
 fn route_names_the_endpoints_it_reaches() {
     let all = || {
-        let of_order = ["/orders", "/orders-archive", "/orders/{id}", "/{id}/x"];
+        let of_order = [
+            "/orders",
+            "/orders-archive",
+            "/orders/new",
+            "/orders/{id}",
+            "/{id}/x",
+        ];
         let mut all = of_order.map(|uri| at("order", uri)).to_vec();
         all.push(at("stock", "/orders"));
         all
     };
     for (paths, want) in [
-        (&[Some("/orders/**")][..], &["/orders", "/orders/{id}"][..]),
+        (
+            &[Some("/orders/**")][..],
+            &["/orders", "/orders/new", "/orders/{id}"][..],
+        ),
         (&[Some("/orders")], &["/orders"]),
         (&[Some("/orders/7")], &["/orders/{id}"]),
+        (&[Some("/orders/new")], &["/orders/new"]),
         (
             &[Some("/**")],
-            &["/orders", "/orders-archive", "/orders/{id}", "/{id}/x"],
+            &[
+                "/orders",
+                "/orders-archive",
+                "/orders/new",
+                "/orders/{id}",
+                "/{id}/x",
+            ],
         ),
         (&[Some("/stock/**")], &["-"]),
         (&[None], &["-"]),
         (
             &[Some("/orders-archive"), Some("/orders/*"), None],
-            &["-", "/orders-archive", "/orders/{id}"],
+            &["-", "/orders-archive", "/orders/new", "/orders/{id}"],
         ),
     ] {
         assert_eq!(reached(paths, all()), want, "{paths:?}");

@@ -2,7 +2,7 @@
 
 use agentic_models::ConnectionPoint;
 
-use super::segments::{has_evidence, segments, unifies};
+use super::segments::{has_evidence, is_var, segments, unifies};
 use super::{bare_segments, path};
 
 /// Whether the path of `endpoint` is one that the route pattern covers, with the evidence that
@@ -10,6 +10,10 @@ use super::{bare_segments, path};
 pub fn covers(pattern: &str, endpoint: &ConnectionPoint, host_known: bool) -> bool {
     let covers = |s| covers_segments(pattern, s, host_known);
     covers(segments(path(endpoint))) || bare_segments(endpoint).is_some_and(covers)
+}
+
+pub fn is_literal(path: &str) -> bool {
+    !segments(path).into_iter().any(is_var)
 }
 
 fn covers_segments(pattern: &str, mut s: Vec<&str>, host_known: bool) -> bool {

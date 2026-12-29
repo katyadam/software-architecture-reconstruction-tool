@@ -2,17 +2,18 @@
 
 use std::collections::BTreeMap;
 
-use models::placeholders::Properties;
+use models::placeholders::{OPEN, Properties};
 use models::{RouteTarget, TargetHint};
 
 use super::Found;
 
 const PREFIX: &str = "zuul.routes.";
-const STRIPS: &[&str] = &["zuul.strip-prefix", "zuul.stripPrefix"];
+const STRIPS: &[&str] = &["stripPrefix", "strip-prefix"];
 const IGNORED: &[&str] = &["zuul.ignored-services", "zuul.ignoredServices"];
 
-/// One route per route id; target `serviceId`, else `url`, else the id.
-pub fn routes(props: &Properties) -> Vec<Found> {
+/// One route per route id of one file; target `serviceId`, else `url`, else the id. `all` files
+/// of the module can say what is stripped.
+pub fn routes(props: &Properties, all: &Properties) -> Vec<Found> {
     let mut by_id: BTreeMap<&str, BTreeMap<&str, &str>> = BTreeMap::new();
     for (key, value) in props {
         let Some(rest) = key.strip_prefix(PREFIX) else {
@@ -23,19 +24,11 @@ pub fn routes(props: &Properties) -> Vec<Found> {
     }
     by_id
         .into_iter()
-        .filter_map(|(id, f)| route(id, &f))
-        .map(|mut r| {
-            // Then the target also gets `zuul.prefix`.
-            let mut strips = STRIPS.iter().filter_map(|k| props.get(*k));
-            if props.contains_key("zuul.prefix") && strips.any(|v| v != "true") {
-                r.target_path = None;
-            }
-            r
-        })
+        .filter_map(|(id, f)| route(id, &f, all))
         .collect()
 }
 
-fn route(id: &str, fields: &BTreeMap<&str, &str>) -> Option<Found> {
+fn route(id: &str, fields: &BTreeMap<&str, &str>, all: &Properties) -> Option<Found> {
     let get = |names: &[&str]| {
         names
             .iter()
@@ -49,10 +42,14 @@ fn route(id: &str, fields: &BTreeMap<&str, &str>) -> Option<Found> {
         (None, Some(url)) => RouteTarget::Url(url),
         (None, None) => RouteTarget::ServiceId(id.to_string()),
     };
-    let strip = get(&["stripPrefix", "strip-prefix"]);
+    let of = |scope: &str| STRIPS.iter().find_map(|n| all.get(&format!("{scope}{n}")));
+    let strip = get(STRIPS).or_else(|| of(&format!("{PREFIX}{id}.")).cloned());
+    // Then the target also gets `zuul.prefix`.
+    let keeps_prefix = all.contains_key("zuul.prefix") && of("zuul.").is_some_and(|v| v != "true");
     Some(Found {
         target_path: path
             .as_deref()
+            .filter(|_| !keeps_prefix)
             .and_then(|p| target_path(p, strip.as_deref(), &target)),
         path,
         // `stripPrefix` is on by default.
@@ -69,12 +66,13 @@ fn target_path(path: &str, strip: Option<&str>, target: &RouteTarget) -> Option<
         _ => return None,
     };
     let base = match target {
+        RouteTarget::Url(url) if url.contains(OPEN) => return None,
         RouteTarget::Url(url) => url.split_once("://")?.1.split_once('/'),
         _ => None,
     };
-    let base = base.map(|(_, base)| base.trim_end_matches('/'));
-    let base = base.filter(|base| !base.is_empty());
-    Some(base.map_or(left.to_string(), |base| format!("/{base}{left}")))
+    let base = base.map_or("", |(_, base)| base.trim_matches('/'));
+    let path = [base, left.trim_start_matches('/')];
+    Some(format!("/{}", path.join("/").trim_start_matches('/')))
 }
 
 /// Whether implicit discovery routes are switched off (`ignored-services: '*'`).
@@ -106,7 +104,10 @@ mod tests {
             ("zuul.routes.catalog", "/catalog/**"),
             ("zuul.routes.home.url", "forward:/home"),
         ]);
-        let got: Vec<_> = routes(&p).into_iter().map(|r| (r.path, r.target)).collect();
+        let got: Vec<_> = routes(&p, &p)
+            .into_iter()
+            .map(|r| (r.path, r.target))
+            .collect();
         assert_eq!(
             got,
             vec![
@@ -138,6 +139,7 @@ mod tests {
             ),
             (&[("zuul.routes.a.url", "http://a:80")], Some("/**")),
             (&[("zuul.routes.a.url", "${A_URL}")], None),
+            (&[("zuul.routes.a.url", "http://a:80${BASE}")], None),
             (&[("zuul.prefix", "/api")], Some("/**")),
             (
                 &[("zuul.prefix", "/api"), ("zuul.stripPrefix", "false")],
@@ -146,12 +148,22 @@ mod tests {
         ] {
             let mut p = props(extra);
             p.insert("zuul.routes.a.path".into(), "/a/b/**".into());
-            assert_eq!(routes(&p)[0].target_path.as_deref(), want, "{extra:?}");
+            assert_eq!(routes(&p, &p)[0].target_path.as_deref(), want, "{extra:?}");
         }
         let literal = props(&[("zuul.routes.a.path", "/a/b")]);
-        assert_eq!(routes(&literal)[0].target_path.as_deref(), Some("/a/b"));
+        assert_eq!(
+            routes(&literal, &literal)[0].target_path.as_deref(),
+            Some("/a/b")
+        );
+        let elsewhere = props(&[
+            ("zuul.routes.a.path", "a/**"),
+            ("zuul.routes.a.stripPrefix", "false"),
+        ]);
+        let own = props(&[("zuul.routes.a.path", "a/**")]);
+        let got = routes(&own, &elsewhere);
+        assert_eq!(got[0].target_path.as_deref(), Some("/a/**"));
         let pathless = props(&[("zuul.routes.a.serviceId", "b")]);
-        assert_eq!(routes(&pathless)[0].target_path, None);
+        assert_eq!(routes(&pathless, &pathless)[0].target_path, None);
     }
 
     #[test]

@@ -85,9 +85,19 @@ fn links(
     let reached = endpoints
         .iter()
         .filter(|e| e.service == *target && http::covers(path, e, true));
+    let reached: Vec<_> = reached.collect();
+    // `/orders/new` goes to an endpoint of that name, not to `/orders/{id}`.
+    let exact = reached.iter().filter(|e| http::path(e) == path);
+    let exact: Vec<_> = exact.map(|e| http::method(e)).collect();
+    let is_literal = http::is_literal(path);
+    let is_shadowed = |e: &ConnectionPoint| {
+        is_literal && http::path(e) != path && exact.contains(&http::method(e))
+    };
     let named: Vec<Link> = reached
+        .iter()
+        .filter(|e| !is_shadowed(e))
         .map(|e| Link {
-            receiver: Some((*e).clone()),
+            receiver: Some((**e).clone()),
             ..link.clone()
         })
         .collect();

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Path that the target gets
-A route fact SHALL hold the path pattern as the target gets it, if the adapter can tell. For Zuul this SHALL be the path from its first wildcard on, or the whole path with `stripPrefix: false`, below the path of a `url` target. For Spring Cloud Gateway it SHALL be the path after the `StripPrefix` and `PrefixPath` filters, in their order. Another filter that rewrites the path or redirects, a default filter of that kind, a `zuul.prefix` that is not stripped, or a placeholder without a value SHALL leave it unknown. nginx, Envoy and Go routes SHALL leave it unknown.
+A route fact SHALL hold the path pattern as the target gets it, if the adapter can tell. For Zuul this SHALL be the path from its first wildcard on, or the whole path with `stripPrefix: false`, below the path of a `url` target. For Spring Cloud Gateway it SHALL be the path after the `StripPrefix` and `PrefixPath` filters, in their order. Another filter that rewrites the path or redirects, a default filter of that kind, a `zuul.prefix` that is not stripped, several path patterns, a `Method` predicate, or a placeholder SHALL leave it unknown. nginx, Envoy and Go routes SHALL leave it unknown.
 
 #### Scenario: Zuul default
 - **WHEN** a Zuul route has the path `/orders/**` and no `stripPrefix`
@@ -16,7 +16,7 @@ A route fact SHALL hold the path pattern as the target gets it, if the adapter c
 - **THEN** the path of the target is unknown
 
 ### Requirement: Endpoints of an explicit route
-An explicit route with a known target path SHALL give one link per endpoint of its target service that the path covers, with that endpoint as receiver. The comparison SHALL use whole segments and the evidence rule of REST calls to a known host, and the context path of the endpoint. If the path is unknown or covers no endpoint, the route SHALL give one link without a receiver. The metrics SHALL count linked routes, not links. Discovered routes SHALL give links without a receiver.
+An explicit route with a known target path SHALL give one link per endpoint of its target service that the path covers, with that endpoint as receiver. The comparison SHALL use whole segments and the evidence rule of REST calls to a known host, and the context path of the endpoint. For a path without a variable, an endpoint of that very path SHALL win over others of its method. If the path is unknown or covers no endpoint, the route SHALL give one link without a receiver. The metrics SHALL count linked routes, not links. Discovered routes SHALL give links without a receiver.
 
 #### Scenario: Piggymetrics accounts
 - **WHEN** the route `/accounts/**` with `stripPrefix: false` targets `account-service` with context path `/accounts`
