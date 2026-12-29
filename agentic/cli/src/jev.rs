@@ -59,6 +59,7 @@ pub async fn run(
             receivers: &receivers,
         },
         bindings: &extracted.bindings,
+        attribution: &extracted.attribution,
     };
     let factory = Factory {
         client,

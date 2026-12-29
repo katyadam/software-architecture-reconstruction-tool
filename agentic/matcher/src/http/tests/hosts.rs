@@ -131,7 +131,7 @@ fn bare_go_variable_is_no_name() {
 #[test]
 fn local_port_tells_a_service() {
     let services = [
-        with_urls("alpha", &["http://alpha:80"]),
+        with_urls("alpha", &["http://alpha:90"]),
         with_urls("beta", &["http://beta:80"]),
         with_urls("decoy", &["http://decoy:80"]),
     ];
@@ -154,6 +154,7 @@ fn local_port_tells_a_service() {
         ("http://localhost:{port}/items", &["alpha"]),
         ("http://localhost:80{port}/items", &["alpha"]),
         ("http://localhost:8081{path}/items", &[]),
+        ("http://alpha:80{port}/items", &["alpha"]),
         // A port on another host says nothing about this one.
         ("http://{host}:8081/items", &["beta", "decoy"]),
     ] {

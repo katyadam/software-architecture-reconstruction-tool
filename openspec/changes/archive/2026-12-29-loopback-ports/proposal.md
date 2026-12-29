@@ -9,7 +9,8 @@ with the path. The port tells the service in both cases (#166).
 ## What Changes
 
 - `agentic`: a port on the local host that exactly one service has names this service.
-- A service has the ports of its configured urls and the `server.port` of its modules, 8080 without one.
+- A service has the ports of its configured urls and the `server.port` of its modules. 8080 counts only if the
+  ports of all services are known, because it is the default of most servers.
 - `cli` does not change.
 
 ## Placement
@@ -22,4 +23,5 @@ with the path. The port tells the service in both cases (#166).
 ## Impact
 
 Ports from compose files, `EXPOSE`, `PORT` and server calls in code are not read. A loopback default
-of an environment variable is dropped as before.
+of an environment variable, one without a scheme and one that a constructor passes on are dropped as
+before. A module whose settings differ by profile in one file has no known port.

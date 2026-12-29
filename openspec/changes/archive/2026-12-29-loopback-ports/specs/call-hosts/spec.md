@@ -4,9 +4,10 @@
 
 The agentic matcher SHALL treat a call to a loopback host with a port that exactly one service has as
 a call to this service only. A service has the ports of its configured urls and those that its modules
-listen on. A port of several services, of a module of no service, or of nobody SHALL change nothing.
-A loopback address from a setting SHALL count like a literal one if its port tells a service other
-than the one that reads the setting. The baseline `cli` SHALL NOT use local ports.
+listen on. A port of several services, of a module of no service, or of nobody SHALL change nothing,
+nor SHALL the default port 8080 while the port of a service is not known.
+A loopback url from a `@Value` setting SHALL count like a literal one if its port is another one
+than that of the module that reads the setting. The baseline `cli` SHALL NOT use local ports.
 
 #### Scenario: One service has the port
 

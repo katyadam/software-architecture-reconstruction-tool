@@ -16,6 +16,7 @@ use agentic_models::{
 };
 use agentic_tools::{PointTools, ToolCtx};
 use extractor_runtime::pipeline::pass3::OperandBindings;
+use models::configuration::Attribution;
 
 use crate::metrics::JevMetrics;
 use crate::plan::Pending;
@@ -32,6 +33,7 @@ pub struct JevCtx<'a> {
     pub tools: ToolCtx<'a>,
     /// Keyed by the element's own id, shared by all its per-service copies.
     pub bindings: &'a HashMap<PointId, OperandBindings>,
+    pub attribution: &'a Attribution,
 }
 
 impl JevCtx<'_> {
@@ -55,7 +57,7 @@ pub async fn resolve<F: JevFactory>(
     factory: &F,
     log: &Log,
 ) -> io::Result<JevResult> {
-    let services = Services::new(&ctx.tools.config.service_descriptions);
+    let services = Services::attributed(&ctx.tools.config.service_descriptions, ctx.attribution);
     let mut out = JevResult::default();
     for p in pending {
         out.metrics.initiators += 1;

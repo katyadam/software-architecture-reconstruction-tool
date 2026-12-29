@@ -20,6 +20,7 @@ use crate::metrics::Metrics;
 use crate::points::Owners;
 
 use evidence::Evidence;
+pub use evidence::is_loopback;
 pub use implicit::links as implicit_links;
 
 const TOOL: &str = "config_route";
