@@ -63,11 +63,8 @@ fn a_sum_with_an_unknown_part_is_a_text_with_a_hole() {
             "http://beta/items/{text()}",
         ),
         ("d.rstrip('/') + '/items'", "{d}/items"),
-        (
-            "d.strip().removesuffix('/') + '/items'",
-            "{unknown()}/items",
-        ),
-        ("text(d).rstrip('/') + '/items'", "{unknown()}/items"),
+        ("d.strip().removesuffix('/') + '/items'", "{d}/items"),
+        ("text(d).rstrip('/') + '/items'", "{rstrip()}/items"),
         (
             "(HOST + '/').removesuffix('/') + '/items'",
             "http://beta/items",

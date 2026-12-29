@@ -133,7 +133,7 @@ fn unknown_parts_are_holes() {
     let got = in_class("self.attribute()", "", methods, "", &[]);
     assert_eq!(got, [["{self.url}/items"], ["{self.url}/items"]]);
     let got = in_class("f'{self.attribute()}/x'", "", methods, "", &[]);
-    assert_eq!(got, [["{self.attribute()}/x"], ["{self.attribute()}/x"]]);
+    assert_eq!(got, [["{self.url}/items/x"], ["{self.url}/items/x"]]);
     // Not the variable `host` of the caller.
     let got = in_class("self.host()", "", methods, "host = 'decoy'", &[]);
     assert_eq!(

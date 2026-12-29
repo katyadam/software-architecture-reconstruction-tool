@@ -4,7 +4,7 @@ use models::ir::ast::Expr;
 use statix::text_calls::TEXT_CALL;
 
 /// Methods of texts that are no helper of the source. The evaluator knows if the object is a text.
-const METHODS: [&str; 4] = ["format", "replace", "join", "removesuffix"];
+const METHODS: [&str; 3] = ["format", "replace", "join"];
 
 /// `expr`, whose helper calls are bound, with the calls of `METHODS` marked: they reach no method
 /// of the source that has the same name.

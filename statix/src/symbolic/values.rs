@@ -58,16 +58,17 @@ pub(crate) fn each_concat(left: &Expr, right: &Expr) -> Option<Expr> {
 
 /// The values in `value`, each once.
 pub fn leaves(value: &Expr) -> Vec<&Expr> {
-    let Expr::Joined { vals } = value else {
-        return vec![value];
-    };
     let mut found = Vec::new();
-    for leaf in vals.iter().flat_map(leaves) {
-        if !found.contains(&leaf) {
-            found.push(leaf);
-        }
-    }
+    add_leaves(value, &mut found);
     found
+}
+
+fn add_leaves<'a>(value: &'a Expr, found: &mut Vec<&'a Expr>) {
+    match value {
+        Expr::Joined { vals } => vals.iter().for_each(|value| add_leaves(value, found)),
+        leaf if !found.contains(&leaf) => found.push(leaf),
+        _ => {}
+    }
 }
 
 /// One of `vals`, each once: helpers that call helpers would multiply them.
