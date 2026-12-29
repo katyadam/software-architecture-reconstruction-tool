@@ -1,18 +1,19 @@
-//! What a loop over a literal reads of its elements: `url` in `for name, url in URLS.items()`,
-//! `s["url"]` in one over dictionaries.
+//! What a loop over a literal reads of its elements: its targets, or `s["url"]` of them.
 
 use std::collections::BTreeMap;
 
 use models::ir::ast::Expr;
 use tree_sitter::Node;
 
+use super::blocks;
 use super::loop_values::{assigned, is_text};
 use super::parser::{bound_names, parse_expr};
 use crate::{strings::unquote, util::named_operands};
 
-/// The variable that holds the value of `s["url"]`.
+/// The variable that holds the value of `s["url"]`, the same for both quotes.
 pub fn element_name(part: &str) -> String {
-    part.replace(|c: char| !c.is_alphanumeric(), "_")
+    let name = part.replace('_', "__").replace(['"', '\''], "_q");
+    name.replace(|c: char| !c.is_alphanumeric() && c != '_', "_s")
 }
 
 /// The values of each target and each `s["url"]` that the loop or clause `node` reads, by its
@@ -68,7 +69,7 @@ fn rows<'t>(node: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t>>>> {
     let method = field("attribute").map_or("", |name| &source[name.byte_range()]);
     let mut list = field("object").unwrap_or(right);
     if list.kind() == "identifier" {
-        list = assigned(list, source).filter(|_| !changes_elements(right, source))?;
+        list = assigned(list, source).filter(|_| !changes_elements(list, source))?;
     }
     let is_single = node.child_by_field_name("left")?.kind() == "identifier";
     let is_read = match list.kind() {
@@ -77,10 +78,12 @@ fn rows<'t>(node: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t>>>> {
         _ => false,
     };
     let row = |element: Node<'t>| {
-        let sides = ["key", "value"].map(|side| element.child_by_field_name(side));
+        // `**more` or the same key behind it can replace a value.
+        let key = element.child_by_field_name("key");
+        let value = key.and_then(|key| entry(list, &source[key.byte_range()], source));
         let row = match method {
-            "items" => sides.into_iter().flatten().collect(),
-            "values" => sides[1].into_iter().collect(),
+            "items" => key.into_iter().chain(value).collect(),
+            "values" => value.into_iter().collect(),
             _ if is_single => vec![element],
             _ => named_operands(element),
         };
@@ -101,23 +104,23 @@ fn entry<'t>(dictionary: Node<'t>, key: &str, source: &str) -> Option<Node<'t>> 
     None
 }
 
-/// Can code change the elements of the variable in `iterable`, in a loop or by another name?
-fn changes_elements(iterable: Node, source: &str) -> bool {
-    let name = |node: Node| source[node.byte_range()].split('.').next();
-    let over = |node: Node| node.child_by_field_name("right").and_then(name);
-    let module = std::iter::successors(Some(iterable), Node::parent).last();
-    let mut nodes = descendants(module.unwrap_or(iterable)).into_iter();
-    nodes.any(|node| over(node) == name(iterable) && reads(node, source).is_none())
+/// Can code change the elements of the variable `list`, in a loop or by another name?
+// ponytail: `fill(s)` in another loop is not seen, as `fill(NAMES)` in `is_changed`.
+fn changes_elements(list: Node, source: &str) -> bool {
+    let name = &source[list.byte_range()];
+    let is_over = |node: Node| match node.child_by_field_name("right") {
+        Some(right) if node.kind().starts_with("for") => blocks::reads(right, name, source),
+        right => right.is_some_and(|right| &source[right.byte_range()] == name),
+    };
+    let is_kept = |node: Node| node.kind() != "assignment" && reads(node, source).is_some();
+    let module = std::iter::successors(Some(list), Node::parent).last();
+    let mut nodes = descendants(module.unwrap_or(list)).into_iter();
+    nodes.any(|node| is_over(node) && !is_kept(node))
 }
 
 fn descendants(node: Node) -> Vec<Node> {
-    let mut nodes = vec![node];
-    let mut at = 0;
-    while let Some(node) = nodes.get(at) {
-        nodes.extend(named_operands(*node));
-        at += 1;
-    }
-    nodes
+    let below = named_operands(node).into_iter().flat_map(descendants);
+    std::iter::once(node).chain(below).collect()
 }
 
 /// The targets and `s["url"]` that the loop reads, each with whether it is apart from the others:
@@ -126,12 +129,10 @@ fn reads<'t>(node: Node<'t>, source: &str) -> Option<Vec<(Node<'t>, bool)>> {
     let text = |node: Node| &source[node.byte_range()];
     let left = node.child_by_field_name("left")?;
     let names = bound_names(left, true, source);
-    let (scope, own) = match node.kind() {
-        "for_in_clause" => (node.parent()?, names.len()),
-        _ => (node.child_by_field_name("body")?, 0),
-    };
+    let is_clause = node.kind() == "for_in_clause";
+    let scope = if is_clause { node.parent()? } else { node };
     let bound = bound_names(scope, false, source).into_iter();
-    if bound.filter(|name| names.contains(name)).count() > own {
+    if bound.filter(|name| names.contains(name)).count() > names.len() {
         return None;
     }
     let mut parts = Vec::new();
@@ -150,13 +151,13 @@ fn reads<'t>(node: Node<'t>, source: &str) -> Option<Vec<(Node<'t>, bool)>> {
         let key = around.child_by_field_name("subscript");
         let is_part = is_field("value") && key.is_some_and(|key| key.kind() == "string");
         let part = if is_part { around } else { node };
-        parts.push((part, is_apart(part, scope, source)?));
+        parts.push((part, is_apart(part, scope)?));
     }
     Some(parts)
 }
 
-/// Can `part` not get into a text? So in `out[name] = x` and `print(name)`. `None`: see [`reads`].
-fn is_apart(part: Node, scope: Node, source: &str) -> Option<bool> {
+/// Can `part` not get into a text? So in `out[name] = x`. `None`: see [`reads`].
+fn is_apart(part: Node, scope: Node) -> Option<bool> {
     let mut node = part;
     while node != scope {
         let around = node.parent()?;
@@ -166,9 +167,10 @@ fn is_apart(part: Node, scope: Node, source: &str) -> Option<bool> {
             "comparison_operator" | "boolean_operator" | "not_operator" => return None,
             _ if is_field("condition") || is_field("subject") => return None,
             "assignment" | "augmented_assignment" if is_field("left") => {
-                return (node.kind() == "subscript" && node != part).then_some(true);
+                let key = node.child_by_field_name("subscript")?;
+                let is_key = key.byte_range().contains(&part.start_byte());
+                return is_key.then_some(true);
             }
-            "call" if source[around.byte_range()].starts_with("print(") => return Some(true),
             _ => node = around,
         }
     }
