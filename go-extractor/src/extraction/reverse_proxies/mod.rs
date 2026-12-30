@@ -85,7 +85,7 @@ fn routes_of<'a>(creation: &Creation<'a>, project: &'a Project<'a>) -> Vec<Confi
                         target: RouteTarget::Url(text.clone()),
                     }));
                 }
-                Err(Unknown::Caller) => {
+                Err(Unknown::Caller | Unknown::Table) => {
                     pending.extend(project.with_callers(creation.place, &callers))
                 }
                 Err(Unknown::Entry(table)) => {

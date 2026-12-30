@@ -4,19 +4,17 @@ use tree_sitter::Node;
 
 use super::values::Unknown;
 use crate::extraction::project_types::bindings::{
-    Binding, assigned_in, binding, enclosing_declaration, fields, names,
+    Binding, assigned_in, binding, enclosing_declaration, fields, is_given_away, names,
 };
 use crate::extraction::project_types::project::{Place, Project};
 use crate::extraction::shared::{first_operand, node_text, operands, walk_named};
 
-/// What a condition is made of, its end if it treats all entries alike, and what it stands in.
-const PARTS: &[&str] = &[
-    "binary_expression",
-    "selector_expression",
-    "unary_expression",
+/// What a condition stands in.
+const CHOICES: &[&str] = &[
+    "if_statement",
+    "expression_switch_statement",
+    "expression_case",
 ];
-const CHECKS: &[&str] = &["nil", "\"\""];
-const CHOICES: &[&str] = &["if_statement", "expression_switch_statement"];
 
 /// An expression, and the callers that it is read with.
 pub(super) type Value<'a> = Result<(Place<'a>, Vec<Place<'a>>), Unknown<'a>>;
@@ -57,7 +55,12 @@ impl<'a> Project<'a> {
         let (next, callers) = match value.node.kind() {
             "composite_literal" | "literal_value" => return Ok((value, callers.to_vec())),
             "unary_expression" => (part("operand")?, callers.to_vec()),
-            "identifier" if !sets_items(value) => self.value_of_name(value, callers, budget)?,
+            "identifier" if !self.is_changed(value) => {
+                match self.value_of_name(value, callers, budget) {
+                    Err(Unknown::Caller) => return Err(Unknown::Table),
+                    found => found?,
+                }
+            }
             "selector_expression" if self.is_import(part("operand")?) => {
                 (self.imported_variable(value)?, Vec::new())
             }
@@ -106,17 +109,25 @@ impl<'a> Project<'a> {
                 declaration.at(declaration.node.parent()?)
             }
         };
-        let mut names = operands(list.node).into_iter().flat_map(names);
+        // An embedded type has a place, but no name.
+        let named = operands(list.node).into_iter().map(names);
+        let mut names = named.flat_map(|n| if n.is_empty() { vec![list.node] } else { n });
         let at = names.position(|name| list.at(name).text() == field)?;
         Some(entry.at(first_operand(*elements.get(at)?)?))
     }
-}
 
-/// Whether the file sets items of the table `name`: `routes["a"] = b`.
-fn sets_items(name: Place) -> bool {
-    let start = format!("{}[", name.text());
-    let mut lines = name.file.code.lines().map(str::trim_start);
-    lines.any(|line| line.starts_with(&start) && line.contains(" = "))
+    /// Whether code can change the table in the variable `name` where it is used.
+    fn is_changed(&self, name: Place<'a>) -> bool {
+        is_given_away(name.node, &name.file.code) || self.sets_items(&name.file.dir(), name.text())
+    }
+
+    /// Whether the package in `dir` changes items of the table `name`: `routes["a"] = b`.
+    pub(super) fn sets_items(&self, dir: &str, name: &str) -> bool {
+        let (set, delete) = (format!("{name}["), format!("delete({name},"));
+        let files = self.files_in(dir).iter().filter_map(|at| self.source(*at));
+        let mut lines = files.flat_map(|file| file.code.lines().map(str::trim_start));
+        lines.any(|l| l.starts_with(&set) && l.contains(" = ") || l.starts_with(&delete))
+    }
 }
 
 /// Whether a condition in the loop over `table` tells entries apart: `if prefix == "admin"`. A
@@ -127,8 +138,10 @@ fn chooses_entries(table: Place) -> bool {
     let body = table.node.parent().and_then(|clause| clause.next_sibling());
     walk_named(body.unwrap_or(table.node), &mut |node| {
         if node.kind() == "identifier" && matches!(binding(node, code), Binding::Item(..)) {
-            let is_check = |n: &Node| CHECKS.iter().any(|end| node_text(*n, code).ends_with(end));
-            let is_part = |n: &Node| PARTS.contains(&n.kind()) && !is_check(n);
+            let right = |n: &Node| n.child_by_field_name("right").map(|r| node_text(r, code));
+            let is_check = |n: &Node| matches!(right(n), Some("nil" | "\"\""));
+            let kinds = ["_expression", "expression_list"];
+            let is_part = |n: &Node| kinds.iter().any(|k| n.kind().ends_with(k)) && !is_check(n);
             let around = std::iter::successors(node.parent(), Node::parent).find(|n| !is_part(n));
             found |= around.is_some_and(|n| CHOICES.contains(&n.kind()));
         }

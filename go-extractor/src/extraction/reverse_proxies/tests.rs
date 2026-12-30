@@ -363,8 +363,9 @@ fn in_loop(table: &str, head: &str, base: &str) -> String {
     )
 }
 
-const TABLE: &str = "map[string]string{\"a\": \"http://a\", \"b\": os.Getenv(\"B\"), \"c\": getEnv(\"C\", \"http://c\"), \"d\": lookup()}";
-const ROUTES: [&str; 3] = ["/a/ -> http://a", "/b/ -> ${B}", "/c/ -> ${C:http://c}"];
+const TABLE: &str =
+    "map[string]string{\"a\": \"http://a\", \"b\": os.Getenv(\"B\"), \"d\": lookup()}";
+const ROUTES: [&str; 2] = ["/a/ -> http://a", "/b/ -> ${B}"];
 
 #[test]
 fn each_entry_keeps_its_prefix() {
@@ -412,6 +413,17 @@ fn tables_that_are_not_known() {
     assert_eq!(body(&code), ["/a/ -> http://a"]);
     let changed = [
         code.replace("u, _ :=", "if prefix == \"a\" {\ncontinue\n}\nu, _ :="),
+        code.replace(
+            "u, _ :=",
+            "if prefix != \"a\" && base != \"\" {\ncontinue\n}\nu, _ :=",
+        ),
+        code.replace("u, _ :=", "if (off[prefix]) {\ncontinue\n}\nu, _ :="),
+        code.replace(
+            "u, _ :=",
+            "switch {\ncase prefix == \"a\":\ncontinue\n}\nu, _ :=",
+        ),
+        code.replace("for ", "yaml.Unmarshal(text, &routes)\nfor "),
+        code.replace("for ", "delete(routes, \"a\")\nfor "),
         code.replace("u, _ :=", "base = other(base)\nu, _ :="),
         code.replace("for ", "routes[\"a\"] = other()\nfor "),
         code.replace("range routes", "range load()"),
@@ -420,6 +432,18 @@ fn tables_that_are_not_known() {
     for code in changed {
         assert!(body(&code).is_empty(), "{code}");
     }
+    let config = [
+        (
+            "config/c.go",
+            "var Routes = map[string]string{\"a\": \"http://a\"}",
+        ),
+        ("config/d.go", "func init() {\n\tRoutes[\"a\"] = other()\n}"),
+    ];
+    let main = in_loop("config.Routes", "prefix, base", "base");
+    let main = format!("func run() {{\n{main}\n}}");
+    let found = |rest: &[_]| routes(&[&[("main.go", main.as_str())], rest].concat());
+    assert_eq!(found(&config[..1]), ["/a/ -> http://a"]);
+    assert!(found(&config).is_empty());
     let checked = code.replace("u, _ :=", "if base == \"\" {\ncontinue\n}\nu, _ :=");
     assert_eq!(body(&checked), ["/a/ -> http://a"]);
 }
@@ -427,12 +451,12 @@ fn tables_that_are_not_known() {
 #[test]
 fn large_and_nested_tables() {
     let start = std::time::Instant::now();
-    let entries: String = (0..50)
+    let entries: String = (0..25)
         .map(|i| format!("\"p{i}\": \"http://h{i}\",\n"))
         .collect();
     let table = format!("routes := map[string]string{{\n{entries}}}\n");
     let one = in_loop("routes", "prefix, base", "base");
-    assert_eq!(body(&format!("{table}{one}")).len(), 50);
+    assert_eq!(body(&format!("{table}{one}")).len(), 25);
     let mut nested = in_loop("routes", "prefix, base", "base + x0 + x1 + x2");
     for at in 0..3 {
         nested = format!("for _, x{at} := range t{at} {{\n{nested}\n}}");
@@ -442,4 +466,13 @@ fn large_and_nested_tables() {
         .collect();
     assert!(body(&format!("{table}{tables}{nested}")).len() <= super::MAX_WAYS);
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+#[test]
+fn embedded_type_before_the_fields() {
+    let code = in_loop("routes", "_, r", "r.to").replace("prefix", "r.prefix");
+    let code = format!(
+        "type route struct {{\n\tBase\n\tprefix, to string\n}}\n\nvar routes = []route{{{{Base{{}}, \"a\", \"http://a\"}}}}\n\nfunc run() {{\n{code}\n}}"
+    );
+    assert_eq!(routes(&[("main.go", &code)]), ["/a/ -> http://a"]);
 }

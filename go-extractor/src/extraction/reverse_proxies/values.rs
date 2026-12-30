@@ -8,7 +8,6 @@ use statix::strings::unquote;
 use tree_sitter::Node;
 
 use super::tables::{Value, is_entry};
-use crate::extraction::literal_hosts::environment_name;
 use crate::extraction::project_types::bindings::{
     Binding, assigned_hosts, binding, fields, is_given_away, value as value_of,
 };
@@ -21,6 +20,8 @@ pub(in crate::extraction) enum Unknown<'a> {
     Caller,
     /// One of the entries of this table.
     Entry(Place<'a>),
+    /// A table that a parameter of the outermost function stands for.
+    Table,
     Value,
 }
 
@@ -95,12 +96,6 @@ impl<'a> Project<'a> {
     fn text_of_call(&'a self, call: Place<'a>, callers: &[Place<'a>], budget: usize) -> Text<'a> {
         let inner = |place: Place<'a>| self.text_within(place, callers, budget);
         let callee = call.field("function").ok_or(Unknown::Value)?;
-        if let Some((name, _)) = environment_name(call.node, &call.file.code)
-            && let [_, default] = call.arguments()[..]
-        {
-            let (name, default) = (inner(call.at(name))?, inner(default)?);
-            return Ok(format!("{OPEN}{name}:{default}}}"));
-        }
         let part = |name| callee.field(name).ok_or(Unknown::Value);
         let (operand, name) = (part("operand")?, part("field")?.text());
         if !self.is_import(operand) {
@@ -197,7 +192,7 @@ impl<'a> Project<'a> {
             self.files_in(dir).contains(&at) && assigned.contains(name)
                 || assigned.iter().any(of_import)
         };
-        if self.files_seeing(dir).any(is_changed) {
+        if self.files_seeing(dir).any(is_changed) || self.sets_items(dir, name) {
             return Err(Unknown::Value);
         }
         let spec = self.package_variable(dir, name).ok_or(Unknown::Value)?;
@@ -232,12 +227,9 @@ impl<'a> Project<'a> {
             None if field == "Host" => self.text_within(operand, callers, budget),
             None => Err(Unknown::Value),
         };
-        if known.is_ok() {
-            return known;
-        }
         let of_entry = self.field_of_entry(selector, callers, budget);
         match of_entry.and_then(|(value, callers)| self.text_within(value, &callers, budget)) {
-            Err(Unknown::Value) => known,
+            Err(_) if !matches!(known, Err(Unknown::Value)) => known,
             text => text,
         }
     }
