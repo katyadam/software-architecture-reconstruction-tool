@@ -99,6 +99,11 @@ pub struct DeclaredTypes {
     /// First and last byte of each call like `c.http.Get(url)` whose receiver is an HTTP client by
     /// its type. Go only.
     pub client_calls: BTreeSet<(u32, u32)>,
+    /// Unexported function or method -> the unexported names in it, `""` for all other code and
+    /// `//` for the names in directives. Go only.
+    pub uses: HashMap<String, HashSet<String>>,
+    /// Names of the functions whose calls here cannot run and are left out. Go only.
+    pub dropped_calls: HashSet<String>,
 }
 
 /// What a file says about the words of a URL: does `items` in one come from a string?
