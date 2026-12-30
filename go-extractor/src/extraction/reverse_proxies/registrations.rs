@@ -2,8 +2,8 @@
 
 use tree_sitter::Node;
 
-use super::bindings::{Binding, binding, uses};
-use super::project::{Place, Project};
+use crate::extraction::project_types::bindings::{Binding, binding, uses};
+use crate::extraction::project_types::project::{Place, Project};
 use crate::extraction::shared::split_method_and_path;
 
 /// Router methods that put a prefix before the routes made with their result or in their closure.

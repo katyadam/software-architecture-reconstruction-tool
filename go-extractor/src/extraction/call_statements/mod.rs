@@ -16,7 +16,7 @@ use statix::{
 };
 use tree_sitter::Node;
 
-use super::reverse_proxies::bindings::router_holder;
+use super::project_types::bindings::router_holder;
 use super::{
     block_scopes::{assigned_pairs, declared, is_scope, takes_its_name},
     ir::references_binding,

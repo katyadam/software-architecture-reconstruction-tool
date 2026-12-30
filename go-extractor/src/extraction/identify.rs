@@ -1,12 +1,15 @@
 use std::collections::HashMap;
 
 use models::{
-    Argument, CallStatement, HttpMethod, ParsedCallable, RestCall, Scope,
+    Argument, CallStatement, HttpMethod, Import, ParsedCallStatement, ParsedCallable, RestCall,
+    Scope,
     ir::ast::{Expr, Stmt},
     ir::project::TypedFileRecord,
 };
 
+use super::client_receivers::{is_http_library, verb};
 use super::evaluator::{Package, evaluate_call_text};
+use super::imports::package_name;
 use super::shared::{
     evaluate_expression_text, merged_scope_bindings_with_globals, parse_http_method_value,
 };
@@ -14,6 +17,8 @@ use super::shared::{
 struct IdentifyContext<'a> {
     file: &'a TypedFileRecord,
     call: &'a CallStatement,
+    /// Whether the receiver is an HTTP client by its type.
+    is_client: bool,
     resolved_scope: &'a HashMap<String, String>,
     package: Package<'a>,
 }
@@ -26,26 +31,20 @@ struct ExchangeStrategy;
 struct NetHttpVerbStrategy;
 struct ClientVerbStrategy;
 struct NewRequestStrategy;
-struct DoRequestStrategy;
 
 static EXCHANGE: ExchangeStrategy = ExchangeStrategy;
 static NET_HTTP_VERB: NetHttpVerbStrategy = NetHttpVerbStrategy;
 static CLIENT_VERB: ClientVerbStrategy = ClientVerbStrategy;
 static NEW_REQUEST: NewRequestStrategy = NewRequestStrategy;
-static DO_REQUEST: DoRequestStrategy = DoRequestStrategy;
-static IDENTIFICATION_STRATEGIES: &[&dyn RestCallIdentificationStrategy] = &[
-    &EXCHANGE,
-    &NET_HTTP_VERB,
-    &CLIENT_VERB,
-    &NEW_REQUEST,
-    &DO_REQUEST,
-];
+static IDENTIFICATION_STRATEGIES: &[&dyn RestCallIdentificationStrategy] =
+    &[&EXCHANGE, &NET_HTTP_VERB, &CLIENT_VERB, &NEW_REQUEST];
 
 pub(super) fn identify_restcall(
     file: &TypedFileRecord,
-    call: &CallStatement,
+    parsed: &ParsedCallStatement,
     package: Package,
 ) -> Option<RestCall> {
+    let call = &parsed.metadata;
     let scope = call
         .enclosing_function_name
         .as_ref()
@@ -55,9 +54,11 @@ pub(super) fn identify_restcall(
         merged_scope_bindings_with_globals(&file.assignments, &scope, package.globals);
     add_receiver_field_aliases(call, package.globals, &mut resolved_scope);
     add_constructor_receiver_field_aliases(call, package, &mut resolved_scope);
+    let client_calls = &file.declared_types.client_calls;
     let ctx = IdentifyContext {
         file,
         call,
+        is_client: client_calls.contains(&super::at(parsed)),
         resolved_scope: &resolved_scope,
         package,
     };
@@ -91,15 +92,16 @@ impl RestCallIdentificationStrategy for ExchangeStrategy {
 
 impl RestCallIdentificationStrategy for NetHttpVerbStrategy {
     fn identify(&self, ctx: &IdentifyContext<'_>) -> Option<RestCall> {
-        direct_http_verb("Get", HttpMethod::GET, ctx)
-            .or_else(|| direct_http_verb("Post", HttpMethod::POST, ctx))
+        let (_, name) = ctx.call.function_name.rsplit_once('.')?;
+        let is_function = matches!(name, "Get" | "Head" | "Post" | "PostForm");
+        direct_http_verb(name, verb(name).filter(|_| is_function)?, ctx)
     }
 }
 
 impl RestCallIdentificationStrategy for ClientVerbStrategy {
     fn identify(&self, ctx: &IdentifyContext<'_>) -> Option<RestCall> {
-        client_http_verb("Get", HttpMethod::GET, ctx)
-            .or_else(|| client_http_verb("Post", HttpMethod::POST, ctx))
+        let (receiver, name) = ctx.call.function_name.rsplit_once('.')?;
+        client_http_verb(receiver, name, verb(name)?, ctx)
     }
 }
 
@@ -130,29 +132,6 @@ impl RestCallIdentificationStrategy for NewRequestStrategy {
     }
 }
 
-impl RestCallIdentificationStrategy for DoRequestStrategy {
-    fn identify(&self, ctx: &IdentifyContext<'_>) -> Option<RestCall> {
-        if !ctx.call.function_name.ends_with(".Do")
-            || ctx.call.function_name.starts_with("http.")
-            || ctx.call.arguments.is_empty()
-            || !is_http_client_receiver(&ctx.call.function_name, ctx.resolved_scope)
-        {
-            return None;
-        }
-
-        let request_value =
-            resolve_argument_value(&ctx.call.arguments[0], ctx.resolved_scope, ctx.package);
-        if request_value.starts_with("http.NewRequest(")
-            || request_value.starts_with("http.NewRequestWithContext(")
-        {
-            return None;
-        }
-        let (method, target_uri) =
-            parse_request_call(&request_value, ctx.resolved_scope, ctx.file)?;
-        Some(build_restcall(ctx.file, ctx.call, method, target_uri))
-    }
-}
-
 fn direct_http_verb(
     method_name: &str,
     http_method: HttpMethod,
@@ -169,26 +148,23 @@ fn direct_http_verb(
 }
 
 fn client_http_verb(
+    receiver: &str,
     method_name: &str,
     http_method: HttpMethod,
     ctx: &IdentifyContext<'_>,
 ) -> Option<RestCall> {
-    if !ctx.call.function_name.ends_with(&format!(".{method_name}"))
-        || ctx.call.function_name.starts_with("http.")
-        || ctx.call.arguments.is_empty()
-        || is_route_registration(
-            ctx.file,
-            ctx.call,
-            &http_method,
-            ctx.resolved_scope,
-            ctx.package,
-        )
-        || !is_http_client_receiver(&ctx.call.function_name, ctx.resolved_scope)
-    {
+    let url = ctx.call.arguments.first()?;
+    // Without a known type the name decides.
+    let is_named = || {
+        let (file, scope) = (ctx.file, ctx.resolved_scope);
+        matches!(method_name, "Get" | "Post")
+            && is_http_client_receiver(receiver, scope)
+            && !is_route_registration(file, ctx.call, &http_method, scope, ctx.package)
+    };
+    if !ctx.is_client && !is_named() {
         return None;
     }
-    let target_uri =
-        resolve_argument_value(&ctx.call.arguments[0], ctx.resolved_scope, ctx.package);
+    let target_uri = resolve_argument_value(url, ctx.resolved_scope, ctx.package);
     Some(build_restcall(ctx.file, ctx.call, http_method, target_uri))
 }
 
@@ -196,18 +172,11 @@ fn is_net_http_call(function_name: &str, method: &str, file: &TypedFileRecord) -
     let Some((receiver, selector)) = function_name.rsplit_once('.') else {
         return false;
     };
-    selector == method
-        && (receiver == "http"
-            || file
-                .imports
-                .iter()
-                .any(|import| import.orig_module == "net/http" && import.module_alias == receiver))
+    let is_library = |i: &Import| is_http_library(&i.orig_module) && package_name(i) == receiver;
+    selector == method && (receiver == "http" || file.imports.iter().any(is_library))
 }
 
-fn is_http_client_receiver(function_name: &str, scope: &HashMap<String, String>) -> bool {
-    let Some((receiver, _method)) = function_name.rsplit_once('.') else {
-        return false;
-    };
+fn is_http_client_receiver(receiver: &str, scope: &HashMap<String, String>) -> bool {
     let receiver_name = receiver
         .trim_end_matches(".R()")
         .rsplit('.')
@@ -476,64 +445,4 @@ fn resolve_argument_value(
 ) -> String {
     let resolved = evaluate_expression_text(&argument.value, scope);
     evaluate_call_text(&resolved, package, scope).unwrap_or(resolved)
-}
-
-fn parse_request_call(
-    raw: &str,
-    scope: &HashMap<String, String>,
-    file: &TypedFileRecord,
-) -> Option<(HttpMethod, String)> {
-    let (name, args) = raw.split_once('(')?;
-    let name = name.trim();
-    if !is_net_http_call(name, "NewRequest", file)
-        && !is_net_http_call(name, "NewRequestWithContext", file)
-    {
-        return None;
-    }
-
-    let body = args.strip_suffix(')')?;
-    let args = split_args(body);
-    let method_index = usize::from(name.ends_with("WithContext"));
-    let url_index = method_index + 1;
-    if args.len() <= url_index {
-        return None;
-    }
-
-    let method = parse_http_method_value(&evaluate_expression_text(args[method_index], scope))?;
-    let target_uri = evaluate_expression_text(args[url_index], scope);
-    Some((method, target_uri))
-}
-
-fn split_args(input: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut depth = 0i32;
-    let mut in_string = false;
-    let mut quote = '\0';
-    let mut start = 0usize;
-
-    for (index, ch) in input.char_indices() {
-        match ch {
-            '"' | '`' => {
-                if !in_string {
-                    in_string = true;
-                    quote = ch;
-                } else if ch == quote {
-                    in_string = false;
-                }
-            }
-            '(' | '[' | '{' if !in_string => depth += 1,
-            ')' | ']' | '}' if !in_string => depth -= 1,
-            ',' if !in_string && depth == 0 => {
-                parts.push(input[start..index].trim());
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-
-    let tail = input[start..].trim();
-    if !tail.is_empty() {
-        parts.push(tail);
-    }
-    parts
 }

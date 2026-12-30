@@ -2,41 +2,45 @@
 
 use tree_sitter::Node;
 
-use super::bindings::{Binding, assigned, binding, names};
-use super::creations::fields;
+use super::bindings::{Binding, assigned, binding, fields, names};
 use super::project::{Place, Project, Source};
 use crate::extraction::{
+    client_receivers::gives_builder,
     shared::{node_text, operands, walk_named},
     struct_types::PACKAGE_VARIABLES,
 };
 
-/// A struct of the project.
+/// A type. Outside the project `dir` is the path of its package.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Struct {
-    dir: String,
-    name: String,
+pub(in crate::extraction) struct Struct {
+    pub(in crate::extraction) dir: String,
+    pub(in crate::extraction) name: String,
 }
 
 impl<'a> Project<'a> {
     /// Whether `name` stands for an imported package where it is used.
-    pub(super) fn is_import(&self, name: Place) -> bool {
+    pub(in crate::extraction) fn is_import(&self, name: Place) -> bool {
         name.node.kind() == "identifier"
             && name.file.module_of(name.text()).is_some()
             && matches!(binding(name.node, &name.file.code), Binding::Outer)
     }
 
-    /// The struct that `datatype`, as written in `file`, names, or points to.
-    pub(super) fn named_type(&self, datatype: &str, file: &Source) -> Option<Struct> {
+    /// The type that `datatype`, as written in `file`, names, or points to.
+    pub(in crate::extraction) fn named_type(
+        &self,
+        datatype: &str,
+        file: &Source,
+    ) -> Option<Struct> {
         let datatype = datatype.trim_start_matches(['*', '&']);
         let (dir, name) = match datatype.split_once('.') {
-            Some((alias, name)) => (self.imported_dir(alias, file.record)?, name),
+            Some((alias, name)) => {
+                let dir = self.imported_dir(alias, file.record);
+                (dir.or(file.module_of(alias).map(str::to_string))?, name)
+            }
             None => (file.dir(), datatype),
         };
-        let found = Struct {
-            dir,
-            name: name.to_string(),
-        };
-        self.declaration(&found).map(|_| found)
+        let name = name.to_string();
+        Some(Struct { dir, name })
     }
 
     /// Index of the file that declares a struct.
@@ -49,7 +53,13 @@ impl<'a> Project<'a> {
     }
 
     /// The struct that `value` is, or points to.
-    pub(super) fn type_of(&'a self, value: Place<'a>) -> Option<Struct> {
+    pub(in crate::extraction) fn type_of(&'a self, value: Place<'a>) -> Option<Struct> {
+        let found = self.any_type_of(value)?;
+        self.declaration(&found).map(|_| found)
+    }
+
+    /// The type of `value`, also one that is no struct or not of the project.
+    pub(in crate::extraction) fn any_type_of(&'a self, value: Place<'a>) -> Option<Struct> {
         self.type_within(value, 16)
     }
 
@@ -63,7 +73,7 @@ impl<'a> Project<'a> {
                 self.type_within(value.at(inner), budget)
             }
             "composite_literal" => self.named_type(value.field("type")?.text(), file),
-            "call_expression" => self.returned_type(value),
+            "call_expression" => self.returned_type(value, budget),
             "identifier" => match binding(value.node, &file.code) {
                 Binding::Parameter { datatype, .. }
                 | Binding::Closure { datatype }
@@ -80,25 +90,31 @@ impl<'a> Project<'a> {
             "selector_expression" => {
                 let (operand, field) = (value.field("operand")?, value.field("field")?.text());
                 if self.is_import(operand) {
-                    let dir = self.imported_dir(operand.text(), file.record)?;
-                    return self.type_of_variable(&dir, field, budget);
+                    let dir = self.imported_dir(operand.text(), file.record);
+                    let own = dir.and_then(|dir| self.type_of_variable(&dir, field, budget));
+                    return own.or_else(|| self.named_type(value.text(), file));
                 }
-                let holder = self.type_within(operand, budget)?;
-                let at = self.declaration(&holder)?;
-                let fields = &self.records[at].declared_types.constants[&holder.name];
-                self.named_type(fields.get(field)?, self.source(at)?)
+                let types = self.with_embedded(self.type_within(operand, budget)?);
+                let declared = types.iter().find_map(|holder| {
+                    let at = self.declaration(holder)?;
+                    let fields = &self.records[at].declared_types.constants[&holder.name];
+                    self.named_type(fields.get(field)?, self.source(at)?)
+                });
+                declared.or_else(|| types.into_iter().skip(1).find(|t| t.name == field))
             }
             _ => None,
         }
     }
 
-    fn returned_type(&'a self, call: Place<'a>) -> Option<Struct> {
+    fn returned_type(&'a self, call: Place<'a>, budget: usize) -> Option<Struct> {
         let callee = call.field("function")?;
         if callee.text() == "new" {
             let datatype = call.arguments().first().copied()?;
             return self.named_type(datatype.text(), call.file);
         }
-        let function = self.function(callee)?;
+        let Some(function) = self.function(callee) else {
+            return self.result_of_method(callee, budget);
+        };
         let result = function.field("result")?;
         // The first of several results: `(*Config, error)`.
         let datatype = match result.node.kind() {
@@ -109,6 +125,46 @@ impl<'a> Project<'a> {
             _ => result,
         };
         self.named_type(datatype.text(), datatype.file)
+    }
+
+    /// The type that a call of `callee`, a method or a function of a library, gives.
+    fn result_of_method(&'a self, callee: Place<'a>, budget: usize) -> Option<Struct> {
+        let (operand, name) = (callee.field("operand")?, callee.field("field")?.text());
+        if self.is_import(operand) {
+            // `resty.New()`: not the type, but it tells the package.
+            return self.named_type(&format!("{}()", callee.text()), callee.file);
+        }
+        let types = self.with_embedded(self.type_within(operand, budget)?);
+        if let Some((at, method)) = types.iter().find_map(|t| self.method(t, name)) {
+            let results = method.return_type.as_deref()?.trim_start_matches('(');
+            // `(web *http.Client, err error)`
+            let first = results.split([',', ')']).next()?;
+            return self.named_type(first.split_whitespace().last()?, self.source(at)?);
+        }
+        types.into_iter().find(|holder| gives_builder(holder, name))
+    }
+
+    /// `start` and the types embedded in it, the nearest first.
+    pub(in crate::extraction) fn with_embedded(&'a self, start: Struct) -> Vec<Struct> {
+        let mut found = vec![start];
+        let mut next = 0;
+        while let Some(holder) = found.get(next).cloned() {
+            next += 1;
+            for (at, member) in self.members(&holder) {
+                let embedded = self.source(at).and_then(|f| self.named_type(member, f));
+                found.extend(embedded.filter(|t| !found.contains(t)));
+            }
+        }
+        found
+    }
+
+    /// The embedded types and interface methods of a type, each with the index of its file.
+    pub(in crate::extraction) fn members(&self, of: &Struct) -> Vec<(usize, &'a str)> {
+        let files = self.files_in(&of.dir).iter().filter_map(|at| {
+            let members = self.records[*at].declared_types.members.get(&of.name)?;
+            Some(members.iter().map(|member| (*at, member.as_str())))
+        });
+        files.flatten().collect()
     }
 
     fn type_of_variable(&'a self, dir: &str, name: &str, budget: usize) -> Option<Struct> {
@@ -123,7 +179,11 @@ impl<'a> Project<'a> {
     }
 
     /// The declaration of `field` in a struct.
-    pub(super) fn field(&'a self, holder: &Struct, field: &str) -> Option<Place<'a>> {
+    pub(in crate::extraction) fn field(
+        &'a self,
+        holder: &Struct,
+        field: &str,
+    ) -> Option<Place<'a>> {
         let file = self.source(self.declaration(holder)?)?;
         let is = |node: Node, name: &str| node_text(node, &file.code) == name;
         let mut found = None;
@@ -145,7 +205,11 @@ impl<'a> Project<'a> {
 
     /// Every value that code gives to `field` of a struct. `None` if one cannot be told, as in
     /// a literal without field names.
-    pub(super) fn field_values(&'a self, holder: &Struct, field: &str) -> Option<Vec<Place<'a>>> {
+    pub(in crate::extraction) fn field_values(
+        &'a self,
+        holder: &Struct,
+        field: &str,
+    ) -> Option<Vec<Place<'a>>> {
         let mut found = Vec::new();
         let mut is_open = false;
         for at in self.files_seeing(&holder.dir) {
@@ -170,7 +234,8 @@ impl<'a> Project<'a> {
         let element = datatype
             .field("element")
             .or_else(|| datatype.field("value"))?;
-        self.named_type(element.text(), literal.file)
+        let element = self.named_type(element.text(), literal.file)?;
+        self.declaration(&element).map(|_| element)
     }
 
     /// What `place`, a literal or an assignment, gives to `field` of `holder`.
@@ -257,7 +322,7 @@ impl<'a> Project<'a> {
     }
 
     /// The fields of project structs that hold a `holder` or a pointer to it.
-    pub(super) fn fields_of_type<'s>(
+    pub(in crate::extraction) fn fields_of_type<'s>(
         &'a self,
         holder: &'s Struct,
     ) -> impl Iterator<Item = Place<'a>> + 's

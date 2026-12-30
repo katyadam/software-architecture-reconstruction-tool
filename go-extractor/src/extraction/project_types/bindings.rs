@@ -4,7 +4,6 @@ use tree_sitter::Node;
 
 use models::source_code::SourceSpan;
 
-use super::enclosing_declaration;
 use crate::extraction::block_scopes::{self, assigned_pairs, is_scope};
 use crate::extraction::endpoint_frameworks::ROUTER_CONSTRUCTORS;
 use crate::extraction::shared::{node_text, operands, walk_named};
@@ -102,7 +101,7 @@ fn named<'a>(list: Node<'a>, name: &str, code: &str) -> Option<(usize, Node<'a>)
 }
 
 /// The names that a declaration or parameter gives.
-pub(super) fn names(declaration: Node<'_>) -> Vec<Node<'_>> {
+pub(in crate::extraction) fn names(declaration: Node<'_>) -> Vec<Node<'_>> {
     declaration
         .children_by_field_name("name", &mut declaration.walk())
         // The field also holds the commas.
@@ -184,7 +183,11 @@ pub(in crate::extraction) fn router_holder(call: Node, code: &str) -> Option<(St
 }
 
 /// The values that the assignments in `scope` give to `target`, `None` for an unknown one.
-pub(super) fn assigned_in<'a>(scope: Node<'a>, target: &str, code: &str) -> Vec<Option<Node<'a>>> {
+pub(in crate::extraction) fn assigned_in<'a>(
+    scope: Node<'a>,
+    target: &str,
+    code: &str,
+) -> Vec<Option<Node<'a>>> {
     let mut values = Vec::new();
     walk_named(scope, &mut |node| {
         // With `:=` a loop or a `select` case declares another variable.
@@ -203,7 +206,10 @@ pub(super) fn assigned_in<'a>(scope: Node<'a>, target: &str, code: &str) -> Vec<
 }
 
 /// The values that `name.Host = ..` gives in the function, `None` for an unknown one.
-pub(super) fn assigned_hosts<'a>(name: Node<'a>, code: &str) -> Vec<Option<Node<'a>>> {
+pub(in crate::extraction) fn assigned_hosts<'a>(
+    name: Node<'a>,
+    code: &str,
+) -> Vec<Option<Node<'a>>> {
     let mut values = Vec::new();
     let host = format!("{}.Host", node_text(name, code));
     walk_named(enclosing_declaration(name).unwrap_or(name), &mut |node| {
@@ -221,7 +227,7 @@ pub(super) fn assigned_hosts<'a>(name: Node<'a>, code: &str) -> Vec<Option<Node<
 }
 
 /// Whether a call gets `&name`, and so can change the variable.
-pub(super) fn is_given_away(name: Node, code: &str) -> bool {
+pub(in crate::extraction) fn is_given_away(name: Node, code: &str) -> bool {
     let mut found = false;
     let pointer = format!("&{}", node_text(name, code));
     walk_named(enclosing_declaration(name).unwrap_or(name), &mut |node| {
@@ -235,7 +241,11 @@ pub(super) fn is_given_away(name: Node, code: &str) -> bool {
 }
 
 /// The part of a declaration, single or grouped, that declares `name`.
-pub(super) fn spec<'a>(declaration: Node<'a>, name: &str, code: &str) -> Option<Node<'a>> {
+pub(in crate::extraction) fn spec<'a>(
+    declaration: Node<'a>,
+    name: &str,
+    code: &str,
+) -> Option<Node<'a>> {
     let children = operands(declaration).into_iter();
     let mut specs = children.flat_map(|child| match child.kind() {
         "var_spec_list" => operands(child),
@@ -245,7 +255,7 @@ pub(super) fn spec<'a>(declaration: Node<'a>, name: &str, code: &str) -> Option<
 }
 
 /// The value that `spec` gives to `name`.
-pub(super) fn value<'a>(spec: Node<'a>, name: &str, code: &str) -> Option<Node<'a>> {
+pub(in crate::extraction) fn value<'a>(spec: Node<'a>, name: &str, code: &str) -> Option<Node<'a>> {
     let at = names(spec)
         .iter()
         .position(|n| node_text(*n, code) == name)?;
@@ -265,7 +275,11 @@ fn assigns(statement: Node, name: &str, code: &str) -> bool {
 }
 
 /// The value that an assignment or short declaration gives to `target`, as written.
-pub(super) fn assigned<'a>(statement: Node<'a>, target: &str, code: &str) -> Option<Node<'a>> {
+pub(in crate::extraction) fn assigned<'a>(
+    statement: Node<'a>,
+    target: &str,
+    code: &str,
+) -> Option<Node<'a>> {
     let is_plain = statement
         .child_by_field_name("operator")
         .is_none_or(|operator| node_text(operator, code) == "=");
@@ -284,7 +298,7 @@ fn nth(list: Node<'_>, count: usize, at: usize) -> Option<Node<'_>> {
 }
 
 /// Every use of the variable that has only `value`.
-pub(super) fn uses<'a>(value: Node<'a>, code: &str) -> Vec<Node<'a>> {
+pub(in crate::extraction) fn uses<'a>(value: Node<'a>, code: &str) -> Vec<Node<'a>> {
     let mut uses = Vec::new();
     let names = variable_of(value, code).zip(enclosing_declaration(value));
     let Some((name, function)) = names else {
@@ -322,4 +336,24 @@ fn variable_of<'c>(value: Node, code: &'c str) -> Option<&'c str> {
     let at = operands(value.parent()?).iter().position(|v| *v == value)?;
     let name = names.get(at).filter(|name| name.kind() == "identifier")?;
     Some(node_text(*name, code))
+}
+
+/// The function or method declaration around `node`.
+pub(in crate::extraction) fn enclosing_declaration(node: Node<'_>) -> Option<Node<'_>> {
+    std::iter::successors(Some(node), Node::parent)
+        .find(|n| matches!(n.kind(), "function_declaration" | "method_declaration"))
+}
+
+/// Name and value of the keyed ones of the elements of a literal.
+pub(in crate::extraction) fn fields<'a, 'c>(
+    elements: impl Iterator<Item = Node<'a>>,
+    code: &'c str,
+) -> impl Iterator<Item = (&'c str, Node<'a>)> {
+    elements
+        .filter(|element| element.kind() == "keyed_element")
+        .filter_map(move |element| {
+            let key = element.child_by_field_name("key")?;
+            let value = element.child_by_field_name("value")?;
+            Some((node_text(key, code), operands(value).first().copied()?))
+        })
 }

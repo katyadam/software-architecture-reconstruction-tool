@@ -133,6 +133,7 @@
 - Go: a host that stands in the code as literal text limits a call as in Java and Python: `api.example.com` is no service, `beta.shop` only `beta`; the results show such a host with a dot at its end, `http://api.example.com.:80/items` (#279 in part)
 - Go: `"http://" + beta + ".shop.svc/items"` with a parameter `beta` without a value linked only the service `beta`; now the path decides, and the results show the host as `{beta}.shop.svc` (#279)
 - Go: a base url without a value, `http.Get(c.base + "/items")`, was read as the first word of the path, so the call had no edge; now the path decides, and the results show `{c.base}/items`
+- Go: an HTTP client was found only by the name of its variable, so `c.http.Get(url)` or `c.Get(url)` with an embedded `*http.Client` had no edge; now its type counts, also for resty, `go-retryablehttp` and interfaces, and `Head`, `PostForm`, `Put`, `Patch`, `Delete` and `Options` are calls; a request made with an import alias of `net/http` no longer counts twice
 - `agentic`: a path segment with a hole matches only text that has its known start and end: `/order-items-{a}` no longer links `/order` (#320)
 
 # 0.6.0

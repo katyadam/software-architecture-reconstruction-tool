@@ -4,20 +4,20 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 
-use models::Scope;
 use models::ir::{language_rules::ProjectFiles, project::TypedFileRecord};
+use models::{Callable, Namespace, Scope};
 use tree_sitter::{Node, Tree};
 
-use super::bindings::{Binding, binding, names, spec};
-use super::enclosing_declaration;
+use super::bindings::{Binding, binding, enclosing_declaration, names, spec};
 use super::types::Struct;
 use crate::extraction::{
+    imports::package_name,
     module_imports::Packages,
     parse_go_tree,
     shared::{node_text, operands, package_path, walk_named},
 };
 
-pub(super) struct Source<'a> {
+pub(in crate::extraction) struct Source<'a> {
     pub record: &'a TypedFileRecord,
     pub code: String,
     pub tree: Tree,
@@ -25,68 +25,69 @@ pub(super) struct Source<'a> {
 
 impl Source<'_> {
     /// Name of the import `module` in the file.
-    pub(super) fn alias_of(&self, module: &str) -> Option<&str> {
+    pub(in crate::extraction) fn alias_of(&self, module: &str) -> Option<&str> {
         let mut imports = self.record.imports.iter();
         let import = imports.find(|i| i.orig_module == module)?;
         Some(import.codeword.as_str())
     }
 
     /// Path of the import that `alias` stands for.
-    pub(super) fn module_of(&self, alias: &str) -> Option<&str> {
-        let mut imports = self.record.imports.iter();
-        let import = imports.find(|i| i.codeword == alias)?;
+    pub(in crate::extraction) fn module_of(&self, alias: &str) -> Option<&str> {
+        let imports = self.record.imports.iter();
+        let named = imports.filter(|i| i.codeword == alias || package_name(i) == alias);
+        let import = named.min_by_key(|i| i.codeword != alias)?;
         Some(import.orig_module.as_str())
     }
 
-    pub(super) fn dir(&self) -> String {
+    pub(in crate::extraction) fn dir(&self) -> String {
         package_path(&self.record.file_path)
     }
 }
 
 /// A node and the file it lies in.
 #[derive(Clone, Copy)]
-pub(super) struct Place<'a> {
+pub(in crate::extraction) struct Place<'a> {
     pub node: Node<'a>,
     pub file: &'a Source<'a>,
 }
 
 impl<'a> Place<'a> {
-    pub(super) fn at(self, node: Node<'a>) -> Self {
+    pub(in crate::extraction) fn at(self, node: Node<'a>) -> Self {
         Self { node, ..self }
     }
 
-    pub(super) fn field(self, name: &str) -> Option<Self> {
+    pub(in crate::extraction) fn field(self, name: &str) -> Option<Self> {
         self.node.child_by_field_name(name).map(|n| self.at(n))
     }
 
-    pub(super) fn text(self) -> &'a str {
+    pub(in crate::extraction) fn text(self) -> &'a str {
         node_text(self.node, &self.file.code)
     }
 
     /// Arguments of a call.
-    pub(super) fn arguments(self) -> Vec<Self> {
+    pub(in crate::extraction) fn arguments(self) -> Vec<Self> {
         let list = self.field("arguments");
         let nodes = list.map(|l| operands(l.node)).unwrap_or_default();
         nodes.into_iter().map(|n| self.at(n)).collect()
     }
 }
 
-pub(super) struct Project<'a> {
-    pub(super) records: &'a [&'a TypedFileRecord],
+pub(in crate::extraction) struct Project<'a> {
+    pub(in crate::extraction) records: &'a [&'a TypedFileRecord],
     packages: Packages<'a>,
     read: &'a dyn Fn(&Path) -> Option<String>,
     sources: Vec<OnceCell<Option<Source<'a>>>>,
     /// Files of each package directory.
     dirs: HashMap<String, Vec<usize>>,
     /// Struct and field -> its text, if known.
-    pub(super) field_texts: RefCell<HashMap<(Struct, String), Option<String>>>,
+    pub(in crate::extraction) field_texts: RefCell<HashMap<(Struct, String), Option<String>>>,
     /// Function, by node -> its calls.
     calls: RefCell<HashMap<usize, Vec<Place<'a>>>>,
 }
 
 impl<'a> Project<'a> {
     /// `read` gives a file's text, also for `go.mod`.
-    pub(super) fn new(
+    pub(in crate::extraction) fn new(
         records: &'a [&'a TypedFileRecord],
         paths: &'a ProjectFiles,
         read: &'a dyn Fn(&Path) -> Option<String>,
@@ -107,7 +108,7 @@ impl<'a> Project<'a> {
         }
     }
 
-    pub(super) fn source(&self, at: usize) -> Option<&Source<'a>> {
+    pub(in crate::extraction) fn source(&self, at: usize) -> Option<&Source<'a>> {
         let source = self.sources[at].get_or_init(|| {
             let record = self.records[at];
             let code = (self.read)(Path::new(&record.file_path))?;
@@ -118,19 +119,27 @@ impl<'a> Project<'a> {
     }
 
     /// Files of the package in `dir`, by index.
-    pub(super) fn files_in(&self, dir: &str) -> &[usize] {
+    pub(in crate::extraction) fn files_in(&self, dir: &str) -> &[usize] {
         self.dirs.get(dir).map_or(&[], Vec::as_slice)
     }
 
     /// Directory of the project package that `file` imports as `alias`.
-    pub(super) fn imported_dir(&self, alias: &str, file: &TypedFileRecord) -> Option<String> {
+    pub(in crate::extraction) fn imported_dir(
+        &self,
+        alias: &str,
+        file: &TypedFileRecord,
+    ) -> Option<String> {
         let import = file.imports.iter().find(|i| i.codeword == alias)?;
         let dir = self.packages.dir_of(&import.orig_module, &file.file_path)?;
         Some(dir.to_string_lossy().into_owned())
     }
 
     /// The declaration of the only package variable or constant `name` in `dir`.
-    pub(super) fn package_variable(&'a self, dir: &str, name: &str) -> Option<Place<'a>> {
+    pub(in crate::extraction) fn package_variable(
+        &'a self,
+        dir: &str,
+        name: &str,
+    ) -> Option<Place<'a>> {
         let declares = |at: &&usize| {
             let mut keys = self.records[**at].assignments.keys();
             let types = &self.records[**at].declared_types.constants;
@@ -151,7 +160,10 @@ impl<'a> Project<'a> {
     }
 
     /// The files that can use what the package in `dir` declares, by index.
-    pub(super) fn files_seeing<'s>(&'s self, dir: &'s str) -> impl Iterator<Item = usize> + 's {
+    pub(in crate::extraction) fn files_seeing<'s>(
+        &'s self,
+        dir: &'s str,
+    ) -> impl Iterator<Item = usize> + 's {
         (0..self.records.len()).filter(move |at| {
             let mut imports = self.records[*at].imports.iter();
             self.files_in(dir).contains(at)
@@ -163,7 +175,7 @@ impl<'a> Project<'a> {
     }
 
     /// The calls of the function around `place`, in its package and in those that import it.
-    pub(super) fn calls_around(&'a self, place: Place<'a>) -> Vec<Place<'a>> {
+    pub(in crate::extraction) fn calls_around(&'a self, place: Place<'a>) -> Vec<Place<'a>> {
         let function = enclosing_declaration(place.node).map(|n| place.at(n));
         let Some((function, name)) = function.and_then(|f| Some((f, f.field("name")?.text())))
         else {
@@ -214,7 +226,7 @@ impl<'a> Project<'a> {
     }
 
     /// Directory of the project package whose function `callee` names; none for a method.
-    pub(super) fn declaring_dir(&self, callee: Place) -> Option<String> {
+    pub(in crate::extraction) fn declaring_dir(&self, callee: Place) -> Option<String> {
         match callee.node.kind() {
             // A closure in a variable hides the function.
             "identifier" => matches!(binding(callee.node, &callee.file.code), Binding::Outer)
@@ -228,7 +240,7 @@ impl<'a> Project<'a> {
     }
 
     /// The declaration of the project function that `callee` names.
-    pub(super) fn function(&'a self, callee: Place<'a>) -> Option<Place<'a>> {
+    pub(in crate::extraction) fn function(&'a self, callee: Place<'a>) -> Option<Place<'a>> {
         let dir = self.declaring_dir(callee)?;
         let name = callee.field("field").unwrap_or(callee).text();
         let has = |at: &&usize| {
@@ -244,6 +256,20 @@ impl<'a> Project<'a> {
                     && own.iter().any(|n| node_text(*n, &file.code) == name)
             })?;
             Some(Place { node, file })
+        })
+    }
+
+    /// The method `name` of `holder`, and the index of its file.
+    pub(in crate::extraction) fn method(
+        &self,
+        holder: &Struct,
+        name: &str,
+    ) -> Option<(usize, &'a Callable)> {
+        self.files_in(&holder.dir).iter().find_map(|at| {
+            let mut callables = self.records[*at].callables.iter().map(|c| &c.metadata);
+            let is_own = |n: &Namespace| matches!(n, Namespace::Class(own) if *own == holder.name);
+            let found = callables.find(|c| c.name == name && is_own(&c.namespace))?;
+            Some((*at, found))
         })
     }
 }
