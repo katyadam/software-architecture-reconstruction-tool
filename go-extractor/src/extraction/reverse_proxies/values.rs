@@ -100,7 +100,8 @@ impl<'a> Project<'a> {
         let arguments = call.arguments();
         let first = *arguments.first().ok_or(Unknown::Value)?;
         if KEEPS_HOST.contains(&(module, name)) {
-            let end = arguments.get(1).map_or(Ok(String::new()), |a| inner(*a))?;
+            let end = arguments.get(1).and_then(|end| inner(*end).ok());
+            let end = end.unwrap_or_default();
             return inner(first).map(|t| t.strip_suffix(&end).unwrap_or(&t).to_string());
         }
         if READS_ENV.contains(&(module, name)) {

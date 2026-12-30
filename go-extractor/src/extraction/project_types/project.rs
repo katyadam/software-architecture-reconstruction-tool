@@ -218,22 +218,21 @@ impl<'a> Project<'a> {
     }
 
     /// Whether the function around `place` can also run in a way that `calls_around` does not
-    /// find: as a value, or through an interface.
+    /// find: as a value, or as a method of another type. Text is enough: a use too many only
+    /// leaves a value unknown.
     pub(super) fn has_other_uses(&'a self, place: Place<'a>) -> Option<bool> {
-        let name = place.at(enclosing_declaration(place.node)?).field("name")?;
-        let name = name.text();
-        let method = format!("{name}(");
-        let mut types = self.records.iter().map(|r| &r.declared_types.members);
-        let dir = place.file.dir();
+        let function = place.at(enclosing_declaration(place.node)?);
+        let (name, dir) = (function.field("name")?.text(), place.file.dir());
         let files = self.files_seeing(&dir).filter_map(|at| self.source(at));
         let lines = files.flat_map(|file| file.code.lines());
-        let mut lines = lines.filter(|line| !line.trim_start().starts_with("//"));
+        let lines = lines.filter(|line| !line.trim_start().starts_with("//"));
         let is_end = |c: char| !c.is_alphanumeric() && c != '_';
-        let is_use = |word: &str| !word.ends_with('(') && word.trim_end_matches(is_end) == name;
-        // Text is enough here: a use too many only leaves a value unknown.
-        let is_used = types.any(|t| t.values().flatten().any(|m| m.starts_with(&method)))
-            || lines.any(|line| line.split_inclusive(is_end).any(is_use));
-        Some(is_used)
+        let words = lines.flat_map(|line| line.split_inclusive(is_end));
+        let words = words.filter(|word| word.trim_end_matches(is_end) == name);
+        let (calls, values): (Vec<_>, Vec<_>) = words.partition(|word| word.ends_with('('));
+        // One is the declaration.
+        let has_more = calls.len() > self.calls_around(place).len() + 1;
+        Some(!values.is_empty() || function.field("receiver").is_some() && has_more)
     }
 
     fn is_call_of(&'a self, call: Place<'a>, function: Place<'a>) -> bool {

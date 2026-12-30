@@ -6,7 +6,7 @@
 
 - Fields that one literal or one function gives belong together: `newClient(b, "/items")` and `newClient(g, "/orders")` give `b/items` and `g/orders`, never `b/orders`.
 - A request made in two ways with two urls links both.
-- If one of the ways is not known (`os.Args[1]`, a constructor passed as a value or called through an interface), the request with the unknown base stays beside the known ones.
+- If one of the ways is not known (`os.Args[1]`, a constructor passed as a value or called on another type or an interface), the request with the unknown base stays beside the known ones.
 
 ## Decisions
 
@@ -25,7 +25,10 @@
 - No `SetBaseURL` of resty, literal without field names, `*url.URL`, generic struct, or helper with several results (`env("URL", "http://localhost")`).
 - Two fields in one url that two literals or two functions give are not combined.
 - `c.url + "items"` with a base that ends in `/`, and one variable name for two types in one function, stay as they were.
-- `TrimSuffix(c.url, "/v1")` in the request itself trims nothing.
+- `TrimSuffix(c.url, "/")` in the request itself, `"http://" + c.host + ".shop"`, and `c.url + "/items:batch"` with a base from the environment stay as they were.
+- `yaml.Unmarshal(b, &conf)` with the client inside `conf` is not seen as an unknown value beside known ones.
+- An environment variable that a caller in another folder reads has the value for the file with the request. If that lies in no service and services differ, it is the merged value, as for a direct lookup there.
+- With an object that has several values in another argument, the url can stay unknown.
 - The receiver does not tell which object it is: a method that is called on one of two clients links both.
 
 ## Placement

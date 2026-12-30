@@ -96,36 +96,41 @@ impl<'a> Project<'a> {
         calls
     }
 
-    /// The known texts of the fields for each way to make the struct; empty if there are too many.
+    /// The known texts of the fields for each way to make the struct, by a literal or in a function
+    /// that assigns them; empty if there are too many.
     fn made(&'a self, (datatype, fields): &Read<'a>) -> BTreeSet<Texts> {
-        let mut makers = Vec::<(Place, BTreeMap<&str, Place>)>::new();
+        let mut makers = Vec::<(Place, Option<&str>, BTreeMap<&str, Place>)>::new();
         for (name, field) in fields {
             let mut holders = self.with_embedded(datatype.clone()).into_iter();
             let holder = holders.find(|holder| self.field(holder, field).is_some());
             let values = holder.and_then(|holder| self.field_values(&holder, field));
             for value in values.unwrap_or_default() {
-                let maker = value.at(maker(value.node).unwrap_or(value.node));
-                // A function can assign a field twice.
-                let mut makers_of_others = makers.iter_mut().filter(|m| !m.1.contains_key(name));
-                match makers_of_others.find(|m| m.0.node == maker.node) {
-                    Some((_, given)) => drop(given.insert(name, value)),
-                    None => makers.push((maker, BTreeMap::from([(*name, value)]))),
+                let mut around = std::iter::successors(value.node.parent(), Node::parent);
+                let literal = around.find(|n| n.kind() == "composite_literal");
+                let maker = literal.or_else(|| enclosing_declaration(value.node));
+                let maker = value.at(maker.unwrap_or(value.node));
+                let statement = value.node.parent().and_then(|list| list.parent());
+                let statement = statement.filter(|s| s.kind() == "assignment_statement");
+                let object = statement.and_then(|s| value.at(s).text().split(*field).next());
+                // A function can assign to two objects, or twice to a field.
+                let mut free = makers.iter_mut().filter(|m| !m.2.contains_key(name));
+                match free.find(|m| m.0.node == maker.node && m.1 == object) {
+                    Some((.., given)) => drop(given.insert(name, value)),
+                    None => makers.push((maker, object, BTreeMap::from([(*name, value)]))),
                 }
             }
         }
         let (mut found, mut dirs) = (BTreeSet::new(), BTreeSet::new());
-        for (maker, given) in makers {
+        for (maker, _, given) in makers {
             let mut pending = vec![Vec::new()];
             while let Some(callers) = pending.pop() {
                 let outermost = *callers.last().unwrap_or(&maker);
                 let text = |(name, value): (&&str, &Place<'a>)| match self.text(*value, &callers) {
                     Err(Unknown::Caller) => None,
-                    text => Some((name.to_string(), text.ok().and_then(|t| plain_text(&t)))),
+                    text => Some(text.ok().and_then(|text| known_text(name, &text))),
                 };
                 if let Some(texts) = given.iter().map(text).collect::<Option<Vec<_>>>() {
-                    let known = texts.into_iter();
-                    let known = known.filter_map(|(name, text)| Some((name, text?)));
-                    found.insert(known.collect());
+                    found.insert(texts.into_iter().flatten().collect());
                     dirs.insert(outermost.file.dir());
                 } else {
                     let more = self.with_callers(maker, &callers);
@@ -143,13 +148,6 @@ impl<'a> Project<'a> {
         }
         found
     }
-}
-
-/// The literal around the value of a field, else the function that assigns it.
-fn maker(value: Node<'_>) -> Option<Node<'_>> {
-    let mut around = std::iter::successors(value.parent(), Node::parent);
-    let literal = around.find(|n| n.kind() == "composite_literal");
-    literal.or_else(|| enclosing_declaration(value))
 }
 
 fn selectors<'a>(function: Node<'a>, file: &'a Source<'a>) -> Vec<Place<'a>> {
@@ -172,25 +170,24 @@ fn with_texts(mut call: ParsedCallStatement, texts: &Texts) -> ParsedCallStateme
             value = value.replace(name, &format!("{END}{text}{END}"));
         }
         let others: Vec<_> = value.split(END).step_by(2).collect();
-        let last = others.len() - 1;
-        let is_part = others[1..].iter().any(|after| after.starts_with(is_name))
-            || others[..last].iter().any(|text| text.ends_with(is_name));
-        if !is_part && (value.contains("://") || !value.contains(':')) {
+        let is_part = |pair: &[&str]| pair[0].ends_with(is_name) || pair[1].starts_with(is_name);
+        let is_url = value.contains("://") || !value.contains(':');
+        if is_url && !others.windows(2).any(is_part) {
             argument.value = value.replace(END, "");
         }
     }
     call
 }
 
-/// `text` with the bare names of variables of the environment, as in other targets. `None` for
-/// this machine, which does not tell the service.
-fn plain_text(text: &str) -> Option<String> {
+/// `name` and `text`, with the bare names of variables of the environment, as in other targets.
+/// `None` for this machine, which does not tell the service.
+fn known_text(name: &str, text: &str) -> Option<(String, String)> {
     let mut parts = text.split(OPEN);
     let first = parts.next()?.to_string();
     let text = parts.fold(first, |text, part| text + &part.replacen('}', "", 1));
     let (_, host) = text.split_once("://").unwrap_or(("", &text));
     let is_local = is_reflexive(&format!("http://{host}"), &[], &[]);
-    (!text.is_empty() && !text.contains('"') && !is_local).then_some(text)
+    (!text.is_empty() && !text.contains('"') && !is_local).then(|| (name.to_string(), text))
 }
 
 #[cfg(test)]
@@ -281,6 +278,23 @@ func main() { from("http://b:1").items() }"#,
 	b.url = "http://c:1"
 }"#;
         assert_eq!(with_client(twice), ["http://b:1/items", "http://c:1/items"]);
+        let mixed = r#"func main() {
+	a := new(client)
+	a.url = "http://b:1"
+	b := new(client)
+	b.url = "http://c:1"
+	b.token = "/orders"
+}
+func (c *client) get() { http.Get(c.url + c.token) }"#;
+        let found = with_client(mixed);
+        assert!(
+            found.contains(&"http://c:1/orders".to_string()),
+            "{found:?}"
+        );
+        assert!(
+            !found.contains(&"http://b:1/orders".to_string()),
+            "{found:?}"
+        );
         let two = r#"type other struct{ url string }
 type server struct {
 	known client

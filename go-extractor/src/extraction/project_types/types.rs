@@ -259,6 +259,10 @@ impl<'a> Project<'a> {
             // `yaml.Unmarshal(text, &config)`
             "unary_expression" if place.text().starts_with('&') => {
                 let operand = place.field("operand");
+                // `flag.StringVar(&c.url, ..)`
+                let of_field =
+                    operand.filter(|o| o.field("field").is_some_and(|f| f.text() == field));
+                let operand = of_field.and_then(|o| o.field("operand")).or(operand);
                 let is_holder = operand.and_then(|o| self.type_of(o)).as_ref() == Some(holder);
                 let is_literal = operand.is_some_and(|o| o.node.kind() == "composite_literal");
                 match is_holder && !is_literal && self.is_library_argument(place) {
