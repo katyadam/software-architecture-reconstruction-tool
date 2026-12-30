@@ -98,9 +98,15 @@ impl RabbitMqEdgesExtractor {
             }
 
             // Extract method name and hash
-            let (function_name, function_hash) = dnode
-                .parent()
-                .filter(|p| p.kind() == "method_definition")
+            // In tree-sitter-typescript-next, method decorators are siblings of
+            // method_definition within class_body, not children.
+            let method_node = match dnode.parent() {
+                Some(p) if p.kind() == "class_body" => dnode.next_named_sibling()
+                    .filter(|s| s.kind() == "method_definition"),
+                Some(p) if p.kind() == "method_definition" => Some(p),
+                _ => None,
+            };
+            let (function_name, function_hash) = method_node
                 .map(|md| method_name_and_hash(&md, code))
                 .unwrap_or_default();
 
