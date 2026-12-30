@@ -35,9 +35,15 @@ pub(in crate::extraction::message_edges) fn complete(
     }
     for Sited { item: edge, .. } in edges {
         if matches!(edge.role, MessageRole::Binding | MessageRole::Consumer)
-            && let Some(name) = edge.queue.as_deref().and_then(|q| declared.queue(q))
+            && let Some(variable) = edge.queue.as_deref()
+            && let Some(name) = declared.queue(variable).map(clean_java_value)
         {
-            edge.queue = Some(clean_java_value(name));
+            // The server names a queue without a name: each is another one.
+            let variable = variable.trim_start_matches("this.");
+            edge.queue = Some(match name.trim_matches('"').is_empty() {
+                true => format!("{variable}@{file_path}"),
+                false => name,
+            });
         }
     }
 }
@@ -194,7 +200,14 @@ mod tests {
     fn a_queue_has_the_name_it_is_declared_with() {
         let read = "ch.basicConsume(q, true, null);";
         for (declare, want) in [
-            ("String q = ch.queueDeclare().getQueue();", "Consumer - - "),
+            (
+                "String q = ch.queueDeclare().getQueue();",
+                "Consumer - - q@L.java",
+            ),
+            (
+                "String q = ch.queueDeclare(\"\", true).getQueue();",
+                "Consumer - - q@L.java",
+            ),
             (
                 "String q; q = ch.queueDeclare(\"a\", true).getQueue();",
                 "Consumer - - \"a\"",

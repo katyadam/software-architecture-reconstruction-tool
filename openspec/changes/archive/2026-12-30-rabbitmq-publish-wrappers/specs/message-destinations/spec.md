@@ -16,7 +16,7 @@ In Java, `exchangeDeclare` with a literal type or a `BuiltinExchangeType` SHALL 
 - **THEN** it has no link to a queue bound with a pattern such as `order.*`
 
 ### Requirement: Queue variables in Java
-A Java variable that only gets `queueDeclare("q", ..).getQueue()` SHALL stand for the queue `q` in bindings and consumers of its file, and for a queue that the server names if `queueDeclare` has no argument. Queues that the server names SHALL NOT link two services.
+A Java variable that only gets `queueDeclare("q", ..).getQueue()` SHALL stand for the queue `q` in bindings and consumers of its file, and for a queue that the server names if `queueDeclare` has no argument or an empty name. A queue that the server names SHALL be another one for each variable and file, and SHALL NOT link two services.
 
 #### Scenario: Same variable name in two services
 - **WHEN** two services bind `queue = ch.queueDeclare().getQueue()` to one exchange with the keys `a` and `b`
