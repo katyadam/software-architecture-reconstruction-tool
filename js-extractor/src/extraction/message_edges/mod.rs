@@ -19,17 +19,19 @@ mod tests {
     use models::MessageRole;
     use tree_sitter::Parser;
 
-    fn parse(code: &str) -> tree_sitter::Tree {
+    fn parse(code: &str, file_name: &str) -> tree_sitter::Tree {
         let mut parser = Parser::new();
-        parser
-            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
-            .unwrap();
+        if file_name.ends_with(".ts") || file_name.ends_with(".tsx") {
+            parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()).unwrap();
+        } else {
+            parser.set_language(&tree_sitter_javascript::LANGUAGE.into()).unwrap();
+        }
         parser.parse(code, None).unwrap()
     }
 
-    fn extract(code: &str) -> Vec<MessageEdge> {
-        let tree = parse(code);
-        MessageEdgesExtractor.extract(code, &tree, "test.ts")
+    fn extract(code: &str, file_name: &str) -> Vec<MessageEdge> {
+        let tree = parse(code, file_name);
+        MessageEdgesExtractor.extract(code, &tree, file_name)
     }
 
     // ── @EventPattern ─────────────────────────────────────────────────────
@@ -45,7 +47,7 @@ export class AppController {
     handleOrderCreated(data) {}
 }
 "#;
-        let edges = extract(code);
+        let edges = extract(code, "test.ts");
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].role, MessageRole::Consumer);
         assert_eq!(edges[0].destination, "order_created");
@@ -60,7 +62,7 @@ export class AppController {
     handleOrderCreated(data) {}
 }
 "#;
-        let edges = extract(code);
+        let edges = extract(code, "test.ts");
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].role, MessageRole::Consumer);
         assert_eq!(edges[0].destination, "order_created");
@@ -77,7 +79,7 @@ export class AppController {
     async handleClientCreated(message) {}
 }
 "#;
-        let edges = extract(code);
+        let edges = extract(code, "test.ts");
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].role, MessageRole::Consumer);
         assert_eq!(edges[0].destination, "CLIENT_CREATED_TOPIC");
@@ -94,7 +96,7 @@ class AppService {
     }
 }
 "#;
-        let edges = extract(code);
+        let edges = extract(code, "test.js");
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].role, MessageRole::Producer);
         assert_eq!(edges[0].destination, "order_created");
@@ -109,7 +111,7 @@ class AppService {
     }
 }
 "#;
-        let edges = extract(code);
+        let edges = extract(code, "test.js");
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].role, MessageRole::Producer);
         assert_eq!(edges[0].destination, "order_created");
@@ -125,7 +127,7 @@ await producer.send({
     messages: [{ value: JSON.stringify(payload) }],
 });
 "#;
-        let edges = extract(code);
+        let edges = extract(code, "test.js");
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].role, MessageRole::Producer);
         assert_eq!(edges[0].destination, "my-topic");
@@ -141,7 +143,7 @@ await consumer.subscribe({
     fromBeginning: true,
 });
 "#;
-        let edges = extract(code);
+        let edges = extract(code, "test.js");
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].role, MessageRole::Consumer);
         assert_eq!(edges[0].destination, "subscription-create");
