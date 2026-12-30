@@ -6,8 +6,8 @@ use models::{
 };
 use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
 
-use super::clean_java_value;
 use crate::extraction::enclosing_lookup::get_hashed_node_value;
+use crate::extraction::message_edges::clean_java_value;
 
 const RABBIT_LISTENER_QUERY: &str = r#"
 (method_declaration

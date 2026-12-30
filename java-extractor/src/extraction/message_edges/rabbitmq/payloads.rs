@@ -3,11 +3,14 @@
 use models::ir::syntax::SentObject;
 use tree_sitter::{Node, Tree};
 
-use super::{
-    eventuate_tram::named_children,
-    variable_types::{DeclaredTypes, function_scope_hash},
+use crate::extraction::{
+    enclosing_lookup::get_hashed_node_value,
+    fields::descendants,
+    message_edges::{
+        eventuate_tram::named_children,
+        variable_types::{DeclaredTypes, function_scope_hash},
+    },
 };
-use crate::extraction::{enclosing_lookup::get_hashed_node_value, fields::descendants};
 
 const SPRING: &str = "org.springframework.amqp";
 const CLIENT: &str = "com.rabbitmq.client";

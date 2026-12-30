@@ -2,7 +2,7 @@
 //!
 //! A library that hands a message to the `MessageHandler<E>` of its class hides the queue from the
 //! code that sends. So the producer of `E` is the code that creates one, if a function that sends
-//! with a RabbitMQ client takes an `E` or a supertype (`rabbitmq_payloads`), and if the module of
+//! with a RabbitMQ client takes an `E` or a supertype (`payloads`), and if the module of
 //! that function and that of the creating code can use each other.
 
 use std::{
@@ -21,14 +21,14 @@ use models::{
 };
 
 use super::{
-    eventuate_tram::delivery::{qualified, with_supertypes},
-    rabbitmq::event_producer,
-    rabbitmq_payloads::{converts, is_carrier},
+    identification::event_producer,
+    payloads::{converts, is_carrier},
 };
 use crate::{
     extraction::{
         calls::{targets::Callers, type_inference::infer_argument_type},
         endpoints::spring_data_rest::module_root,
+        message_edges::eventuate_tram::delivery::{qualified, with_supertypes},
         type_imports::{TypeIndex, by_type, import_edges},
     },
     parsing::calls::split_receiver_and_name,
