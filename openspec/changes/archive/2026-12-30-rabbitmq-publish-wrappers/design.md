@@ -33,6 +33,7 @@ Read from the missed links of a benchmark, then rebuilt as fixtures (`fn.py`):
 - Not read: consumers and exchange declarations in a loop over names, `KEYS.forEach(k -> ..)`, `Arrays.asList(KEYS)` with an array, `Map.keySet()`, enums, lists of another class, Spring `BindingBuilder`, a channel from a call (`channel().queueBind(..)`), an exchange type in a constant.
 - `queueDeclare(Config.QUEUE).getQueue()` keeps the name of the variable.
 - A Go wrapper that only gets the queue still needs a unique name.
+- Publishes in methods that nothing calls count like all others. In `xb-go-microservices` the resolved bindings complete a link from `logItemViaRabbit`, which has no caller, so the benchmark gate fails there by one edge for both tools. Bindings stay in the rule: they are right, and leaving them out would fit the tool to that project.
 - A Go parameter without a known value takes the value of a variable of the same name elsewhere in the project, as before.
 - Wrappers in Go are followed four levels deep; many callers on each level multiply, as before for unique names.
 
