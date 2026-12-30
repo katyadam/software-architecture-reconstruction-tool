@@ -1,6 +1,6 @@
 //! RabbitMQ in Java: the client library, Spring AMQP and message handler contracts.
 
-mod declared_values;
+mod declared_queues;
 pub(crate) mod events;
 mod identification;
 mod listener_queues;

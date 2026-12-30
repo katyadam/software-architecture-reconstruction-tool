@@ -55,6 +55,7 @@ pub mod imports;
 mod inherited_constants;
 mod initializers;
 pub(crate) mod injected_beans;
+mod loops;
 pub mod message_edges;
 pub mod objects;
 pub mod properties;
