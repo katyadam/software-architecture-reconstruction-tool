@@ -19,8 +19,12 @@ pub(super) fn identify_message_edge(
 ) -> Option<MessageEdge> {
     let method = call.function_name.split('.').next_back()?;
     match method {
-        "PublishWithContext" => identify_publish(call, file_path, scope),
-        "Publish" => identify_publish_without_context(call, file_path, scope),
+        "PublishWithContext" | "PublishWithDeferredConfirmWithContext" => {
+            identify_publish(call, file_path, scope)
+        }
+        "Publish" | "PublishWithDeferredConfirm" => {
+            identify_publish_without_context(call, file_path, scope)
+        }
         "QueueBind" => identify_binding(call, file_path, scope),
         "Consume" => identify_consume(call, 0, file_path, scope),
         "ConsumeWithContext" => identify_consume(call, 1, file_path, scope),

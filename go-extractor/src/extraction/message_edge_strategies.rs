@@ -104,13 +104,10 @@ impl MessageEdgeIdentificationStrategy for RabbitMqStrategy {
         let method = ctx.call.function_name.rsplit('.').next();
         // Queue declarations and bindings are specific to AMQP. Publish and
         // Consume overlap with other transports, so require one of them or an AMQP import.
-        if !ctx.is_rabbitmq_file
-            && !ctx.has_rabbitmq_topology
-            && matches!(
-                method,
-                Some("Publish" | "PublishWithContext" | "Consume" | "ConsumeWithContext")
-            )
-        {
+        let is_shared = |method: &str| {
+            method.starts_with("Publish") || matches!(method, "Consume" | "ConsumeWithContext")
+        };
+        if !ctx.is_rabbitmq_file && !ctx.has_rabbitmq_topology && method.is_some_and(is_shared) {
             return Vec::new();
         }
         message_edges::identify_message_edge(&ctx.source_call, ctx.file_path, &ctx.scope)

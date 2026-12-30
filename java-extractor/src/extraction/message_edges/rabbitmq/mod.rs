@@ -1,7 +1,9 @@
 //! RabbitMQ in Java: the client library, Spring AMQP and message handler contracts.
 
+mod declared_values;
 pub(crate) mod events;
 mod identification;
 pub(crate) mod payloads;
+pub(super) mod topology;
 
 pub use identification::RabbitMqIdentificationStrategy;

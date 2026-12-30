@@ -356,7 +356,7 @@ fn message_handler_query() -> &'static Query {
     })
 }
 
-fn edge(
+pub(super) fn edge(
     role: MessageRole,
     destination_kind: MessageDestinationKind,
     destination: String,
@@ -385,7 +385,7 @@ fn edge(
     }
 }
 
-fn method_name(function_name: &str) -> String {
+pub(super) fn method_name(function_name: &str) -> String {
     let without_args = function_name.split('(').next().unwrap_or(function_name);
     without_args
         .rsplit('.')
