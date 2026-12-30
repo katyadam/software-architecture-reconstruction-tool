@@ -68,17 +68,19 @@ mod tests {
     use models::HttpMethod;
     use tree_sitter::Parser;
 
-    fn parse(code: &str) -> tree_sitter::Tree {
+    fn parse(code: &str, file_name: &str) -> tree_sitter::Tree {
         let mut parser = Parser::new();
-        parser
-            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
-            .unwrap();
+        if file_name.ends_with(".ts") || file_name.ends_with(".tsx") {
+            parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()).unwrap();
+        } else {
+            parser.set_language(&tree_sitter_javascript::LANGUAGE.into()).unwrap();
+        }
         parser.parse(code, None).unwrap()
     }
 
-    fn extract(code: &str) -> Vec<Endpoint> {
-        let tree = parse(code);
-        EndpointsExtractor.extract(code, &tree, "test.ts")
+    fn extract(code: &str, file_name: &str) -> Vec<Endpoint> {
+        let tree = parse(code, file_name);
+        EndpointsExtractor.extract(code, &tree, file_name)
     }
 
     // ── normalize helpers ──────────────────────────────────────────────────
@@ -112,7 +114,7 @@ router.get('/:id', articleController.findById);
 router.put('/:id', jwt, articleController.update);
 router.delete('/:id', jwt, articleController.delete);
 "#;
-        let eps = extract(code);
+        let eps = extract(code, "test.js");
         let uris: Vec<_> = eps.iter().map(|e| (e.http_method, e.uri.as_str())).collect();
         assert!(uris.contains(&(HttpMethod::GET, "/")));
         assert!(uris.contains(&(HttpMethod::POST, "/")));
@@ -126,7 +128,7 @@ router.delete('/:id', jwt, articleController.delete);
         let code = r#"
 app.post('/api/v1/booking/create', authenticateMiddleware([{"jwt":[]}]), async function handler(req, res) {});
 "#;
-        let eps = extract(code);
+        let eps = extract(code, "test.js");
         assert_eq!(eps.len(), 1);
         assert_eq!(eps[0].http_method, HttpMethod::POST);
         assert_eq!(eps[0].uri, "/api/v1/booking/create");
@@ -148,7 +150,7 @@ export class AppController {
     createOrder() {}
 }
 "#;
-        let eps = extract(code);
+        let eps = extract(code, "test.ts");
         let uris: Vec<_> = eps.iter().map(|e| (e.http_method, e.uri.as_str())).collect();
         assert!(uris.contains(&(HttpMethod::GET, "/")), "GET / not found, got: {:?}", uris);
         assert!(uris.contains(&(HttpMethod::POST, "/")), "POST / not found, got: {:?}", uris);
@@ -163,7 +165,7 @@ export class HealthController {
     check() {}
 }
 "#;
-        let eps = extract(code);
+        let eps = extract(code, "test.ts");
         assert_eq!(eps.len(), 1);
         assert_eq!(eps[0].http_method, HttpMethod::GET);
         assert_eq!(eps[0].uri, "/health");
@@ -180,7 +182,7 @@ export class UserController {
     delete() {}
 }
 "#;
-        let eps = extract(code);
+        let eps = extract(code, "test.ts");
         let uris: Vec<_> = eps.iter().map(|e| (e.http_method, e.uri.as_str())).collect();
         assert!(uris.contains(&(HttpMethod::GET, "/users/get")), "got: {:?}", uris);
         assert!(uris.contains(&(HttpMethod::DELETE, "/users/{id}")), "got: {:?}", uris);
@@ -199,7 +201,7 @@ export class CreateBookingController extends Controller {
     public async createBooking() {}
 }
 "#;
-        let eps = extract(code);
+        let eps = extract(code, "test.ts");
         assert_eq!(eps.len(), 1, "expected 1 endpoint, got: {:?}", eps.iter().map(|e| &e.uri).collect::<Vec<_>>());
         assert_eq!(eps[0].http_method, HttpMethod::POST);
         assert_eq!(eps[0].uri, "/api/v1/booking/create");
@@ -218,7 +220,7 @@ export default {
   },
 }
 "#;
-        let eps = extract(code);
+        let eps = extract(code, "test.js");
         assert_eq!(eps.len(), 1);
         assert_eq!(eps[0].http_method, HttpMethod::POST);
         assert_eq!(eps[0].uri, "/");
@@ -233,7 +235,7 @@ export default {
   handler: async (req, reply) => { return {}; },
 }
 "#;
-        let eps = extract(code);
+        let eps = extract(code, "test.js");
         assert_eq!(eps.len(), 1);
         assert_eq!(eps[0].http_method, HttpMethod::GET);
         assert_eq!(eps[0].uri, "/subscriptions/{id}");
