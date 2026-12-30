@@ -84,7 +84,7 @@ fn other_objects_stay_known() {
 
 /// The targets of the requests and the topics where `go` runs `body`.
 fn found(body: &str) -> Vec<String> {
-    let before = "import requests\nproducer = KafkaProducer()\nURLS = ['http://a', 'http://b']\n\ndef fetch(url):\n    requests.get(url)\n\ndef load(host, path):\n    requests.get(host + path)\n\ndef send(topic, v):\n    producer.send(topic, v)\n\nclass C:\n    def fetch(self, url):\n        requests.get(url)\n\n    def run(self, pool):\n        <OWN>\n";
+    let before = "import requests\nfrom aiohttp import web\nfrom store import cache, put\nproducer = KafkaProducer()\nURLS = ['http://a', 'http://b']\n\ndef fetch(url):\n    requests.get(url)\n\ndef load(host, path):\n    requests.get(host + path)\n\ndef send(topic, v):\n    producer.send(topic, v)\n\nclass C:\n    def fetch(self, url):\n        requests.get(url)\n\n    def run(self, pool):\n        <OWN>\n";
     let (own, body) = match body.contains("self.") {
         true => (body, "pass"),
         false => ("pass", body),
@@ -126,6 +126,52 @@ fn a_function_handed_to_an_executor() {
         ("pool.submit(x.get, '/a')", &[]),
         ("x.map(x.get, ['/a'])", &[]),
         ("x.submit('http://a')", &[]),
+    ] {
+        assert_eq!(found(body), expected, "{body}");
+    }
+}
+
+#[test]
+fn a_function_that_another_one_runs() {
+    for (body, expected) in [
+        (
+            "asyncio.to_thread(fetch, 'http://a')",
+            &["http://a"] as &[_],
+        ),
+        (
+            "asyncio.to_thread(requests.get, 'http://a', timeout=5)",
+            &["http://a"],
+        ),
+        ("to_thread(requests.get, url='http://a')", &["http://a"]),
+        (
+            "x.run_in_executor(None, requests.get, 'http://a')",
+            &["http://a"],
+        ),
+        (
+            "x.run_in_executor(pool, load, 'http://a', '/x')",
+            &["http://a/x"],
+        ),
+        ("run_in_threadpool(self.fetch, 'http://a')", &["http://a"]),
+        ("run_in_threadpool(send, 'orders', x)", &["orders"]),
+        ("functools.partial(fetch, url='http://a')", &["http://a"]),
+        (
+            "x.run_in_executor(None, partial(requests.get, 'http://a'))",
+            &["http://a"],
+        ),
+        ("partial(requests.get, timeout='http://a')", &[]),
+        ("partial(load, 'http://a', path='/x')", &["http://a/x"]),
+        // The rest comes later.
+        ("partial(load, 'http://a')", &[]),
+        ("partial(load, path='/x')", &[]),
+        ("partial(cache.send, key='orders')", &[]),
+        ("partial(requests.get, headers='/a', **x)", &[]),
+        ("to_thread(web.get, '/a', x)", &[]),
+        ("to_thread(x.get, 'http://a')", &[]),
+        ("to_thread(cache.get, 'http://a')", &[]),
+        ("to_thread(cache.store.get, 'http://a')", &[]),
+        ("to_thread(put, 'http://a')", &[]),
+        ("x.run_in_executor(requests.get, 'http://a')", &[]),
+        ("x.run_in_executor()", &[]),
     ] {
         assert_eq!(found(body), expected, "{body}");
     }

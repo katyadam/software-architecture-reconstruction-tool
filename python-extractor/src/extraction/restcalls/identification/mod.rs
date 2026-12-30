@@ -1,4 +1,4 @@
-const HTTP_METHODS: &[&str] = &[
+pub(crate) const HTTP_METHODS: &[&str] = &[
     "get",
     "post",
     "delete",
