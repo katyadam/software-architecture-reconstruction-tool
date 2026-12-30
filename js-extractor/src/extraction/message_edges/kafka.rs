@@ -81,9 +81,9 @@ impl KafkaEdgesExtractor {
         if is_ts {
             edges.extend(self.extract_decorator_consumers(code, tree, file_name));
         }
-        edges.extend(self.extract_emit_producers(code, tree, file_name));
-        edges.extend(self.extract_kafkajs_producers(code, tree, file_name));
-        edges.extend(self.extract_kafkajs_consumers(code, tree, file_name));
+        edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::emit_query(), MessageRole::Producer));
+        edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_producer_query(), MessageRole::Producer));
+        edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_consumer_query(), MessageRole::Consumer));
         edges
     }
 
@@ -147,86 +147,6 @@ impl KafkaEdgesExtractor {
         }
 
         edges
-    }
-
-    // ── ClientKafka.emit(topic, …) → producer edges ───────────────────────
-
-    fn extract_emit_producers(
-        &self,
-        code: &str,
-        tree: &Tree,
-        file_name: &str,
-    ) -> Vec<MessageEdge> {
-        let query = Self::emit_query();
-        let mut cursor = QueryCursor::new();
-        let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
-        let mut edges = Vec::new();
-
-        while let Some(m) = matches.next() {
-            let mut topic = String::new();
-            let mut call_node: Option<Node> = None;
-
-            for capture in m.captures {
-                let text = &code[capture.node.start_byte()..capture.node.end_byte()];
-                match query.capture_names()[capture.index as usize] {
-                    "topic" => topic = text.to_string(),
-                    "call" => call_node = Some(capture.node),
-                    _ => {}
-                }
-            }
-
-            if topic.is_empty() {
-                continue;
-            }
-
-            let hash = call_node
-                .map(|n| statix::strings::hash_text(&code[n.start_byte()..n.end_byte()]))
-                .unwrap_or_default();
-
-            edges.push(kafka_edge(
-                MessageRole::Producer,
-                topic,
-                String::new(),
-                hash,
-                file_name,
-            ));
-        }
-
-        edges
-    }
-
-    // ── producer.send({topic: '...'}) → producer edges ────────────────────
-
-    fn extract_kafkajs_producers(
-        &self,
-        code: &str,
-        tree: &Tree,
-        file_name: &str,
-    ) -> Vec<MessageEdge> {
-        self.extract_kafkajs_edges(
-            code,
-            tree,
-            file_name,
-            Self::kafkajs_producer_query(),
-            MessageRole::Producer,
-        )
-    }
-
-    // ── consumer.subscribe({topic: '...'}) → consumer edges ───────────────
-
-    fn extract_kafkajs_consumers(
-        &self,
-        code: &str,
-        tree: &Tree,
-        file_name: &str,
-    ) -> Vec<MessageEdge> {
-        self.extract_kafkajs_edges(
-            code,
-            tree,
-            file_name,
-            Self::kafkajs_consumer_query(),
-            MessageRole::Consumer,
-        )
     }
 
     fn extract_kafkajs_edges(
