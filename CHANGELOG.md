@@ -20,6 +20,7 @@
   - Go: native call graph based selection (#46)
   - Python: test discovery and pyan3 call graph, with call-graph-precise selection (#76)
   - More precise change mapping (Java overloads and constructors, deleted methods, Python decorators and class-level lines), and docs/CI/IDE files no longer trigger a fallback (#76)
+- RabbitMQ: exchanges and bindings of the Java client, also from lists; Go publishes with deferred confirm, and publish wrappers whose name another service uses too (#410)
 - `agentic`: RabbitMQ messages reach the consumers of queues bound to the exchange, by the routing rules of direct, fanout and topic exchanges; Go: exchange types, queue variables (`q.Name`), `ConsumeWithContext` (#127, #310)
 - Python: RabbitMQ bindings and exchange types, queue variables, server-named queues, `aio_pika`, names from `BaseSettings` parameters and from calls on a class (`Orders.publish(..)`) (#139)
 - Links to the login service when only a library asks it for keys, user data or a token: Spring Security and Spring OAuth settings, `mp.jwt.verify.publickey.location`, `PyJWKClient`; common variables of a compose file (`<<: *keys`) have values; `{application}` in the `search-locations` of a config server (#407)
