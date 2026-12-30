@@ -47,3 +47,14 @@ A service or an `environment` that merges other maps with `<<:`, which can merge
 #### Scenario: Common variables
 - **WHEN** a compose service has `environment: {<<: [*log, *keys]}` and `keys` has `JWKS_URL`
 - **THEN** code and settings of that service read that value of `JWKS_URL`
+
+### Requirement: Placeholders in the locations of a config server
+In `spring.cloud.config.server.native.search-locations`, `{application}` SHALL stand for the `spring.application.name` of a module. The files below it SHALL count for that module only. Files below a placeholder without a known value SHALL count for no module. No served file SHALL count for the config server.
+
+#### Scenario: Directory per service
+- **WHEN** a config server has `classpath:/shared/{application}` and `shared/alpha/application.yml` sets `user-info-uri` to a url of `auth`
+- **THEN** there is an edge `alpha -> auth` and none from the config server
+
+#### Scenario: Directory per profile
+- **WHEN** the location is `classpath:/shared/{profile}` and `shared/dev/alpha.yml` sets that url
+- **THEN** there is no edge from it

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use models::{Argument, HttpMethod, RestCall};
 
+use super::shared::APP_NAME;
 use super::{BUILD_FILES, ModuleProperties, file_name, module_properties, normalized, read_file};
 
 const KEYS: &str = "spring.security.oauth2.resourceserver.jwt.jwkseturi";
@@ -112,8 +113,10 @@ fn settings_files<'a>(
         })
     };
     let mut files: Vec<_> = m.files.iter().map(|f| (f, f.clone())).collect();
+    let app = m.properties.get(APP_NAME).map(String::as_str);
     for file in &m.shared {
-        if !is_general(file) || m.uses.iter().any(has_library) {
+        let is_for_one = !is_general(file) || app.is_some() && file.rsplit('/').nth(1) == app;
+        if is_for_one || m.uses.iter().any(has_library) {
             files.push((file, format!("{}/", m.root)));
         }
     }
