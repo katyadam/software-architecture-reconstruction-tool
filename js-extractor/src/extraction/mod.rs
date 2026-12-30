@@ -6,9 +6,14 @@ use models::{
 };
 use tree_sitter::Parser;
 
-use crate::extraction::{calls::extractor::CallStatementsExtractor, extractor::Extractor};
+use crate::extraction::{
+    calls::extractor::CallStatementsExtractor,
+    endpoints::EndpointsExtractor,
+    extractor::Extractor,
+};
 
 pub mod calls;
+pub mod endpoints;
 pub mod extractor;
 pub mod queries;
 
@@ -35,9 +40,11 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         .ok_or_else(|| ExtractionError::Process("Error parsing JavaScript/TypeScript source".into()))?;
 
     let mut calls = None;
+    let mut endpoints = None;
 
     rayon::scope(|s| {
         s.spawn(|_| calls = Some(CallStatementsExtractor.extract(code, &tree, file_name)));
+        s.spawn(|_| endpoints = Some(EndpointsExtractor.extract(code, &tree, file_name)));
     });
 
     Ok(FileRecord {
@@ -45,7 +52,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         language: Language::JavaScript,
         imports: vec![],
         entities: vec![],
-        endpoints: vec![],
+        endpoints: endpoints.unwrap_or_default(),
         callables: vec![],
         call_statements: calls.unwrap_or_default(),
         assignments: HashMap::new(),
