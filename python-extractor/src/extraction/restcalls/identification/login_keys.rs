@@ -19,12 +19,13 @@ pub fn identify(file: &TypedFileRecord) -> Vec<Sited<RestCall>> {
     requests.collect()
 }
 
-/// `PyJWKClient` or `jwt.PyJWKClient`, imported from the library.
+/// `PyJWKClient`, also under another name, or `jwt.PyJWKClient`, imported from the library.
 fn is_client(function: &str, file: &TypedFileRecord) -> bool {
-    let (module, name) = function.rsplit_once('.').unwrap_or((function, function));
-    let is_library = |module: &str| ["jwt", "jwt.jwks_client"].contains(&module);
-    let mut imports = file.imports.iter().filter(|i| i.codeword == module);
-    name == "PyJWKClient" && imports.any(|i| is_library(&i.orig_module))
+    let dot = function.rsplit_once('.');
+    let module = dot.map_or(function, |(module, _)| module);
+    let is_own = |module: &str| ["jwt", "jwt.jwks_client"].contains(&module);
+    let mut names = file.imports.iter().filter(|i| i.codeword == module);
+    names.any(|i| is_own(&i.orig_module) && dot.map_or(&*i.orig_name, |d| d.1) == "PyJWKClient")
 }
 
 #[cfg(test)]
@@ -37,6 +38,10 @@ mod tests {
             ("import jwt\nk = jwt.PyJWKClient(\"http://a/k\", True)\n", 1),
             (
                 "from jwt import PyJWKClient\ndef f():\n    PyJWKClient(uri=\"http://a/k\")\n",
+                1,
+            ),
+            (
+                "from jwt import PyJWKClient as K\nk = K(\"http://a/k\")\nK.x(\"http://a/k\")\n",
                 1,
             ),
             ("import jwt\nk = jwt.PyJWKClient()\n", 0),

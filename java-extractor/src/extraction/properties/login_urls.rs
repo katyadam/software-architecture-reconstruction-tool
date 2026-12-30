@@ -46,8 +46,9 @@ fn calls_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> Vec<Re
         let files = files.filter_map(|(f, holder)| Some((f, holder, read_file(f, &read)?)));
         let files: Vec<_> = files.collect();
         for (file, holder, settings) in &files {
-            // The general file holds for each profile.
-            let together = files.iter().filter(|(f, ..)| f == file || is_general(f));
+            // General and shared files hold for each profile.
+            let is_shared = |f: &String| is_general(f) || m.shared.contains(f);
+            let together = files.iter().filter(|(f, ..)| f == file || is_shared(f));
             let set: Vec<String> = together
                 .flat_map(|(.., p)| p.keys().map(|k| plain(k)))
                 .collect();
@@ -206,5 +207,20 @@ mod tests {
             ("p/b/pom.xml", library),
         ]);
         assert_eq!(got, ["p/b/ GET http://u/me"]);
+
+        let own = "spring.application.name=b\nsecurity.oauth2.resource.user-info-uri=http://u/me";
+        let got = found(&[
+            ("p/config/pom.xml", POM),
+            (
+                &config,
+                "spring.cloud.config.server.native.search-locations: [classpath:/shared]",
+            ),
+            (
+                &[served, "shared/b.yml"].concat(),
+                "security.oauth2.resource.jwk.key-set-uri: http://k",
+            ),
+            ("p/b/src/main/resources/application.properties", own),
+        ]);
+        assert_eq!(got, ["p/b/ GET http://k"]);
     }
 }

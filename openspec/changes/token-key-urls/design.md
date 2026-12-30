@@ -44,4 +44,8 @@ Keys count in each spelling of Spring: `jwk-set-uri`, `jwkSetUri`.
 - The newer `spring.security.oauth2.client.provider.*` and `quarkus.oidc.*` are not read.
 - With `prefer-token-info: false` and both urls, the one for token info still counts, not the user info.
 - A setting that a config server and the service both have gives a call for each value.
+- Of a YAML file with several documents only the last value of a key counts, as for all settings.
+- A placeholder in a profile file gets the value of the general file first, as for all settings.
+- `search-locations` with `{application}` is not resolved: files below it count for the server.
+- A `localhost` value of a `.env` wins over a default that names a service.
 - Environment variables that override a setting by name (`SPRING_SECURITY_..`) are not read.

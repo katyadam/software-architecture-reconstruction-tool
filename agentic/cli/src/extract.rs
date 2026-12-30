@@ -57,8 +57,8 @@ pub fn extract(
         evaluate_with_bindings(&project, constants, &attrs, &module_consts, Some(services));
     placeholders::resolve_message_edges(&mut ir, &scopes);
     context_paths::apply_context_paths(&mut ir, &scopes);
-    let login_calls = login_calls::collect(&paths, &scopes, (&env, constants));
-    ir.restcalls.extend(login_calls);
+    ir.restcalls
+        .extend(login_calls::collect(&paths, &scopes, (&env, constants)));
     ir.config_routes = config_routes;
     ir.pulled_hosts = pulled_hosts;
     let bindings = by_point(&ir.restcalls, bindings);
