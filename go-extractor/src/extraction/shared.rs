@@ -426,7 +426,7 @@ fn evaluate_special_call(
             let value = strip_quotes(node_text(*arg, code));
             format!("{{{value}}}")
         }),
-        "TrimRight" => {
+        "TrimRight" | "TrimSuffix" => {
             if arguments.len() < 2 {
                 return None;
             }

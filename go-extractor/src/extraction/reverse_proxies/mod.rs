@@ -3,7 +3,7 @@
 
 mod creations;
 mod registrations;
-mod values;
+pub(super) mod values;
 
 use std::path::Path;
 
@@ -108,7 +108,11 @@ impl<'a> Project<'a> {
     }
 
     /// `callers`, each time with one more call of the outermost function in it.
-    fn with_callers(&'a self, first: Place<'a>, callers: &[Place<'a>]) -> Vec<Vec<Place<'a>>> {
+    pub(super) fn with_callers(
+        &'a self,
+        first: Place<'a>,
+        callers: &[Place<'a>],
+    ) -> Vec<Vec<Place<'a>>> {
         if callers.len() >= MAX_CALLERS {
             return Vec::new();
         }
