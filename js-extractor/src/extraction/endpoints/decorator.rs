@@ -128,12 +128,19 @@ impl DecoratorEndpointExtractor {
             let Some(dnode) = decorator_node else {
                 continue;
             };
-            let Some(method_def) = dnode.parent() else {
-                continue;
+            // In tree-sitter-typescript-next, method decorators are siblings of
+            // method_definition within class_body (not children of method_definition).
+            // Walk to next named sibling to find the decorated method.
+            let method_def = match dnode.parent() {
+                Some(p) if p.kind() == "class_body" => {
+                    match dnode.next_named_sibling() {
+                        Some(s) if s.kind() == "method_definition" => s,
+                        _ => continue,
+                    }
+                }
+                Some(p) if p.kind() == "method_definition" => p,
+                _ => continue,
             };
-            if method_def.kind() != "method_definition" {
-                continue;
-            }
 
             let function_name = method_def
                 .child_by_field_name("name")
