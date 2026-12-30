@@ -25,7 +25,6 @@ Names in comments, strings, `_test.go` files and other packages do not count.
 
 - Exported functions stay as they are, also in `package main` and `internal/`.
 - A field that only a dead function sets, `NewClient("http://old")`, still gives its value to a method that can run: fields get their values earlier, together with those of gateway routes.
-- A parameter of a sender without a caller still gets the text of a variable of its name, also from a dead function, as before.
 - A function that sends and also registers something, or that is named like a sender, loses the values that a dead caller gives to both.
 - An endpoint or a consumer in a dead function can still be the target of a link.
 - A function that only an unused variable, type or interface names counts as called.
