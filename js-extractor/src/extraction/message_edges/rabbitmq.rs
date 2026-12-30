@@ -40,8 +40,11 @@ pub struct RabbitMqEdgesExtractor;
 
 impl RabbitMqEdgesExtractor {
     pub fn extract(&self, code: &str, tree: &Tree, file_name: &str) -> Vec<MessageEdge> {
+        let is_ts = file_name.ends_with(".ts") || file_name.ends_with(".tsx");
         let mut edges = Vec::new();
-        edges.extend(self.extract_decorator_consumers(code, tree, file_name));
+        if is_ts {
+            edges.extend(self.extract_decorator_consumers(code, tree, file_name));
+        }
         edges.extend(self.extract_amqp_publishers(code, tree, file_name));
         edges
     }
@@ -201,7 +204,7 @@ impl RabbitMqEdgesExtractor {
     fn decorator_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_javascript::LANGUAGE.into(), RABBIT_DECORATOR_QUERY)
+            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), RABBIT_DECORATOR_QUERY)
                 .expect("Failed to compile RabbitMQ decorator query")
         })
     }
