@@ -37,10 +37,16 @@ pub(crate) fn feign_calls(
     let mut calls = Vec::new();
     for (path, client) in &file.declared_types.mapped_interfaces {
         let Some(host) = &client.host else { continue };
+        // The proxy of a MicroProfile client puts its own path before each method.
+        let own = client
+            .prefix
+            .as_ref()
+            .filter(|_| client.config_key.is_some());
+        let own = own.map(|prefix| ((file, path.as_str()), prefix));
         for (class, prefix, method) in methods_of((file, path), index) {
             for request in &method.requests {
                 let mut parts = vec![((file, path.as_str()), host)];
-                parts.extend(prefix);
+                parts.extend(own.or(prefix));
                 parts.push((class, &request.target_uri));
                 let mut call = with_target(request, &parts, files);
                 call.file_path = file.file_path.clone();

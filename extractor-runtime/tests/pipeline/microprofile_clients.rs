@@ -96,6 +96,7 @@ fn url_from_the_settings() {
         (key, "my-stock/mp-rest/url=http://me:S3CRET@b", "http://b"),
         (base, "my-stock/mp-rest/url=http://b", "http://b"),
         (base, "", "http://base"),
+        (r#"baseUri = "http://me:S3CRET@b""#, "", "http://b"),
     ] {
         let got = found(&client(arguments, ITEM), settings, &[], &[]);
         assert_eq!(got, [format!("GET {host}/items/{{id}}")], "{settings}");
@@ -110,8 +111,10 @@ fn url_from_the_settings() {
 fn environment_wins_over_the_settings() {
     let client = client(r#"configKey = "my-stock""#, ITEM);
     let setting = "quarkus.rest-client.my-stock.url=${STOCK:http://c}";
+    let profile = "%prod.quarkus.rest-client.my-stock.url=http://c";
     for (settings, name) in [
         (setting, "QUARKUS_REST_CLIENT_MY_STOCK_URL"),
+        (profile, "QUARKUS_REST_CLIENT_MY_STOCK_URL"),
         ("", "QUARKUS_REST_CLIENT_MY_STOCK_URL"),
         (setting, "STOCK"),
     ] {
@@ -135,6 +138,9 @@ fn methods_of_the_interface() {
     let heir = "@RegisterRestClient interface Client extends Api { }";
     let got = found(heir, settings, &[], &[&api]);
     assert_eq!(got, ["GET http://b/items/{id}", "serves /items/{id}"]);
+    let own = heir.replace("interface", "@Path(\"/own\") interface");
+    let got = found(&own, settings, &[], &[&api]);
+    assert_eq!(got, ["GET http://b/own/{id}", "serves /items/{id}"]);
 }
 
 #[test]

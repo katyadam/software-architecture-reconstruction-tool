@@ -2,7 +2,7 @@
 
 use models::{
     ir::syntax::{DeclaredTypes, FileRecord},
-    placeholders::{OPEN, Properties, expand_known},
+    placeholders::{OPEN, Properties, expand_known, without_secrets},
 };
 
 use crate::extraction::{
@@ -11,8 +11,8 @@ use crate::extraction::{
 };
 
 const ANNOTATION: &str = "@RegisterRestClient";
-/// Only the packaged application runs with the others next to it.
-const PROFILES: [&str; 2] = ["%prod.", ""];
+/// The profile that the packaged application runs with.
+const PROFILE: &str = "%prod.";
 
 /// The `configKey`, empty without one, and the source text of the `baseUri`.
 pub(super) fn registered(annotations: &[String]) -> Option<(String, Option<String>)> {
@@ -25,7 +25,7 @@ pub(super) fn registered(annotations: &[String]) -> Option<(String, Option<Strin
     let key = attr("configKey").and_then(first_string_literal);
     Some((
         key.unwrap_or_default().to_string(),
-        attr("baseUri").map(str::to_string),
+        attr("baseUri").map(without_secrets),
     ))
 }
 
@@ -59,20 +59,18 @@ fn settings(path: &str, key: &str, types: &DeclaredTypes) -> Vec<String> {
     let mut settings = Vec::new();
     for name in [&class, simple, key].into_iter().filter(|n| !n.is_empty()) {
         for attribute in ["uri", "url"] {
-            for setting in [
+            settings.extend([
                 format!("quarkus.rest-client.\"{name}\".{attribute}"),
                 format!("quarkus.rest-client.{name}.{attribute}"),
                 format!("{name}/mp-rest/{attribute}"),
-            ] {
-                settings.extend(PROFILES.map(|profile| format!("{profile}{setting}")));
-            }
+            ]);
         }
     }
     settings
 }
 
 /// The url that `setting` has as a literal, with a hole for each variable that stays open. The
-/// environment variable of that name comes first.
+/// environment variable of that name comes first, then the value for [`PROFILE`].
 fn value(setting: &str, values: &[Properties]) -> Option<String> {
     let to_variable = |c: char| match c.is_ascii_alphanumeric() {
         true => c.to_ascii_uppercase(),
@@ -80,10 +78,13 @@ fn value(setting: &str, values: &[Properties]) -> Option<String> {
     };
     let variable: String = setting.chars().map(to_variable).collect();
     let unset = format!("{OPEN}{setting}}}");
-    let written = format!("{OPEN}{variable}:{unset}}}");
-    let expand = |text: String, values| expand_known(&text, Some(values));
+    let written = format!("{OPEN}{variable}:{OPEN}{PROFILE}{setting}:{unset}}}}}");
+    let expand = |text: String, values| {
+        let text = if text == unset { &written } else { &text };
+        expand_known(text, Some(values))
+    };
     // `http\://beta`: a properties file can escape its separators.
-    let url = values.iter().fold(written, expand).replace('\\', "");
+    let url = values.iter().fold(unset.clone(), expand).replace('\\', "");
     if url.is_empty() || url == unset || url.contains(['"', '\n']) {
         return None;
     }

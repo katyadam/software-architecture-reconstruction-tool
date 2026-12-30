@@ -1,4 +1,9 @@
-## ADDED Requirements
+# java-microprofile-clients Specification
+
+## Purpose
+Detect outbound HTTP calls declared through MicroProfile REST client interfaces in Java code, with the url from the configuration, so that the service that owns the client is linked to the service it calls.
+
+## Requirements
 
 ### Requirement: MicroProfile client methods are REST calls
 For each method with an HTTP method annotation of an interface with `@RegisterRestClient`, declared or inherited, the extractor SHALL report a REST call to the url of the client, by the rules for Feign clients. A method with `@Path` but no HTTP method SHALL give none.
@@ -10,6 +15,10 @@ For each method with an HTTP method annotation of an interface with `@RegisterRe
 #### Scenario: Inherited method
 - **WHEN** the client extends an interface with `@Path("/items")` and declares nothing itself
 - **THEN** it has the calls of that interface
+
+#### Scenario: Own path
+- **WHEN** the client has `@Path("/own")` and the interface that it extends has `@Path("/items")`
+- **THEN** the inherited methods have paths below `/own`
 
 ### Requirement: Url of a MicroProfile client
 The url SHALL be the first value among the settings of the full class name, the simple class name and the `configKey`, each as `quarkus.rest-client.<name>.uri` and `.url`, with or without quotes around the name, and `<name>/mp-rest/uri` and `/url`, where `uri` wins over `url` and the profile `%prod.` over none. The environment variable of a setting SHALL win over the setting. Without a value the `baseUri` of the annotation SHALL count. Without any url there SHALL be no call. A variable without a value SHALL be a hole.
