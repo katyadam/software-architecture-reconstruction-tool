@@ -358,6 +358,7 @@ pub(super) fn callable_signature(node: Node, code: &str) -> String {
 }
 
 fn receiver_type(receiver_text: &str) -> Option<String> {
+    let receiver_text = receiver_text.split('[').next()?;
     receiver_text
         .trim()
         .trim_start_matches('(')
@@ -752,4 +753,16 @@ pub(super) fn references_binding(value: Node, code: &str, name: &str) -> bool {
     value
         .named_children(&mut value.walk())
         .any(|child| references_binding(child, code, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::receiver_type;
+
+    #[test]
+    fn type_of_a_receiver() {
+        for text in ["(s *Store)", "(s *Store[K, V])", "(Store[K])", "(s Store)"] {
+            assert_eq!(receiver_type(text).as_deref(), Some("Store"), "{text}");
+        }
+    }
 }

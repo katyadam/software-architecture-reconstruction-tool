@@ -135,6 +135,8 @@
 - Go: `"http://" + beta + ".shop.svc/items"` with a parameter `beta` without a value linked only the service `beta`; now the path decides, and the results show the host as `{beta}.shop.svc` (#279)
 - Go: a base url without a value, `http.Get(c.base + "/items")`, was read as the first word of the path, so the call had no edge; now the path decides, and the results show `{c.base}/items`
 - Go: an HTTP client was found only by the name of its variable, so `c.http.Get(url)` or `c.Get(url)` with an embedded `*http.Client` had no edge; now its type counts, also for resty, `go-retryablehttp` and interfaces, and `Head`, `PostForm`, `Put`, `Patch`, `Delete` and `Options` are calls; a request made with an import alias of `net/http` no longer counts twice
+- Go: a base url in a field, `http.Get(c.url + "/items")`, had no value, so every service with the path was linked, or none if the whole url was the field; now it has the values that constructors, literals and assignments give it (#408 in part)
+- An address of the own machine in an env file, `URL=http://localhost:8082` in `app.env`, no longer hides the value that the compose file sets
 - `agentic`: a path segment with a hole matches only text that has its known start and end: `/order-items-{a}` no longer links `/order` (#320)
 
 # 0.6.0

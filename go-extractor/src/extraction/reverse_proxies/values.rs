@@ -14,7 +14,7 @@ use crate::extraction::project_types::project::{Place, Project};
 use crate::extraction::project_types::types::Struct;
 use crate::extraction::shared::{apply_sprintf, is_addition, operands};
 
-pub(super) enum Unknown {
+pub(in crate::extraction) enum Unknown {
     /// A parameter of the outermost function: its callers know.
     Caller,
     Value,
@@ -43,7 +43,7 @@ const BUDGET: usize = 24;
 
 impl<'a> Project<'a> {
     /// `callers`: the calls that lead to the function of `value`, innermost first.
-    pub(super) fn text(&'a self, value: Place<'a>, callers: &[Place<'a>]) -> Text {
+    pub(in crate::extraction) fn text(&'a self, value: Place<'a>, callers: &[Place<'a>]) -> Text {
         self.text_within(value, callers, BUDGET)
     }
 
@@ -100,7 +100,9 @@ impl<'a> Project<'a> {
         let arguments = call.arguments();
         let first = *arguments.first().ok_or(Unknown::Value)?;
         if KEEPS_HOST.contains(&(module, name)) {
-            return inner(first);
+            let end = arguments.get(1).and_then(|end| inner(*end).ok());
+            let end = end.unwrap_or_default();
+            return inner(first).map(|t| t.strip_suffix(&end).unwrap_or(&t).to_string());
         }
         if READS_ENV.contains(&(module, name)) {
             let variable = inner(first)?;

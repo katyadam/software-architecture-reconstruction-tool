@@ -64,10 +64,17 @@ pub(super) fn resolve(files: &mut [TypedFileRecord], sources: &[Source]) {
         text.or_else(|| std::fs::read_to_string(path).ok())
     };
     let project = Project::new(&records, &paths, &read);
-    let find = |at| project.client_calls(at);
+    let find = |at| {
+        let calls = project.client_calls(at).unwrap_or_default();
+        (project.with_given_fields(at, &calls), calls)
+    };
     let found: Vec<_> = (0..records.len()).map(find).collect();
-    for (source, calls) in sources.iter().zip(found) {
-        files[source.index].declared_types.client_calls = calls.unwrap_or_default();
+    for (source, (given, calls)) in sources.iter().zip(found) {
+        let file = &mut files[source.index];
+        file.declared_types.client_calls = calls;
+        if let Some(statements) = given {
+            file.call_statements = statements;
+        }
     }
 }
 

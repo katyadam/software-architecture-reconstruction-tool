@@ -1,7 +1,7 @@
 //! The Go files of a project, parsed when needed, with their packages and calls.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use models::ir::{language_rules::ProjectFiles, project::TypedFileRecord};
@@ -9,6 +9,7 @@ use models::{Callable, Namespace, Scope};
 use tree_sitter::{Node, Tree};
 
 use super::bindings::{Binding, binding, enclosing_declaration, names, spec};
+use super::given_fields::{Read, Texts};
 use super::types::Struct;
 use crate::extraction::{
     imports::package_name,
@@ -81,6 +82,8 @@ pub(in crate::extraction) struct Project<'a> {
     dirs: HashMap<String, Vec<usize>>,
     /// Struct and field -> its text, if known.
     pub(in crate::extraction) field_texts: RefCell<HashMap<(Struct, String), Option<String>>>,
+    /// Struct and the fields that a function reads -> their texts for each way to make it.
+    pub(super) given: RefCell<HashMap<Read<'a>, BTreeSet<Texts>>>,
     /// Function, by node -> its calls.
     calls: RefCell<HashMap<usize, Vec<Place<'a>>>>,
 }
@@ -104,6 +107,7 @@ impl<'a> Project<'a> {
             sources: records.iter().map(|_| OnceCell::new()).collect(),
             dirs,
             field_texts: RefCell::default(),
+            given: RefCell::default(),
             calls: RefCell::default(),
         }
     }
@@ -164,7 +168,9 @@ impl<'a> Project<'a> {
         &'s self,
         dir: &'s str,
     ) -> impl Iterator<Item = usize> + 's {
-        (0..self.records.len()).filter(move |at| {
+        // What only a test does, the program does not.
+        let is_run = |at: &usize| !self.records[*at].file_path.ends_with("_test.go");
+        (0..self.records.len()).filter(is_run).filter(move |at| {
             let mut imports = self.records[*at].imports.iter();
             self.files_in(dir).contains(at)
                 || imports.any(|i| {
@@ -209,6 +215,23 @@ impl<'a> Project<'a> {
             });
         }
         calls
+    }
+
+    /// Whether the function around `place` can run in a way that `calls_around` does not find. Text
+    /// is enough: a use too many only leaves a value unknown.
+    pub(super) fn has_other_uses(&'a self, place: Place<'a>) -> Option<bool> {
+        let function = place.at(enclosing_declaration(place.node)?);
+        let (name, dir) = (function.field("name")?.text(), place.file.dir());
+        let files = self.files_seeing(&dir).filter_map(|at| self.source(at));
+        let lines = files.flat_map(|file| file.code.lines());
+        let lines = lines.filter(|line| !line.trim_start().starts_with("//"));
+        let is_end = |c: char| !c.is_alphanumeric() && c != '_';
+        let words = lines.flat_map(|line| line.split_inclusive(is_end));
+        let words = words.filter(|word| word.trim_end_matches(is_end) == name);
+        let (calls, values): (Vec<_>, Vec<_>) = words.partition(|word| word.ends_with('('));
+        // One is the declaration.
+        let has_more = calls.len() > self.calls_around(place).len() + 1;
+        Some(!values.is_empty() || function.field("receiver").is_some() && has_more)
     }
 
     fn is_call_of(&'a self, call: Place<'a>, function: Place<'a>) -> bool {
