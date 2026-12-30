@@ -240,7 +240,7 @@ async fn literal_for_a_launched_container_and_a_shared_module() {
 /// Go lookups reach the evaluation as bare names; "false" is true as a condition.
 #[tokio::test]
 async fn go_target_and_flag_from_the_deployment() {
-    let go = "package main\n\nimport (\n\t\"net/http\"\n\t\"os\"\n)\n\nfunc f() {\n\thttp.Get(os.Getenv(\"HOST\") + \"/go\")\n}\n";
+    let go = "package main\n\nimport (\n\t\"net/http\"\n\t\"os\"\n)\n\nfunc F() {\n\thttp.Get(os.Getenv(\"HOST\") + \"/go\")\n}\n";
     let flag = "import os\nimport requests\n\n\ndef f():\n    url = 'http://b/0'\n    if os.getenv('HOST'):\n        url = 'http://b/2'\n    else:\n        url = 'http://b/1'\n    requests.get(url)\n";
     let deployed = |name: &str, value: &str| {
         deploy(name, "x", &format!("value: '{value}'")).replace("TOPIC", "HOST")
@@ -327,7 +327,7 @@ async fn shared_definition_without_a_value_is_a_link() {
     assert_eq!(links(&got.sdg), [("alpha -> beta".to_string(), false)]);
 }
 
-const PUBLISH: &str = "package main\n\nimport (\n\t\"os\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc send(ch *amqp.Channel) {\n\tch.Publish(EXCHANGE, KEY, false, false, amqp.Publishing{})\n}\n";
+const PUBLISH: &str = "package main\n\nimport (\n\t\"os\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc Send(ch *amqp.Channel) {\n\tch.Publish(EXCHANGE, KEY, false, false, amqp.Publishing{})\n}\n";
 const BIND: &str = "package main\n\nimport (\n\t\"os\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc listen(ch *amqp.Channel) {\n\tch.QueueBind(QUEUE, KEY, EXCHANGE, false, nil)\n\tch.Consume(QUEUE, \"\", true, false, false, false, nil)\n}\n";
 
 /// A dead-letter setup, with each part known or read from a variable.
@@ -452,7 +452,7 @@ async fn similar_name_is_a_marked_guess() {
 async fn constants_of_the_same_name_link_by_value() {
     let go = |body: &str| {
         format!(
-            "package main\n\nimport (\n\t\"SERVICE/names\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc run(ch *amqp.Channel) {{\n\t{body}\n}}\n"
+            "package main\n\nimport (\n\t\"SERVICE/names\"\n\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nfunc Run(ch *amqp.Channel) {{\n\t{body}\n}}\n"
         )
     };
     let send = go("ch.Publish(\"\", names.Queue, false, false, nil)");

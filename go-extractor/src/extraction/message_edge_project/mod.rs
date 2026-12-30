@@ -174,6 +174,8 @@ pub(super) struct FileSnapshot {
     /// Arguments are in source form.
     pub(super) calls: Vec<CallStatement>,
     pub(super) assignments: HashMap<AssignmentKey, Assignment>,
+    /// Names of the functions that only dead code of the file calls.
+    dropped: HashSet<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -197,6 +199,7 @@ impl FileSnapshot {
                 .map(|(_, call)| source_call(call))
                 .collect(),
             assignments: file.assignments.clone(),
+            dropped: file.declared_types.dropped_calls.clone(),
         }
     }
 }
@@ -227,7 +230,12 @@ pub(super) fn matching_calls<'a>(
                 && invocation.call.arguments.len() == callable.metadata.parameters.len()
         })
         .collect::<Vec<_>>();
+    // The real callers are known: another call of the name is none.
+    let is_dropped = |file: &FileSnapshot| {
+        file.dropped.contains(&callable.metadata.name) && package_matches(file, target_file)
+    };
     if !calls.is_empty()
+        || files.iter().any(is_dropped)
         || edge.destination.starts_with(RESOLVED)
         || !matches!(callable.metadata.namespace, models::Namespace::Class(_))
     {
