@@ -10,5 +10,5 @@ HTTP calls, gRPC calls and messages in Go functions that no code calls count as 
 
 ## Impact
 
-- `go-extractor`, for `cli` and `agentic` alike. One new field in `models`, one line in the Go backend of `extractor-runtime`.
+- `go-extractor`, for `cli` and `agentic` alike. One new field in `models`.
 - The callers of a function that Jev sees can become fewer.

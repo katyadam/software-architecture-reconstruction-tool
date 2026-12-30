@@ -269,7 +269,7 @@ mod tests {
     #[test]
     fn a_call_with_several_bodies_is_one_call() {
         let code = "package main\n\nimport (\n\t\"net/http\"\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\n\
-                    func f(ch *amqp.Channel, n bool) {\n\tbody := \"a\"\n\tif n {\n\t\tbody = \"b\"\n\t}\n\
+                    func F(ch *amqp.Channel, n bool) {\n\tbody := \"a\"\n\tif n {\n\t\tbody = \"b\"\n\t}\n\
                     \thttp.Post(\"http://beta/i\", \"text/plain\", body)\n\
                     \tch.Publish(\"orders\", \"new\", false, false, body)\n\
                     \tsend(ch, body, \"stock\")\n}\n\n\
@@ -280,7 +280,7 @@ mod tests {
         crate::extraction::identify(&mut files[0]);
         crate::extraction::resolve_project_message_edges(&mut files);
         assert_eq!(files[0].raw_restcalls.len(), 1);
-        // One of `f`, one of `send`.
+        // One of `F`, one of `send`.
         assert_eq!(files[0].raw_message_edges.len(), 2);
     }
 }

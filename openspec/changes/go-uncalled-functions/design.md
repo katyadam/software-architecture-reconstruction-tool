@@ -32,4 +32,4 @@ Names in comments, strings, `_test.go` files and other packages do not count.
 
 - `go-extractor/src/extraction/uncalled_functions.rs`: names, search, dropping.
 - `models/src/ir/syntax.rs`: the field `uses`.
-- `extractor-runtime`: the Go backend calls it after the identification, before values are resolved.
+- `go-extractor/src/extraction/mod.rs`: `resolve_project_message_edges` drops the calls before it resolves values, and what is sent after it, because that step finds gRPC calls of its own.

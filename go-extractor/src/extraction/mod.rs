@@ -216,13 +216,13 @@ pub fn mark_unknown_hosts(files: &mut [TypedFileRecord]) {
     unknown_bases::mark(files);
 }
 
-/// Takes out what the functions send that no code can call. Runs after the identification.
-pub fn drop_uncalled_sends(files: &mut [TypedFileRecord]) {
-    uncalled_functions::drop_sends(files);
-}
-
+/// Also takes out all that functions send which no code can call.
 pub fn resolve_project_message_edges(files: &mut [TypedFileRecord]) {
+    let dead = uncalled_functions::dead(files);
+    uncalled_functions::drop_calls(files, &dead);
     message_edge_project::resolve_message_edges(files);
+    // The step before finds messages of its own.
+    uncalled_functions::drop_sends(files, &dead);
 }
 
 /// The Go walks use smaller frames than Java and Python: in a debug build they

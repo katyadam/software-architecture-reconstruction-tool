@@ -4,14 +4,16 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use models::MessageRole;
 use models::ir::{language::Language, project::TypedFileRecord};
-use models::{MessageRole, ParsedCallable};
 use tree_sitter::Node;
 
 use super::shared::{node_text, walk_named};
 
 /// Function -> the unexported names in it.
 type Uses = HashMap<String, HashSet<String>>;
+/// Package directory -> the names of its dead functions.
+type Dead = HashMap<PathBuf, HashSet<String>>;
 /// Key for the code that can run: what is no function, or one that others can call.
 const RUN: &str = "";
 /// Key for the names in directives. They can stand for a function of another package.
@@ -69,41 +71,57 @@ fn words(text: &str) -> impl Iterator<Item = String> {
     words.filter(|w| !w.is_empty()).map(str::to_string)
 }
 
-/// Removes what dead functions send, and their calls of other functions: the arguments of these
-/// are no values that a message or a URL can have. What they receive or register stays.
-pub(super) fn drop_sends(files: &mut [TypedFileRecord]) {
-    let dead = dead(files);
-    if dead.is_empty() {
-        return;
-    }
-    let go = || files.iter().filter(|f| f.language == Language::Go);
-    let declared = go().flat_map(|file| &file.callables);
+/// Removes the calls that dead functions make of other functions: their arguments are no values
+/// that a message or a URL can have. A dead function that a dead one calls keeps the values of
+/// what it registers.
+pub(super) fn drop_calls(files: &mut [TypedFileRecord], dead: &Dead) {
+    let go = files.iter().filter(|f| f.language == Language::Go);
+    let declared = go.flat_map(|file| &file.callables);
     let declared: HashSet<String> = declared.map(|c| c.metadata.name.clone()).collect();
-    for file in files.iter_mut().filter(|f| f.language == Language::Go) {
-        let Some(dead) = dead.get(directory(&file.file_path)) else {
-            continue;
-        };
-        let is_dead = |c: &&ParsedCallable| dead.contains(&c.metadata.name);
-        let hashes = file.callables.iter().filter(is_dead);
-        let hashes: HashSet<String> = hashes.map(|c| c.metadata.hash.clone()).collect();
-        file.raw_restcalls
-            .retain(|call| !hashes.contains(&call.function_hash));
-        file.raw_message_edges.retain(|edge| {
-            edge.role != MessageRole::Producer || !hashes.contains(&edge.function_hash)
-        });
+    for (file, names, hashes) in files_with(files, dead) {
         file.call_statements.retain(|call| {
             let (call, hash) = (&call.metadata, &call.metadata.enclosing_function_hash);
             let name = call.function_name.rsplit('.').next().unwrap_or_default();
-            // A dead function that a dead one calls keeps the values of what it registers.
             !hash.as_ref().is_some_and(|hash| hashes.contains(hash))
-                || dead.contains(name)
+                || names.contains(name)
                 || !declared.contains(name)
         });
     }
 }
 
-/// Package directory -> the names of its dead functions.
-fn dead(files: &[TypedFileRecord]) -> HashMap<PathBuf, HashSet<String>> {
+/// Removes what dead functions send. What they receive or register stays.
+pub(super) fn drop_sends(files: &mut [TypedFileRecord], dead: &Dead) {
+    for (file, _, hashes) in files_with(files, dead) {
+        file.raw_restcalls
+            .retain(|call| !hashes.contains(&call.function_hash));
+        file.raw_message_edges.retain(|edge| {
+            edge.role != MessageRole::Producer || !hashes.contains(&edge.function_hash)
+        });
+    }
+}
+
+/// The files of packages with dead functions, with the names and the hashes of these.
+fn files_with<'a>(
+    files: &'a mut [TypedFileRecord],
+    dead: &'a Dead,
+) -> impl Iterator<
+    Item = (
+        &'a mut TypedFileRecord,
+        &'a HashSet<String>,
+        HashSet<String>,
+    ),
+> {
+    let go = files.iter_mut().filter(|f| f.language == Language::Go);
+    go.filter_map(|file| {
+        let names = dead.get(directory(&file.file_path))?;
+        let functions = file.callables.iter().map(|c| &c.metadata);
+        let functions = functions.filter(|c| names.contains(&c.name));
+        let hashes = functions.map(|c| c.hash.clone()).collect();
+        Some((file, names, hashes))
+    })
+}
+
+pub(super) fn dead(files: &[TypedFileRecord]) -> Dead {
     let mut packages = BTreeMap::<&Path, Vec<&TypedFileRecord>>::new();
     let is_run = |f: &&TypedFileRecord| !f.file_path.ends_with("_test.go");
     let go = files.iter().filter(|f| f.language == Language::Go);
@@ -170,8 +188,7 @@ fn directory(file_path: &str) -> &Path {
 
 #[cfg(test)]
 mod tests {
-    use super::drop_sends;
-    use crate::extraction::{extract_syntactic, identify};
+    use crate::extraction::{extract_syntactic, identify, resolve_project_message_edges};
 
     const SEND: &str = "func send() { http.Get(\"http://beta/items\") }\n";
 
@@ -183,7 +200,7 @@ mod tests {
         });
         let mut files: Vec<_> = records.collect();
         files.iter_mut().for_each(identify);
-        drop_sends(&mut files);
+        resolve_project_message_edges(&mut files);
         files.iter().map(|f| f.raw_restcalls.len()).sum()
     }
 
@@ -248,7 +265,7 @@ mod tests {
             func Publish(ch *amqp.Channel, x string) {\n\tch.Publish(x, \"k\", false, false, nil)\n}\n";
         let mut files = vec![extract_syntactic(code, "main.go").expect("parses").into()];
         files.iter_mut().for_each(identify);
-        drop_sends(&mut files);
+        resolve_project_message_edges(&mut files);
         let roles = files[0]
             .raw_message_edges
             .iter()

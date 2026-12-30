@@ -55,7 +55,6 @@ impl IdentificationBackend for GoBackend {
     }
 
     fn resolve_project_edges(&self, files: &mut [TypedFileRecord]) {
-        go_extractor::extraction::drop_uncalled_sends(files);
         go_extractor::extraction::mark_unknown_hosts(files);
         go_extractor::extraction::resolve_project_message_edges(files);
     }
