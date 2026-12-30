@@ -26,6 +26,7 @@ Keys count in each spelling of Spring: `jwk-set-uri`, `jwkSetUri`.
 - **The library need not be in the build file** for a file of the service: it can come from a parent, a plugin or a version catalog, and nobody writes the setting for another purpose. The file of a config server for all services reaches services without security too, so there a build file of the module, or of a project module it uses, must name an `oauth2` library.
 - **Config server**: the existing `shared` files. The call belongs to the build file of the service, since the settings lie in another one.
 - **Profiles**: each file counts, as for gateway routes. Test resources do not. Quarkus keys count without a prefix and with `%prod.`.
+- **Compose**: `<<: [*a, *b]` is resolved by `serde_yaml`, once for the whole file. The first map wins, and own values win over both.
 - **PyJWT**: the name must be imported from `jwt`.
 
 ## Placement

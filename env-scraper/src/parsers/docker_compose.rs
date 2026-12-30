@@ -26,13 +26,21 @@ impl Parser for DockerComposeParser {
     fn parse(&self, content: &str, path: &Path) -> Vec<EnvEntry> {
         let path_str = path.to_string_lossy();
 
-        let doc: Value = match serde_yaml::from_str(content) {
+        let mut doc: Value = match serde_yaml::from_str(content) {
             Ok(v) => v,
             Err(e) => {
                 warn!("docker_compose: failed to parse {}: {}", path_str, e);
                 return Vec::new();
             }
         };
+
+        // `<<: *common`, for a service or its variables.
+        if let Err(e) = doc.apply_merge() {
+            warn!(
+                "docker_compose: failed to merge keys in {}: {}",
+                path_str, e
+            );
+        }
 
         let services = match doc.get("services") {
             Some(Value::Mapping(m)) => m,
@@ -234,6 +242,33 @@ services:
             .collect();
         assert_eq!(kv["KEY"], "value");
         assert_eq!(kv["OTHER"], "123");
+    }
+
+    #[test]
+    fn merged_maps() {
+        let yaml = r#"
+x-a: &a {A: a, BOTH: a}
+x-b: &b {B: b, BOTH: b, OWN: b}
+x-base: &base
+  build: ./base
+  environment: {C: c}
+services:
+  svc:
+    environment:
+      <<: [*a, *b]
+      OWN: own
+  other:
+    <<: *base
+"#;
+        let entries = parse(yaml);
+        let mut got: Vec<_> = entries
+            .iter()
+            .map(|e| format!("{}={}", e.name, e.value))
+            .collect();
+        got.sort();
+        assert_eq!(got, ["A=a", "B=b", "BOTH=a", "C=c", "OWN=own"]);
+        assert!(entries.iter().any(|e| e.name == "C" && e.is_built));
+        assert!(!parse("services: {s: {environment: {<<: x, K: v}}}").is_empty());
     }
 
     #[test]

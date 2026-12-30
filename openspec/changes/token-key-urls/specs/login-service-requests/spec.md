@@ -37,3 +37,10 @@ A setting in the file that a config server has for one service SHALL count for t
 #### Scenario: Module code
 - **WHEN** a module has `jwks = jwt.PyJWKClient(os.environ["JWKS_URL"], lifespan=3600)` and the variable is `http://beta:8080/.well-known/jwks.json`
 - **THEN** the service is linked to `beta`
+
+### Requirement: Merged maps of a compose file have values
+A service or an `environment` that merges other maps with `<<:` SHALL have their variables. Its own SHALL win, then those of the first map.
+
+#### Scenario: Common variables
+- **WHEN** a compose service has `environment: {<<: [*log, *keys]}` and `keys` has `JWKS_URL`
+- **THEN** code and settings of that service read that value of `JWKS_URL`
