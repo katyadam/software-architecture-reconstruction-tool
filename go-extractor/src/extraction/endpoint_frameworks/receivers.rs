@@ -89,7 +89,7 @@ pub(super) fn declared_origin<'a>(
     let origin = match (root.kind() == "identifier").then(|| binding(root, code))? {
         Binding::Receiver { datatype } | Binding::Parameter { datatype, .. } => datatype,
         Binding::Local { value, datatype } => datatype.or(value)?,
-        Binding::Closure { .. } | Binding::Outer => return None,
+        Binding::Item(..) | Binding::Closure { .. } | Binding::Outer => return None,
     };
     let in_name = |c: char| c.is_alphanumeric() || "*&_".contains(c);
     let after = node_text(origin, code).trim_start_matches(in_name);

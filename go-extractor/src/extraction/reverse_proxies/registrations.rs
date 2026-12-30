@@ -2,6 +2,7 @@
 
 use tree_sitter::Node;
 
+use super::tables::is_entry;
 use crate::extraction::project_types::bindings::{Binding, binding, uses};
 use crate::extraction::project_types::project::{Place, Project};
 use crate::extraction::shared::split_method_and_path;
@@ -24,8 +25,9 @@ impl<'a> Project<'a> {
     /// `callers` that registers it. `None` if it is not registered there; empty if it is, with
     /// a path that is not known.
     pub(super) fn paths(&'a self, place: Place<'a>, callers: &[Place<'a>]) -> Option<Vec<String>> {
-        let mut frames = std::iter::once(&place).chain(callers).enumerate();
-        frames.find_map(|(at, frame)| self.registered(*frame, &callers[at..]))
+        let frames = std::iter::once(&place).chain(callers).enumerate();
+        let mut functions = frames.filter(|(_, frame)| !is_entry(frame));
+        functions.find_map(|(at, frame)| self.registered(*frame, &callers[at..]))
     }
 
     fn registered(&'a self, handler: Place<'a>, callers: &[Place<'a>]) -> Option<Vec<String>> {

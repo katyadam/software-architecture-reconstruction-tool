@@ -84,6 +84,7 @@ impl<'a> Project<'a> {
                     datatype: Some(datatype),
                     ..
                 } => self.named_type(value.at(datatype).text(), file),
+                Binding::Item(..) => None,
                 Binding::Local { value: known, .. } => self.type_within(value.at(known?), budget),
                 Binding::Outer => self.type_of_variable(&file.dir(), value.text(), budget),
             },
@@ -361,7 +362,7 @@ fn is_item(operand: Node, code: &str) -> bool {
             Binding::Local {
                 value: None,
                 datatype: None
-            }
+            } | Binding::Item(..)
         ),
         "selector_expression" => false,
         _ => true,

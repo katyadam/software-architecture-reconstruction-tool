@@ -7,6 +7,7 @@ use models::placeholders::OPEN;
 use statix::strings::unquote;
 use tree_sitter::Node;
 
+use super::tables::{Value, is_entry};
 use crate::extraction::project_types::bindings::{
     Binding, assigned_hosts, binding, fields, is_given_away, value as value_of,
 };
@@ -14,13 +15,17 @@ use crate::extraction::project_types::project::{Place, Project};
 use crate::extraction::project_types::types::Struct;
 use crate::extraction::shared::{apply_sprintf, is_addition, operands};
 
-pub(in crate::extraction) enum Unknown {
+pub(in crate::extraction) enum Unknown<'a> {
     /// A parameter of the outermost function: its callers know.
     Caller,
+    /// One of the entries of this table.
+    Entry(Place<'a>),
+    /// A table that a parameter of the outermost function stands for.
+    Table,
     Value,
 }
 
-type Text = Result<String, Unknown>;
+type Text<'a> = Result<String, Unknown<'a>>;
 
 /// Library functions that return the text of their first argument, as far as the host goes.
 const KEEPS_HOST: &[(&str, &str)] = &[
@@ -42,12 +47,12 @@ const ENV_PREFIX: &str = "envPrefix:\"";
 const BUDGET: usize = 24;
 
 impl<'a> Project<'a> {
-    /// `callers`: the calls that lead to the function of `value`, innermost first.
-    pub(in crate::extraction) fn text(&'a self, value: Place<'a>, callers: &[Place<'a>]) -> Text {
-        self.text_within(value, callers, BUDGET)
+    /// `callers`: the calls that lead to the function of the value `of`, innermost first.
+    pub(in crate::extraction) fn text(&'a self, of: Place<'a>, callers: &[Place<'a>]) -> Text<'a> {
+        self.text_within(of, callers, BUDGET)
     }
 
-    fn text_within(&'a self, value: Place<'a>, callers: &[Place<'a>], budget: usize) -> Text {
+    fn text_within(&'a self, value: Place<'a>, callers: &[Place<'a>], budget: usize) -> Text<'a> {
         let budget = budget.checked_sub(1).ok_or(Unknown::Value)?;
         let inner = |place: Place<'a>| self.text_within(place, callers, budget);
         let parts = || operands(value.node).into_iter().map(|node| value.at(node));
@@ -84,7 +89,7 @@ impl<'a> Project<'a> {
         Some(literal.at(host))
     }
 
-    fn text_of_call(&'a self, call: Place<'a>, callers: &[Place<'a>], budget: usize) -> Text {
+    fn text_of_call(&'a self, call: Place<'a>, callers: &[Place<'a>], budget: usize) -> Text<'a> {
         let inner = |place: Place<'a>| self.text_within(place, callers, budget);
         let callee = call.field("function").ok_or(Unknown::Value)?;
         let part = |name| callee.field(name).ok_or(Unknown::Value);
@@ -121,7 +126,7 @@ impl<'a> Project<'a> {
         Err(Unknown::Value)
     }
 
-    fn text_of_name(&'a self, name: Place<'a>, callers: &[Place<'a>], budget: usize) -> Text {
+    fn text_of_name(&'a self, name: Place<'a>, callers: &[Place<'a>], budget: usize) -> Text<'a> {
         let code = &name.file.code;
         let own = binding(name.node, code);
         let literal = match own {
@@ -141,23 +146,35 @@ impl<'a> Project<'a> {
             }
             _ => return Err(Unknown::Value),
         }
-        match own {
+        let (value, callers) = self.value_of_name(name, callers, budget)?;
+        self.text_within(value, &callers, budget)
+    }
+
+    /// The expression that gives the variable or parameter `name` its value.
+    pub(super) fn value_of_name(
+        &'a self,
+        name: Place<'a>,
+        callers: &[Place<'a>],
+        budget: usize,
+    ) -> Value<'a> {
+        match binding(name.node, &name.file.code) {
             Binding::Local { value, .. } => {
-                let value = value.ok_or(Unknown::Value)?;
-                self.text_within(name.at(value), callers, budget)
+                Ok((name.at(value.ok_or(Unknown::Value)?), callers.to_vec()))
             }
+            Binding::Item(table, is_key) => self.item(name.at(table), is_key, callers, budget),
             Binding::Parameter { index, .. } => {
-                let (call, outer) = callers.split_first().ok_or(Unknown::Caller)?;
+                let mut outer = callers.iter().skip_while(|caller| is_entry(caller));
+                let call = outer.next().ok_or(Unknown::Caller)?;
                 let argument = call.arguments().get(index).copied();
-                self.text_within(argument.ok_or(Unknown::Value)?, outer, budget)
+                Ok((argument.ok_or(Unknown::Value)?, outer.copied().collect()))
             }
             Binding::Closure { .. } | Binding::Receiver { .. } => Err(Unknown::Value),
-            Binding::Outer => self.text_of_variable(&name.file.dir(), name.text(), budget),
+            Binding::Outer => Ok((self.variable(&name.file.dir(), name.text())?, Vec::new())),
         }
     }
 
     /// A constant or variable of the package in `dir` that no code changes.
-    fn text_of_variable(&'a self, dir: &str, name: &str, budget: usize) -> Text {
+    fn variable(&'a self, dir: &str, name: &str) -> Result<Place<'a>, Unknown<'a>> {
         let is_changed = |at: usize| {
             let record = self.records[at];
             let assigned = &record.declared_types.assigned;
@@ -176,7 +193,14 @@ impl<'a> Project<'a> {
         }
         let spec = self.package_variable(dir, name).ok_or(Unknown::Value)?;
         let value = value_of(spec.node, name, &spec.file.code).ok_or(Unknown::Value)?;
-        self.text_within(spec.at(value), &[], budget)
+        Ok(spec.at(value))
+    }
+
+    /// The value of the variable that the selector `name` names in an imported package.
+    pub(super) fn imported_variable(&'a self, name: Place<'a>) -> Result<Place<'a>, Unknown<'a>> {
+        let part = |field| name.field(field).ok_or(Unknown::Value).map(Place::text);
+        let dir = self.imported_dir(part("operand")?, name.file.record);
+        self.variable(&dir.ok_or(Unknown::Value)?, part("field")?)
     }
 
     fn text_of_selector(
@@ -184,25 +208,27 @@ impl<'a> Project<'a> {
         selector: Place<'a>,
         callers: &[Place<'a>],
         budget: usize,
-    ) -> Text {
+    ) -> Text<'a> {
         let part = |name| selector.field(name).ok_or(Unknown::Value);
         let (operand, field) = (part("operand")?, part("field")?.text());
         if self.is_import(operand) {
-            let dir = self.imported_dir(operand.text(), selector.file.record);
-            return self.text_of_variable(&dir.ok_or(Unknown::Value)?, field, budget);
+            return self.text_within(self.imported_variable(selector)?, &[], budget);
         }
-        if let Some(holder) = self.type_of(operand) {
-            return self.text_of_field(&holder, field, budget);
-        }
-        match field {
+        let known = match self.type_of(operand) {
+            Some(holder) => self.text_of_field(&holder, field, budget),
             // Of a `*url.URL`.
-            "Host" => self.text_within(operand, callers, budget),
-            _ => Err(Unknown::Value),
+            None if field == "Host" => self.text_within(operand, callers, budget),
+            None => Err(Unknown::Value),
+        };
+        let of_entry = self.field_of_entry(selector, callers, budget);
+        match of_entry.and_then(|(value, callers)| self.text_within(value, &callers, budget)) {
+            Err(_) if !matches!(known, Err(Unknown::Value)) => known,
+            text => text,
         }
     }
 
     /// `known_text_of_field`, worked out once.
-    fn text_of_field(&'a self, holder: &Struct, field: &str, budget: usize) -> Text {
+    fn text_of_field(&'a self, holder: &Struct, field: &str, budget: usize) -> Text<'a> {
         let key = (holder.clone(), field.to_string());
         if let Some(known) = self.field_texts.borrow().get(&key) {
             return known.clone().ok_or(Unknown::Value);
@@ -215,7 +241,7 @@ impl<'a> Project<'a> {
     }
 
     /// The variable in the tag of the field, else the only text that code gives it.
-    fn known_text_of_field(&'a self, holder: &Struct, field: &str, budget: usize) -> Text {
+    fn known_text_of_field(&'a self, holder: &Struct, field: &str, budget: usize) -> Text<'a> {
         let declaration = self.field(holder, field).ok_or(Unknown::Value)?;
         if let Some(variable) = declaration
             .field("tag")
@@ -247,7 +273,7 @@ impl<'a> Project<'a> {
                         }
                         pending.extend(more);
                     }
-                    Err(Unknown::Value) => return Err(Unknown::Value),
+                    Err(_) => return Err(Unknown::Value),
                 }
             }
         }

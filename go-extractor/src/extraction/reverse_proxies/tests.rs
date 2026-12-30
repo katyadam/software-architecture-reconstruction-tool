@@ -355,3 +355,175 @@ fn closure_hides_a_function() {
     let main = "func newProxy(to string) http.Handler {\n\tu, _ := url.Parse(to)\n\treturn httputil.NewSingleHostReverseProxy(u)\n}\n\nfunc run() {\n\tnewProxy := func(to string) http.Handler { return stub(to) }\n\tnewProxy(\"http://a\")\n}";
     assert!(routes(&[("main.go", main)]).is_empty());
 }
+
+/// Handles `prefix` and `base` of a loop over `table`.
+fn in_loop(table: &str, head: &str, base: &str) -> String {
+    format!(
+        "for {head} := range {table} {{\nu, _ := url.Parse({base})\np := &httputil.ReverseProxy{{Rewrite: func(r *httputil.ProxyRequest) {{ r.SetURL(u) }}}}\nhttp.Handle(\"/\"+prefix+\"/\", http.StripPrefix(\"/\"+prefix, p))\n}}"
+    )
+}
+
+const TABLE: &str =
+    "map[string]string{\"a\": \"http://a\", \"b\": os.Getenv(\"B\"), \"d\": lookup()}";
+const ROUTES: [&str; 2] = ["/a/ -> http://a", "/b/ -> ${B}"];
+
+#[test]
+fn each_entry_keeps_its_prefix() {
+    let head = "prefix, base";
+    assert_eq!(body(&in_loop(TABLE, head, "base")), ROUTES);
+    let local = format!("routes := {TABLE}\n{}", in_loop("routes", head, "base"));
+    assert_eq!(body(&local), ROUTES);
+    let passed = format!(
+        "func add(routes map[string]string) {{\n{}\n}}\n\nfunc run() {{\n\tadd({TABLE})\n}}",
+        in_loop("routes", head, "base")
+    );
+    assert_eq!(routes(&[("main.go", &passed)]), ROUTES);
+    let config = format!("var Routes = {TABLE}");
+    let main = format!(
+        "func run() {{\n{}\n}}",
+        in_loop("config.Routes", head, "base")
+    );
+    let files = [("main.go", main.as_str()), ("config/c.go", &config)];
+    assert_eq!(routes(&files), ROUTES);
+}
+
+#[test]
+fn entries_that_are_structs() {
+    let code = |items: &str| {
+        let code = in_loop("routes", "_, r", "r.to").replace("prefix", "r.prefix");
+        format!(
+            "type route struct {{\n\tprefix, to string\n}}\n\nvar routes = {items}\n\nfunc run() {{\n{code}\n}}"
+        )
+    };
+    for items in [
+        "[]route{{prefix: \"a\", to: \"http://a\"}, {\"b\", \"http://b\"}}",
+        "[]*route{&route{\"a\", \"http://a\"}, {to: \"http://b\", prefix: \"b\"}}",
+        "map[int]route{1: {\"a\", \"http://a\"}, 2: {\"b\", \"http://b\"}}",
+        "[...]struct{ prefix, to string }{{\"a\", \"http://a\"}, {\"b\", \"http://b\"}}",
+    ] {
+        let want = ["/a/ -> http://a", "/b/ -> http://b"];
+        assert_eq!(routes(&[("main.go", &code(items))]), want, "{items}");
+    }
+}
+
+#[test]
+fn tables_that_are_not_known() {
+    let known = "routes := map[string]string{\"a\": \"http://a\"}\n";
+    let code = known.to_string() + &in_loop("routes", "prefix, base", "base");
+    assert_eq!(body(&code), ["/a/ -> http://a"]);
+    let changed = [
+        code.replace("u, _ :=", "if prefix == \"a\" {\ncontinue\n}\nu, _ :="),
+        code.replace(
+            "u, _ :=",
+            "if prefix != \"a\" && base != \"\" {\ncontinue\n}\nu, _ :=",
+        ),
+        code.replace("u, _ :=", "if (off[prefix]) {\ncontinue\n}\nu, _ :="),
+        code.replace(
+            "u, _ :=",
+            "switch {\ncase prefix == \"a\":\ncontinue\n}\nu, _ :=",
+        ),
+        code.replace("for ", "yaml.Unmarshal(text, &routes)\nfor "),
+        code.replace(
+            "u, _ :=",
+            "prefix := prefix\nif prefix == \"a\" {\ncontinue\n}\nu, _ :=",
+        ),
+        code.replace("for ", "routes[\"a\"] += other()\nfor "),
+        code.replace("u, _ :=", "base = other(base)\nu, _ :="),
+        code.replace("for ", "routes[\"a\"] = other()\nfor "),
+        code.replace("for ", "delete(routes, other())\nfor "),
+        code.replace("for ", "clear(routes)\nfor "),
+        code.replace("range routes", "range load()"),
+        code.replace("range routes", "range 3"),
+    ];
+    for code in changed {
+        assert!(body(&code).is_empty(), "{code}");
+    }
+    let config = [
+        (
+            "config/c.go",
+            "var Routes = map[string]string{\"a\": \"http://a\"}",
+        ),
+        ("config/d.go", "func init() {\n\tRoutes[\"a\"] = other()\n}"),
+    ];
+    let main = in_loop("config.Routes", "prefix, base", "base");
+    let main = format!("func run() {{\n{main}\n}}");
+    let found = |rest: &[_]| routes(&[&[("main.go", main.as_str())], rest].concat());
+    assert_eq!(found(&config[..1]), ["/a/ -> http://a"]);
+    assert!(found(&config).is_empty());
+    let checked = code.replace("u, _ :=", "if base == \"\" {\ncontinue\n}\nu, _ :=");
+    assert_eq!(body(&checked), ["/a/ -> http://a"]);
+}
+
+#[test]
+fn helpers_that_choose_entries() {
+    let main = "func run() {\n\tfor p, b := range map[string]string{\"/a\": \"http://a\"} {\n\t\tmount(p, b)\n\t}\n}";
+    let mount = "func mount(prefix, base string) {\n\tCHECK\n\tu, err := url.Parse(base)\n\thttp.Handle(prefix, httputil.NewSingleHostReverseProxy(u))\n}";
+    let found = |main: &str, check: &str, rest: &str| {
+        let code = format!("{main}\n\n{}\n\n{rest}", mount.replace("CHECK", check));
+        routes(&[("main.go", &code)])
+    };
+    let skip = "if prefix == \"/b\" {\n\t\treturn\n\t}";
+    for check in [
+        "",
+        "if prefix == \"\" || off {\n\t\treturn\n\t}",
+        "log(prefix)",
+    ] {
+        let log = "func log(text string) {\n\tprintln(text)\n}";
+        assert_eq!(found(main, check, log), ["/a -> http://a"], "{check}");
+    }
+    assert!(found(main, skip, "").is_empty());
+    // Through a second helper, which can also call itself.
+    let twice = main.replace("mount(", "add(");
+    let add = "func add(p, b string) {\n\tadd(p, b)\n\tmount(p, b)\n}";
+    assert_eq!(found(&twice, "", add), ["/a -> http://a"]);
+    assert!(found(&twice, skip, add).is_empty());
+    let method = main
+        .replace("run()", "(s *Server) run()")
+        .replace("mount(", "s.add(");
+    let add = "type Server struct{}\n\nfunc (s *Server) add(p, b string) {\n\tmount(p, b)\n}";
+    assert_eq!(found(&method, "", add), ["/a -> http://a"]);
+    assert!(found(&method, skip, add).is_empty());
+}
+
+#[test]
+fn large_and_nested_tables() {
+    let entries: String = (0..12)
+        .map(|i| format!("\"p{i}\": \"http://h{i}\",\n"))
+        .collect();
+    let table = format!("routes := map[string]string{{\n{entries}}}\n");
+    let one = in_loop("routes", "prefix, base", "base");
+    assert_eq!(body(&format!("{table}{one}")).len(), 12);
+    let mut nested = in_loop("routes", "prefix, base", "base + x0 + x1 + x2");
+    for at in 0..3 {
+        nested = format!("for _, x{at} := range t{at} {{\n{nested}\n}}");
+    }
+    let tables: String = (0..3)
+        .map(|at| table.replace("routes", &format!("t{at}")))
+        .collect();
+    assert!(body(&format!("{table}{tables}{nested}")).len() <= super::MAX_WAYS);
+}
+
+#[test]
+fn embedded_type_before_the_fields() {
+    let code = in_loop("routes", "_, r", "r.to").replace("prefix", "r.prefix");
+    let code = format!(
+        "type route struct {{\n\tBase\n\tprefix, to string\n}}\n\nvar routes = []route{{{{Base{{}}, \"a\", \"http://a\"}}}}\n\nfunc run() {{\n{code}\n}}"
+    );
+    assert_eq!(routes(&[("main.go", &code)]), ["/a/ -> http://a"]);
+}
+
+#[test]
+fn other_names_and_loops_do_not_count() {
+    let table = "const base = \"http://a\"\n\nvar routes = map[string]string{\"a\": base}";
+    let inner = "for k := range r.Header {\nif k == \"X\" {\ncontinue\n}\n}\nu, _ :=";
+    let code = in_loop("routes", "prefix, to", "to").replace("u, _ :=", inner);
+    let main = format!("{table}\n\nfunc run() {{\n{code}\n}}");
+    let other = "func other() {\n\tbase := map[string]string{}\n\tbase[\"x\"] = \"y\"\n}";
+    let test = "func other() {\n\troutes[\"a\"] = \"http://b\"\n}";
+    let files = [
+        ("main.go", main.as_str()),
+        ("o.go", other),
+        ("a_test.go", test),
+    ];
+    assert_eq!(routes(&files), ["/a/ -> http://a"]);
+}
