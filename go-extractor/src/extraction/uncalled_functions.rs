@@ -79,12 +79,17 @@ pub(super) fn drop_calls(files: &mut [TypedFileRecord], dead: &Dead) {
     }
     let senders = senders(files);
     for (file, names, hashes) in files_with(files, dead) {
+        let dropped = &mut file.declared_types.dropped_calls;
         file.call_statements.retain(|call| {
             let name = called(call);
             let hash = call.metadata.enclosing_function_hash.as_ref();
-            !hash.is_some_and(|hash| hashes.contains(hash))
+            let is_kept = !hash.is_some_and(|hash| hashes.contains(hash))
                 || names.contains(name)
-                || !senders.contains(name)
+                || !senders.contains(name);
+            if !is_kept {
+                dropped.insert(name.to_string());
+            }
+            is_kept
         });
     }
 }
@@ -182,7 +187,7 @@ fn dead_in(dir: &Path, files: &[&TypedFileRecord], linked: &[&str]) -> HashSet<S
         return HashSet::new();
     }
     // Without the directory, a file that is not extracted could name any of them.
-    let Ok(unread) = unread(dir, files) else {
+    let Some(unread) = unread(dir, files) else {
         return HashSet::new();
     };
     let mut pending: Vec<&str> = unread.iter().map(String::as_str).collect();
@@ -199,19 +204,19 @@ fn dead_in(dir: &Path, files: &[&TypedFileRecord], linked: &[&str]) -> HashSet<S
 }
 
 /// The words of the files of a package that are not extracted: generated, too large, or assembly.
-fn unread(dir: &Path, files: &[&TypedFileRecord]) -> std::io::Result<Vec<String>> {
-    let known = files.iter().map(|f| Path::new(&f.file_path).file_name());
-    let known: HashSet<_> = known.collect();
+/// `None` if `dir` does not hold the package, as for uploaded files.
+fn unread(dir: &Path, files: &[&TypedFileRecord]) -> Option<Vec<String>> {
+    let mut known: HashSet<_> = files.iter().map(|f| PathBuf::from(&f.file_path)).collect();
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
+    for entry in std::fs::read_dir(dir).ok()? {
+        let path = entry.ok()?.path();
         let is_code = path.extension().is_some_and(|e| e == "go" || e == "s");
         let is_test = path.to_string_lossy().ends_with("_test.go");
-        if is_code && !is_test && !known.contains(&path.file_name()) {
-            found.extend(words(&String::from_utf8_lossy(&std::fs::read(path)?)));
+        if !known.remove(&path) && is_code && !is_test {
+            found.extend(words(&String::from_utf8_lossy(&std::fs::read(path).ok()?)));
         }
     }
-    Ok(found)
+    known.is_empty().then_some(found)
 }
 
 fn directory(file_path: &str) -> &Path {

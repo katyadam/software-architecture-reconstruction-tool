@@ -82,9 +82,12 @@ fn functions_that_other_files_name() {
 #[test]
 fn a_package_that_is_not_on_disk_is_unknown() {
     let code = format!("package main\n\nimport \"net/http\"\n\n{SEND}");
-    let record = go_extractor::extraction::extract_syntactic(&code, "no/such/a.go");
-    let files = build_project_ir(vec![record.expect("parses")]).files;
-    assert_eq!(files[0].raw_restcalls.len(), 1);
+    // The tests run in a directory with `src`.
+    for path in ["no/such/a.go", "src/a.go"] {
+        let record = go_extractor::extraction::extract_syntactic(&code, path);
+        let files = build_project_ir(vec![record.expect("parses")]).files;
+        assert_eq!(files[0].raw_restcalls.len(), 1, "{path}");
+    }
 }
 
 #[test]
