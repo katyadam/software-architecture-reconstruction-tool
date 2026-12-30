@@ -133,6 +133,8 @@ pub struct Application {
 pub struct MappedInterface {
     /// Scheme and host, only for a client.
     pub host: Option<String>,
+    /// The configuration key of a MicroProfile client, empty if it names none.
+    pub config_key: Option<String>,
     pub prefix: Option<String>,
     pub methods: Vec<MappedMethod>,
     /// The `extends` clause.

@@ -1,4 +1,4 @@
-//! What the interfaces of a file say about the requests of Feign clients.
+//! What the interfaces of a file say about the requests of Feign and MicroProfile clients.
 
 use models::{
     Endpoint, RestCall,
@@ -8,11 +8,13 @@ use models::{
 use statix::strings::{join_url, normalize_whitespace};
 use tree_sitter::Node;
 
+use super::microprofile::registered;
 use crate::extraction::{
     enclosing_lookup::get_hashed_node_value,
     endpoints::annotations::{
         annotation_args, are_annotations_specifying_endpoint, expand_annotations,
-        first_string_literal, get_annotations_from_modifiers, is_named, named_arg, path_values,
+        first_string_literal, get_annotations_from_modifiers, is_named, is_subresource_locator,
+        named_arg, path_values,
     },
 };
 
@@ -22,8 +24,11 @@ pub(crate) fn mapped_interface(node: Node, code: &str) -> MappedInterface {
     let methods = children_of(node, "body").into_iter();
     let mut clauses = children(node).into_iter();
     let clause = clauses.find(|c| c.kind() == "extends_interfaces");
+    let (config_key, base_uri) = registered(&annotations).unzip();
+    let feign_host = feign_host(&annotations).map(|host| format!("\"{host}\""));
     MappedInterface {
-        host: feign_host(&annotations).map(|host| format!("\"{host}\"")),
+        host: feign_host.or(base_uri.flatten()),
+        config_key,
         prefix: interface_prefix(&annotations),
         methods: methods
             .filter(|n| n.kind() == "method_declaration")
@@ -38,7 +43,8 @@ pub(crate) fn mapped_interface(node: Node, code: &str) -> MappedInterface {
 /// a body and no mapping has none, but can replace one that has.
 fn mapped_method(method: Node, interface: Node, code: &str) -> Option<MappedMethod> {
     let annotations = annotations_of(method, code);
-    let is_mapped = are_annotations_specifying_endpoint(&annotations);
+    let is_mapped =
+        are_annotations_specifying_endpoint(&annotations) && !is_subresource_locator(&annotations);
     if !is_mapped && method.child_by_field_name("body").is_none() {
         return None;
     }

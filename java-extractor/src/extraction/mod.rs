@@ -28,8 +28,13 @@ use crate::extraction::{
     restcalls::{
         evaluation::url_sources,
         identification::{
-            client_types::project_types, feign_calls::feign_calls,
-            spring::SpringIdentificationStrategy, strategy::IdentificationStrategy,
+            client_types::project_types,
+            declared_clients::{
+                feign_calls::feign_calls,
+                unserved::{drop_endpoints, unserved},
+            },
+            spring::SpringIdentificationStrategy,
+            strategy::IdentificationStrategy,
         },
     },
     type_imports::{TypeIndex, by_type},
@@ -227,6 +232,7 @@ pub fn identify(files: &mut [TypedFileRecord]) {
         })
         .collect();
     let messages = message_edges::eventuate_tram::resolve(files, &index);
+    let unserved = unserved(&java, &index);
     for ((file, identified), messages) in files.iter_mut().zip(identified).zip(messages) {
         if let Some(edges) = messages {
             file.raw_message_edges = edges;
@@ -236,6 +242,7 @@ pub fn identify(files: &mut [TypedFileRecord]) {
             file.callables = callables;
         }
     }
+    drop_endpoints(files, &unserved);
     message_edges::rabbitmq::events::resolve(files);
 }
 

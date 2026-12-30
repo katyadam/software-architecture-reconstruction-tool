@@ -117,6 +117,7 @@ Java (no adapter; `java-extractor/src/extraction/endpoints/`):
 - Pass 2 keeps chains on endpoints without `router_variable`.
 - `@RequestMapping(method = ...)` gives one endpoint per listed method; none -> `GET`. Path arrays give one endpoint per element.
 - Methods of an `@FeignClient` interface are not endpoints.
+- Methods of an `@RegisterRestClient` interface are endpoints only if a class implements it.
 
 ### Known limits
 

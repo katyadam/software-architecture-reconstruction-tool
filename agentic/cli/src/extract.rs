@@ -40,8 +40,11 @@ pub fn extract(
     let env = ScopedEnv::scrape(project).with_deployment(project, services);
     let pulled_hosts = pulled_hosts(project, services);
     let mut config_routes = routes::collect(&paths, &scopes, &env);
+    // Only drops the names the user set: no scraped value becomes a project constant.
+    let env = env.layer_under(&mut constants.clone());
     let mut records = collect_syntactic_records(paths.clone(), false)?;
     placeholders::bind_configuration(&mut records, &scopes);
+    placeholders::bind_clients(&mut records, &scopes, (&env, constants));
     let mut project = build_project_ir_of(records, services);
     context_paths::apply_application_paths(&mut project, services);
     config_routes.extend(routes::from_code(&project.files, &env, constants));
@@ -49,8 +52,6 @@ pub fn extract(
     attribution.hosts = env.deployment().hosts.clone();
     attribution.local_ports = local_ports;
     let mut attrs = pass_attr::resolve_all(&project, constants);
-    // Only drops the names the user set: no scraped value becomes a project constant.
-    let env = env.layer_under(&mut constants.clone());
     env_lookups::bind(&mut attrs, &project, constants, &env);
     let module_consts = pass_module::resolve_all(&project, constants, &attrs);
     let (mut ir, bindings) =

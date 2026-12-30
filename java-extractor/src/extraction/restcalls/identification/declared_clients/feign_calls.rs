@@ -1,4 +1,4 @@
-//! The requests of Feign clients: a client has the mappings of its own methods and of those that
+//! The requests of Feign and MicroProfile clients: a client has the mappings of its own methods and of those that
 //! it inherits.
 
 use models::{
@@ -26,7 +26,8 @@ const MAX_LEVELS: usize = 16;
 type Written<'a> = (Type<'a>, &'a String);
 
 /// Spring Cloud OpenFeign: every mapping-annotated method of a `@FeignClient` interface is a REST
-/// call to `<url | http://name><path><mapping>`, in the file of the client.
+/// call to `<url | http://name><path><mapping>`, in the file of the client. One with
+/// `@RegisterRestClient` and a url is the same.
 /// Pass 2: the methods can be in other files.
 pub(crate) fn feign_calls(
     file: &TypedFileRecord,
@@ -36,10 +37,16 @@ pub(crate) fn feign_calls(
     let mut calls = Vec::new();
     for (path, client) in &file.declared_types.mapped_interfaces {
         let Some(host) = &client.host else { continue };
+        // The proxy of a MicroProfile client puts its own path before each method.
+        let own = client
+            .prefix
+            .as_ref()
+            .filter(|_| client.config_key.is_some());
+        let own = own.map(|prefix| ((file, path.as_str()), prefix));
         for (class, prefix, method) in methods_of((file, path), index) {
             for request in &method.requests {
                 let mut parts = vec![((file, path.as_str()), host)];
-                parts.extend(prefix);
+                parts.extend(own.or(prefix));
                 parts.push((class, &request.target_uri));
                 let mut call = with_target(request, &parts, files);
                 call.file_path = file.file_path.clone();
@@ -111,7 +118,7 @@ fn methods_of<'a>(
 }
 
 /// Only those that the project declares, also if an unrelated type has the name of another one.
-fn parents<'a>((file, path): Type<'a>, index: &TypeIndex<'a>) -> Vec<Type<'a>> {
+pub(super) fn parents<'a>((file, path): Type<'a>, index: &TypeIndex<'a>) -> Vec<Type<'a>> {
     let written = file.declared_types.supertypes.get(path);
     let parent = |name: &String| {
         if let Some(own) = own_type(&file.declared_types, name, path) {

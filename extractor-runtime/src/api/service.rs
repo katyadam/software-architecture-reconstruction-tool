@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use actix_multipart::{Field, Multipart};
 use actix_web::{HttpResponse, Responder, Result};
 use awc::body::BoxBody;
+use env_scraper::ScopedEnv;
 use futures_util::StreamExt as _;
 use log::{info, warn};
 use models::{api::ProcessFilesIdentifier, ir::evaluted::EvaluatedIR};
@@ -164,10 +165,12 @@ fn run_extraction_pipeline(collected: &[(String, String, i64)]) -> EvaluatedIR {
         .map(|(name, text, _)| (name.clone(), text.clone()))
         .collect();
     let scopes = pipeline::placeholders::scopes_in_memory(&texts);
-    pipeline::placeholders::bind_configuration(&mut file_records, &scopes);
 
     // TODO: Take external constants that are saved in db or supplied as JSON and put them here
     let external_constants = HashMap::new();
+    let deployed = (&ScopedEnv::default(), &external_constants);
+    pipeline::placeholders::bind_configuration(&mut file_records, &scopes);
+    pipeline::placeholders::bind_clients(&mut file_records, &scopes, deployed);
 
     let project_ir = pipeline::build_project_ir(file_records);
     let per_file_attrs = pass_attr::resolve_all(&project_ir, &external_constants);

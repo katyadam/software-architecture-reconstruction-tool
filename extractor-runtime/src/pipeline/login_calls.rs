@@ -7,30 +7,19 @@ use std::path::PathBuf;
 use env_scraper::ScopedEnv;
 use models::RestCall;
 use models::interaction_kind::host_of;
-use models::placeholders::{OPEN, Properties, PropertyScopes, expand_known, without_secrets};
+use models::placeholders::{OPEN, PropertyScopes, expand_known, without_secrets};
 
-/// Every such request of the project files `paths` with a known host. The `constants` that `env`
-/// does not have are the user's, and win.
+use crate::pipeline::placeholders::deployed_values;
+
+/// Every such request of the project files `paths` with a known host.
 pub fn collect(
     paths: &[PathBuf],
     scopes: &PropertyScopes,
-    (env, constants): (&ScopedEnv, &HashMap<String, String>),
+    deployed: (&ScopedEnv, &HashMap<String, String>),
 ) -> Vec<RestCall> {
     let mut calls = java_extractor::extraction::properties::login_calls(paths);
-    let user = constants.iter().filter(|(name, _)| !env.contains(name));
-    let user: Properties = user.map(|(k, v)| (k.clone(), v.clone())).collect();
     calls.retain_mut(|call| {
-        let file = call.file_path.as_str();
-        let own = scopes.scope(file).cloned().unwrap_or_default();
-        let (read, examples) = (env.lookups(file), env.stand_ins(file));
-        // One with an unknown value refers to itself, so that no default counts.
-        let open = |name: &str| format!("{OPEN}{name}}}");
-        // An example of a value counts only where the settings have no default.
-        for with_examples in [false, true] {
-            let read = read.iter();
-            let read = read.filter(|(k, _)| with_examples || !examples.contains(k.as_str()));
-            let read = read.map(|(k, v)| (k.clone(), v.clone().unwrap_or_else(|| open(k))));
-            let values = read.chain(own.clone()).chain(user.clone()).collect();
+        for values in deployed_values(&call.file_path, scopes, deployed) {
             call.target_uri = expand_known(&call.target_uri, Some(&values));
         }
         call.target_uri = without_secrets(&call.target_uri);

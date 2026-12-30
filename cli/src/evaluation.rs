@@ -25,6 +25,7 @@ pub(crate) fn evaluate_paths(
     let scopes = placeholders::scopes(&paths);
     let mut file_records = collect_syntactic_records(paths.clone(), report_progress)?;
     placeholders::bind_configuration(&mut file_records, &scopes);
+    placeholders::bind_clients(&mut file_records, &scopes, (scraped, external_constants));
     let project_ir = build_project_ir_of(file_records, services);
     let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
     let per_file_module_consts =
