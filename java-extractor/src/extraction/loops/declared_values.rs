@@ -34,7 +34,8 @@ impl<'t> Declared<'t> {
     fn all_values(&self) -> Values<'t> {
         let mut values = Values::new();
         for node in descendants(self.root) {
-            let Some(target) = assigned_target(node).or_else(|| bound_name(node)) else {
+            let target = assigned_target(node).or_else(|| bound_name(node));
+            let Some(target) = target.or_else(|| self.changed_list(node)) else {
                 continue;
             };
             let target = self.text(target).trim_start_matches("this.");
@@ -62,6 +63,16 @@ impl<'t> Declared<'t> {
         values
     }
 
+    /// `list` of `list.set(0, x)`: only that changes a list with a fixed number of elements.
+    // ponytail: a method that gets the list can change it; that needs a look at what it does.
+    fn changed_list(&self, node: Node<'t>) -> Option<Node<'t>> {
+        let arguments = named_operands(node.child_by_field_name("arguments")?);
+        // Not `text.replaceAll("a", "b")`.
+        let change = (field_text(node, "name", self.code), arguments.len());
+        let is_change = matches!(change, ("set", 2) | ("replaceAll", 1));
+        node.child_by_field_name("object").filter(|_| is_change)
+    }
+
     pub fn text(&self, node: Node) -> &'t str {
         &self.code[node.byte_range()]
     }
@@ -75,29 +86,43 @@ impl<'t> Declared<'t> {
         let around = around.take_while(|n| n.kind() != "class_body");
         let loops = around.filter(|n| n.kind() == "enhanced_for_statement");
         let known = loops.filter_map(|each| {
-            let elements = self.elements(each.child_by_field_name("value")?)?;
-            Some((field_text(each, "name", self.code), elements))
+            let (_, elements) = self.elements(each.child_by_field_name("value")?)?;
+            let elements = elements.into_iter().map(|element| self.text(element));
+            Some((field_text(each, "name", self.code), elements.collect()))
         });
         known.collect()
     }
 
-    /// The elements of `list`: an array, a call that makes a list, or a variable that only ever
-    /// holds one of them.
-    fn elements(&self, list: Node<'t>) -> Option<Vec<&'t str>> {
-        let list = match self.values(self.text(list)) {
-            Some([value]) => *value,
-            _ => list,
-        };
-        let [class, method] = ["object", "name"].map(|field| field_text(list, field, self.code));
-        let items = match (list.kind(), class.rsplit('.').next(), method) {
-            ("array_initializer", ..) => list,
-            ("array_creation_expression", ..) => list.child_by_field_name("value")?,
-            (_, Some("List" | "Set"), "of") | (_, Some("Arrays"), "asList") => {
+    /// The elements of `list`, and where they are written. It is an array, a call that makes a list, a
+    /// variable that only ever holds one of them, or a stream of it.
+    pub fn elements(&self, list: Node<'t>) -> Option<(Node<'t>, Vec<Node<'t>>)> {
+        let mut list = list;
+        if let ("stream" | "parallelStream", object) = self.method(list) {
+            let arguments = named_operands(list.child_by_field_name("arguments")?);
+            list = match (object, &arguments[..]) {
+                ("Arrays", [array]) => *array,
+                (_, []) => list.child_by_field_name("object")?,
+                _ => return None,
+            };
+        }
+        if let Some([value]) = self.values(self.text(list)) {
+            list = *value;
+        }
+        let items = match (list.kind(), self.method(list)) {
+            ("array_initializer", _) => list,
+            ("array_creation_expression", _) => list.child_by_field_name("value")?,
+            (_, ("of", "List" | "Set" | "Stream") | ("asList", "Arrays")) => {
                 list.child_by_field_name("arguments")?
             }
             _ => return None,
         };
-        let items = named_operands(items).into_iter();
-        Some(items.map(|item| self.text(item)).collect())
+        Some((list, named_operands(items)))
+    }
+
+    /// The name of the method that `call` runs and the last part of its object.
+    fn method(&self, call: Node) -> (&'t str, &'t str) {
+        let object = field_text(call, "object", self.code);
+        let object = object.rsplit('.').next().unwrap_or(object);
+        (field_text(call, "name", self.code), object)
     }
 }
