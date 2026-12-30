@@ -125,3 +125,115 @@ fn of_exchange(
         file_path,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use models::ir::project::Sited;
+
+    use crate::extraction::extract_syntactic;
+
+    /// Role, exchange, routing key and queue of each edge of a class with `fields` and a method
+    /// with `body`.
+    fn edges(fields: &str, body: &str) -> Vec<String> {
+        let code = format!("class L {{ {fields} void run(Channel ch) {{ {body} }} }}");
+        let record = extract_syntactic(&code, "L.java").expect("Java source parses");
+        let edges = record
+            .raw_message_edges
+            .iter()
+            .map(|Sited { item: e, .. }| {
+                let [x, k, q] = [&e.exchange, &e.routing_key, &e.queue]
+                    .map(|field| field.as_deref().unwrap_or("-").to_string());
+                format!("{:?} {x} {k} {q}", e.role)
+            });
+        edges.collect()
+    }
+
+    fn loop_over(list: &str) -> String {
+        format!("for (String k : {list}) {{ ch.queueBind(Q, X, k); }}")
+    }
+
+    #[test]
+    fn exchange_needs_a_known_type() {
+        for kind in [
+            "\"topic\"",
+            "BuiltinExchangeType.TOPIC",
+            "BuiltinExchangeType.TOPIC.getType()",
+        ] {
+            let found = edges("", &format!("ch.exchangeDeclare(X, {kind}, true);"));
+            assert_eq!(found, ["ExchangeDeclaration(Topic) X - -"]);
+        }
+        assert!(
+            edges(
+                "",
+                "ch.exchangeDeclare(X, kind); ch.exchangeDeclarePassive(X);"
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_binding_for_each_element_of_a_list() {
+        let want = ["Binding X \"a\" Q", "Binding X B Q"];
+        for list in [
+            "List.of(\"a\", B)",
+            "Arrays.asList(\"a\", /* b */ B)",
+            "new String[] {\"a\", B}",
+        ] {
+            assert_eq!(edges("", &loop_over(list)), want);
+            let field = format!("static final Object KEYS = {list};");
+            assert_eq!(edges(&field, &loop_over("KEYS")), want);
+        }
+        assert_eq!(
+            edges("String[] KEYS = {\"a\", B};", &loop_over("KEYS")),
+            want
+        );
+    }
+
+    #[test]
+    fn an_unknown_or_changed_list_gives_only_the_name_of_its_element() {
+        let list = "String[] KEYS = {\"a\"};";
+        for fields in [
+            "String[] KEYS;".to_string(),
+            format!("{list} void set() {{ KEYS[0] = \"b\"; }}"),
+            format!("{list} void set() {{ KEYS = load(); }}"),
+            format!("{list} void set(String[] KEYS) {{ }}"),
+        ] {
+            assert_eq!(
+                edges(&fields, &loop_over("KEYS")),
+                ["Binding X k Q"],
+                "{fields}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_loops_stay_small() {
+        let list = format!("List.of({})", vec!["\"a\""; 100].join(", "));
+        let inner = "ch.queueBind(q, x, k);";
+        let body = ["q", "x", "k"]
+            .iter()
+            .fold(inner.to_string(), |body, name| {
+                format!("for (String {name} : {list}) {{ {body} }}")
+            });
+        assert_eq!(edges("", &body).len(), 100);
+    }
+
+    #[test]
+    fn a_queue_has_the_name_it_is_declared_with() {
+        let read = "ch.basicConsume(q, true, null);";
+        for (declare, want) in [
+            ("String q = ch.queueDeclare().getQueue();", "Consumer - - "),
+            (
+                "String q; q = ch.queueDeclare(\"a\", true).getQueue();",
+                "Consumer - - \"a\"",
+            ),
+            ("String q = name();", "Consumer - - q"),
+            (
+                "String q = ch.queueDeclare().getQueue(); q = ch.queueDeclare(\"a\").getQueue();",
+                "Consumer - - q",
+            ),
+        ] {
+            assert_eq!(edges("", &format!("{declare} {read}")), [want], "{declare}");
+        }
+    }
+}
