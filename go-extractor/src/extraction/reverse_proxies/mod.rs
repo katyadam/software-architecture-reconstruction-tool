@@ -101,8 +101,7 @@ fn routes_of<'a>(creation: &Creation<'a>, project: &'a Project<'a>) -> Vec<Confi
 
 /// The last call among `callers`, else `first`.
 fn outermost<'a>(first: Place<'a>, callers: &[Place<'a>]) -> Place<'a> {
-    let mut calls = callers.iter().filter(|caller| !is_entry(caller));
-    calls.next_back().copied().unwrap_or(first)
+    *callers.iter().rfind(|c| !is_entry(c)).unwrap_or(&first)
 }
 
 fn with_paths(paths: Vec<String>) -> impl Iterator<Item = Option<String>> {

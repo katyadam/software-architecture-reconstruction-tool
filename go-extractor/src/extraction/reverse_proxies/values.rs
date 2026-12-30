@@ -47,13 +47,9 @@ const ENV_PREFIX: &str = "envPrefix:\"";
 const BUDGET: usize = 24;
 
 impl<'a> Project<'a> {
-    /// `callers`: the calls that lead to the function of `value`, innermost first.
-    pub(in crate::extraction) fn text(
-        &'a self,
-        value: Place<'a>,
-        callers: &[Place<'a>],
-    ) -> Text<'a> {
-        self.text_within(value, callers, BUDGET)
+    /// `callers`: the calls that lead to the function of the value `of`, innermost first.
+    pub(in crate::extraction) fn text(&'a self, of: Place<'a>, callers: &[Place<'a>]) -> Text<'a> {
+        self.text_within(of, callers, BUDGET)
     }
 
     fn text_within(&'a self, value: Place<'a>, callers: &[Place<'a>], budget: usize) -> Text<'a> {
@@ -200,13 +196,10 @@ impl<'a> Project<'a> {
         Ok(spec.at(value))
     }
 
-    /// The value of the variable that `selector` names in an imported package.
-    pub(super) fn imported_variable(
-        &'a self,
-        selector: Place<'a>,
-    ) -> Result<Place<'a>, Unknown<'a>> {
-        let part = |name| selector.field(name).ok_or(Unknown::Value).map(Place::text);
-        let dir = self.imported_dir(part("operand")?, selector.file.record);
+    /// The value of the variable that the selector `name` names in an imported package.
+    pub(super) fn imported_variable(&'a self, name: Place<'a>) -> Result<Place<'a>, Unknown<'a>> {
+        let part = |field| name.field(field).ok_or(Unknown::Value).map(Place::text);
+        let dir = self.imported_dir(part("operand")?, name.file.record);
         self.variable(&dir.ok_or(Unknown::Value)?, part("field")?)
     }
 

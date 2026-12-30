@@ -32,16 +32,18 @@ impl<'a> Project<'a> {
         let (literal, inside) = self.literal(table, callers, budget)?;
         let body = literal.field("body").unwrap_or(literal);
         let is_chosen = |caller: &&Place| caller.node.parent() == Some(body.node);
+        let is_own = |bound| matches!(bound, Binding::Item(list, _) if list == table.node);
+        let around = table.node.parent().and_then(|clause| clause.parent());
+        let scope = table.at(around.unwrap_or(table.node));
         let entry = match callers.iter().find(is_chosen) {
             Some(entry) => entry,
-            None if chooses_entries(table) => return Err(Unknown::Value),
+            None if self.chooses(scope, &is_own, &mut vec![]) => return Err(Unknown::Value),
             None => return Err(Unknown::Entry(body)),
         };
         let part = entry.field(if is_key { "key" } else { "value" });
         let part = part.or((!is_key).then_some(*entry));
         let value = part.and_then(|part| first_operand(part.node));
-        let value = value.ok_or(Unknown::Value)?;
-        Ok((entry.at(value), inside))
+        Ok((entry.at(value.ok_or(Unknown::Value)?), inside))
     }
 
     /// The list, map or struct literal that `value` stands for.
@@ -60,7 +62,8 @@ impl<'a> Project<'a> {
             }
             _ => return Err(Unknown::Value),
         };
-        let is_set = self.is_set(value, value) || self.is_set(next, value);
+        let name = value.field("field").unwrap_or(value).text();
+        let is_set = self.is_set(value, value.text()) || self.is_set(next, name);
         if is_set || is_given_away(value.node, &value.file.code) {
             return Err(Unknown::Value);
         }
@@ -76,11 +79,11 @@ impl<'a> Project<'a> {
     ) -> Value<'a> {
         let part = |name| selector.field(name).ok_or(Unknown::Value);
         let (entry, inside) = self.literal(part("operand")?, callers, budget)?;
-        let field = part("field")?.text();
         let function = enclosing_declaration(selector.node).unwrap_or(selector.node);
         let is_changed = !assigned_in(function, selector.text(), &selector.file.code).is_empty();
-        let value = self.field_in(entry, field).filter(|_| !is_changed);
-        Ok((value.ok_or(Unknown::Value)?, inside))
+        let value = self.field_in(entry, part("field")?.text());
+        let value = value.filter(|_| !is_changed).ok_or(Unknown::Value)?;
+        Ok((value, inside))
     }
 
     /// The value of `field` in `entry`, a struct literal in a table, also without field names.
@@ -111,38 +114,55 @@ impl<'a> Project<'a> {
         Some(entry.at(first_operand(*elements.get(at)?)?))
     }
 
-    /// Whether the package around `user` sets items of `table`: `routes["a"] = b`.
-    fn is_set(&self, user: Place<'a>, table: Place<'a>) -> bool {
-        let start = format!("{}[", table.field("field").unwrap_or(table).text());
+    /// Whether the package around `user` sets or deletes items of `table`: `routes["a"] = b`.
+    fn is_set(&self, user: Place<'a>, table: &str) -> bool {
+        let starts = ["{}[", "delete({},", "clear({})"].map(|start| start.replace("{}", table));
         let dir = user.file.dir();
         let files = self.files_in(&dir).iter().filter_map(|at| self.source(*at));
         let mut files = files.filter(|file| !file.record.file_path.ends_with("_test.go"));
-        let sets = |line: &str| line.trim_start().starts_with(&start) && line.contains("= ");
+        let sets = |line: &str| {
+            let start = starts.iter().position(|s| line.trim_start().starts_with(s));
+            start.is_some_and(|at| at > 0 || line.contains("= "))
+        };
         files.any(|file| file.code.lines().any(sets))
     }
-}
 
-/// Whether a condition in the loop over `table`, no check for `nil` or `""`, tells entries apart.
-fn chooses_entries<'a>(table: Place<'a>) -> bool {
-    let code = table.file.code.as_str();
-    let mut found = false;
-    let body = table.node.parent().and_then(|clause| clause.next_sibling());
-    walk_named(body.unwrap_or(table.node), &mut |node| {
-        // `r := r`; broken code can have copies in a circle.
-        let copied = |name: &Node<'a>| match binding(*name, code) {
-            Binding::Local { value, .. } => value,
-            _ => None,
-        };
-        let is_own = |name| matches!(binding(name, code), Binding::Item(t, _) if t == table.node);
-        let mut names = std::iter::successors(Some(node), copied).take(8);
-        if node.kind() == "identifier" && names.any(is_own) {
+    /// Whether a condition in `scope`, or in a function that gets the variables `is_own` from
+    /// there, tells entries apart. A check for `nil` or `""` does not. `seen`: parameters.
+    fn chooses(
+        &'a self,
+        scope: Place<'a>,
+        is_own: &dyn Fn(Binding<'a>) -> bool,
+        seen: &mut Vec<(Node<'a>, usize)>,
+    ) -> bool {
+        let code = scope.file.code.as_str();
+        let mut found = false;
+        walk_named(scope.node, &mut |node| {
+            // `r := r`; broken code can have copies in a circle.
+            let copied = |name: &Node<'a>| match binding(*name, code) {
+                Binding::Local { value, .. } => value,
+                _ => None,
+            };
+            let mut names = std::iter::successors(Some(node), copied).take(8);
+            if found || node.kind() != "identifier" || !names.any(|n| is_own(binding(n, code))) {
+                return;
+            }
             let right = |n: &Node| n.child_by_field_name("right").map(|r| node_text(r, code));
             let is_check = |n: &Node| matches!(right(n), Some("nil" | "\"\""));
-            let kinds = ["_expression", "expression_list"];
-            let is_part = |n: &Node| kinds.iter().any(|k| n.kind().ends_with(k)) && !is_check(n);
-            let around = std::iter::successors(node.parent(), Node::parent).find(|n| !is_part(n));
-            found |= around.is_some_and(|n| CHOICES.iter().any(|k| n.kind().ends_with(k)));
-        }
-    });
-    found
+            let is_choice = |n: &Node| CHOICES.iter().any(|k| n.kind().ends_with(k));
+            let ends = |n: &Node| is_choice(n) || is_check(n) || !n.kind().contains("expression");
+            let user = std::iter::successors(node.parent(), Node::parent).find(|n| ends(n));
+            let mut passed_on = |list: Node<'a>| {
+                let mut arguments = operands(list).into_iter();
+                let at = arguments.position(|a| a.end_byte() > node.start_byte())?;
+                let function = self.called(scope.at(list.parent()?))?;
+                let parameter = (function.node, at);
+                (!seen.contains(&parameter)).then(|| seen.push(parameter))?;
+                let is_own = |b| matches!(b, Binding::Parameter { index, .. } if index == at);
+                Some(self.chooses(function, &is_own, seen))
+            };
+            found = user.is_some_and(|n| is_choice(&n) || passed_on(n) == Some(true));
+        });
+        found
+    }
 }

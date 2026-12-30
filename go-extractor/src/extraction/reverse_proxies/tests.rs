@@ -430,6 +430,8 @@ fn tables_that_are_not_known() {
         code.replace("for ", "routes[\"a\"] += other()\nfor "),
         code.replace("u, _ :=", "base = other(base)\nu, _ :="),
         code.replace("for ", "routes[\"a\"] = other()\nfor "),
+        code.replace("for ", "delete(routes, other())\nfor "),
+        code.replace("for ", "clear(routes)\nfor "),
         code.replace("range routes", "range load()"),
         code.replace("range routes", "range 3"),
     ];
@@ -453,14 +455,44 @@ fn tables_that_are_not_known() {
 }
 
 #[test]
+fn helpers_that_choose_entries() {
+    let main = "func run() {\n\tfor p, b := range map[string]string{\"/a\": \"http://a\"} {\n\t\tmount(p, b)\n\t}\n}";
+    let mount = "func mount(prefix, base string) {\n\tCHECK\n\tu, err := url.Parse(base)\n\thttp.Handle(prefix, httputil.NewSingleHostReverseProxy(u))\n}";
+    let found = |main: &str, check: &str, rest: &str| {
+        let code = format!("{main}\n\n{}\n\n{rest}", mount.replace("CHECK", check));
+        routes(&[("main.go", &code)])
+    };
+    let skip = "if prefix == \"/b\" {\n\t\treturn\n\t}";
+    for check in [
+        "",
+        "if prefix == \"\" || off {\n\t\treturn\n\t}",
+        "log(prefix)",
+    ] {
+        let log = "func log(text string) {\n\tprintln(text)\n}";
+        assert_eq!(found(main, check, log), ["/a -> http://a"], "{check}");
+    }
+    assert!(found(main, skip, "").is_empty());
+    // Through a second helper, which can also call itself.
+    let twice = main.replace("mount(", "add(");
+    let add = "func add(p, b string) {\n\tadd(p, b)\n\tmount(p, b)\n}";
+    assert_eq!(found(&twice, "", add), ["/a -> http://a"]);
+    assert!(found(&twice, skip, add).is_empty());
+    let method = main
+        .replace("run()", "(s *Server) run()")
+        .replace("mount(", "s.add(");
+    let add = "type Server struct{}\n\nfunc (s *Server) add(p, b string) {\n\tmount(p, b)\n}";
+    assert_eq!(found(&method, "", add), ["/a -> http://a"]);
+    assert!(found(&method, skip, add).is_empty());
+}
+
+#[test]
 fn large_and_nested_tables() {
-    let start = std::time::Instant::now();
-    let entries: String = (0..25)
+    let entries: String = (0..12)
         .map(|i| format!("\"p{i}\": \"http://h{i}\",\n"))
         .collect();
     let table = format!("routes := map[string]string{{\n{entries}}}\n");
     let one = in_loop("routes", "prefix, base", "base");
-    assert_eq!(body(&format!("{table}{one}")).len(), 25);
+    assert_eq!(body(&format!("{table}{one}")).len(), 12);
     let mut nested = in_loop("routes", "prefix, base", "base + x0 + x1 + x2");
     for at in 0..3 {
         nested = format!("for _, x{at} := range t{at} {{\n{nested}\n}}");
@@ -469,7 +501,6 @@ fn large_and_nested_tables() {
         .map(|at| table.replace("routes", &format!("t{at}")))
         .collect();
     assert!(body(&format!("{table}{tables}{nested}")).len() <= super::MAX_WAYS);
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 #[test]

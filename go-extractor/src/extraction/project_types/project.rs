@@ -282,6 +282,21 @@ impl<'a> Project<'a> {
         })
     }
 
+    /// The declaration of the project function or method that `call` runs.
+    pub(in crate::extraction) fn called(&'a self, call: Place<'a>) -> Option<Place<'a>> {
+        let callee = call.field("function")?;
+        self.function(callee).or_else(|| {
+            let name = callee.field("field")?.text();
+            let (at, _) = self.method(&self.type_of(callee.field("operand")?)?, name)?;
+            let file = self.source(at)?;
+            let mut nodes = operands(file.tree.root_node()).into_iter();
+            nodes.find_map(|node| {
+                let own = Place { node, file };
+                (own.field("name")?.text() == name && self.is_call_of(call, own)).then_some(own)
+            })
+        })
+    }
+
     /// The method `name` of `holder`, and the index of its file.
     pub(in crate::extraction) fn method(
         &self,
