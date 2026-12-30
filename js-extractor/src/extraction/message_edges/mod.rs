@@ -21,17 +21,19 @@ mod tests {
     use models::MessageRole;
     use tree_sitter::Parser;
 
-    fn parse(code: &str) -> tree_sitter::Tree {
+    fn parse(code: &str, file_name: &str) -> tree_sitter::Tree {
         let mut parser = Parser::new();
-        parser
-            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
-            .unwrap();
+        if file_name.ends_with(".ts") || file_name.ends_with(".tsx") {
+            parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()).unwrap();
+        } else {
+            parser.set_language(&tree_sitter_javascript::LANGUAGE.into()).unwrap();
+        }
         parser.parse(code, None).unwrap()
     }
 
-    fn extract(code: &str) -> Vec<MessageEdge> {
-        let tree = parse(code);
-        MessageEdgesExtractor.extract(code, &tree, "test.ts")
+    fn extract(code: &str, file_name: &str) -> Vec<MessageEdge> {
+        let tree = parse(code, file_name);
+        MessageEdgesExtractor.extract(code, &tree, file_name)
     }
 
     #[test]
@@ -49,7 +51,7 @@ export class OrderController {
     async handleOrderPlaced(orderData) {}
 }
 "#;
-        let edges = extract(code);
+        let edges = extract(code, "test.ts");
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].role, MessageRole::Consumer);
         assert_eq!(edges[0].exchange.as_deref(), Some("shop.topic"));
@@ -71,7 +73,7 @@ class IntermediaryService {
     }
 }
 "#;
-        let edges = extract(code);
+        let edges = extract(code, "test.js");
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].role, MessageRole::Producer);
         assert_eq!(edges[0].exchange.as_deref(), Some("shop.topic"));
