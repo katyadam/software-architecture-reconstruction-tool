@@ -10,6 +10,7 @@ use models::{
     ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord},
 };
 
+mod ambiguous_names;
 pub(super) mod callers;
 mod definitions;
 mod grpc_packages;
@@ -23,6 +24,7 @@ mod topic_parameters;
 mod values;
 mod wrapped_literals;
 
+use ambiguous_names::is_ambiguous;
 use grpc_stubs::{GeneratedCalls, RESOLVED};
 
 use super::{shared::package_path, source_form::source_call, without_arguments};
@@ -80,7 +82,7 @@ fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
                     &known_values,
                 );
                 if (edge.role != MessageRole::Producer && callable.metadata.name.starts_with("New"))
-                    || has_ambiguous_method_name(callable, snapshots)
+                    || is_ambiguous(&declared, callable, source, snapshots)
                 {
                     return declared;
                 }
@@ -153,17 +155,6 @@ fn snapshots(
             ..FileSnapshot::new(file, remote.get(&at))
         })
         .collect()
-}
-
-/// Returns true when multiple method implementations share a name across the project.
-fn has_ambiguous_method_name(callable: &ParsedCallable, files: &[FileSnapshot]) -> bool {
-    matches!(callable.metadata.namespace, models::Namespace::Class(_))
-        && files
-            .iter()
-            .flat_map(|file| &file.callables)
-            .filter(|candidate| candidate.metadata.name == callable.metadata.name)
-            .count()
-            > 1
 }
 
 pub(super) struct FileSnapshot {

@@ -91,7 +91,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     } = extract_elements(code, &tree, file_name)?;
 
     let mut declared_types = file_types(tree.root_node(), code);
-    declared_types.sent = message_edges::rabbitmq_payloads::sent(&tree, code);
+    declared_types.sent = message_edges::rabbitmq::payloads::sent(&tree, code);
     let mut route_facts = route_facts(&tree, code, &imports, &declared_types);
     qualify_own_constants(&mut endpoints, &mut route_facts, &declared_types);
 
@@ -236,7 +236,7 @@ pub fn identify(files: &mut [TypedFileRecord]) {
             file.callables = callables;
         }
     }
-    message_edges::rabbitmq_events::resolve(files);
+    message_edges::rabbitmq::events::resolve(files);
 }
 
 fn identify_in(file: &TypedFileRecord, index: &TypeIndex) -> Vec<Sited<RestCall>> {

@@ -5,8 +5,6 @@ pub(crate) mod grpc_names;
 pub mod kafka;
 mod kafka_records;
 pub mod rabbitmq;
-pub(crate) mod rabbitmq_events;
-pub(crate) mod rabbitmq_payloads;
 pub mod stream_bindings;
 mod stream_functions;
 mod variable_types;
@@ -33,6 +31,7 @@ pub(crate) fn identify(
     let unplaced = |edges: Vec<MessageEdge>| edges.into_iter().map(Sited::from);
     let rabbitmq = RabbitMqIdentificationStrategy::new();
     let mut edges = rabbitmq.identify_from_calls(calls, file_name);
+    rabbitmq::topology::complete(&mut edges, calls, tree, code, file_name);
     edges.extend(unplaced(
         rabbitmq.identify_from_annotations(code, tree, file_name),
     ));

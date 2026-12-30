@@ -4,10 +4,11 @@ use models::{
     CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge, MessageRole,
     ParsedCallStatement, ir::project::Sited,
 };
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
 
-use super::clean_java_value;
+use super::listener_queues::{annotations_from_modifiers, extract_rabbit_listener_queues};
 use crate::extraction::enclosing_lookup::get_hashed_node_value;
+use crate::extraction::message_edges::clean_java_value;
 
 const RABBIT_LISTENER_QUERY: &str = r#"
 (method_declaration
@@ -44,10 +45,6 @@ const METHOD_BASIC_PUBLISH: &str = "basicPublish";
 const METHOD_BASIC_CONSUME: &str = "basicConsume";
 const METHOD_SEND_MESSAGE: &str = "sendMessage";
 const METHOD_QUEUE: &str = "Queue";
-const JAVA_ANNOTATION_NODE: &str = "annotation";
-const JAVA_MARKER_ANNOTATION_NODE: &str = "marker_annotation";
-const RABBIT_QUEUE_KEY: &str = "queues";
-const RABBIT_VALUE_KEY: &str = "value";
 const MESSAGE_HANDLER_PREFIX: &str = "MessageHandler<";
 const DESTINATION_SEPARATOR: &str = ":";
 
@@ -356,7 +353,7 @@ fn message_handler_query() -> &'static Query {
     })
 }
 
-fn edge(
+pub(super) fn edge(
     role: MessageRole,
     destination_kind: MessageDestinationKind,
     destination: String,
@@ -373,7 +370,7 @@ fn edge(
         destination_kind,
         destination,
         exchange,
-        routing_key,
+        routing_key: routing_key.filter(|key| !key.is_empty()),
         queue,
         topic: None,
         handler,
@@ -385,59 +382,13 @@ fn edge(
     }
 }
 
-fn method_name(function_name: &str) -> String {
+pub(super) fn method_name(function_name: &str) -> String {
     let without_args = function_name.split('(').next().unwrap_or(function_name);
     without_args
         .rsplit('.')
         .next()
         .unwrap_or(without_args)
         .to_string()
-}
-
-fn annotations_from_modifiers(modifiers_node: Node, code: &str) -> Vec<String> {
-    let mut annotations = Vec::new();
-    let mut cursor = modifiers_node.walk();
-    for child in modifiers_node.children(&mut cursor) {
-        if child.kind() == JAVA_ANNOTATION_NODE || child.kind() == JAVA_MARKER_ANNOTATION_NODE {
-            annotations.push(code[child.start_byte()..child.end_byte()].to_string());
-        }
-    }
-    annotations
-}
-
-fn extract_rabbit_listener_queues(annotation: &str) -> Vec<String> {
-    let Some(start) = annotation.find('(') else {
-        return Vec::new();
-    };
-    let Some(end) = annotation.rfind(')') else {
-        return Vec::new();
-    };
-    let inside = annotation[start + 1..end].trim();
-    if inside.is_empty() {
-        return Vec::new();
-    }
-
-    let value = if let Some((name, value)) = inside.split_once('=') {
-        let name = name.trim();
-        if name != RABBIT_QUEUE_KEY && name != RABBIT_VALUE_KEY {
-            return Vec::new();
-        }
-        value.trim()
-    } else {
-        inside
-    };
-
-    split_annotation_values(value)
-        .into_iter()
-        .map(|v| clean_java_value(&v))
-        .filter(|v| !v.is_empty())
-        .collect()
-}
-
-fn split_annotation_values(value: &str) -> Vec<String> {
-    let value = value.trim();
-    let value = statix::strings::strip_outer_delimiters(value, '{', '}');
-    statix::strings::split_at_top_level(value, &[','], &[('(', ')'), ('{', '}')])
 }
 
 fn extract_message_handler_contract(interface_text: &str) -> Option<String> {
