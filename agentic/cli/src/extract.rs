@@ -13,7 +13,7 @@ use extractor_runtime::pipeline::pass3::{
 };
 use extractor_runtime::pipeline::{
     build_project_ir_of, collect_files, collect_syntactic_records, context_paths, local_ports,
-    placeholders, routes,
+    login_calls, placeholders, routes,
 };
 use models::RestCall;
 use models::configuration::{Attribution, ServiceDescription};
@@ -40,7 +40,7 @@ pub fn extract(
     let env = ScopedEnv::scrape(project).with_deployment(project, services);
     let pulled_hosts = pulled_hosts(project, services);
     let mut config_routes = routes::collect(&paths, &scopes, &env);
-    let mut records = collect_syntactic_records(paths, false)?;
+    let mut records = collect_syntactic_records(paths.clone(), false)?;
     placeholders::bind_configuration(&mut records, &scopes);
     let mut project = build_project_ir_of(records, services);
     context_paths::apply_application_paths(&mut project, services);
@@ -57,6 +57,8 @@ pub fn extract(
         evaluate_with_bindings(&project, constants, &attrs, &module_consts, Some(services));
     placeholders::resolve_message_edges(&mut ir, &scopes);
     context_paths::apply_context_paths(&mut ir, &scopes);
+    let login_calls = login_calls::collect(&paths, &scopes, (&env, constants));
+    ir.restcalls.extend(login_calls);
     ir.config_routes = config_routes;
     ir.pulled_hosts = pulled_hosts;
     let bindings = by_point(&ir.restcalls, bindings);

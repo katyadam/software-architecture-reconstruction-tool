@@ -65,6 +65,16 @@ fn opens_request(call: &CallStatement, file: &TypedFileRecord) -> bool {
 }
 
 fn rest_call(call: &CallStatement, file: &TypedFileRecord) -> Option<RestCall> {
+    let url = url_at(&call.arguments, 0)?;
+    request(call, file, (http_method(&call.arguments), url))
+}
+
+/// The request to `url` that `call` stands for, also in module-level code.
+pub(super) fn request(
+    call: &CallStatement,
+    file: &TypedFileRecord,
+    (http_method, url): (HttpMethod, &str),
+) -> Option<RestCall> {
     let enclosing = call.enclosing_function_name.clone();
     let (function_name, function_hash) = enclosing
         .zip(call.enclosing_function_hash.clone())
@@ -76,8 +86,8 @@ fn rest_call(call: &CallStatement, file: &TypedFileRecord) -> Option<RestCall> {
         function_name,
         function_hash,
         call_arguments: call.arguments.clone(),
-        http_method: http_method(&call.arguments),
-        target_uri: target_uri(url_at(&call.arguments, 0)?)?,
+        http_method,
+        target_uri: target_uri(url)?,
         file_path: file.file_path.clone(),
         source_span: call.source_span.clone(),
         uri_parts: vec![],
