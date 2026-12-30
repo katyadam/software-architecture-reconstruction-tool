@@ -1,4 +1,4 @@
-//! The requests of Feign clients: a client has the mappings of its own methods and of those that
+//! The requests of Feign and MicroProfile clients: a client has the mappings of its own methods and of those that
 //! it inherits.
 
 use models::{
@@ -26,7 +26,8 @@ const MAX_LEVELS: usize = 16;
 type Written<'a> = (Type<'a>, &'a String);
 
 /// Spring Cloud OpenFeign: every mapping-annotated method of a `@FeignClient` interface is a REST
-/// call to `<url | http://name><path><mapping>`, in the file of the client.
+/// call to `<url | http://name><path><mapping>`, in the file of the client. One with
+/// `@RegisterRestClient` and a url is the same.
 /// Pass 2: the methods can be in other files.
 pub(crate) fn feign_calls(
     file: &TypedFileRecord,
@@ -111,7 +112,7 @@ fn methods_of<'a>(
 }
 
 /// Only those that the project declares, also if an unrelated type has the name of another one.
-fn parents<'a>((file, path): Type<'a>, index: &TypeIndex<'a>) -> Vec<Type<'a>> {
+pub(super) fn parents<'a>((file, path): Type<'a>, index: &TypeIndex<'a>) -> Vec<Type<'a>> {
     let written = file.declared_types.supertypes.get(path);
     let parent = |name: &String| {
         if let Some(own) = own_type(&file.declared_types, name, path) {

@@ -67,8 +67,13 @@ impl<'a> Finder<'a, '_> {
     }
 
     fn run_parents(&self, class: Class<'a>, made: &mut Made, left: usize) {
+        let is_interface =
+            |(file, path): &Class| file.declared_types.mapped_interfaces.contains_key(*path);
+        // An interface has no constructor, and there can be many ways up through others.
         for parent in self.objects.parents(class) {
-            self.run(parent, Some(&Arguments::default()), made, left);
+            if !is_interface(&parent) {
+                self.run(parent, Some(&Arguments::default()), made, left);
+            }
         }
     }
 

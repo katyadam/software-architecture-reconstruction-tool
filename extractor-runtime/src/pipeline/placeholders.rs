@@ -5,9 +5,10 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use env_scraper::ScopedEnv;
 use models::ir::evaluted::EvaluatedIR;
 use models::ir::syntax::FileRecord;
-use models::placeholders::{OPEN, PropertyScopes, expand_known};
+use models::placeholders::{OPEN, Properties, PropertyScopes, expand_known};
 use models::{DestinationField, MessageEdge, UnresolvedField};
 
 /// Scopes for the project files `paths`, read from disk.
@@ -33,6 +34,41 @@ pub fn bind_configuration(records: &mut [FileRecord], scopes: &PropertyScopes) {
     java_extractor::extraction::spring_values::bind(records, scopes);
     java_extractor::extraction::endpoints::spring_data_rest::bind(records, scopes);
     java_extractor::extraction::message_edges::stream_bindings::bind(records, scopes);
+}
+
+/// Gives declared HTTP clients the urls that the configuration of their module and `deployed`, see
+/// [`deployed_values`], set.
+pub fn bind_clients(
+    records: &mut [FileRecord],
+    scopes: &PropertyScopes,
+    deployed: (&ScopedEnv, &HashMap<String, String>),
+) {
+    let values_of = |file: &str| deployed_values(file, scopes, deployed).to_vec();
+    java_extractor::extraction::restcalls::identification::declared_clients::microprofile::bind(
+        records, &values_of,
+    );
+}
+
+/// What a setting in the module of `file` can refer to: its other settings and the environment.
+/// An example of a value is only in the second ones, as it counts only where the settings have no
+/// default. The `constants` that `env` does not have are the user's, and win.
+pub(super) fn deployed_values(
+    file: &str,
+    scopes: &PropertyScopes,
+    (env, constants): (&ScopedEnv, &HashMap<String, String>),
+) -> [Properties; 2] {
+    let user = constants.iter().filter(|(name, _)| !env.contains(name));
+    let user: Properties = user.map(|(k, v)| (k.clone(), v.clone())).collect();
+    let own = scopes.scope(file).cloned().unwrap_or_default();
+    let (read, examples) = (env.lookups(file), env.stand_ins(file));
+    // One with an unknown value refers to itself, so that no default counts.
+    let open = |name: &str| format!("{OPEN}{name}}}");
+    [false, true].map(|with_examples| {
+        let read = read.iter();
+        let read = read.filter(|(k, _)| with_examples || !examples.contains(k.as_str()));
+        let read = read.map(|(k, v)| (k.clone(), v.clone().unwrap_or_else(|| open(k))));
+        read.chain(own.clone()).chain(user.clone()).collect()
+    })
 }
 
 /// Rewrites every message edge's destination fields in its file's scope.

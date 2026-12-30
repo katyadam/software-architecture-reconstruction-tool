@@ -36,6 +36,7 @@ mod java_url_operands;
 mod java_url_variable;
 mod java_value_settings;
 mod literal_destinations;
+mod microprofile_clients;
 mod module_attributes;
 mod module_resolution;
 mod pass3_evaluation;
