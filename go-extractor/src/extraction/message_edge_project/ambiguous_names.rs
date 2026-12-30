@@ -9,7 +9,7 @@ use crate::extraction::shared::package_path;
 
 /// Can a call of `callable`, a method of `source` with `edges`, mean another method of the name? If
 /// the callers give the exchange or key of a RabbitMQ message or binding, only the methods that
-/// their packages see count: each service can have its own `publish`.
+/// their packages see, also through others, count: each service can have its own `publish`.
 pub(super) fn is_ambiguous(
     edges: &[MessageEdge],
     callable: &ParsedCallable,
@@ -23,10 +23,8 @@ pub(super) fn is_ambiguous(
         let (own, other) = (&callable.metadata, &other.metadata);
         other.name == own.name && (file.file_path != source.file_path || other.hash != own.hash)
     };
-    let others = files
-        .iter()
-        .filter(|f| f.callables.iter().any(|c| is_other(f, c)));
-    let others: Vec<_> = others.collect();
+    let has_other = |file: &&FileSnapshot| file.callables.iter().any(|c| is_other(file, c));
+    let mut others = files.iter().filter(has_other).peekable();
     let is_parameter = |field: &Option<String>| {
         let mut parameters = callable.metadata.parameters.iter();
         parameters.any(|p| field.as_ref() == Some(&p.name))
@@ -35,16 +33,25 @@ pub(super) fn is_ambiguous(
         edge.protocol == CommunicationProtocol::RabbitMq
             && (is_parameter(&edge.exchange) || is_parameter(&edge.routing_key))
     });
-    if !is_passed || others.is_empty() {
-        return !others.is_empty();
+    if !is_passed || others.peek().is_none() {
+        return others.peek().is_some();
     }
+    // A value can have the type of a package that the caller imports only through others.
     let callers = files.iter().filter(|file| package_matches(file, source));
-    let packages: HashSet<_> = callers.map(|file| package_path(&file.file_path)).collect();
-    // The type of a field can come from the imports of another file of the package.
-    let mut peers = files
-        .iter()
-        .filter(|f| packages.contains(&package_path(&f.file_path)));
-    peers.any(|peer| others.iter().any(|other| package_matches(peer, other)))
+    let mut open: Vec<_> = callers.map(|file| package_path(&file.file_path)).collect();
+    let mut seen = HashSet::new();
+    while let Some(package) = open.pop() {
+        if seen.insert(package.clone()) {
+            for file in files
+                .iter()
+                .filter(|f| package_path(&f.file_path) == package)
+            {
+                let imported = file.imported.iter();
+                open.extend(imported.map(|dir| dir.to_string_lossy().into_owned()));
+            }
+        }
+    }
+    others.any(|other| seen.contains(&package_path(&other.file_path)))
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use models::source_code::SourceSpan;
 use tree_sitter::{Node, Tree};
 
 use crate::extraction::{
-    fields::{assigned_target, bound_name, descendants, field_text},
+    fields::{assigned_target, bound_name, descendants, field_text, has_annotation},
     message_edges::eventuate_tram::named_children,
 };
 
@@ -39,9 +39,13 @@ impl<'t> Declared<'t> {
             };
             let target = self.text(target).trim_start_matches("this.");
             let name = target.split('[').next().unwrap_or(target);
-            let parent = node.parent().map_or("", |parent| parent.kind());
+            // An annotation or, for `String... keys`, a caller gives the value.
+            let is_given = |parent: Node| {
+                parent.kind() == "spread_parameter" || has_annotation(parent, self.code, |_| true)
+            };
+            let is_given = node.parent().is_some_and(is_given);
             let value = match node.kind() {
-                "variable_declarator" if parent != "spread_parameter" => "value",
+                "variable_declarator" if !is_given => "value",
                 "assignment_expression" if field_text(node, "operator", self.code) == "=" => {
                     "right"
                 }

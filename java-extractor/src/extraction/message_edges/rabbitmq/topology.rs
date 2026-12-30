@@ -167,6 +167,8 @@ mod tests {
             format!("{list} void set() {{ KEYS[0] = \"b\"; }}"),
             format!("{list} void set() {{ KEYS = load(); }}"),
             format!("{list} void set(String[] KEYS) {{ }}"),
+            format!("{list} void set(String... KEYS) {{ }}"),
+            format!("{list} class M {{ @Value(\"x\") String[] KEYS; }}"),
         ] {
             assert_eq!(
                 edges(&fields, &loop_over("KEYS")),
