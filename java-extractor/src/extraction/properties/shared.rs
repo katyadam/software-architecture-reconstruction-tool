@@ -17,13 +17,13 @@ const SHARED_BY_ALL: &str = "application";
 pub fn served_dirs<'a>(modules: impl Iterator<Item = (&'a str, &'a Properties)>) -> Vec<String> {
     let mut out = Vec::new();
     for (root, props) in modules {
-        let Some(locations) = props
-            .get(SEARCH_LOCATIONS)
-            .or_else(|| props.get(SEARCH_LOCATIONS_CAMEL))
-        else {
-            continue;
+        // A YAML list has `[0]` after the key.
+        let is_location = |key: &str| {
+            let key = key.split('[').next().unwrap_or(key);
+            [SEARCH_LOCATIONS, SEARCH_LOCATIONS_CAMEL].contains(&key)
         };
-        for loc in locations.split(',').map(str::trim) {
+        let locations = props.iter().filter(|(key, _)| is_location(key));
+        for loc in locations.flat_map(|(_, l)| l.split(',')).map(str::trim) {
             if let Some(dir) = loc.strip_prefix(CLASSPATH) {
                 let dir = dir.trim_matches('/');
                 out.push(format!("{root}{RESOURCES}{dir}/").replace("//", "/"));

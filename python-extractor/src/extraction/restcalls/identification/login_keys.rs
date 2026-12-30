@@ -7,31 +7,24 @@ use models::{
 
 use super::{request::named, urllib};
 
-const CLIENT: &str = "PyJWKClient";
-const MODULES: [&str; 2] = ["jwt", "jwt.jwks_client"];
-
 pub fn identify(file: &TypedFileRecord) -> Vec<Sited<RestCall>> {
-    let calls = file.call_statements.iter();
-    calls
-        .filter(|call| is_client(&call.metadata.function_name, file))
-        .filter_map(|call| {
-            let arguments = &call.metadata.arguments;
-            let url = named(arguments, "uri").or_else(|| arguments.first())?;
-            let request = (HttpMethod::GET, url.value.as_str());
-            let request = urllib::request(&call.metadata, file, request)?;
-            Some(Sited::at(call, request))
-        })
-        .collect()
+    let clients = file.call_statements.iter();
+    let clients = clients.filter(|call| is_client(&call.metadata.function_name, file));
+    let requests = clients.filter_map(|call| {
+        let arguments = &call.metadata.arguments;
+        let url = named(arguments, "uri").or_else(|| arguments.first())?;
+        let request = urllib::request(&call.metadata, file, (HttpMethod::GET, &url.value))?;
+        Some(Sited::at(call, request))
+    });
+    requests.collect()
 }
 
-/// Is `function` the client, by its own name or that of its module?
+/// `PyJWKClient` or `jwt.PyJWKClient`, imported from the library.
 fn is_client(function: &str, file: &TypedFileRecord) -> bool {
-    let (module, name) = function.rsplit_once('.').unwrap_or(("", function));
-    let codeword = if module.is_empty() { name } else { module };
-    name == CLIENT
-        && file.imports.iter().any(|import| {
-            import.codeword == codeword && MODULES.contains(&import.orig_module.as_str())
-        })
+    let (module, name) = function.rsplit_once('.').unwrap_or((function, function));
+    let is_library = |module: &str| ["jwt", "jwt.jwks_client"].contains(&module);
+    let mut imports = file.imports.iter().filter(|i| i.codeword == module);
+    name == "PyJWKClient" && imports.any(|i| is_library(&i.orig_module))
 }
 
 #[cfg(test)]

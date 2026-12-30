@@ -34,14 +34,7 @@ impl Parser for DockerComposeParser {
             }
         };
 
-        // `<<: *common`, for a service or its variables.
-        if let Err(e) = doc.apply_merge() {
-            warn!(
-                "docker_compose: failed to merge keys in {}: {}",
-                path_str, e
-            );
-        }
-
+        merge_maps(&mut doc);
         let services = match doc.get("services") {
             Some(Value::Mapping(m)) => m,
             _ => {
@@ -141,6 +134,19 @@ impl Parser for DockerComposeParser {
         }
 
         entries
+    }
+}
+
+/// Resolves `<<: *common`, for a service or its variables. Inner maps first: a common map can
+/// merge others, which `apply_merge` leaves as they are.
+fn merge_maps(value: &mut Value) {
+    if let Value::Mapping(map) = value {
+        map.values_mut().for_each(merge_maps);
+        if let Err(e) = value.apply_merge() {
+            debug!("docker_compose: failed to merge a map: {e}");
+        }
+    } else if let Value::Sequence(items) = value {
+        items.iter_mut().for_each(merge_maps);
     }
 }
 
@@ -248,7 +254,8 @@ services:
     fn merged_maps() {
         let yaml = r#"
 x-a: &a {A: a, BOTH: a}
-x-b: &b {B: b, BOTH: b, OWN: b}
+x-n: &n {N: n, B: n}
+x-b: &b {<<: *n, B: b, BOTH: b, OWN: b}
 x-base: &base
   build: ./base
   environment: {C: c}
@@ -266,7 +273,7 @@ services:
             .map(|e| format!("{}={}", e.name, e.value))
             .collect();
         got.sort();
-        assert_eq!(got, ["A=a", "B=b", "BOTH=a", "C=c", "OWN=own"]);
+        assert_eq!(got, ["A=a", "B=b", "BOTH=a", "C=c", "N=n", "OWN=own"]);
         assert!(entries.iter().any(|e| e.name == "C" && e.is_built));
         assert!(!parse("services: {s: {environment: {<<: x, K: v}}}").is_empty());
     }

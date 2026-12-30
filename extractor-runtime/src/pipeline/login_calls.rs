@@ -1,6 +1,5 @@
 //! Requests to the login service that only the configuration shows. Language-neutral; the language
-//! adapter finds them; here only their urls get values, from the properties of the module and
-//! from its environment.
+//! adapter finds them; here their urls get values.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -8,54 +7,39 @@ use std::path::PathBuf;
 use env_scraper::ScopedEnv;
 use models::RestCall;
 use models::interaction_kind::host_of;
-use models::placeholders::{OPEN, Properties, PropertyScopes, expand_known};
+use models::placeholders::{OPEN, Properties, PropertyScopes, expand_known, without_secrets};
 
-/// Every such request of the project files `paths` with a known host: neither the name of a
-/// variable nor a file tells a service. Those of the `constants` that `env` does not have are the user's, and win.
+/// Every such request of the project files `paths` with a known host. The `constants` that `env`
+/// does not have are the user's, and win.
 pub fn collect(
     paths: &[PathBuf],
     scopes: &PropertyScopes,
     (env, constants): (&ScopedEnv, &HashMap<String, String>),
 ) -> Vec<RestCall> {
     let mut calls = java_extractor::extraction::properties::login_calls(paths);
+    let user = constants.iter().filter(|(name, _)| !env.contains(name));
+    let user: Properties = user.map(|(k, v)| (k.clone(), v.clone())).collect();
     calls.retain_mut(|call| {
         let file = call.file_path.as_str();
         let own = scopes.scope(file).cloned().unwrap_or_default();
-        let (known, stand_ins) = environment(file, env, constants);
-        let mut url = call.target_uri.clone();
+        let examples = env.stand_ins(file);
         // An example of a value counts only where the settings have no default.
-        for mut values in [known, stand_ins] {
-            values.extend(own.clone());
-            url = expand_known(&url, Some(&values));
+        for with_examples in [false, true] {
+            let mut read = env.lookups(file);
+            read.retain(|name, _| with_examples || !examples.contains(name.as_str()));
+            // One with an unknown value refers to itself, so that no default counts.
+            let open = |name: &str| format!("{OPEN}{name}}}");
+            let read = read
+                .into_iter()
+                .map(|(k, v)| (k.clone(), v.unwrap_or_else(|| open(&k))));
+            let values = read.chain(own.clone()).chain(user.clone()).collect();
+            call.target_uri = expand_known(&call.target_uri, Some(&values));
         }
-        call.target_uri = url;
-        is_request(&call.target_uri)
+        call.target_uri = without_secrets(&call.target_uri);
+        let host = host_of(&call.target_uri);
+        call.target_uri.starts_with("http") && !host.is_empty() && !host.contains(OPEN)
     });
     calls
-}
-
-/// The variables that `file` reads, and those of them that only an example sets. One with an
-/// unknown value refers to itself, so that no default counts.
-fn environment(
-    file: &str,
-    env: &ScopedEnv,
-    constants: &HashMap<String, String>,
-) -> (Properties, Properties) {
-    let unknown = |name: &str| format!("{OPEN}{name}}}");
-    let read = env.lookups(file).into_iter();
-    let read = read.map(|(name, value)| (name.clone(), value.unwrap_or_else(|| unknown(&name))));
-    let examples = env.stand_ins(file);
-    let (stand_ins, mut known): (Properties, Properties) =
-        read.partition(|(name, _)| examples.contains(name.as_str()));
-    let user = constants.iter().filter(|(name, _)| !env.contains(name));
-    known.extend(user.map(|(name, value)| (name.clone(), value.clone())));
-    (known, stand_ins)
-}
-
-fn is_request(url: &str) -> bool {
-    let is_http = ["http://", "https://"].iter().any(|s| url.starts_with(s));
-    let host = host_of(url);
-    is_http && !host.is_empty() && !host.contains(OPEN)
 }
 
 #[cfg(test)]
@@ -65,11 +49,14 @@ mod tests {
     #[test]
     fn values_of_the_url() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let settings = "a.own=http://own\na.file=classpath:k.pem\n";
+        let settings = "a.own=http://own\na.mine=http://own\na.file=classpath:k.pem\n";
         for (path, text) in [
             ("a/pom.xml", "<project><artifactId>a</artifactId></project>"),
-            ("a/.env", "SET=http://set:80/k\n"),
-            ("a/.env.example", "EXAMPLE=http://example/k\n"),
+            ("a/.env", "SET=http://set:80/k\nNAME=set\n"),
+            (
+                "a/.env.example",
+                "EXAMPLE=http://example/k\nNESTED=http://${NAME}/k\n",
+            ),
             ("b/.env", "OTHER=http://other/k\n"),
         ] {
             let path = dir.path().join(path);
@@ -82,7 +69,9 @@ mod tests {
         std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
         let paths = [dir.path().join("a/pom.xml"), file.clone()];
         let env = ScopedEnv::scrape(dir.path());
-        let constants = HashMap::from([("USER".to_string(), "http://user/k".to_string())]);
+        let constants =
+            ["USER", "a.mine"].map(|name| (name.to_string(), "http://user/k".to_string()));
+        let constants = HashMap::from(constants);
         for (url, want) in [
             ("http://direct/k", Some("http://direct/k")),
             ("${SET}", Some("http://set:80/k")),
@@ -91,6 +80,9 @@ mod tests {
             ("${EXAMPLE}", Some("http://example/k")),
             ("${USER}", Some("http://user/k")),
             ("${a.own}/k", Some("http://own/k")),
+            ("${a.mine}", Some("http://user/k")),
+            ("${NESTED}", Some("http://set/k")),
+            ("http://me:S3@direct/k", Some("http://direct/k")),
             ("${OTHER}", None),
             ("http://${NONE}/k", None),
             ("${a.file}", None),

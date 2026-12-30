@@ -15,6 +15,7 @@ Only those to whose url the library itself sends a request.
 | `mp.jwt.verify.publickey.location` | GET | first token; a file or class path gives none |
 
 Not: `user-authorization-uri` (the browser goes there), `mp.jwt.verify.issuer` (compared).
+Of `jwk.key-set-uri`, `jwt.key-uri`, `token-info-uri` and `user-info-uri` the library uses only the first that is set, so only that one counts. The same holds for `jwk-set-uri` and `issuer-uri`. Settings in the same file and in `application.*` or `bootstrap.*` hold together.
 Keys count in each spelling of Spring: `jwk-set-uri`, `jwkSetUri`.
 
 ## Decisions
@@ -23,9 +24,10 @@ Keys count in each spelling of Spring: `jwk-set-uri`, `jwkSetUri`.
 - **The host must be known**, as for proxies made in code. So a file, a plain issuer name and an open variable give nothing.
 - **Values** come from the settings of the module, then from the environment of the service. An example file counts only without a default. A value of the user wins.
 - **The library need not be in the build file** for a file of the service: it can come from a parent, a plugin or a version catalog, and nobody writes the setting for another purpose. The file of a config server for all services reaches services without security too, so there a build file of the module, or of a project module it uses, must name an `oauth2` library.
-- **Config server**: the existing `shared` files. The call belongs to the build file of the service, since the settings lie in another one.
-- **Profiles**: each file counts, as for gateway routes. Test resources do not. Quarkus keys count without a prefix and with `%prod.`.
-- **Compose**: `<<: [*a, *b]` is resolved by `serde_yaml`, once for the whole file. The first map wins, and own values win over both.
+- **Config server**: the existing `shared` files, now also for a YAML list of locations; without it the settings of the clients would count for the server. The call belongs to the directory of the service, since the settings lie in another one.
+- **Profiles**: each file counts, as for gateway routes. Test resources do not. Quarkus keys with a profile, `%dev.`, do not.
+- **Compose**: `<<: [*a, *b]` is resolved from the inside out, since `serde_yaml` leaves a merge in a merged map. The first map wins, and own values win over all.
+- **No secrets**: user information and secret parameters are taken out of the url.
 - **PyJWT**: the name must be imported from `jwt`.
 
 ## Placement
@@ -40,4 +42,6 @@ Keys count in each spelling of Spring: `jwk-set-uri`, `jwkSetUri`.
 - A url with a host that is no service is matched by its path, as for any call.
 - Settings in a library module, in a parent build or outside `src/main/resources` give nothing.
 - The newer `spring.security.oauth2.client.provider.*` and `quarkus.oidc.*` are not read.
+- With `prefer-token-info: false` and both urls, the one for token info still counts, not the user info.
+- A setting that a config server and the service both have gives a call for each value.
 - Environment variables that override a setting by name (`SPRING_SECURITY_..`) are not read.

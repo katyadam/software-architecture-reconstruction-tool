@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Settings that cause a request are calls
-A setting to whose url a library sends a request for keys, user data or a token SHALL give a call of the service with that url and the method of the library: the key set, introspection, user info and token urls of Spring Security and of the older Spring OAuth, in each spelling that Spring takes, and `mp.jwt.verify.publickey.location`. An issuer SHALL give a `GET` of `<issuer>/.well-known/openid-configuration`, unless a key set url is set too. A url that only the browser of a user opens SHALL give no call. The call SHALL be matched like one in code.
+A setting to whose url a library sends a request for keys, user data or a token SHALL give a call of the service with that url and the method of the library: the key set, introspection, user info and token urls of Spring Security and of the older Spring OAuth, in each spelling that Spring takes, and `mp.jwt.verify.publickey.location`. An issuer SHALL give a `GET` of `<issuer>/.well-known/openid-configuration`, unless a key set url is set too, in the same file or the general one. Of the older urls for keys, token info and user info only the first that is set SHALL count, in this order. A url that only the browser of a user opens SHALL give no call. The call SHALL be matched like one in code.
 
 #### Scenario: Key set from the environment
 - **WHEN** `alpha` sets `spring.security.oauth2.resourceserver.jwt.jwk-set-uri=${JWKS_URL}`, its compose service has `JWKS_URL: http://beta:8080/.well-known/jwks.json`, and `beta` and `decoy` serve that path
@@ -14,7 +14,7 @@ A setting to whose url a library sends a request for keys, user data or a token 
 - **THEN** it gives no call
 
 ### Requirement: The host of such a url must be known
-A url without `http` or `https`, or with a host that has no value, SHALL give no call. A variable SHALL have the value that the environment of the service sets, then the default in the setting, then that of an example file.
+A url without `http` or `https`, or with a host that has no value, SHALL give no call. A variable SHALL have the value that the environment of the service sets, then the default in the setting, then that of an example file. A value of the user SHALL win over all. The url SHALL keep no user information.
 
 #### Scenario: Key file
 - **WHEN** `mp.jwt.verify.publickey.location` is `classpath:keys/public.pem`
@@ -39,7 +39,7 @@ A setting in the file that a config server has for one service SHALL count for t
 - **THEN** the service is linked to `beta`
 
 ### Requirement: Merged maps of a compose file have values
-A service or an `environment` that merges other maps with `<<:` SHALL have their variables. Its own SHALL win, then those of the first map.
+A service or an `environment` that merges other maps with `<<:`, which can merge others themselves, SHALL have their variables. Its own SHALL win, then those of the first map.
 
 #### Scenario: Common variables
 - **WHEN** a compose service has `environment: {<<: [*log, *keys]}` and `keys` has `JWKS_URL`

@@ -39,7 +39,6 @@ pub(crate) fn evaluate_paths(
     );
     placeholders::resolve_message_edges(&mut evaluated_ir, &scopes);
     let login_calls = login_calls::collect(&paths, &scopes, (scraped, external_constants));
-    // Their urls have their values already.
     evaluated_ir.restcalls.extend(login_calls);
     bindings.resize_with(evaluated_ir.restcalls.len(), OperandBindings::new);
     Ok((project_ir, evaluated_ir, bindings))

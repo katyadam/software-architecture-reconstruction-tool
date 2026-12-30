@@ -9,24 +9,24 @@ use super::{BUILD_FILES, ModuleProperties, file_name, module_properties, normali
 
 const KEYS: &str = "spring.security.oauth2.resourceserver.jwt.jwkseturi";
 const ISSUER: &str = "spring.security.oauth2.resourceserver.jwt.issueruri";
-/// What Spring adds to the url of an issuer to find its keys.
 const DISCOVERY: &str = "/.well-known/openid-configuration";
-/// Settings, as `plain` writes them, whose url gets a `GET`. That of MicroProfile can also be a
-/// file. The urls that the browser of a user opens are left out.
-const READ: &[&str] = &[
-    KEYS,
-    ISSUER,
-    "security.oauth2.resource.jwk.keyseturi",
-    "security.oauth2.resource.jwt.keyuri",
-    "security.oauth2.resource.userinfouri",
-    "mp.jwt.verify.publickey.location",
+/// Settings, as `plain` writes them, to whose url a library sends a request. Of each group it uses
+/// only the first that is set. The urls that the browser of a user opens are left out.
+const REQUESTS: &[&[&str]] = &[
+    &[KEYS, ISSUER],
+    &[
+        "security.oauth2.resource.jwk.keyseturi",
+        "security.oauth2.resource.jwt.keyuri",
+        "security.oauth2.resource.tokeninfouri",
+        "security.oauth2.resource.userinfouri",
+    ],
+    &["security.oauth2.client.accesstokenuri"],
+    &["spring.security.oauth2.resourceserver.opaquetoken.introspectionuri"],
+    // Can also be a file.
+    &["mp.jwt.verify.publickey.location"],
 ];
-/// Those whose url gets a `POST` with a token or credentials.
-const SENT_TO: &[&str] = &[
-    "spring.security.oauth2.resourceserver.opaquetoken.introspectionuri",
-    "security.oauth2.resource.tokeninfouri",
-    "security.oauth2.client.accesstokenuri",
-];
+/// Ends of those whose url gets a `POST`, with a token or credentials.
+const SENT_TO: &[&str] = &[".tokeninfouri", ".accesstokenuri", ".introspectionuri"];
 /// Part of the names of all libraries that read the settings of Spring.
 const LIBRARY: &str = "oauth2";
 
@@ -39,77 +39,88 @@ fn calls_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> Vec<Re
     let modules = module_properties(paths, &read);
     let mut out = Vec::new();
     for m in &modules {
-        let known: Vec<String> = m.properties.keys().map(|k| plain(k)).collect();
-        if !known.iter().any(|key| method(key).is_some()) {
+        if !m.properties.keys().any(|key| group(&plain(key)).is_some()) {
             continue;
         }
-        // With a url for the keys, the issuer is only compared.
-        let has_keys = known.iter().any(|key| key == KEYS);
-        for (file, holder) in settings_files(m, &modules, &read) {
-            let settings = read_file(file, &read).unwrap_or_default().into_iter();
-            for (key, url) in settings.filter(|(key, _)| !(has_keys && plain(key) == ISSUER)) {
+        let files = settings_files(m, &modules, &read).into_iter();
+        let files = files.filter_map(|(f, holder)| Some((f, holder, read_file(f, &read)?)));
+        let files: Vec<_> = files.collect();
+        for (file, holder, settings) in &files {
+            // The general file holds for each profile.
+            let together = files.iter().filter(|(f, ..)| f == file || is_general(f));
+            let set: Vec<String> = together
+                .flat_map(|(.., p)| p.keys().map(|k| plain(k)))
+                .collect();
+            for (key, url) in settings {
+                let setting = plain(key);
+                let group = group(&setting).unwrap_or_default();
+                let used = group.iter().find(|s| set.iter().any(|k| k == *s));
+                let call = call(holder, (key, file), url);
                 // A Maven and a Gradle build can share a root.
-                let call = call(&holder, (key, file), &url);
-                out.extend(call.filter(|call| !out.contains(call)));
+                if used == Some(&&*setting) && !out.contains(&call) {
+                    out.push(call);
+                }
             }
         }
     }
     out
 }
 
-fn call(holder: &str, (key, file): (String, &str), url: &str) -> Option<RestCall> {
-    let setting = plain(&key);
+fn group(setting: &str) -> Option<&'static [&'static str]> {
+    REQUESTS.iter().copied().find(|g| g.contains(&setting))
+}
+
+fn is_general(file: &str) -> bool {
+    let name = file_name(file).split('.').next();
+    matches!(name, Some("application" | "bootstrap"))
+}
+
+fn call(holder: &str, (key, file): (&str, &str), url: &str) -> RestCall {
+    let setting = plain(key);
     let added = if setting == ISSUER { DISCOVERY } else { "" };
-    Some(RestCall {
+    let is_post = SENT_TO.iter().any(|end| setting.ends_with(end));
+    RestCall {
         file_path: holder.to_string(),
-        http_method: method(&setting)?,
+        http_method: if is_post {
+            HttpMethod::POST
+        } else {
+            HttpMethod::GET
+        },
         target_uri: format!("{}{added}", url.trim().trim_end_matches('/')),
         // The evidence: a setting has no function.
         call_arguments: vec![Argument {
-            assigned_variable: key,
+            assigned_variable: key.to_string(),
             value: file.to_string(),
             datatype: None,
         }],
         ..Default::default()
-    })
+    }
 }
 
-/// The files with settings of `m`, each with the file that stands for the module: what a config
-/// server has lies in another one. Its file for all services says nothing about those without the
-/// library.
+/// The files with settings of `m`, each with the path that stands for the module: what a config
+/// server has lies in another one. Its file for all services counts only with the library.
 fn settings_files<'a>(
     m: &'a ModuleProperties,
     modules: &[ModuleProperties],
     read: &impl Fn(&str) -> Option<String>,
 ) -> Vec<(&'a String, String)> {
-    let uses_library = || {
-        let used = m.uses.iter().flat_map(|i| build_files(&modules[*i].root));
-        used.filter_map(|path| read(&path))
-            .any(|build| build.contains(LIBRARY))
+    let has_library = |i: &usize| {
+        let mut files = BUILD_FILES.iter();
+        files.any(|f| {
+            read(&format!("{}/{f}", modules[*i].root)).is_some_and(|t| t.contains(LIBRARY))
+        })
     };
-    let holder = || build_files(&m.root).find(|path| read(path).is_some());
-    let shared = m.shared.iter().filter(|f| {
-        let is_for_all = file_name(f).starts_with("application.");
-        !is_for_all || uses_library()
-    });
-    let shared = shared.filter_map(|f| Some((f, holder()?)));
-    let own = m.files.iter().map(|f| (f, f.clone()));
-    own.chain(shared).collect()
+    let mut files: Vec<_> = m.files.iter().map(|f| (f, f.clone())).collect();
+    for file in &m.shared {
+        if !is_general(file) || m.uses.iter().any(has_library) {
+            files.push((file, format!("{}/", m.root)));
+        }
+    }
+    files
 }
 
-fn build_files(root: &str) -> impl Iterator<Item = String> + '_ {
-    BUILD_FILES.iter().map(move |name| format!("{root}/{name}"))
-}
-
-fn method(setting: &str) -> Option<HttpMethod> {
-    let read = READ.contains(&setting).then_some(HttpMethod::GET);
-    read.or_else(|| SENT_TO.contains(&setting).then_some(HttpMethod::POST))
-}
-
-/// `key` in one form for all that Spring takes, `jwk-set-uri` and `jwkSetUri`, and without the
-/// deployed profile of Quarkus. Keys of its other profiles do not count.
+/// `key` in one form for all that Spring takes: `jwk-set-uri`, `jwkSetUri`.
 fn plain(key: &str) -> String {
-    let key = key.strip_prefix("%prod.").unwrap_or(key);
     key.replace(['-', '_'], "").to_lowercase()
 }
 
@@ -134,6 +145,7 @@ mod tests {
     #[test]
     fn requests_of_the_settings() {
         const FILE: &str = "p/a/src/main/resources/application.properties";
+        let old = "security.oauth2.resource.";
         let jwt = "spring.security.oauth2.resourceserver.jwt.";
         for (text, want) in [
             (format!("{jwt}jwk-set-uri=${{K}}"), Some("GET ${K}")),
@@ -146,16 +158,12 @@ mod tests {
                 Some("GET http://k"),
             ),
             (
-                "security.oauth2.resource.token-info-uri=http://t".into(),
+                format!("{old}token-info-uri=http://t\n{old}user-info-uri=http://u"),
                 Some("POST http://t"),
             ),
             (
-                "%prod.mp.jwt.verify.publickey.location=http://k".into(),
+                "mp.jwt.verify.publickey.location=http://k".into(),
                 Some("GET http://k"),
-            ),
-            (
-                "%dev.mp.jwt.verify.publickey.location=http://k".into(),
-                None,
             ),
             (
                 "security.oauth2.client.user-authorization-uri=http://b".into(),
@@ -166,6 +174,19 @@ mod tests {
             let want: Vec<_> = want.into_iter().map(|w| format!("{FILE} {w}")).collect();
             assert_eq!(found(&[(FILE, &text)]), want, "{text}");
         }
+    }
+
+    #[test]
+    fn issuer_counts_without_a_key_url_in_its_profile() {
+        let jwt = "spring.security.oauth2.resourceserver.jwt.";
+        let (issuer, keys) = (
+            format!("{jwt}issuer-uri=http://i"),
+            format!("{jwt}jwk-set-uri=http://k"),
+        );
+        let general = "p/a/src/main/resources/application.properties";
+        let dev = "p/a/src/main/resources/application-dev.properties";
+        assert_eq!(found(&[(general, &issuer), (dev, &keys)]).len(), 2);
+        assert_eq!(found(&[(general, &keys), (dev, &issuer)]).len(), 1);
     }
 
     #[test]
@@ -184,6 +205,6 @@ mod tests {
             (&shared, "security.oauth2.resource.userInfoUri: http://u/me"),
             ("p/b/pom.xml", library),
         ]);
-        assert_eq!(got, ["p/b/pom.xml GET http://u/me"]);
+        assert_eq!(got, ["p/b/ GET http://u/me"]);
     }
 }
