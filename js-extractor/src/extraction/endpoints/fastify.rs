@@ -15,16 +15,6 @@ const QUERY_STR: &str = r#"
   value: (object) @route_object)
 "#;
 
-const HTTP_METHODS: &[(&str, HttpMethod)] = &[
-    ("GET", HttpMethod::GET),
-    ("POST", HttpMethod::POST),
-    ("PUT", HttpMethod::PUT),
-    ("DELETE", HttpMethod::DELETE),
-    ("PATCH", HttpMethod::PATCH),
-    ("OPTIONS", HttpMethod::OPTIONS),
-    ("HEAD", HttpMethod::HEAD),
-];
-
 pub struct FastifyEndpointExtractor;
 
 impl FastifyEndpointExtractor {
@@ -96,9 +86,7 @@ fn extract_fastify_route(
     let method_str = method_val?;
     let path_str = path_val?;
 
-    let &(_, http_method) = HTTP_METHODS
-        .iter()
-        .find(|(m, _)| *m == method_str.to_uppercase().as_str())?;
+    let http_method = method_str.to_uppercase().parse::<HttpMethod>().ok()?;
 
     let uri = normalize_js_route(&path_str);
     let hash = statix::strings::hash_text(obj_text);

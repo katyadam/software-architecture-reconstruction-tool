@@ -19,8 +19,6 @@ const QUERY_STR: &str = r#"
     (string (string_fragment) @uri)))
 "#;
 
-const HTTP_METHODS: &[&str] = &["get", "post", "put", "delete", "patch", "options", "head"];
-
 pub struct ExpressEndpointExtractor;
 
 impl ExpressEndpointExtractor {
@@ -63,7 +61,7 @@ impl ExpressEndpointExtractor {
                 }
             }
 
-            if uri.is_empty() || !HTTP_METHODS.contains(&http_method_str.as_str()) {
+            if uri.is_empty() {
                 continue;
             }
 

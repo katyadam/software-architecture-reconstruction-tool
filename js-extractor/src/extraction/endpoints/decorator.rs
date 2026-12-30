@@ -18,16 +18,6 @@ const DECORATOR_QUERY: &str = r#"
 
 const CONTROLLER_DECORATORS: &[&str] = &["Controller", "Route"];
 
-const HTTP_DECORATORS: &[(&str, HttpMethod)] = &[
-    ("Get", HttpMethod::GET),
-    ("Post", HttpMethod::POST),
-    ("Put", HttpMethod::PUT),
-    ("Delete", HttpMethod::DELETE),
-    ("Patch", HttpMethod::PATCH),
-    ("Options", HttpMethod::OPTIONS),
-    ("Head", HttpMethod::HEAD),
-];
-
 /// Maps (container_start, container_end) → prefix string.
 /// The container is either a `class_declaration` (standalone) or an
 /// `export_statement` (for `@Decorator() export class …`).
@@ -118,10 +108,7 @@ impl DecoratorEndpointExtractor {
                 }
             }
 
-            let Some(&(_, http_method)) = HTTP_DECORATORS
-                .iter()
-                .find(|(name, _)| *name == decorator_name)
-            else {
+            let Some(http_method) = decorator_name.to_uppercase().parse::<HttpMethod>().ok() else {
                 continue;
             };
 
