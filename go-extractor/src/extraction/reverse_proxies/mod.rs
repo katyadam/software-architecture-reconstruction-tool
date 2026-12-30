@@ -3,6 +3,7 @@
 
 mod creations;
 mod registrations;
+mod tables;
 pub(super) mod values;
 
 use std::path::Path;
@@ -12,14 +13,18 @@ use models::{ConfigRoute, RouteTarget, TargetHint};
 
 use creations::{Creation, creations};
 
+use tables::is_entry;
 use values::Unknown;
 
 use super::project_types::project::{Place, Project};
+use super::shared::operands;
 
 const FRAMEWORK: &str = "go-reverse-proxy";
 const HTTPUTIL: &str = "net/http/httputil";
 /// Most functions that pass a target on to each other.
 const MAX_CALLERS: usize = 4;
+/// Most combinations of callers and table entries that are tried for one target.
+const MAX_WAYS: usize = 1024;
 
 /// Routes of the reverse proxies in `files`. A target read from the environment stays
 /// `${NAME}`. The route lies in the file of the outermost caller that gives the target.
@@ -59,7 +64,8 @@ fn routes_of<'a>(creation: &Creation<'a>, project: &'a Project<'a>) -> Vec<Confi
     let mut out = Vec::new();
     for target in &creation.targets {
         let mut pending = vec![Vec::new()];
-        while let Some(callers) = pending.pop() {
+        let mut ways = 0..MAX_WAYS;
+        while let Some(callers) = pending.pop().filter(|_| ways.next().is_some()) {
             match project.text(*target, &callers) {
                 Ok(text) => {
                     // With several targets in one proxy, code decides by path which one gets it.
@@ -67,7 +73,7 @@ fn routes_of<'a>(creation: &Creation<'a>, project: &'a Project<'a>) -> Vec<Confi
                         1 => project.paths_with_callers(creation.place, &callers),
                         _ => Vec::new(),
                     };
-                    let file = callers.last().unwrap_or(&creation.place).file;
+                    let file = outermost(creation.place, &callers).file;
                     out.extend(with_paths(paths).map(|path| ConfigRoute {
                         file_path: file.record.file_path.clone(),
                         owner_root: None,
@@ -82,11 +88,21 @@ fn routes_of<'a>(creation: &Creation<'a>, project: &'a Project<'a>) -> Vec<Confi
                 Err(Unknown::Caller) => {
                     pending.extend(project.with_callers(creation.place, &callers))
                 }
+                Err(Unknown::Entry(table)) => {
+                    let entries = operands(table.node).into_iter();
+                    pending.extend(entries.map(|e| [&callers[..], &[table.at(e)]].concat()))
+                }
                 Err(Unknown::Value) => {}
             }
         }
     }
     out
+}
+
+/// The last call among `callers`, else `first`.
+fn outermost<'a>(first: Place<'a>, callers: &[Place<'a>]) -> Place<'a> {
+    let mut calls = callers.iter().filter(|caller| !is_entry(caller));
+    calls.next_back().copied().unwrap_or(first)
 }
 
 fn with_paths(paths: Vec<String>) -> impl Iterator<Item = Option<String>> {
@@ -113,11 +129,10 @@ impl<'a> Project<'a> {
         first: Place<'a>,
         callers: &[Place<'a>],
     ) -> Vec<Vec<Place<'a>>> {
-        if callers.len() >= MAX_CALLERS {
+        if callers.iter().filter(|caller| !is_entry(caller)).count() >= MAX_CALLERS {
             return Vec::new();
         }
-        let outermost = *callers.last().unwrap_or(&first);
-        let calls = self.calls_around(outermost).into_iter();
+        let calls = self.calls_around(outermost(first, callers)).into_iter();
         calls.map(|call| [callers, &[call]].concat()).collect()
     }
 }

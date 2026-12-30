@@ -185,6 +185,11 @@ fn with_texts(mut call: ParsedCallStatement, texts: &Texts) -> ParsedCallStateme
 fn known_text(name: &str, text: &str) -> Option<(String, String)> {
     let mut parts = text.split(OPEN);
     let first = parts.next()?.to_string();
+    // `${KEY:default}`: which of them holds is not known here.
+    let mut keys = parts.clone().filter_map(|part| part.split('}').next());
+    if keys.any(|key| key.contains(':')) {
+        return None;
+    }
     let text = parts.fold(first, |text, part| text + &part.replacen('}', "", 1));
     let (_, host) = text.split_once("://").unwrap_or(("", &text));
     let is_local = is_reflexive(&format!("http://{host}"), &[], &[]);

@@ -15,6 +15,8 @@ pub(in crate::extraction) enum Binding<'a> {
         value: Option<Node<'a>>,
         datatype: Option<Node<'a>>,
     },
+    /// Of a loop over this table: the key (`true`) or the value, and never another one.
+    Item(Node<'a>, bool),
     /// Of a closure in the function.
     Closure {
         datatype: Node<'a>,
@@ -123,7 +125,7 @@ fn local<'a>(scope: Node<'a>, user: Node, name: &str, code: &str) -> Option<Bind
             }
             // The items of a loop, or the types of a switch: more than one value.
             "range_clause" | "receive_statement" if assigns(child, name, code) => {
-                return Some(UNKNOWN);
+                return Some(item(child, scope, name, code));
             }
             "for_clause" if operands(child).iter().any(|c| assigns(*c, name, code)) => {
                 return Some(UNKNOWN);
@@ -180,6 +182,14 @@ pub(in crate::extraction) fn router_holder(call: Node, code: &str) -> Option<(St
         is_only &= is_parameter || !block_scopes::declared(node).into_iter().any(hides);
     });
     is_only.then_some((name, seen))
+}
+
+/// The variable `name` of a loop in `scope`, or of another statement with several values.
+fn item<'a>(clause: Node<'a>, scope: Node<'a>, name: &str, code: &str) -> Binding<'a> {
+    let is_loop = clause.kind() == "range_clause" && assigned_in(scope, name, code).is_empty();
+    let is_key = targets(clause).first().map(|n| node_text(*n, code)) == Some(name);
+    let table = clause.child_by_field_name("right").filter(|_| is_loop);
+    table.map_or(UNKNOWN, |table| Binding::Item(table, is_key))
 }
 
 /// The values that the assignments in `scope` give to `target`, `None` for an unknown one.

@@ -355,3 +355,91 @@ fn closure_hides_a_function() {
     let main = "func newProxy(to string) http.Handler {\n\tu, _ := url.Parse(to)\n\treturn httputil.NewSingleHostReverseProxy(u)\n}\n\nfunc run() {\n\tnewProxy := func(to string) http.Handler { return stub(to) }\n\tnewProxy(\"http://a\")\n}";
     assert!(routes(&[("main.go", main)]).is_empty());
 }
+
+/// Handles `prefix` and `base` of a loop over `table`.
+fn in_loop(table: &str, head: &str, base: &str) -> String {
+    format!(
+        "for {head} := range {table} {{\nu, _ := url.Parse({base})\np := &httputil.ReverseProxy{{Rewrite: func(r *httputil.ProxyRequest) {{ r.SetURL(u) }}}}\nhttp.Handle(\"/\"+prefix+\"/\", http.StripPrefix(\"/\"+prefix, p))\n}}"
+    )
+}
+
+const TABLE: &str = "map[string]string{\"a\": \"http://a\", \"b\": os.Getenv(\"B\"), \"c\": getEnv(\"C\", \"http://c\"), \"d\": lookup()}";
+const ROUTES: [&str; 3] = ["/a/ -> http://a", "/b/ -> ${B}", "/c/ -> ${C:http://c}"];
+
+#[test]
+fn each_entry_keeps_its_prefix() {
+    let head = "prefix, base";
+    assert_eq!(body(&in_loop(TABLE, head, "base")), ROUTES);
+    let local = format!("routes := {TABLE}\n{}", in_loop("routes", head, "base"));
+    assert_eq!(body(&local), ROUTES);
+    let passed = format!(
+        "func add(routes map[string]string) {{\n{}\n}}\n\nfunc run() {{\n\tadd({TABLE})\n}}",
+        in_loop("routes", head, "base")
+    );
+    assert_eq!(routes(&[("main.go", &passed)]), ROUTES);
+    let config = format!("var Routes = {TABLE}");
+    let main = format!(
+        "func run() {{\n{}\n}}",
+        in_loop("config.Routes", head, "base")
+    );
+    let files = [("main.go", main.as_str()), ("config/c.go", &config)];
+    assert_eq!(routes(&files), ROUTES);
+}
+
+#[test]
+fn entries_that_are_structs() {
+    let code = |items: &str| {
+        let code = in_loop("routes", "_, r", "r.to").replace("prefix", "r.prefix");
+        format!(
+            "type route struct {{\n\tprefix, to string\n}}\n\nvar routes = {items}\n\nfunc run() {{\n{code}\n}}"
+        )
+    };
+    for items in [
+        "[]route{{prefix: \"a\", to: \"http://a\"}, {\"b\", \"http://b\"}}",
+        "[]*route{&route{\"a\", \"http://a\"}, {to: \"http://b\", prefix: \"b\"}}",
+        "map[int]route{1: {\"a\", \"http://a\"}, 2: {\"b\", \"http://b\"}}",
+        "[...]struct{ prefix, to string }{{\"a\", \"http://a\"}, {\"b\", \"http://b\"}}",
+    ] {
+        let want = ["/a/ -> http://a", "/b/ -> http://b"];
+        assert_eq!(routes(&[("main.go", &code(items))]), want, "{items}");
+    }
+}
+
+#[test]
+fn tables_that_are_not_known() {
+    let known = "routes := map[string]string{\"a\": \"http://a\"}\n";
+    let code = known.to_string() + &in_loop("routes", "prefix, base", "base");
+    assert_eq!(body(&code), ["/a/ -> http://a"]);
+    let changed = [
+        code.replace("u, _ :=", "if prefix == \"a\" {\ncontinue\n}\nu, _ :="),
+        code.replace("u, _ :=", "base = other(base)\nu, _ :="),
+        code.replace("for ", "routes[\"a\"] = other()\nfor "),
+        code.replace("range routes", "range load()"),
+        code.replace("range routes", "range 3"),
+    ];
+    for code in changed {
+        assert!(body(&code).is_empty(), "{code}");
+    }
+    let checked = code.replace("u, _ :=", "if base == \"\" {\ncontinue\n}\nu, _ :=");
+    assert_eq!(body(&checked), ["/a/ -> http://a"]);
+}
+
+#[test]
+fn large_and_nested_tables() {
+    let start = std::time::Instant::now();
+    let entries: String = (0..50)
+        .map(|i| format!("\"p{i}\": \"http://h{i}\",\n"))
+        .collect();
+    let table = format!("routes := map[string]string{{\n{entries}}}\n");
+    let one = in_loop("routes", "prefix, base", "base");
+    assert_eq!(body(&format!("{table}{one}")).len(), 50);
+    let mut nested = in_loop("routes", "prefix, base", "base + x0 + x1 + x2");
+    for at in 0..3 {
+        nested = format!("for _, x{at} := range t{at} {{\n{nested}\n}}");
+    }
+    let tables: String = (0..3)
+        .map(|at| table.replace("routes", &format!("t{at}")))
+        .collect();
+    assert!(body(&format!("{table}{tables}{nested}")).len() <= super::MAX_WAYS);
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
