@@ -13,7 +13,7 @@ Read from the missed links of a benchmark, then rebuilt as fixtures (`fn.py`):
 | Java: `queueBind`, `exchangeDeclare` | none | links |
 | Java: bindings from a list | none | links |
 | Go, Python: bindings from a list | links | links |
-| Go: list of keys as an argument of the method that binds, name used twice | none | links |
+| Go: list of keys as an argument of the method that binds, name used twice | none | none, gap |
 | computed key (`"order." + status`) against `order.*` | none | none, gap |
 | Python: handler from a table (`HANDLERS.get(key)(message)`) gives the key | none | none, gap |
 
@@ -32,7 +32,7 @@ Read from the missed links of a benchmark, then rebuilt as fixtures (`fn.py`):
 
 - Not read: consumers and exchange declarations in a loop over names, `KEYS.forEach(k -> ..)`, `Arrays.asList(KEYS)` with an array, `Map.keySet()`, enums, lists of another class, Spring `BindingBuilder`, a channel from a call (`channel().queueBind(..)`), an exchange type in a constant.
 - `queueDeclare(Config.QUEUE).getQueue()` keeps the name of the variable.
-- A Go wrapper that only gets the queue still needs a unique name.
+- A Go wrapper that binds or consumes still needs a unique name. Tried for bindings: it is right for code that runs, but in `xb-go-microservices` it completed a link from a publish method that nothing calls. Code that never runs is not detected, so this waits for that.
 - A Go parameter without a known value takes the value of a variable of the same name elsewhere in the project, as before.
 - Wrappers in Go are followed four levels deep; many callers on each level multiply, as before for unique names.
 

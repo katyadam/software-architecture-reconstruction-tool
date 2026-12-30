@@ -23,7 +23,7 @@ A Java variable that only gets `queueDeclare("q", ..).getQueue()` SHALL stand fo
 - **THEN** a message with key `a` reaches only the first
 
 ### Requirement: Go publish wrappers of one name
-In Go, `PublishWithDeferredConfirm` and `PublishWithDeferredConfirmWithContext` SHALL send a message like `Publish` and `PublishWithContext`. If callers give the exchange or key of a RabbitMQ message or binding to a method, their values SHALL count unless a package that calls it, or one that is imported from there, has another method of that name.
+In Go, `PublishWithDeferredConfirm` and `PublishWithDeferredConfirmWithContext` SHALL send a message like `Publish` and `PublishWithContext`. If callers give the exchange or key of a RabbitMQ message to a method, their values SHALL count unless a package that calls it, or one that is imported from there, has another method of that name.
 
 #### Scenario: Two services with their own publish method
 - **WHEN** two services each have a method `publish(ctx, key, body)`, and one calls it with `"courier.assigned"`
