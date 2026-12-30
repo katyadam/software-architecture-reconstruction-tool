@@ -8,7 +8,7 @@ Messages that a service sends through a method of its own over the RabbitMQ clie
 
 - Java: `exchangeDeclare` and `queueBind` of the client library give exchange types and bindings, also in loops over a known list. Queue variables have the name that the queue is declared with.
 - Go: `PublishWithDeferredConfirm` and `PublishWithDeferredConfirmWithContext` send messages.
-- Go: a method of the same name in another service no longer hides the callers of a publish wrapper.
+- Go: a method of the same name in another service no longer hides the callers of a publish or bind wrapper.
 
 ## Impact
 
