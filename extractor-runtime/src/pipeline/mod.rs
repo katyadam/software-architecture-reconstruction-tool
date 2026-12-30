@@ -2,6 +2,7 @@ pub mod context_paths;
 pub mod facts;
 pub mod files;
 pub mod local_ports;
+pub mod login_calls;
 pub mod pass1;
 pub mod pass2;
 pub mod pass3;

@@ -10,6 +10,7 @@ const HTTP_METHODS: &[&str] = &[
     "put_stream_response",
     "patch_stream_response",
 ];
+pub mod login_keys;
 pub mod method_call;
 pub mod module_level;
 pub(crate) mod request;

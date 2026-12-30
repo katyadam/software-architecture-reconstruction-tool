@@ -27,7 +27,7 @@ use crate::extraction::{
     message_edges::{grpc, kafka::KafkaIdentificationStrategy, rabbitmq},
     module::build_module_callable,
     restcalls::identification::{
-        method_call::MethodCallIdentificationStrategy, module_level,
+        login_keys, method_call::MethodCallIdentificationStrategy, module_level,
         strategy::IdentificationStrategy, urllib,
     },
 };
@@ -202,6 +202,7 @@ pub fn identify(file: &mut TypedFileRecord) {
         .collect();
     restcalls.extend(module_level::identify(file));
     restcalls.extend(urllib::identify(file));
+    restcalls.extend(login_keys::identify(file));
 
     let mut message_edges = rabbitmq::identify_message_edges(file);
     message_edges.extend(file.call_statements.iter().flat_map(|call| {

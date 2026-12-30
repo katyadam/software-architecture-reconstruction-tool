@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::PathBuf};
 use anyhow::Result;
 use env_scraper::ScopedEnv;
 use extractor_runtime::pipeline::{
-    build_project_ir_of, collect_syntactic_records,
+    build_project_ir_of, collect_syntactic_records, login_calls,
     pass3::{OperandBindings, evaluate_with_bindings, pass_attr, pass_module},
     placeholders,
 };
@@ -23,14 +23,14 @@ pub(crate) fn evaluate_paths(
     report_progress: bool,
 ) -> Result<(ProjectIR, EvaluatedIR, Vec<OperandBindings>)> {
     let scopes = placeholders::scopes(&paths);
-    let mut file_records = collect_syntactic_records(paths, report_progress)?;
+    let mut file_records = collect_syntactic_records(paths.clone(), report_progress)?;
     placeholders::bind_configuration(&mut file_records, &scopes);
     let project_ir = build_project_ir_of(file_records, services);
     let per_file_attrs = pass_attr::resolve_all_scoped(&project_ir, external_constants, scraped);
     let per_file_module_consts =
         pass_module::resolve_all(&project_ir, external_constants, &per_file_attrs);
 
-    let (mut evaluated_ir, bindings) = evaluate_with_bindings(
+    let (mut evaluated_ir, mut bindings) = evaluate_with_bindings(
         &project_ir,
         external_constants,
         &per_file_attrs,
@@ -38,5 +38,8 @@ pub(crate) fn evaluate_paths(
         None,
     );
     placeholders::resolve_message_edges(&mut evaluated_ir, &scopes);
+    let login_calls = login_calls::collect(&paths, &scopes, (scraped, external_constants));
+    evaluated_ir.restcalls.extend(login_calls);
+    bindings.resize_with(evaluated_ir.restcalls.len(), OperandBindings::new);
     Ok((project_ir, evaluated_ir, bindings))
 }

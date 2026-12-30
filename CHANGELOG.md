@@ -22,6 +22,7 @@
   - More precise change mapping (Java overloads and constructors, deleted methods, Python decorators and class-level lines), and docs/CI/IDE files no longer trigger a fallback (#76)
 - `agentic`: RabbitMQ messages reach the consumers of queues bound to the exchange, by the routing rules of direct, fanout and topic exchanges; Go: exchange types, queue variables (`q.Name`), `ConsumeWithContext` (#127, #310)
 - Python: RabbitMQ bindings and exchange types, queue variables, server-named queues, `aio_pika`, names from `BaseSettings` parameters and from calls on a class (`Orders.publish(..)`) (#139)
+- Links to the login service when only a library asks it for keys, user data or a token: Spring Security and Spring OAuth settings, `mp.jwt.verify.publickey.location`, `PyJWKClient`; common variables of a compose file (`<<: *keys`) have values; `{application}` in the `search-locations` of a config server (#407)
 - `agentic`: gateway routes to `localhost` or to a placeholder without a value find their service by port and path (#119)
 - `agentic`: explicit Zuul and Spring Cloud Gateway routes name the endpoints that they reach, after `stripPrefix`, `StripPrefix` and `PrefixPath` (#162)
 - Java: domain events, commands and saga replies of Eventuate Tram, linked by channel and message class (#134)
