@@ -16,15 +16,15 @@ pub(super) fn is_ambiguous(
     if !matches!(callable.metadata.namespace, Namespace::Class(_)) {
         return false;
     }
-    let same_name = |file: &&FileSnapshot| {
-        let mut callables = file.callables.iter();
-        callables.any(|c| c.metadata.name == callable.metadata.name)
-    };
-    let named: Vec<_> = files.iter().filter(same_name).collect();
-    let count = |files: &mut dyn Iterator<Item = &&FileSnapshot>| {
-        let callables = files.flat_map(|file| &file.callables);
+    let named = files.iter().map(|file| {
+        let callables = file.callables.iter();
         let same = callables.filter(|c| c.metadata.name == callable.metadata.name);
-        same.count()
+        (file, same.count())
+    });
+    let named: Vec<_> = named.filter(|(_, count)| *count > 0).collect();
+    let is_shared = |sees: &dyn Fn(&FileSnapshot) -> bool| {
+        let seen = named.iter().filter(|(file, _)| sees(file));
+        seen.map(|(_, count)| count).sum::<usize>() > 1
     };
     let is_parameter = |field: &Option<String>| {
         let mut parameters = callable.metadata.parameters.iter();
@@ -35,11 +35,10 @@ pub(super) fn is_ambiguous(
             && (is_parameter(&edge.exchange) || is_parameter(&edge.routing_key))
     });
     if !is_passed {
-        return count(&mut named.iter()) > 1;
+        return is_shared(&|_| true);
     }
     let mut callers = files.iter().filter(|file| package_matches(file, source));
-    callers
-        .any(|caller| count(&mut named.iter().filter(|other| package_matches(caller, other))) > 1)
+    callers.any(|caller| is_shared(&|other| package_matches(caller, other)))
 }
 
 #[cfg(test)]
