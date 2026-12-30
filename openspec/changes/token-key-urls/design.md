@@ -9,13 +9,12 @@ Only those to whose url the library itself sends a request.
 | `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` | GET | first token |
 | `..jwt.issuer-uri` | GET `<issuer>/.well-known/openid-configuration` | first token; not if `jwk-set-uri` is set, then it is only compared |
 | `..opaquetoken.introspection-uri` | POST | each token |
-| `spring.security.oauth2.client.provider.*`: `jwk-set-uri`, `user-info-uri`, `issuer-uri`, `token-uri` | GET, GET, GET discovery, POST | login |
 | `security.oauth2.resource`: `user-info-uri`, `jwk.key-set-uri`, `jwt.key-uri` | GET | token or start |
 | `security.oauth2.resource.token-info-uri` | POST | each token |
 | `security.oauth2.client.access-token-uri` | POST | when `OAuth2RestTemplate` needs a token |
 | `mp.jwt.verify.publickey.location` | GET | first token; a file or class path gives none |
 
-Not: `authorization-uri`, `user-authorization-uri` (the browser goes there), `mp.jwt.verify.issuer` (compared).
+Not: `user-authorization-uri` (the browser goes there), `mp.jwt.verify.issuer` (compared).
 Keys count in each spelling of Spring: `jwk-set-uri`, `jwkSetUri`.
 
 ## Decisions
@@ -40,4 +39,5 @@ Keys count in each spelling of Spring: `jwk-set-uri`, `jwkSetUri`.
 - An endpoint that a library serves is in no code: no link, as for any call.
 - A url with a host that is no service is matched by its path, as for any call.
 - Settings in a library module, in a parent build or outside `src/main/resources` give nothing.
+- The newer `spring.security.oauth2.client.provider.*` and `quarkus.oidc.*` are not read.
 - Environment variables that override a setting by name (`SPRING_SECURITY_..`) are not read.

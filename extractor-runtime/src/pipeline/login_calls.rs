@@ -41,11 +41,10 @@ fn environment(
     env: &ScopedEnv,
     constants: &HashMap<String, String>,
 ) -> (Properties, Properties) {
+    let unknown = |name: &str| format!("{OPEN}{name}}}");
+    let read = env.lookups(file).into_iter();
+    let read = read.map(|(name, value)| (name.clone(), value.unwrap_or_else(|| unknown(&name))));
     let examples = env.stand_ins(file);
-    let read = env.lookups(file).into_iter().map(|(name, value)| {
-        let value = value.unwrap_or_else(|| format!("{OPEN}{name}}}"));
-        (name, value)
-    });
     let (stand_ins, mut known): (Properties, Properties) =
         read.partition(|(name, _)| examples.contains(name.as_str()));
     let user = constants.iter().filter(|(name, _)| !env.contains(name));

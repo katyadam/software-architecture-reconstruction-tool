@@ -7,50 +7,28 @@ use models::{Argument, HttpMethod, RestCall};
 
 use super::{BUILD_FILES, ModuleProperties, file_name, module_properties, normalized, read_file};
 
-const DISCOVERY: &str = "/.well-known/openid-configuration";
 const KEYS: &str = "spring.security.oauth2.resourceserver.jwt.jwkseturi";
 const ISSUER: &str = "spring.security.oauth2.resourceserver.jwt.issueruri";
-/// Settings of a login service with a name of its own, which `*` stands for.
-const PROVIDER: &str = "spring.security.oauth2.client.provider.";
-/// Start of the settings of Quarkus for the deployed profile. Those of others do not count.
-const DEPLOYED: &str = "%prod.";
+/// What Spring adds to the url of an issuer to find its keys.
+const DISCOVERY: &str = "/.well-known/openid-configuration";
+/// Settings, as `plain` writes them, whose url gets a `GET`. That of MicroProfile can also be a
+/// file. The urls that the browser of a user opens are left out.
+const READ: &[&str] = &[
+    KEYS,
+    ISSUER,
+    "security.oauth2.resource.jwk.keyseturi",
+    "security.oauth2.resource.jwt.keyuri",
+    "security.oauth2.resource.userinfouri",
+    "mp.jwt.verify.publickey.location",
+];
+/// Those whose url gets a `POST` with a token or credentials.
+const SENT_TO: &[&str] = &[
+    "spring.security.oauth2.resourceserver.opaquetoken.introspectionuri",
+    "security.oauth2.resource.tokeninfouri",
+    "security.oauth2.client.accesstokenuri",
+];
 /// Part of the names of all libraries that read the settings of Spring.
 const LIBRARY: &str = "oauth2";
-
-/// Settings as `plain` writes them, by the request to their url and what the library adds to it.
-/// Left out: urls for the browser of a user, and names that are only compared.
-const REQUESTS: &[(HttpMethod, &str, &[&str])] = &[
-    (
-        HttpMethod::GET,
-        "",
-        &[
-            KEYS,
-            "spring.security.oauth2.client.provider.*.jwkseturi",
-            "spring.security.oauth2.client.provider.*.userinfouri",
-            // Spring Boot 1 and `spring-security-oauth2-autoconfigure`, as are those below.
-            "security.oauth2.resource.jwk.keyseturi",
-            "security.oauth2.resource.jwt.keyuri",
-            "security.oauth2.resource.userinfouri",
-            // MicroProfile JWT; can also be a file.
-            "mp.jwt.verify.publickey.location",
-        ],
-    ),
-    (
-        HttpMethod::GET,
-        DISCOVERY,
-        &[ISSUER, "spring.security.oauth2.client.provider.*.issueruri"],
-    ),
-    (
-        HttpMethod::POST,
-        "",
-        &[
-            "spring.security.oauth2.resourceserver.opaquetoken.introspectionuri",
-            "spring.security.oauth2.client.provider.*.tokenuri",
-            "security.oauth2.resource.tokeninfouri",
-            "security.oauth2.client.accesstokenuri",
-        ],
-    ),
-];
 
 /// The requests of the modules of `paths`, read from disk, with placeholders in the urls.
 pub fn login_calls(paths: &[PathBuf]) -> Vec<RestCall> {
@@ -61,44 +39,39 @@ fn calls_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> Vec<Re
     let modules = module_properties(paths, &read);
     let mut out = Vec::new();
     for m in &modules {
-        let keys = m.properties.keys();
-        let known: Vec<&str> = keys.filter_map(|k| Some(request(k)?.2)).collect();
-        if known.is_empty() {
+        let known: Vec<String> = m.properties.keys().map(|k| plain(k)).collect();
+        if !known.iter().any(|key| method(key).is_some()) {
             continue;
         }
+        // With a url for the keys, the issuer is only compared.
+        let has_keys = known.iter().any(|key| key == KEYS);
         for (file, holder) in settings_files(m, &modules, &read) {
-            for (key, url) in read_file(file, &read).unwrap_or_default() {
-                let Some((method, added, name)) = request(&key) else {
-                    continue;
-                };
-                if name == ISSUER && known.contains(&KEYS) {
-                    continue;
-                }
-                let url = format!("{}{added}", url.trim().trim_end_matches('/'));
-                let call = call(&holder, (&key, file), method, url);
+            let settings = read_file(file, &read).unwrap_or_default().into_iter();
+            for (key, url) in settings.filter(|(key, _)| !(has_keys && plain(key) == ISSUER)) {
                 // A Maven and a Gradle build can share a root.
-                if !out.contains(&call) {
-                    out.push(call);
-                }
+                let call = call(&holder, (key, file), &url);
+                out.extend(call.filter(|call| !out.contains(call)));
             }
         }
     }
     out
 }
 
-fn call(holder: &str, (key, file): (&str, &str), method: HttpMethod, url: String) -> RestCall {
-    RestCall {
+fn call(holder: &str, (key, file): (String, &str), url: &str) -> Option<RestCall> {
+    let setting = plain(&key);
+    let added = if setting == ISSUER { DISCOVERY } else { "" };
+    Some(RestCall {
         file_path: holder.to_string(),
-        http_method: method,
-        target_uri: url,
+        http_method: method(&setting)?,
+        target_uri: format!("{}{added}", url.trim().trim_end_matches('/')),
         // The evidence: a setting has no function.
         call_arguments: vec![Argument {
-            assigned_variable: key.to_string(),
+            assigned_variable: key,
             value: file.to_string(),
             datatype: None,
         }],
         ..Default::default()
-    }
+    })
 }
 
 /// The files with settings of `m`, each with the file that stands for the module: what a config
@@ -120,36 +93,24 @@ fn settings_files<'a>(
         !is_for_all || uses_library()
     });
     let shared = shared.filter_map(|f| Some((f, holder()?)));
-    m.files
-        .iter()
-        .map(|f| (f, f.clone()))
-        .chain(shared)
-        .collect()
+    let own = m.files.iter().map(|f| (f, f.clone()));
+    own.chain(shared).collect()
 }
 
-/// Where a module at `root` can have its build files.
 fn build_files(root: &str) -> impl Iterator<Item = String> + '_ {
     BUILD_FILES.iter().map(move |name| format!("{root}/{name}"))
 }
 
-/// The method, the addition to the url and the plain name of a setting that causes a request.
-fn request(key: &str) -> Option<(HttpMethod, &'static str, &'static str)> {
-    let key = plain(key);
-    REQUESTS.iter().find_map(|(method, added, names)| {
-        let name = names.iter().find(|name| **name == key)?;
-        Some((*method, *added, *name))
-    })
+fn method(setting: &str) -> Option<HttpMethod> {
+    let read = READ.contains(&setting).then_some(HttpMethod::GET);
+    read.or_else(|| SENT_TO.contains(&setting).then_some(HttpMethod::POST))
 }
 
-/// `key` in the one form for all spellings that Spring takes: `jwk-set-uri`, `jwkSetUri`.
+/// `key` in one form for all that Spring takes, `jwk-set-uri` and `jwkSetUri`, and without the
+/// deployed profile of Quarkus. Keys of its other profiles do not count.
 fn plain(key: &str) -> String {
-    let key = key.strip_prefix(DEPLOYED).unwrap_or(key);
-    let key = key.replace(['-', '_'], "").to_lowercase();
-    let of_provider = key.strip_prefix(PROVIDER).and_then(|k| k.rsplit_once('.'));
-    match of_provider {
-        Some((_, setting)) => format!("{PROVIDER}*.{setting}"),
-        None => key,
-    }
+    let key = key.strip_prefix("%prod.").unwrap_or(key);
+    key.replace(['-', '_'], "").to_lowercase()
 }
 
 #[cfg(test)]
@@ -185,7 +146,7 @@ mod tests {
                 Some("GET http://k"),
             ),
             (
-                "spring.security.oauth2.client.provider.my.own.token-uri=http://t".into(),
+                "security.oauth2.resource.token-info-uri=http://t".into(),
                 Some("POST http://t"),
             ),
             (
