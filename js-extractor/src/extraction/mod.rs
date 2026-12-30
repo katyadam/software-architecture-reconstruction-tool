@@ -6,10 +6,15 @@ use models::{
 };
 use tree_sitter::Parser;
 
-use crate::extraction::{calls::extractor::CallStatementsExtractor, extractor::Extractor};
+use crate::extraction::{
+    calls::extractor::CallStatementsExtractor,
+    extractor::Extractor,
+    message_edges::MessageEdgesExtractor,
+};
 
 pub mod calls;
 pub mod extractor;
+pub mod message_edges;
 pub mod queries;
 
 pub fn should_extract_file(path: &Path) -> bool {
@@ -35,9 +40,11 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         .ok_or_else(|| ExtractionError::Process("Error parsing JavaScript/TypeScript source".into()))?;
 
     let mut calls = None;
+    let mut message_edges = None;
 
     rayon::scope(|s| {
         s.spawn(|_| calls = Some(CallStatementsExtractor.extract(code, &tree, file_name)));
+        s.spawn(|_| message_edges = Some(MessageEdgesExtractor.extract(code, &tree, file_name)));
     });
 
     Ok(FileRecord {
@@ -50,6 +57,6 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         call_statements: calls.unwrap_or_default(),
         assignments: HashMap::new(),
         enums: vec![],
-        raw_message_edges: vec![],
+        raw_message_edges: message_edges.unwrap_or_default(),
     })
 }
