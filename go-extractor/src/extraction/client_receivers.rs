@@ -127,7 +127,7 @@ impl<'a> Project<'a> {
             if let Some(signature) = methods.find(|rest| rest.starts_with('(')) {
                 // `(url string) (*http.Response, error)`
                 let first = signature.split([',', ')']).next().unwrap_or_default();
-                return first.ends_with("string") && signature.contains("http.Response");
+                return first.ends_with("string") && signature.contains("*http.Response");
             }
         }
         false
@@ -215,10 +215,6 @@ mod tests {
                 "type api struct{}\nfunc (c *api) web() (w *http.Client, err error) { return nil, nil }",
                 "w, _ := c.web()\nw.Get(\"/items\")",
             ),
-            (
-                "type api struct{ x *box[int] }\ntype box[T any] struct{ web *http.Client }",
-                r#"c.x.web.Get("/items")"#,
-            ),
             (api, r#"retryablehttp.Get("/items")"#),
         ] {
             assert_eq!(requests(top, call), ["GET /items"], "{top} {call}");
@@ -236,6 +232,10 @@ mod tests {
         assert!(of_field("*http.Client", "c.x.CloseIdleConnections()").is_empty());
         assert!(of_field("*v3.Client", r#"c.x.Header().Get("/items")"#).is_empty());
         assert!(requests("type api struct {}", r#"http.Delete("/items")"#).is_empty());
+        let router = "type router interface { Get(path string, h func(w http.ResponseWriter, r *http.Request)) }\ntype api struct { x router }";
+        assert!(requests(router, r#"c.x.Get("/items", nil)"#).is_empty());
+        let generic = "type store[K comparable, V any] struct { *http.Client }\nfunc (s *store[K, V]) Get(key string) (v V) { return }\ntype api struct { x *store[string, int] }";
+        assert!(requests(generic, r#"c.x.Get("/items")"#).is_empty());
         // Without a known type the name decides, for `Get` and `Post`.
         let named = r#"client.Get("/items")
 client.Delete("/items")"#;

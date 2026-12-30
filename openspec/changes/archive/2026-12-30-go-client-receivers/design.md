@@ -23,8 +23,10 @@ The type comes from the declaration of a variable, parameter, field, package var
 ## Limits
 
 - Of the packages themselves only `Get`, `Head`, `Post` and `PostForm`: `http.Delete` is no function of `net/http`, but a variable or another package.
-- No type alias (`type web = http.Client`), type assertion, element of a list or map, or client from a type parameter.
+- No generic struct (`Api[T]`), type alias (`type web = http.Client`), type assertion, element of a list or map, or client from a type parameter.
 - A project method called like a verb that sends the request itself counts only by name, and the url it adds is not known.
+- The base url of a client, `resty.New().SetBaseURL(u)`, is not read, so the path alone decides, as before for a client with a usual name.
+- A function field `Get`, or an embedded type of an unknown library with a method `Get`, does not hide the client that is embedded beside or below it.
 - An interface method `Get(url, token string)` has no type at its first parameter and is not recognized.
 - A request whose url is a parameter of a helper gives no edge, as before.
 - A known type that is no HTTP client counts by its name, as before.

@@ -31,8 +31,7 @@ impl<'a> Project<'a> {
         datatype: &str,
         file: &Source,
     ) -> Option<Struct> {
-        // `Api[T]` is declared as `Api`.
-        let datatype = datatype.trim_start_matches(['*', '&']).split('[').next()?;
+        let datatype = datatype.trim_start_matches(['*', '&']);
         let (dir, name) = match datatype.split_once('.') {
             Some((alias, name)) => {
                 let dir = self.imported_dir(alias, file.record);

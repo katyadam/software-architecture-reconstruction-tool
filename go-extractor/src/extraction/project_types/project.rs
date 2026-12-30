@@ -33,8 +33,9 @@ impl Source<'_> {
 
     /// Path of the import that `alias` stands for.
     pub(in crate::extraction) fn module_of(&self, alias: &str) -> Option<&str> {
-        let mut imports = self.record.imports.iter();
-        let import = imports.find(|i| i.codeword == alias || package_name(i) == alias)?;
+        let imports = self.record.imports.iter();
+        let named = imports.filter(|i| i.codeword == alias || package_name(i) == alias);
+        let import = named.min_by_key(|i| i.codeword != alias)?;
         Some(import.orig_module.as_str())
     }
 
@@ -266,7 +267,7 @@ impl<'a> Project<'a> {
     ) -> Option<(usize, &'a Callable)> {
         self.files_in(&holder.dir).iter().find_map(|at| {
             let mut callables = self.records[*at].callables.iter().map(|c| &c.metadata);
-            let is_own = |n: &Namespace| matches!(n, Namespace::Class(own) if own.split('[').next() == Some(&holder.name));
+            let is_own = |n: &Namespace| matches!(n, Namespace::Class(own) if *own == holder.name);
             let found = callables.find(|c| c.name == name && is_own(&c.namespace))?;
             Some((*at, found))
         })
