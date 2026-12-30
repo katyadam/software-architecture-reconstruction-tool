@@ -4,13 +4,14 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 
-use models::Scope;
 use models::ir::{language_rules::ProjectFiles, project::TypedFileRecord};
+use models::{Callable, Namespace, Scope};
 use tree_sitter::{Node, Tree};
 
 use super::bindings::{Binding, binding, enclosing_declaration, names, spec};
 use super::types::Struct;
 use crate::extraction::{
+    imports::package_name,
     module_imports::Packages,
     parse_go_tree,
     shared::{node_text, operands, package_path, walk_named},
@@ -33,7 +34,7 @@ impl Source<'_> {
     /// Path of the import that `alias` stands for.
     pub(in crate::extraction) fn module_of(&self, alias: &str) -> Option<&str> {
         let mut imports = self.record.imports.iter();
-        let import = imports.find(|i| i.codeword == alias)?;
+        let import = imports.find(|i| i.codeword == alias || package_name(i) == alias)?;
         Some(import.orig_module.as_str())
     }
 
@@ -254,6 +255,20 @@ impl<'a> Project<'a> {
                     && own.iter().any(|n| node_text(*n, &file.code) == name)
             })?;
             Some(Place { node, file })
+        })
+    }
+
+    /// The method `name` of `holder`, and the index of its file.
+    pub(in crate::extraction) fn method(
+        &self,
+        holder: &Struct,
+        name: &str,
+    ) -> Option<(usize, &'a Callable)> {
+        self.files_in(&holder.dir).iter().find_map(|at| {
+            let mut callables = self.records[*at].callables.iter().map(|c| &c.metadata);
+            let is_own = |n: &Namespace| matches!(n, Namespace::Class(own) if *own == holder.name);
+            let found = callables.find(|c| c.name == name && is_own(&c.namespace))?;
+            Some((*at, found))
         })
     }
 }

@@ -41,6 +41,10 @@ pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
                 "type_spec" => {
                     let name = spec.child_by_field_name("name");
                     let body = spec.child_by_field_name("type");
+                    if let Some((name, body)) = name.zip(body) {
+                        let name = node_text(name, code).to_string();
+                        types.supertypes.insert(name, members(body, code));
+                    }
                     let body = body.filter(|body| body.kind() == "struct_type");
                     types
                         .mentioned
@@ -113,6 +117,20 @@ pub(super) fn assigned_names(node: Node, code: &str) -> Vec<String> {
     let named = |n: &Node| matches!(n.kind(), "identifier" | "selector_expression");
     let targets = targets.unwrap_or_default().into_iter().filter(named);
     targets.map(|n| node_text(n, code).to_string()).collect()
+}
+
+/// The embedded types of a struct or an interface, and the methods of the interface.
+fn members(body: Node, code: &str) -> Vec<String> {
+    let list = match body.kind() {
+        "struct_type" => body.named_child(0),
+        kind => (kind == "interface_type").then_some(body),
+    };
+    let members = list.map_or(Vec::new(), operands).into_iter();
+    let is_field =
+        |m: &Node| m.kind() == "field_declaration" && m.child_by_field_name("name").is_some();
+    let members = members.filter(|member| !is_field(member));
+    let members = members.map(|m| m.child_by_field_name("type").unwrap_or(m));
+    members.map(|m| node_text(m, code).to_string()).collect()
 }
 
 fn fields(body: Node, code: &str) -> BTreeMap<String, String> {

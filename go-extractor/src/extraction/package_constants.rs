@@ -13,7 +13,7 @@ use tree_sitter::Node;
 
 use super::{
     block_scopes::{declared, reads_outer},
-    changed_variables, extract, import_suffix,
+    changed_variables, client_receivers, extract, import_suffix,
     imports::default_alias,
     ir::references_binding,
     module_imports::Packages,
@@ -34,7 +34,7 @@ const MAX_ROUNDS: usize = 8;
 /// Go file, by its index in the project.
 pub(super) struct Source {
     pub(super) index: usize,
-    text: String,
+    pub(super) text: String,
     pub(super) dir: PathBuf,
     pub(super) package: String,
     pub(super) is_test: bool,
@@ -86,6 +86,7 @@ pub(super) fn resolve(files: &mut [TypedFileRecord]) {
             known[at] = names;
         }
     }
+    client_receivers::resolve(files, &sources);
 }
 
 /// Takes the texts out of the records: nothing else needs them.

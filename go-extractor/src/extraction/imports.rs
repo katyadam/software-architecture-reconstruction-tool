@@ -32,6 +32,12 @@ pub(super) fn collect_imports(root: Node, code: &str) -> Vec<Import> {
     imports
 }
 
+/// `go-retryablehttp` declares `retryablehttp`, `resty.dev` declares `resty`.
+pub(super) fn package_name(import: &Import) -> &str {
+    let name = import.codeword.trim_start_matches("go-");
+    name.split('.').next().unwrap_or(name)
+}
+
 /// Package name that an import path suggests.
 pub(super) fn default_alias(path: &str) -> &str {
     // Go major-version suffix (`chi/v5`, v2+) is not the package name.

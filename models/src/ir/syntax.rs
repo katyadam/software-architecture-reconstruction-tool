@@ -48,7 +48,8 @@ pub struct DeclaredTypes {
     /// Dotted type path (`Outer.Inner`) -> constant -> value as source text.
     /// Go: struct -> field -> its type, and the same for package variables under `""`.
     pub constants: BTreeMap<String, BTreeMap<String, String>>,
-    /// Dotted type path -> types it extends or implements, as written. Java only.
+    /// Dotted type path -> types it extends or implements, as written. Go: type ->
+    /// embedded types, and the methods of an interface.
     pub supertypes: BTreeMap<String, Vec<String>>,
     /// Simple names in the file that can denote a type, declared here or not. Go: only
     /// declared ones. Python: only the names that a file with a star import uses.
@@ -94,6 +95,9 @@ pub struct DeclaredTypes {
     pub grpc_services: Vec<GrpcService>,
     /// Go only.
     pub url_words: UrlWords,
+    /// First and last byte of each call like `c.http.Get(url)` whose receiver is an HTTP client by
+    /// its type. Go only.
+    pub client_calls: BTreeSet<(u32, u32)>,
 }
 
 /// What a file says about the words of a URL: does `items` in one come from a string?

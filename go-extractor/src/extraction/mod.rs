@@ -1,6 +1,7 @@
 mod block_scopes;
 mod call_statements;
 mod changed_variables;
+mod client_receivers;
 mod endpoint_frameworks;
 mod endpoints;
 mod evaluator;
@@ -151,7 +152,7 @@ pub fn identify_with_package_context(
                 callables: package_callables,
                 globals: package_globals,
             };
-            let found = identify::identify_restcall(file, &call.metadata, package)?;
+            let found = identify::identify_restcall(file, call, package)?;
             // Two values of its body are not two calls.
             let key = (at(call), found.http_method, found.target_uri.clone());
             seen.insert(key).then_some(found)
