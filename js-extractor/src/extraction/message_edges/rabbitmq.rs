@@ -34,8 +34,6 @@ const AMQP_PUBLISH_QUERY: &str = r#"
     _)) @call
 "#;
 
-const RABBIT_DECORATORS: &[&str] = &["RabbitSubscribe", "RabbitRPC"];
-
 pub struct RabbitMqEdgesExtractor;
 
 impl RabbitMqEdgesExtractor {
@@ -79,7 +77,7 @@ impl RabbitMqEdgesExtractor {
                 }
             }
 
-            if !RABBIT_DECORATORS.contains(&decorator_name.as_str()) {
+            if !matches!(decorator_name.as_str(), "RabbitSubscribe" | "RabbitRPC") {
                 continue;
             }
 
@@ -123,13 +121,9 @@ impl RabbitMqEdgesExtractor {
                 destination_kind: MessageDestinationKind::ExchangeRoutingKey,
                 destination,
                 topic: None,
-                exchange: if exchange.is_empty() { None } else { Some(exchange) },
-                routing_key: if routing_key.is_empty() {
-                    None
-                } else {
-                    Some(routing_key)
-                },
-                queue: if queue.is_empty() { None } else { Some(queue) },
+                exchange: Some(exchange).filter(|s| !s.is_empty()),
+                routing_key: Some(routing_key).filter(|s| !s.is_empty()),
+                queue: Some(queue).filter(|s| !s.is_empty()),
                 handler: None,
                 function_name,
                 function_hash,
@@ -189,12 +183,8 @@ impl RabbitMqEdgesExtractor {
                 destination_kind: MessageDestinationKind::ExchangeRoutingKey,
                 destination,
                 topic: None,
-                exchange: if exchange.is_empty() { None } else { Some(exchange) },
-                routing_key: if routing_key.is_empty() {
-                    None
-                } else {
-                    Some(routing_key)
-                },
+                exchange: Some(exchange).filter(|s| !s.is_empty()),
+                routing_key: Some(routing_key).filter(|s| !s.is_empty()),
                 queue: None,
                 handler: None,
                 function_name: String::new(),
