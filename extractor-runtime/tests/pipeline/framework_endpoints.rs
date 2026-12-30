@@ -1193,7 +1193,7 @@ fn own_unresolvable_binding_ignores_other_service() {
 fn same_constant_name_in_two_go_services_rest_calls() {
     let client = |base: &str| {
         format!(
-            "package main\n\nimport \"net/http\"\n\nconst BASE = \"{base}\"\n\nfunc Call() {{\n    url := BASE + \"/x\"\n    http.Get(url)\n}}\n"
+            "package main\n\nimport \"net/http\"\n\nconst BASE = \"{base}\"\n\nfunc call() {{\n    url := BASE + \"/x\"\n    http.Get(url)\n}}\n"
         )
     };
     let records = vec![
@@ -1467,7 +1467,7 @@ func start() {
     g.POST("/carts", add)
 }
 
-func Call() {
+func call() {
     url := API_BASE + "/x"
     http.Get(url)
 }

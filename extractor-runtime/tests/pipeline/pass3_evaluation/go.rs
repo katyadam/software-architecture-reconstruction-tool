@@ -207,7 +207,7 @@ fn go_cross_file_endpoint_handler_resolves_to_real_callable() {
     let routes_go = r#"
 package api
 
-func Routes() {
+func routes() {
     router := chi.NewRouter()
     router.Get("/items", listItems)
 }

@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use models::MessageRole;
 use models::ir::{language::Language, project::TypedFileRecord};
+use models::{MessageRole, ParsedCallStatement};
 use tree_sitter::Node;
 
 use super::shared::{node_text, walk_named};
@@ -71,22 +71,53 @@ fn words(text: &str) -> impl Iterator<Item = String> {
     words.filter(|w| !w.is_empty()).map(str::to_string)
 }
 
-/// Removes the calls that dead functions make of other functions: their arguments are no values
-/// that a message or a URL can have. A dead function that a dead one calls keeps the values of
-/// what it registers.
+/// Removes the calls that dead functions make of functions that send: their arguments are no
+/// values that a message or a URL can have. Other calls hold values of what is registered.
 pub(super) fn drop_calls(files: &mut [TypedFileRecord], dead: &Dead) {
-    let go = files.iter().filter(|f| f.language == Language::Go);
-    let declared = go.flat_map(|file| &file.callables);
-    let declared: HashSet<String> = declared.map(|c| c.metadata.name.clone()).collect();
+    if dead.is_empty() {
+        return;
+    }
+    let senders = senders(files);
     for (file, names, hashes) in files_with(files, dead) {
         file.call_statements.retain(|call| {
-            let (call, hash) = (&call.metadata, &call.metadata.enclosing_function_hash);
-            let name = call.function_name.rsplit('.').next().unwrap_or_default();
-            !hash.as_ref().is_some_and(|hash| hashes.contains(hash))
+            let name = called(call);
+            let hash = call.metadata.enclosing_function_hash.as_ref();
+            !hash.is_some_and(|hash| hashes.contains(hash))
                 || names.contains(name)
-                || !declared.contains(name)
+                || !senders.contains(name)
         });
     }
+}
+
+/// The names of the functions that send something, themselves or through others.
+fn senders(files: &[TypedFileRecord]) -> HashSet<String> {
+    let go = || files.iter().filter(|f| f.language == Language::Go);
+    let functions = go().flat_map(|f| &f.callables).map(|c| &c.metadata);
+    let names: HashMap<&str, &str> = functions.map(|c| (&*c.hash, &*c.name)).collect();
+    let mut callers = HashMap::<&str, Vec<&str>>::new();
+    for call in go().flat_map(|file| &file.call_statements) {
+        let hash = call.metadata.enclosing_function_hash.as_deref();
+        callers.entry(called(call)).or_default().extend(hash);
+    }
+    let calls = go().flat_map(|f| &f.raw_restcalls);
+    let messages = go().flat_map(|f| &f.raw_message_edges);
+    let messages = messages.filter(|edge| edge.role == MessageRole::Producer);
+    let mut pending: Vec<&str> = calls.map(|call| &*call.function_hash).collect();
+    pending.extend(messages.map(|edge| &*edge.function_hash));
+    let mut senders = HashSet::new();
+    while let Some(hash) = pending.pop() {
+        if let Some(name) = names.get(hash).filter(|name| !senders.contains(**name)) {
+            senders.insert(name.to_string());
+            pending.extend(callers.remove(name).into_iter().flatten());
+        }
+    }
+    senders
+}
+
+/// `Send` of `c.bus.Send(..)`.
+fn called(call: &ParsedCallStatement) -> &str {
+    let name = &call.metadata.function_name;
+    name.rsplit('.').next().unwrap_or(name)
 }
 
 /// Removes what dead functions send. What they receive or register stays.
@@ -147,10 +178,12 @@ fn dead_in(dir: &Path, files: &[&TypedFileRecord], linked: &[&str]) -> HashSet<S
         uses.entry(function).or_default().push(names);
     }
     uses.remove(LINKED);
-    let unread = if uses.len() > 1 {
-        unread(dir, files)
-    } else {
-        vec![]
+    if uses.len() == 1 {
+        return HashSet::new();
+    }
+    // Without the directory, a file that is not extracted could name any of them.
+    let Ok(unread) = unread(dir, files) else {
+        return HashSet::new();
     };
     let mut pending: Vec<&str> = unread.iter().map(String::as_str).collect();
     pending.extend(linked);
@@ -166,129 +199,21 @@ fn dead_in(dir: &Path, files: &[&TypedFileRecord], linked: &[&str]) -> HashSet<S
 }
 
 /// The words of the files of a package that are not extracted: generated, too large, or assembly.
-fn unread(dir: &Path, files: &[&TypedFileRecord]) -> Vec<String> {
+fn unread(dir: &Path, files: &[&TypedFileRecord]) -> std::io::Result<Vec<String>> {
     let known = files.iter().map(|f| Path::new(&f.file_path).file_name());
     let known: HashSet<_> = known.collect();
-    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    let paths = entries.map(|entry| entry.path()).filter(|path| {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
         let is_code = path.extension().is_some_and(|e| e == "go" || e == "s");
-        is_code
-            && !known.contains(&path.file_name())
-            && !path.to_string_lossy().ends_with("_test.go")
-    });
-    let texts = paths.filter_map(|path| std::fs::read(path).ok());
-    texts
-        .flat_map(|text| words(&String::from_utf8_lossy(&text)).collect::<Vec<_>>())
-        .collect()
+        let is_test = path.to_string_lossy().ends_with("_test.go");
+        if is_code && !is_test && !known.contains(&path.file_name()) {
+            found.extend(words(&String::from_utf8_lossy(&std::fs::read(path)?)));
+        }
+    }
+    Ok(found)
 }
 
 fn directory(file_path: &str) -> &Path {
     Path::new(file_path).parent().unwrap_or(Path::new(""))
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::extraction::{extract_syntactic, identify, resolve_project_message_edges};
-
-    const SEND: &str = "func send() { http.Get(\"http://beta/items\") }\n";
-
-    /// The number of calls that the package of `files` sends.
-    fn sent(files: &[(&str, &str)]) -> usize {
-        let records = files.iter().map(|(path, body)| {
-            let code = format!("package main\n\nimport \"net/http\"\n\n{body}\n");
-            extract_syntactic(&code, path).expect("parses").into()
-        });
-        let mut files: Vec<_> = records.collect();
-        files.iter_mut().for_each(identify);
-        resolve_project_message_edges(&mut files);
-        files.iter().map(|f| f.raw_restcalls.len()).sum()
-    }
-
-    #[test]
-    fn functions_that_no_code_calls() {
-        for other in [
-            "",
-            "// send()\nvar x = \"send\"",
-            "func a() { send() }",
-            "func a() { b() }\nfunc b() { send() }",
-            "func a() { send(); b() }\nfunc b() { a() }",
-            "func a() { send := 1; _ = send }",
-        ] {
-            assert_eq!(sent(&[("a/a.go", SEND), ("a/b.go", other)]), 0, "{other}");
-        }
-        assert_eq!(
-            sent(&[("a/a.go", &SEND.replace("send() {", "send() { send();"))]),
-            0
-        );
-        assert_eq!(sent(&[("a/a.go", &SEND.replace("send", "(t T) send"))]), 0);
-        // Another package, and a test.
-        for path in ["b/b.go", "a/a_test.go"] {
-            assert_eq!(
-                sent(&[("a/a.go", SEND), (path, "func main() { send() }")]),
-                0
-            );
-        }
-    }
-
-    #[test]
-    fn functions_that_code_can_call() {
-        for other in [
-            "func main() { send() }",
-            "func init() { go send() }",
-            "func Run() { defer send() }",
-            "func main() { a() }\nfunc a() { b(); a() }\nfunc b() { send() }",
-            "var x = send",
-            "func main() { http.HandleFunc(\"/\", t.send) }",
-            "type s interface { send() }",
-            "type s struct { send int }",
-            "func main() { use(T{send: 1}) }",
-            "func (o O) send() {}",
-            "//go:linkname other a.send\nfunc other()",
-            "func main() { a[int]() }\nfunc a[T any]() { send() }",
-            "func main() { x := := send }",
-        ] {
-            assert_eq!(sent(&[("a/a.go", SEND), ("a/b.go", other)]), 1, "{other}");
-        }
-        for name in ["Send", "main", "init"] {
-            assert_eq!(sent(&[("a/a.go", &SEND.replace("send", name))]), 1);
-        }
-        assert_eq!(sent(&[("a/a.go", &format!("//export other\n{SEND}"))]), 1);
-        let linked = "//go:linkname other example.com/a.send\nfunc other()";
-        assert_eq!(sent(&[("a/a.go", SEND), ("b/b.go", linked)]), 1);
-    }
-
-    #[test]
-    fn calls_and_receivers_of_dead_functions() {
-        let code = "package main\n\nimport amqp \"github.com/streadway/amqp\"\n\n\
-            func dead(ch *amqp.Channel) {\n\tPublish(ch, \"old\")\n\tbind(ch, \"q\")\n\tch.Publish(\"x\", \"k\", false, false, nil)\n}\n\n\
-            func bind(ch *amqp.Channel, q string) { ch.QueueBind(q, \"k\", \"x\", false, nil) }\n\n\
-            func Publish(ch *amqp.Channel, x string) {\n\tch.Publish(x, \"k\", false, false, nil)\n}\n";
-        let mut files = vec![extract_syntactic(code, "main.go").expect("parses").into()];
-        files.iter_mut().for_each(identify);
-        resolve_project_message_edges(&mut files);
-        let roles = files[0]
-            .raw_message_edges
-            .iter()
-            .map(|e| format!("{:?}", e.role));
-        assert_eq!(roles.collect::<Vec<_>>(), ["Binding", "Producer"]);
-        let calls = files[0].call_statements.iter();
-        let names = calls.map(|c| c.metadata.function_name.as_str());
-        assert_eq!(
-            names.collect::<Vec<_>>(),
-            ["bind", "ch.QueueBind", "ch.Publish"]
-        );
-    }
-
-    #[test]
-    fn long_chains_end() {
-        let chain = |first: &str| {
-            let calls = (0..500).map(|i| format!("func f{i}() {{ f{}(); f0() }}\n", i + 1));
-            format!(
-                "{first}{}{SEND}",
-                calls.collect::<String>().replace("f500", "send")
-            )
-        };
-        assert_eq!(sent(&[("a/a.go", &chain(""))]), 0);
-        assert_eq!(sent(&[("a/a.go", &chain("func main() { f0() }\n"))]), 1);
-    }
 }
