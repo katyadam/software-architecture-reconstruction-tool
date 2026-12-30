@@ -20,7 +20,7 @@ use super::{method_call::MethodCallIdentificationStrategy, strategy::Identificat
 use crate::extraction::module::{MODULE_CALLABLE_NAME, module_hash, module_of};
 
 /// Packages with functions and clients for HTTP requests.
-const LIBRARIES: [&str; 11] = [
+pub(crate) const LIBRARIES: [&str; 11] = [
     "aiohttp",
     "grequests",
     "httpx",
