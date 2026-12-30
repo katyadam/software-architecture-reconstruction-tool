@@ -1,6 +1,7 @@
 //! Requests that a library sends because a setting has a url of the login service: for its keys,
 //! the data of a user, or a token. No code shows them.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use models::{Argument, HttpMethod, RestCall};
@@ -37,7 +38,7 @@ pub fn login_calls(paths: &[PathBuf]) -> Vec<RestCall> {
 
 fn calls_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> Vec<RestCall> {
     let modules = module_properties(paths, &read);
-    let mut out = Vec::new();
+    let (mut out, mut seen) = (Vec::new(), BTreeSet::new());
     for m in &modules {
         if !m.properties.keys().any(|key| group(&plain(key)).is_some()) {
             continue;
@@ -56,10 +57,9 @@ fn calls_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> Vec<Re
                 let setting = plain(key);
                 let group = group(&setting).unwrap_or_default();
                 let used = group.iter().find(|s| set.iter().any(|k| k == *s));
-                let call = call(holder, (key, file), url);
                 // A Maven and a Gradle build can share a root.
-                if used == Some(&&*setting) && !out.contains(&call) {
-                    out.push(call);
+                if used == Some(&&*setting) && seen.insert([holder, file, key].map(String::from)) {
+                    out.push(call(holder, (key, file), url));
                 }
             }
         }

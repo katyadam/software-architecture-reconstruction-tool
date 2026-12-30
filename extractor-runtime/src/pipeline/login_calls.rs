@@ -22,16 +22,14 @@ pub fn collect(
     calls.retain_mut(|call| {
         let file = call.file_path.as_str();
         let own = scopes.scope(file).cloned().unwrap_or_default();
-        let examples = env.stand_ins(file);
+        let (read, examples) = (env.lookups(file), env.stand_ins(file));
+        // One with an unknown value refers to itself, so that no default counts.
+        let open = |name: &str| format!("{OPEN}{name}}}");
         // An example of a value counts only where the settings have no default.
         for with_examples in [false, true] {
-            let mut read = env.lookups(file);
-            read.retain(|name, _| with_examples || !examples.contains(name.as_str()));
-            // One with an unknown value refers to itself, so that no default counts.
-            let open = |name: &str| format!("{OPEN}{name}}}");
-            let read = read
-                .into_iter()
-                .map(|(k, v)| (k.clone(), v.unwrap_or_else(|| open(&k))));
+            let read = read.iter();
+            let read = read.filter(|(k, _)| with_examples || !examples.contains(k.as_str()));
+            let read = read.map(|(k, v)| (k.clone(), v.clone().unwrap_or_else(|| open(k))));
             let values = read.chain(own.clone()).chain(user.clone()).collect();
             call.target_uri = expand_known(&call.target_uri, Some(&values));
         }
