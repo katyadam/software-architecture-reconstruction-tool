@@ -38,27 +38,29 @@ impl<'a> Project<'a> {
         clients: &BTreeSet<(u32, u32)>,
     ) -> Option<Calls> {
         let record = self.records[file];
-        let is_request = |call: &ParsedCallStatement| {
+        let place_of = |call: &ParsedCallStatement| {
             let (package, name) = call.metadata.function_name.rsplit_once('.')?;
             let used = |i: &Import| is_http_library(&i.orig_module) && package_name(i) == package;
             let is_verb = verb(name).is_some() || name.starts_with("NewRequest");
-            Some(clients.contains(&at(call)) || is_verb && record.imports.iter().any(used))
+            let is_library = is_verb && record.imports.iter().any(used);
+            let is_request = is_library || clients.contains(&at(call));
+            let file = is_request.then(|| self.source(file))??;
+            let (start, end) = (at(call).0 as usize, at(call).1 as usize);
+            let root = file.tree.root_node();
+            let node = root.descendant_for_byte_range(start, end)?;
+            Some((enclosing_declaration(node)?, file))
         };
-        let file = self.source(file)?;
         let (mut calls, mut fields) = (Vec::new(), HashMap::new());
         for call in &record.call_statements {
-            let (start, end) = (at(call).0 as usize, at(call).1 as usize);
-            let node = file.tree.root_node().descendant_for_byte_range(start, end);
-            let request = node.filter(|_| is_request(call) == Some(true));
-            let Some(function) = request.and_then(enclosing_declaration) else {
+            let Some((function, source)) = place_of(call) else {
                 calls.push(call.clone());
                 continue;
             };
             let fields = fields.entry(function.id());
-            let fields = fields.or_insert_with(|| selectors(function, file));
+            let fields = fields.or_insert_with(|| selectors(function, source));
             calls.extend(self.for_each_way(fields, call));
         }
-        Some(calls)
+        (!fields.is_empty()).then_some(calls)
     }
 
     /// `call` with the texts of the `fields` in its arguments, for each way to run its function.
@@ -179,8 +181,7 @@ fn with_texts(mut call: ParsedCallStatement, texts: &Texts) -> ParsedCallStateme
     call
 }
 
-/// `name` and `text`, with the bare names of variables of the environment, as in other targets.
-/// `None` for this machine, which does not tell the service.
+/// `name` and `text`, with bare names of variables. `None` for this machine: it tells no service.
 fn known_text(name: &str, text: &str) -> Option<(String, String)> {
     let mut parts = text.split(OPEN);
     let first = parts.next()?.to_string();

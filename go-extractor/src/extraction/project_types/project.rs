@@ -217,9 +217,8 @@ impl<'a> Project<'a> {
         calls
     }
 
-    /// Whether the function around `place` can also run in a way that `calls_around` does not
-    /// find: as a value, or as a method of another type. Text is enough: a use too many only
-    /// leaves a value unknown.
+    /// Whether the function around `place` can run in a way that `calls_around` does not find. Text
+    /// is enough: a use too many only leaves a value unknown.
     pub(super) fn has_other_uses(&'a self, place: Place<'a>) -> Option<bool> {
         let function = place.at(enclosing_declaration(place.node)?);
         let (name, dir) = (function.field("name")?.text(), place.file.dir());
