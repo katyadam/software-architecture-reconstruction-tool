@@ -37,7 +37,7 @@ pub(in crate::extraction::message_edges) fn complete(
         if matches!(edge.role, MessageRole::Binding | MessageRole::Consumer)
             && let Some(name) = edge.queue.as_deref().and_then(|q| declared.queue(q))
         {
-            edge.queue = Some(name);
+            edge.queue = Some(clean_java_value(name));
         }
     }
 }
@@ -60,33 +60,25 @@ fn exchange(call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
 /// The bindings of a `queueBind(queue, exchange, key)`: one for each element of the lists that the
 /// loops around it run over. Without the list, the name of its element stays, as an unknown value.
 fn bindings(call: &ParsedCallStatement, declared: &Declared, file_path: &str) -> Vec<MessageEdge> {
-    let arguments = call.metadata.arguments.iter().take(3);
-    let mut found = vec![Vec::from_iter(arguments.map(|a| a.value.trim()))];
+    let [queue, exchange, key, ..] = &call.metadata.arguments[..] else {
+        return vec![];
+    };
+    let mut found = vec![[queue, exchange, key].map(|a| a.value.trim())];
     for (name, elements) in declared.loops_around(&call.call_span) {
         let is_read = found.iter().flatten().any(|argument| *argument == name);
         if is_read && found.len() * elements.len() <= MAX_BINDINGS {
-            let with = |fields: &Vec<_>, element| {
-                let fields = fields.iter().copied();
-                Vec::from_iter(fields.map(|f| if f == name { element } else { f }))
+            let with = |element| {
+                let fields = found.iter();
+                fields.map(move |fields| fields.map(|f| if f == name { element } else { f }))
             };
-            let pairs = found
-                .iter()
-                .flat_map(|f| elements.iter().map(move |e| (f, *e)));
-            found = pairs
-                .map(|(fields, element)| with(fields, element))
-                .collect();
+            found = elements.into_iter().flat_map(with).collect();
         }
     }
-    let edges = found.iter().filter_map(|fields| {
-        let fields = <[&str; 3]>::try_from(&fields[..]).ok()?.map(Some);
-        Some(of_exchange(
-            MessageRole::Binding,
-            fields,
-            &call.metadata,
-            file_path,
-        ))
-    });
-    edges.collect()
+    let edge = |fields: [&str; 3]| {
+        let fields = fields.map(Some);
+        of_exchange(MessageRole::Binding, fields, &call.metadata, file_path)
+    };
+    found.into_iter().map(edge).collect()
 }
 
 fn of_exchange(
@@ -96,7 +88,7 @@ fn of_exchange(
     file_path: &str,
 ) -> MessageEdge {
     let [queue, exchange, key] = fields.map(|field| field.map(clean_java_value));
-    let [exchange, key] = [exchange, key].map(|field| field.filter(|text| !text.is_empty()));
+    let exchange = exchange.filter(|name| !name.is_empty());
     let (kind, name) = (MessageDestinationKind::ExchangeRoutingKey, exchange.clone());
     let name = name.unwrap_or_default();
     edge(

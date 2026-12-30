@@ -373,7 +373,8 @@ pub(super) fn edge(
         destination_kind,
         destination,
         exchange,
-        routing_key,
+        // Fanout exchanges need none, like in a binding.
+        routing_key: routing_key.filter(|key| !key.is_empty()),
         queue,
         topic: None,
         handler,

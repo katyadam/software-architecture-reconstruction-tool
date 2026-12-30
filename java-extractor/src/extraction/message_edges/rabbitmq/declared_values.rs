@@ -3,12 +3,11 @@
 use std::{cell::OnceCell, collections::HashMap};
 
 use models::source_code::SourceSpan;
-use statix::strings::unquote;
 use tree_sitter::{Node, Tree};
 
 use crate::extraction::{
     fields::{assigned_target, bound_name, descendants, field_text},
-    message_edges::{clean_java_value, eventuate_tram::named_children},
+    message_edges::eventuate_tram::named_children,
 };
 
 /// By name of the variable, `None` if not all its values are known.
@@ -29,7 +28,7 @@ impl<'t> Declared<'t> {
     /// The values that the file gives the variables called `name`.
     fn values(&self, name: &str) -> Option<&[Node<'t>]> {
         let values = self.values.get_or_init(|| self.all_values());
-        values.get(name)?.as_deref()
+        values.get(name.trim_start_matches("this."))?.as_deref()
     }
 
     fn all_values(&self) -> Values<'t> {
@@ -40,16 +39,19 @@ impl<'t> Declared<'t> {
             };
             let target = self.text(target).trim_start_matches("this.");
             let name = target.split('[').next().unwrap_or(target);
+            let parent = node.parent().map_or("", |parent| parent.kind());
             let value = match node.kind() {
-                "variable_declarator" => Some(node.child_by_field_name("value")),
+                "variable_declarator" if parent != "spread_parameter" => "value",
                 "assignment_expression" if field_text(node, "operator", self.code) == "=" => {
-                    Some(node.child_by_field_name("right"))
+                    "right"
                 }
-                _ => None,
+                _ => "",
             };
             let known = values.entry(name).or_insert(Some(vec![]));
-            match (known.as_mut(), value.filter(|_| name == target)) {
-                (Some(known), Some(value)) => known.extend(value),
+            match known {
+                Some(known) if name == target && !value.is_empty() => {
+                    known.extend(node.child_by_field_name(value));
+                }
                 _ => *known = None,
             }
         }
@@ -60,22 +62,28 @@ impl<'t> Declared<'t> {
         &self.code[node.byte_range()]
     }
 
-    /// The name of the queue that `queue`, a variable or a call, was declared with, empty if the
-    /// server picks one: `ch.queueDeclare().getQueue()`.
-    pub fn queue(&self, queue: &str) -> Option<String> {
-        if unquote(queue).is_some() {
-            return None;
-        }
-        let mut names = match declared_queue(queue) {
-            None => self
-                .values(queue)?
-                .iter()
-                .map(|v| declared_queue(self.text(*v)))
-                .collect(),
-            name => vec![name],
-        };
+    /// The name that the queue in the variable `queue` was declared with, empty if the server picks
+    /// one: `queue = ch.queueDeclare().getQueue()`.
+    pub fn queue(&self, queue: &str) -> Option<&'t str> {
+        let values = self.values(queue)?.iter();
+        let mut names = Vec::from_iter(values.map(|value| self.declared_queue(*value)));
         names.dedup();
         names.pop().filter(|_| names.is_empty())?
+    }
+
+    /// `"q"` for `ch.queueDeclare("q", ..).getQueue()`.
+    fn declared_queue(&self, value: Node<'t>) -> Option<&'t str> {
+        let declaration = value.child_by_field_name("object")?;
+        let methods = [value, declaration].map(|call| field_text(call, "name", self.code));
+        let arguments = declaration.child_by_field_name("arguments");
+        let arguments = arguments.filter(|_| methods == ["getQueue", "queueDeclare"])?;
+        let Some(name) = named_children(arguments).first().copied() else {
+            return Some("");
+        };
+        // The same name can be another variable where the queue is read.
+        let is_sure = |name| self.values(name).is_some_and(|values| values.len() == 1);
+        let text = self.text(name);
+        (name.kind() == "string_literal" || is_sure(text)).then_some(text)
     }
 
     /// The names of the elements in the loops around the call at `span`, with the source texts of
@@ -96,36 +104,20 @@ impl<'t> Declared<'t> {
     /// The elements of `list`: an array, a call that makes a list, or a variable that only ever
     /// holds one of them.
     fn elements(&self, list: Node<'t>) -> Option<Vec<&'t str>> {
-        let list = match list.kind() {
-            "identifier" => match self.values(self.text(list))? {
-                [value] => *value,
-                _ => return None,
-            },
+        let list = match self.values(self.text(list)) {
+            Some([value]) => *value,
             _ => list,
         };
-        let items = match list.kind() {
-            "array_initializer" => list,
-            "array_creation_expression" => list.child_by_field_name("value")?,
-            "method_invocation" => {
-                let [class, method] = ["object", "name"].map(|f| field_text(list, f, self.code));
-                let class = class.rsplit('.').next().unwrap_or(class);
-                let is_list = matches!(
-                    (class, method),
-                    ("List" | "Set", "of") | ("Arrays", "asList")
-                );
-                list.child_by_field_name("arguments").filter(|_| is_list)?
+        let [class, method] = ["object", "name"].map(|field| field_text(list, field, self.code));
+        let items = match (list.kind(), class.rsplit('.').next(), method) {
+            ("array_initializer", ..) => list,
+            ("array_creation_expression", ..) => list.child_by_field_name("value")?,
+            (_, Some("List" | "Set"), "of") | (_, Some("Arrays"), "asList") => {
+                list.child_by_field_name("arguments")?
             }
             _ => return None,
         };
         let items = named_children(items).into_iter();
         Some(items.map(|item| self.text(item)).collect())
     }
-}
-
-/// `"q"` for `ch.queueDeclare("q", ..).getQueue()`.
-fn declared_queue(value: &str) -> Option<String> {
-    let (_, arguments) = value.split_once("queueDeclare(")?;
-    let arguments = arguments.strip_suffix(".getQueue()")?;
-    let name = arguments.split([',', ')']).next()?;
-    Some(clean_java_value(name))
 }

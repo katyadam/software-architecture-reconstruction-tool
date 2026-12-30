@@ -1,12 +1,15 @@
 //! Methods whose callers are not known because another method has their name.
 
+use std::collections::HashSet;
+
 use models::{CommunicationProtocol, MessageEdge, Namespace, ParsedCallable};
 
 use super::{FileSnapshot, package_matches};
+use crate::extraction::shared::package_path;
 
 /// Can a call of `callable`, a method of `source` with `edges`, mean another method of the name? If
-/// the callers give the exchange or key of a RabbitMQ message or binding, only methods that they see count:
-/// each service can have its own `publish`.
+/// the callers give the exchange or key of a RabbitMQ message or binding, only the methods that
+/// their packages see count: each service can have its own `publish`.
 pub(super) fn is_ambiguous(
     edges: &[MessageEdge],
     callable: &ParsedCallable,
@@ -16,16 +19,14 @@ pub(super) fn is_ambiguous(
     if !matches!(callable.metadata.namespace, Namespace::Class(_)) {
         return false;
     }
-    let named = files.iter().map(|file| {
-        let callables = file.callables.iter();
-        let same = callables.filter(|c| c.metadata.name == callable.metadata.name);
-        (file, same.count())
-    });
-    let named: Vec<_> = named.filter(|(_, count)| *count > 0).collect();
-    let is_shared = |sees: &dyn Fn(&FileSnapshot) -> bool| {
-        let seen = named.iter().filter(|(file, _)| sees(file));
-        seen.map(|(_, count)| count).sum::<usize>() > 1
+    let is_other = |file: &FileSnapshot, other: &ParsedCallable| {
+        let (own, other) = (&callable.metadata, &other.metadata);
+        other.name == own.name && (file.file_path != source.file_path || other.hash != own.hash)
     };
+    let others = files
+        .iter()
+        .filter(|f| f.callables.iter().any(|c| is_other(f, c)));
+    let others: Vec<_> = others.collect();
     let is_parameter = |field: &Option<String>| {
         let mut parameters = callable.metadata.parameters.iter();
         parameters.any(|p| field.as_ref() == Some(&p.name))
@@ -34,11 +35,16 @@ pub(super) fn is_ambiguous(
         edge.protocol == CommunicationProtocol::RabbitMq
             && (is_parameter(&edge.exchange) || is_parameter(&edge.routing_key))
     });
-    if !is_passed {
-        return is_shared(&|_| true);
+    if !is_passed || others.is_empty() {
+        return !others.is_empty();
     }
-    let mut callers = files.iter().filter(|file| package_matches(file, source));
-    callers.any(|caller| is_shared(&|other| package_matches(caller, other)))
+    let callers = files.iter().filter(|file| package_matches(file, source));
+    let packages: HashSet<_> = callers.map(|file| package_path(&file.file_path)).collect();
+    // The type of a field can come from the imports of another file of the package.
+    let mut peers = files
+        .iter()
+        .filter(|f| packages.contains(&package_path(&f.file_path)));
+    peers.any(|peer| others.iter().any(|other| package_matches(peer, other)))
 }
 
 #[cfg(test)]
