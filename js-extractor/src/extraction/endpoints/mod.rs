@@ -14,9 +14,12 @@ pub struct EndpointsExtractor;
 
 impl EndpointsExtractor {
     pub fn extract(&self, code: &str, tree: &Tree, file_name: &str) -> Vec<Endpoint> {
+        let is_ts = file_name.ends_with(".ts") || file_name.ends_with(".tsx");
         let mut endpoints = Vec::new();
         endpoints.extend(ExpressEndpointExtractor.extract(code, tree, file_name));
-        endpoints.extend(DecoratorEndpointExtractor.extract(code, tree, file_name));
+        if is_ts {
+            endpoints.extend(DecoratorEndpointExtractor.extract(code, tree, file_name));
+        }
         endpoints.extend(FastifyEndpointExtractor.extract(code, tree, file_name));
         endpoints
     }
@@ -68,7 +71,7 @@ mod tests {
     fn parse(code: &str) -> tree_sitter::Tree {
         let mut parser = Parser::new();
         parser
-            .set_language(&tree_sitter_javascript::LANGUAGE.into())
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
             .unwrap();
         parser.parse(code, None).unwrap()
     }

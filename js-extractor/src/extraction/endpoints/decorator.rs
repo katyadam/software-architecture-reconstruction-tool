@@ -44,7 +44,7 @@ impl DecoratorEndpointExtractor {
     fn query() -> &'static Query {
         static QUERY: OnceLock<Query> = OnceLock::new();
         QUERY.get_or_init(|| {
-            Query::new(&tree_sitter_javascript::LANGUAGE.into(), DECORATOR_QUERY)
+            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), DECORATOR_QUERY)
                 .expect("Failed to compile decorator query")
         })
     }
