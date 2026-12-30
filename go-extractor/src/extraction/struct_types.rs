@@ -8,6 +8,7 @@ use tree_sitter::Node;
 use super::{
     block_scopes::{declared, is_scope},
     shared::{node_text, operands, walk_named},
+    uncalled_functions::uses,
     unknown_bases::url_words,
 };
 
@@ -20,6 +21,7 @@ pub(super) const PACKAGE_VARIABLES: &str = "";
 pub(super) fn declared_types(root: Node, code: &str) -> DeclaredTypes {
     let mut types = DeclaredTypes {
         url_words: url_words(root, code),
+        uses: uses(root, code),
         ..DeclaredTypes::default()
     };
     for declaration in root.named_children(&mut root.walk()) {

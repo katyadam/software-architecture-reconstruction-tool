@@ -27,7 +27,7 @@ fn call(parameters: &str, body: &str, others: &[(&str, &str)]) -> String {
     std::fs::create_dir(root.path().join("a")).expect("mkdir");
     std::fs::write(root.path().join("a/go.mod"), "module x.y/a\n").expect("write");
     let main = format!(
-        "package main\n\nimport (\n\t\"net/http\"\n\t\"x.y/a/conf\"\n)\n\nfunc load({parameters}) {{\n{body}\n}}\n"
+        "package main\n\nimport (\n\t\"net/http\"\n\t\"x.y/a/conf\"\n)\n\nfunc Load({parameters}) {{\n{body}\n}}\n"
     );
     // The decoy comes first: the project-wide map keeps the first value.
     let decoy =
@@ -190,7 +190,7 @@ fn constant_that_names_a_setting_does_not_replace_its_value() {
         ),
         (
             "a/main.go",
-            "package main\n\nimport \"net/http\"\n\nfunc load() {\n\thttp.Get(os.Getenv(\"ORDER_URL\") + \"/x\")\n}\n",
+            "package main\n\nimport \"net/http\"\n\nfunc Load() {\n\thttp.Get(os.Getenv(\"ORDER_URL\") + \"/x\")\n}\n",
         ),
     ];
     let ir = extract(Path::new("p"), &files, &[("ORDER_URL", "http://orders")]);
@@ -240,7 +240,7 @@ fn package_named_unlike_its_directory() {
         ),
         (
             "main.go",
-            "package main\n\nimport (\n\t\"net/http\"\n\t\"x.y/go-conf\"\n)\n\nfunc load() {\n\thttp.Get(conf.BaseURL + \"/x\")\n}\n",
+            "package main\n\nimport (\n\t\"net/http\"\n\t\"x.y/go-conf\"\n)\n\nfunc Load() {\n\thttp.Get(conf.BaseURL + \"/x\")\n}\n",
         ),
     ];
     let ir = extract(root.path(), &files, &[]);
@@ -361,7 +361,7 @@ fn import_names() {
         ("\"x.y/orders/config\"", "config"),
     ] {
         let main = format!(
-            "package main\n\nimport (\n\t\"net/http\"\n\t{import}\n)\n\nfunc load() {{\n\thttp.Get({name}.BaseURL + \"/x\")\n}}\n"
+            "package main\n\nimport (\n\t\"net/http\"\n\t{import}\n)\n\nfunc Load() {{\n\thttp.Get({name}.BaseURL + \"/x\")\n}}\n"
         );
         let files = [
             ("orders/config/a_gen.go", generator),

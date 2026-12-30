@@ -31,6 +31,7 @@ pub mod route_facts;
 mod shared;
 mod source_form;
 mod struct_types;
+mod uncalled_functions;
 mod unknown_bases;
 pub(crate) mod vendored_modules;
 
@@ -213,6 +214,11 @@ pub fn identify_project_restcalls(files: &mut [TypedFileRecord]) {
 pub fn mark_unknown_hosts(files: &mut [TypedFileRecord]) {
     literal_hosts::mark(files, |path| std::fs::read_to_string(path).ok());
     unknown_bases::mark(files);
+}
+
+/// Takes out what the functions send that no code can call. Runs after the identification.
+pub fn drop_uncalled_sends(files: &mut [TypedFileRecord]) {
+    uncalled_functions::drop_sends(files);
 }
 
 pub fn resolve_project_message_edges(files: &mut [TypedFileRecord]) {

@@ -81,8 +81,8 @@ fn generated_gateway_file_has_no_edges() {
 #[test]
 fn stub_is_known_by_its_type() {
     let code = go("type app struct { stockSvcClient pb.OrdersClient }\n\
-                   func (a *app) run(ctx C) { a.stockSvcClient.List(ctx, r) }\n\
-                   func get(ctx C, other pb.OrdersClient) { other.Get(ctx, r) }");
+                   func (a *app) Run(ctx C) { a.stockSvcClient.List(ctx, r) }\n\
+                   func Get(ctx C, other pb.OrdersClient) { other.Get(ctx, r) }");
     let want = [
         "a/main.go > shop.Orders/Get",
         "a/main.go > shop.Orders/List",
@@ -112,7 +112,7 @@ fn external(value: &str, others: &[(&str, &str)]) -> Vec<String> {
         "package main\nimport (\n\tpb \"other.org/gen\"\n\t\"x.y/ports\"\n)\n\
          func main() {{\n\tc := {value}\n\tc.List(ctx)\n}}\n\
          type app struct {{ port ports.OrdersClient }}\n\
-         func (a *app) run() {{ a.port.Emit(ctx) }}\n"
+         func (a *app) Run() {{ a.port.Emit(ctx) }}\n"
     );
     let server = "package main\nfunc main() { pb.RegisterOrdersServer(s, x) }\n";
     let port = "package ports\ntype OrdersClient interface { Emit(c C) }\n";
@@ -219,7 +219,7 @@ fn java_server_named_twice_is_one() {
 #[test]
 fn plain_client_is_no_stub() {
     let code = go("type app struct { http http.Client }\n\
-                   func (a *app) run() { a.http.Get(url) }");
+                   func (a *app) Run() { a.http.Get(url) }");
     assert!(edges(&[GENERATED, ("a/main.go", &code)]).is_empty());
 }
 

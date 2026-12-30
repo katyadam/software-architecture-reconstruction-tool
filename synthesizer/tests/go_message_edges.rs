@@ -12,7 +12,7 @@ fn links_go_grpc_client_and_registered_server() {
     let client = r#"
 package gateway
 import "google.golang.org/grpc"
-func forward(conn *grpc.ClientConn) {
+func Forward(conn *grpc.ClientConn) {
     client := pb.NewProductServiceClient(conn)
     client.GetProduct(ctx, &pb.GetProductRequest{})
 }
@@ -126,7 +126,7 @@ fn links_go_kafka_producer_and_consumer_services() {
     let producer = r#"
 package orders
 
-func publish(ctx any, writer any) {
+func Publish(ctx any, writer any) {
     _ = writer.WriteMessages(ctx, kafka.Message{Topic: "orders.created"})
 }
 "#;
@@ -193,7 +193,7 @@ package orders
 
 import amqp "github.com/rabbitmq/amqp091-go"
 
-func publish(channel any) {
+func Publish(channel any) {
     _ = channel.Publish("orders", "created", false, false, amqp.Publishing{})
 }
 "#;
@@ -251,7 +251,7 @@ package main
 
 import "github.com/example/go-microservices/broker-service/event"
 
-func send(emitter *event.Emitter) {
+func Send(emitter *event.Emitter) {
     emitter.Push("payload", "log.INFO")
 }
 "#;
@@ -271,7 +271,7 @@ package main
 
 import "github.com/example/go-microservices/listener-service/event"
 
-func receive(consumer *event.Consumer) {
+func Receive(consumer *event.Consumer) {
     consumer.Listen([]string{"log.INFO", "log.WARNING", "log.ERROR"})
 }
 "#;
@@ -408,7 +408,7 @@ package payment
 
 import "example/common/publisher"
 
-func publish(channel any) {
+func Publish(channel any) {
     publisher.PublishMessage(channel, "order-action-exchange", "payment-action-queue")
 }
 "#;
@@ -493,7 +493,7 @@ fn grpc_client_does_not_reach_a_topic() {
     let client = r#"
 package orders
 import "google.golang.org/grpc"
-func run(conn *grpc.ClientConn) {
+func Run(conn *grpc.ClientConn) {
     client := pb.NewOrdersClient(conn)
     client.List(ctx, r)
 }
@@ -530,7 +530,7 @@ package main
 
 import amqp "github.com/rabbitmq/amqp091-go"
 
-func run(ch *amqp.Channel) {
+func Run(ch *amqp.Channel) {
     q, _ := ch.QueueDeclare("", false, false, true, false, nil)
     ch.QueueBind(q.Name, "a", "shop", false, nil)
     ch.Consume(q.Name, "", true, false, false, false, nil)
@@ -542,7 +542,7 @@ package main
 
 import amqp "github.com/rabbitmq/amqp091-go"
 
-func run(ch *amqp.Channel) {
+func Run(ch *amqp.Channel) {
     ch.Publish("shop", "a", false, false, amqp.Publishing{})
 }
 "#;
