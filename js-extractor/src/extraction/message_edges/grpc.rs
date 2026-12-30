@@ -59,21 +59,20 @@ pub struct GrpcEdgesExtractor;
 impl GrpcEdgesExtractor {
     pub fn extract(&self, code: &str, tree: &Tree, file_name: &str) -> Vec<MessageEdge> {
         let mut edges = Vec::new();
-        edges.extend(self.extract_mali_add_service(code, tree, file_name));
+        edges.extend(self.extract_service_edges(code, tree, file_name, Self::mali_add_service_query(), MessageRole::Consumer));
         edges.extend(self.extract_mali_use(code, tree, file_name));
-        edges.extend(self.extract_grpc_new_client(code, tree, file_name));
+        edges.extend(self.extract_service_edges(code, tree, file_name, Self::grpc_new_client_query(), MessageRole::Producer));
         edges
     }
 
-    // ── app.addService(path, 'ServiceName', opts) → server registration ───
-
-    fn extract_mali_add_service(
+    fn extract_service_edges(
         &self,
         code: &str,
         tree: &Tree,
         file_name: &str,
+        query: &'static Query,
+        role: MessageRole,
     ) -> Vec<MessageEdge> {
-        let query = Self::mali_add_service_query();
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
         let mut edges = Vec::new();
@@ -99,20 +98,11 @@ impl GrpcEdgesExtractor {
                 .map(|n| statix::strings::hash_text(&code[n.start_byte()..n.end_byte()]))
                 .unwrap_or_default();
 
-            edges.push(grpc_edge(
-                MessageRole::Consumer,
-                service_name,
-                None,
-                String::new(),
-                hash,
-                file_name,
-            ));
+            edges.push(grpc_edge(role.clone(), service_name, None, String::new(), hash, file_name));
         }
 
         edges
     }
-
-    // ── app.use('service', 'method', handler) → server RPC handler ────────
 
     fn extract_mali_use(&self, code: &str, tree: &Tree, file_name: &str) -> Vec<MessageEdge> {
         let query = Self::mali_use_query();
@@ -153,53 +143,6 @@ impl GrpcEdgesExtractor {
                 MessageRole::Consumer,
                 destination,
                 Some(service),
-                String::new(),
-                hash,
-                file_name,
-            ));
-        }
-
-        edges
-    }
-
-    // ── new ServiceStub(addr, grpc.credentials.*()) → client stub ─────────
-
-    fn extract_grpc_new_client(
-        &self,
-        code: &str,
-        tree: &Tree,
-        file_name: &str,
-    ) -> Vec<MessageEdge> {
-        let query = Self::grpc_new_client_query();
-        let mut cursor = QueryCursor::new();
-        let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
-        let mut edges = Vec::new();
-
-        while let Some(m) = matches.next() {
-            let mut service_name = String::new();
-            let mut call_node: Option<Node> = None;
-
-            for capture in m.captures {
-                let text = &code[capture.node.start_byte()..capture.node.end_byte()];
-                match query.capture_names()[capture.index as usize] {
-                    "service_name" => service_name = text.to_string(),
-                    "call" => call_node = Some(capture.node),
-                    _ => {}
-                }
-            }
-
-            if service_name.is_empty() {
-                continue;
-            }
-
-            let hash = call_node
-                .map(|n| statix::strings::hash_text(&code[n.start_byte()..n.end_byte()]))
-                .unwrap_or_default();
-
-            edges.push(grpc_edge(
-                MessageRole::Producer,
-                service_name,
-                None,
                 String::new(),
                 hash,
                 file_name,
