@@ -1,36 +1,34 @@
-//! The base url of a request in a field: `c.base` of `http.Get(c.base + "/items")`. The function
-//! is read again with each text that literals, assignments and constructors give the field.
+//! The base url of a request in a field: `c.base` of `http.Get(c.base + "/items")`. The request
+//! counts once for each text that literals, assignments and constructors give the field.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use models::{ParsedCallStatement, Scope, interaction_kind::is_reflexive, placeholders::OPEN};
+use models::{Import, ParsedCallStatement, interaction_kind::is_reflexive, placeholders::OPEN};
 use tree_sitter::Node;
 
 use super::{
     bindings::enclosing_declaration,
-    project::{Place, Project},
+    project::{Place, Project, Source},
     types::Struct,
 };
 use crate::extraction::{
     at,
-    call_statements::collect_call_statements,
-    client_receivers::verb,
-    ir::callable_signature,
-    package_constants::unknown_value,
+    client_receivers::{is_http_library, verb},
+    imports::package_name,
     reverse_proxies::values::Unknown,
-    shared::{operands, walk_named},
+    shared::walk_named,
 };
 
 /// Most ways to make a struct that are told apart. With more its fields stay unknown.
 const MAX_WAYS: usize = 64;
-/// Behind the text of a field.
+/// Around the text of a field.
 const END: char = '\u{1}';
 
+type Calls = Vec<ParsedCallStatement>;
 /// Texts of fields such as `c.base`.
 pub(super) type Texts = BTreeMap<String, String>;
 /// A struct and some of its fields: `c.base` -> `base`.
 pub(super) type Read<'a> = (Struct, BTreeMap<&'a str, &'a str>);
-type Calls = Vec<ParsedCallStatement>;
 
 impl<'a> Project<'a> {
     /// The calls of a file, with the values of fields in requests. `clients`: calls on a client.
@@ -39,101 +37,101 @@ impl<'a> Project<'a> {
         file: usize,
         clients: &BTreeSet<(u32, u32)>,
     ) -> Option<Calls> {
-        let own = &self.records[file].call_statements;
-        let is_request = |call: &&ParsedCallStatement| {
-            let name = &call.metadata.function_name;
-            let verb = name.strip_prefix("http.").and_then(verb);
-            verb.is_some() || name.contains(".NewRequest") || clients.contains(&at(call))
+        let record = self.records[file];
+        let is_request = |call: &ParsedCallStatement| {
+            let (package, name) = call.metadata.function_name.rsplit_once('.')?;
+            let used = |i: &Import| is_http_library(&i.orig_module) && package_name(i) == package;
+            let is_verb = verb(name).is_some() || name.starts_with("NewRequest");
+            Some(clients.contains(&at(call)) || is_verb && record.imports.iter().any(used))
         };
         let file = self.source(file)?;
-        let mut given = BTreeMap::<_, Calls>::new();
-        for node in operands(file.tree.root_node()) {
-            let function = Place { node, file };
-            let inside = |c: &&ParsedCallStatement| node.byte_range().contains(&(at(c).0 as usize));
-            let requests: Vec<_> = own.iter().filter(inside).filter(is_request).collect();
-            for way in self.ways_to_run(function, &requests) {
-                for call in statements(function, &way, &requests) {
-                    let known = given.entry(at(&call)).or_default();
-                    if !known.contains(&call) {
-                        known.push(call);
-                    }
-                }
-            }
+        let (mut calls, mut fields) = (Vec::new(), HashMap::new());
+        for call in &record.call_statements {
+            let (start, end) = (at(call).0 as usize, at(call).1 as usize);
+            let node = file.tree.root_node().descendant_for_byte_range(start, end);
+            let request = node.filter(|_| is_request(call) == Some(true));
+            let Some(function) = request.and_then(enclosing_declaration) else {
+                calls.push(call.clone());
+                continue;
+            };
+            let fields = fields.entry(function.id());
+            let fields = fields.or_insert_with(|| selectors(function, file));
+            calls.extend(self.for_each_way(fields, call));
         }
-        // Once for all statements of the call.
-        let with_given = |call: &ParsedCallStatement| {
-            let given = given.get_mut(&at(call)).map(std::mem::take);
-            given.unwrap_or_else(|| vec![call.clone()])
-        };
-        Some(own.iter().flat_map(with_given).collect())
+        Some(calls)
     }
 
-    /// The texts of the fields in the arguments of `requests`, for each way to run `function`.
-    fn ways_to_run(&'a self, function: Place<'a>, requests: &[&ParsedCallStatement]) -> Vec<Texts> {
-        let arguments = requests.iter().flat_map(|call| &call.metadata.arguments);
+    /// `call` with the texts of the `fields` in its arguments, for each way to run its function.
+    fn for_each_way(&'a self, fields: &[Place<'a>], call: &ParsedCallStatement) -> Calls {
         // An unknown field stands there as it is written.
-        let is_read = |name: &str| arguments.clone().any(|a| a.value.contains(name));
+        let arguments = &call.metadata.arguments;
+        let is_read = |name| arguments.iter().any(|a| a.value.contains(name));
         let mut objects = BTreeMap::<&str, Read>::new();
-        walk_named(function.node, &mut |node| {
-            let selector = function.at(node);
+        for selector in fields.iter().filter(|field| is_read(field.text())) {
             if let Some(object) = selector.field("operand")
                 && let Some(field) = selector.field("field").map(Place::text)
-                && is_read(selector.text())
                 && let Some(datatype) = self.type_of(object)
             {
                 let known = objects.entry(object.text());
-                let known = known.or_insert((datatype, BTreeMap::new()));
+                let known = known.or_insert((datatype.clone(), BTreeMap::new()));
+                if known.0 != datatype {
+                    return vec![call.clone()];
+                }
                 known.1.insert(selector.text(), field);
             }
-        });
-        let mut ways = vec![Texts::new()];
+        }
+        let mut calls = vec![call.clone()];
         for read in objects.values() {
             let mut all = self.given.borrow_mut();
             let made = all.entry(read.clone()).or_insert_with(|| self.made(read));
             // The values of two objects can exclude each other.
-            if ways.len() == 1 && !made.is_empty() || made.len() == 1 {
-                let pairs = ways.iter().flat_map(|w| made.iter().map(move |m| [w, m]));
-                let merged = pairs.map(|pair| pair.into_iter().flat_map(Texts::clone).collect());
-                ways = merged.collect();
+            if calls.len() == 1 && !made.is_empty() || made.len() == 1 {
+                let ways = made.iter();
+                let given =
+                    ways.flat_map(|texts| calls.iter().map(|c| with_texts(c.clone(), texts)));
+                calls = given.collect();
+                calls.dedup();
             }
         }
-        ways
+        calls
     }
 
     /// The known texts of the fields for each way to make the struct; empty if there are too many.
     fn made(&'a self, (datatype, fields): &Read<'a>) -> BTreeSet<Texts> {
-        let mut makers = BTreeMap::<_, (Place, Vec<(&str, Place)>)>::new();
+        let mut makers = Vec::<(Place, BTreeMap<&str, Place>)>::new();
         for (name, field) in fields {
             let mut holders = self.with_embedded(datatype.clone()).into_iter();
             let holder = holders.find(|holder| self.field(holder, field).is_some());
             let values = holder.and_then(|holder| self.field_values(&holder, field));
             for value in values.unwrap_or_default() {
                 let maker = value.at(maker(value.node).unwrap_or(value.node));
-                let key = (&maker.file.record.file_path, maker.node.start_byte());
-                let given = makers.entry(key).or_insert((maker, Vec::new()));
-                given.1.push((*name, value));
+                // A function can assign a field twice.
+                let mut makers_of_others = makers.iter_mut().filter(|m| !m.1.contains_key(name));
+                match makers_of_others.find(|m| m.0.node == maker.node) {
+                    Some((_, given)) => drop(given.insert(name, value)),
+                    None => makers.push((maker, BTreeMap::from([(*name, value)]))),
+                }
             }
         }
         let (mut found, mut dirs) = (BTreeSet::new(), BTreeSet::new());
-        for (maker, given) in makers.into_values() {
+        for (maker, given) in makers {
             let mut pending = vec![Vec::new()];
             while let Some(callers) = pending.pop() {
                 let outermost = *callers.last().unwrap_or(&maker);
-                let texts = given
-                    .iter()
-                    .map(|(name, value)| match self.text(*value, &callers) {
-                        Err(Unknown::Caller) => None,
-                        text => Some(
-                            text.ok()
-                                .and_then(|t| Some((name.to_string(), plain_text(&t)?))),
-                        ),
-                    });
-                if let Some(texts) = texts.collect::<Option<Vec<_>>>() {
-                    found.insert(Texts::from_iter(texts.into_iter().flatten()));
+                let text = |(name, value): (&&str, &Place<'a>)| match self.text(*value, &callers) {
+                    Err(Unknown::Caller) => None,
+                    text => Some((name.to_string(), text.ok().and_then(|t| plain_text(&t)))),
+                };
+                if let Some(texts) = given.iter().map(text).collect::<Option<Vec<_>>>() {
+                    let known = texts.into_iter();
+                    let known = known.filter_map(|(name, text)| Some((name, text?)));
+                    found.insert(known.collect());
                     dirs.insert(outermost.file.dir());
                 } else {
-                    pending.extend(self.with_callers(maker, &callers));
-                    if self.has_other_uses(outermost) == Some(true) {
+                    let more = self.with_callers(maker, &callers);
+                    let is_lost = more.is_empty() && !callers.is_empty();
+                    pending.extend(more);
+                    if is_lost || self.has_other_uses(outermost) == Some(true) {
                         found.insert(Texts::new());
                     }
                 }
@@ -154,37 +152,34 @@ fn maker(value: Node<'_>) -> Option<Node<'_>> {
     literal.or_else(|| enclosing_declaration(value))
 }
 
-/// The `requests` of `function` if fields have `texts`. Without one where a name with no value
-/// follows on such a text, as in `http.Get(c.base + path)`.
-fn statements(function: Place, texts: &Texts, requests: &[&ParsedCallStatement]) -> Calls {
-    let (record, code) = (function.file.record, &function.file.code);
-    let signature = callable_signature(function.node, code);
-    let mut callables = record.callables.iter().map(|c| &c.metadata);
-    let callable = callables.find(|c| c.signature == signature && !texts.is_empty());
-    let Some(callable) = callable else {
-        return requests.iter().copied().cloned().collect();
-    };
-    let given = texts.iter().map(|(name, text)| {
-        let (key, mut given) = unknown_value(&Scope::Global, name);
-        (given.value, given.literal) = (text.clone(), true);
-        (key, given)
+fn selectors<'a>(function: Node<'a>, file: &'a Source<'a>) -> Vec<Place<'a>> {
+    let mut found = Vec::new();
+    walk_named(function, &mut |node| {
+        if node.kind() == "selector_expression" {
+            found.push(Place { node, file });
+        }
     });
-    let globals = record.assignments.iter();
-    let globals = globals.filter(|(key, _)| key.scope == Scope::Global);
-    let globals = globals.map(|(key, value)| (key.clone(), value.clone()));
-    let names = globals.chain(given).collect();
-    let mut calls = Vec::new();
-    collect_call_statements(function.node, code, callable, &names, &mut calls);
-    let is_name = |text: &str| text.starts_with(|c: char| c.is_alphanumeric() || "_{".contains(c));
-    calls.retain(|call| {
-        let mut arguments = call.metadata.arguments.iter();
-        requests.iter().any(|own| at(own) == at(call))
-            && !arguments.any(|a| a.value.split(END).skip(1).any(is_name))
-    });
-    for argument in calls.iter_mut().flat_map(|c| &mut c.metadata.arguments) {
-        argument.value = argument.value.replace(END, "");
+    found
+}
+
+/// `call` with `texts` in its arguments. In `c.basepath`, of `c.base + path`, there is no field, and
+/// `beta:80/items` is no url.
+fn with_texts(mut call: ParsedCallStatement, texts: &Texts) -> ParsedCallStatement {
+    let is_name = |c: char| c.is_alphanumeric() || "_.{([".contains(c);
+    for argument in &mut call.metadata.arguments {
+        let mut value = argument.value.clone();
+        for (name, text) in texts.iter().rev() {
+            value = value.replace(name, &format!("{END}{text}{END}"));
+        }
+        let others: Vec<_> = value.split(END).step_by(2).collect();
+        let last = others.len() - 1;
+        let is_part = others[1..].iter().any(|after| after.starts_with(is_name))
+            || others[..last].iter().any(|text| text.ends_with(is_name));
+        if !is_part && (value.contains("://") || !value.contains(':')) {
+            argument.value = value.replace(END, "");
+        }
     }
-    calls
+    call
 }
 
 /// `text` with the bare names of variables of the environment, as in other targets. `None` for
@@ -195,10 +190,7 @@ fn plain_text(text: &str) -> Option<String> {
     let text = parts.fold(first, |text, part| text + &part.replacen('}', "", 1));
     let (_, host) = text.split_once("://").unwrap_or(("", &text));
     let is_local = is_reflexive(&format!("http://{host}"), &[], &[]);
-    let is_known = !text.is_empty() && !text.contains('"') && !is_local;
-    // `http://beta:8080/path` is a name of the path, and can be trimmed.
-    let end = (!text.ends_with('/')).then_some(END);
-    is_known.then(|| text.chars().chain(end).collect())
+    (!text.is_empty() && !text.contains('"') && !is_local).then_some(text)
 }
 
 #[cfg(test)]
@@ -278,6 +270,27 @@ func main() { from("http://b:1").items() }"#,
         // Also made in a way that is not seen.
         let provided = r#"func main() { provide(newClient); newClient("http://b:1").items() }"#;
         assert_eq!(with_client(provided), [&unknown[0], "http://b:1/items"]);
+    }
+
+    #[test]
+    fn two_values_in_one_function() {
+        let twice = r#"func main() {
+	a := new(client)
+	a.url = "http://b:1"
+	b := new(client)
+	b.url = "http://c:1"
+}"#;
+        assert_eq!(with_client(twice), ["http://b:1/items", "http://c:1/items"]);
+        let two = r#"type other struct{ url string }
+type server struct {
+	known client
+	unknown *other
+}
+func (s *server) run() { http.Get(s.known.url + "/a"); http.Get(s.unknown.url + "/b") }
+func main() { s := &server{known: client{url: "http://b:1"}, unknown: &other{url: os.Args[1]}}; s.run() }"#;
+        let found = with_client(two);
+        assert!(found.contains(&"http://b:1/a".to_string()), "{found:?}");
+        assert!(!found.contains(&"http://b:1/b".to_string()), "{found:?}");
     }
 
     #[test]

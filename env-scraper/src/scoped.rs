@@ -6,12 +6,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use models::configuration::ServiceDescription;
+use models::interaction_kind::is_reflexive;
 use models::ir::language::Language;
 
 use crate::discovery::{EXAMPLE_PRIORITY, OPEN_PRIORITY};
 use crate::kubernetes::{Deployed, Deployment};
 use crate::merge::merge;
-use crate::parsers::EnvEntry;
+use crate::parsers::{EnvEntry, SourceKind};
 
 /// Every scraped entry of a project, looked up per source file.
 #[derive(Debug, Default)]
@@ -169,7 +170,7 @@ impl ScopedEnv {
 
     /// The entries in scope of `file`, one per name, nearest owner first, then by name.
     /// Env files beside the sources come by the directories they share with `file`.
-    /// Example files come after all others.
+    /// Example files come after all others, and before them addresses of the own machine.
     /// Empty values are templates to fill in and own nothing.
     /// Equal owners fall back to the merge rules: priority, then discovery order.
     pub fn own(&self, file: &str) -> Vec<OwnValue<'_>> {
@@ -200,8 +201,11 @@ impl ScopedEnv {
             .collect();
         in_scope.sort_by_key(|(near, e)| {
             let example = e.priority == EXAMPLE_PRIORITY;
+            // On a developer's machine, not where the services run together.
+            let local = e.kind == SourceKind::DotEnv && is_reflexive(&e.value, &[], &[]);
             (
                 example,
+                local,
                 Reverse(*near),
                 e.name.as_str(),
                 Reverse(e.priority),
@@ -324,6 +328,21 @@ mod tests {
         // `ab` is not below `a`.
         assert_eq!(value(&env, "p/ab/s.py", "URL"), "root");
         assert_eq!(env.contested_for("p/a/s.py").len(), 1);
+    }
+
+    #[test]
+    fn addresses_of_the_own_machine_come_after_others() {
+        let compose =
+            "services:\n  a:\n    build: ./a\n    environment:\n      - URL=http://b:80\n";
+        let env = ScopedEnv::new(parse_from_memory(&[
+            (
+                "p/a/app.env",
+                "URL=http://localhost:80\nONLY=http://localhost:81",
+            ),
+            ("p/docker-compose.yml", compose),
+        ]));
+        assert_eq!(value(&env, "p/a/s.py", "URL"), "http://b:80");
+        assert_eq!(value(&env, "p/a/s.py", "ONLY"), "http://localhost:81");
     }
 
     #[test]
