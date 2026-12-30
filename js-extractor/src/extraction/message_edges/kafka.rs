@@ -76,8 +76,11 @@ pub struct KafkaEdgesExtractor;
 
 impl KafkaEdgesExtractor {
     pub fn extract(&self, code: &str, tree: &Tree, file_name: &str) -> Vec<MessageEdge> {
+        let is_ts = file_name.ends_with(".ts") || file_name.ends_with(".tsx");
         let mut edges = Vec::new();
-        edges.extend(self.extract_decorator_consumers(code, tree, file_name));
+        if is_ts {
+            edges.extend(self.extract_decorator_consumers(code, tree, file_name));
+        }
         edges.extend(self.extract_emit_producers(code, tree, file_name));
         edges.extend(self.extract_kafkajs_producers(code, tree, file_name));
         edges.extend(self.extract_kafkajs_consumers(code, tree, file_name));
@@ -264,7 +267,7 @@ impl KafkaEdgesExtractor {
     fn decorator_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_javascript::LANGUAGE.into(), KAFKA_DECORATOR_QUERY)
+            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), KAFKA_DECORATOR_QUERY)
                 .expect("Failed to compile Kafka decorator query")
         })
     }

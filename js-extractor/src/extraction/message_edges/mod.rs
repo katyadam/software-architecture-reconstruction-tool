@@ -22,7 +22,7 @@ mod tests {
     fn parse(code: &str) -> tree_sitter::Tree {
         let mut parser = Parser::new();
         parser
-            .set_language(&tree_sitter_javascript::LANGUAGE.into())
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
             .unwrap();
         parser.parse(code, None).unwrap()
     }
