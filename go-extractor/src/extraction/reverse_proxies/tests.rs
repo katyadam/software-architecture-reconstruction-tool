@@ -423,7 +423,11 @@ fn tables_that_are_not_known() {
             "switch {\ncase prefix == \"a\":\ncontinue\n}\nu, _ :=",
         ),
         code.replace("for ", "yaml.Unmarshal(text, &routes)\nfor "),
-        code.replace("for ", "delete(routes, \"a\")\nfor "),
+        code.replace(
+            "u, _ :=",
+            "prefix := prefix\nif prefix == \"a\" {\ncontinue\n}\nu, _ :=",
+        ),
+        code.replace("for ", "routes[\"a\"] += other()\nfor "),
         code.replace("u, _ :=", "base = other(base)\nu, _ :="),
         code.replace("for ", "routes[\"a\"] = other()\nfor "),
         code.replace("range routes", "range load()"),
@@ -475,4 +479,20 @@ fn embedded_type_before_the_fields() {
         "type route struct {{\n\tBase\n\tprefix, to string\n}}\n\nvar routes = []route{{{{Base{{}}, \"a\", \"http://a\"}}}}\n\nfunc run() {{\n{code}\n}}"
     );
     assert_eq!(routes(&[("main.go", &code)]), ["/a/ -> http://a"]);
+}
+
+#[test]
+fn other_names_and_loops_do_not_count() {
+    let table = "const base = \"http://a\"\n\nvar routes = map[string]string{\"a\": base}";
+    let inner = "for k := range r.Header {\nif k == \"X\" {\ncontinue\n}\n}\nu, _ :=";
+    let code = in_loop("routes", "prefix, to", "to").replace("u, _ :=", inner);
+    let main = format!("{table}\n\nfunc run() {{\n{code}\n}}");
+    let other = "func other() {\n\tbase := map[string]string{}\n\tbase[\"x\"] = \"y\"\n}";
+    let test = "func other() {\n\troutes[\"a\"] = \"http://b\"\n}";
+    let files = [
+        ("main.go", main.as_str()),
+        ("o.go", other),
+        ("a_test.go", test),
+    ];
+    assert_eq!(routes(&files), ["/a/ -> http://a"]);
 }

@@ -192,7 +192,7 @@ impl<'a> Project<'a> {
             self.files_in(dir).contains(&at) && assigned.contains(name)
                 || assigned.iter().any(of_import)
         };
-        if self.files_seeing(dir).any(is_changed) || self.sets_items(dir, name) {
+        if self.files_seeing(dir).any(is_changed) {
             return Err(Unknown::Value);
         }
         let spec = self.package_variable(dir, name).ok_or(Unknown::Value)?;
