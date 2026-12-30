@@ -4,7 +4,7 @@
 
 `x.Verb(url)` is a request if the type of `x`, or a type embedded in it, the nearest first, is
 - `Client` of `net/http`, or `http.DefaultClient`,
-- `Client`, `Request` or the result of `New..()` of resty or `go-retryablehttp`. A call on it that is no verb and does not send gives a client again: `c.R().SetBody(b).Put(url)`,
+- `Client`, `Request` or the result of `New..()` of resty or `go-retryablehttp`. A call of `R`, `New..`, `Set..`, `Add..`, `With..`, `Enable..` or `Disable..` on it gives a client again: `c.R().SetBody(b).Put(url)`. `c.Header().Get(..)` reads a header,
 - an interface whose method `Verb` takes a string first and gives an `http.Response`.
 
 A method of the project with the name of the verb ends the search: it can add something to the url, or do something else. Then, and for every type that is not known, the rule by the name of the variable stays as it was.
@@ -15,13 +15,14 @@ The type comes from the declaration of a variable, parameter, field, package var
 
 - **Only the positive side.** A known other type, as of a cache called `client`, still counts by its name. Leaving it out needs its own decision: for libraries it takes a list of words.
 - **One place for types.** `project_types` did this for reverse proxies. It now also gives types of libraries, embedded types and results of methods; the reverse proxies still ask only for structs of the project.
-- **`supertypes` for embedded types and interface methods.** Collected with the other declarations of a file. Searching the syntax tree again for each type was quadratic (2000 types in a file: 1.8 s instead of 0.3 s).
+- **`members` holds embedded types and interface methods.** Not `supertypes`: Java code reads that of all files. Collected with the other declarations of a file. Searching the syntax tree again for each type was quadratic (2000 types in a file: 1.8 s instead of 0.3 s).
 - **A type is worked out once** per block, receiver text and last declaration of the variable. Else 2000 calls in one function took twice the time.
 - **Only files with a candidate are parsed again,** and `result.Get(0)` of a mock is none. Else projects with many mocks were 8-12 % slower.
 - **No `DoRequestStrategy`.** It returned nothing for `http.NewRequest(..)`, inline or in a variable. With an alias (`nh.NewRequest`) it only repeated the call that `NewRequest` had given. Fixtures `ff_*_do_*` have each form: inline, variable, field, package variable, alias, context, helper in the same and in another file.
 
 ## Limits
 
+- Of the packages themselves only `Get`, `Head`, `Post` and `PostForm`: `http.Delete` is no function of `net/http`, but a variable or another package.
 - No type alias (`type web = http.Client`), type assertion, element of a list or map, or client from a type parameter.
 - A project method called like a verb that sends the request itself counts only by name, and the url it adds is not known.
 - An interface method `Get(url, token string)` has no type at its first parameter and is not recognized.

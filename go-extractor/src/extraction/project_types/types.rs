@@ -31,7 +31,8 @@ impl<'a> Project<'a> {
         datatype: &str,
         file: &Source,
     ) -> Option<Struct> {
-        let datatype = datatype.trim_start_matches(['*', '&']);
+        // `Api[T]` is declared as `Api`.
+        let datatype = datatype.trim_start_matches(['*', '&']).split('[').next()?;
         let (dir, name) = match datatype.split_once('.') {
             Some((alias, name)) => {
                 let dir = self.imported_dir(alias, file.record);
@@ -134,12 +135,14 @@ impl<'a> Project<'a> {
             // `resty.New()`: not the type, but it tells the package.
             return self.named_type(&format!("{}()", callee.text()), callee.file);
         }
-        let mut types = self.with_embedded(self.type_within(operand, budget)?);
+        let types = self.with_embedded(self.type_within(operand, budget)?);
         if let Some((at, method)) = types.iter().find_map(|t| self.method(t, name)) {
             let results = method.return_type.as_deref()?.trim_start_matches('(');
-            return self.named_type(results.split([',', ')']).next()?, self.source(at)?);
+            // `(web *http.Client, err error)`
+            let first = results.split([',', ')']).next()?;
+            return self.named_type(first.split_whitespace().last()?, self.source(at)?);
         }
-        gives_builder(&types[0], name).then(|| types.swap_remove(0))
+        types.into_iter().find(|holder| gives_builder(holder, name))
     }
 
     /// `start` and the types embedded in it, the nearest first.
@@ -159,7 +162,7 @@ impl<'a> Project<'a> {
     /// The embedded types and interface methods of a type, each with the index of its file.
     pub(in crate::extraction) fn members(&self, of: &Struct) -> Vec<(usize, &'a str)> {
         let files = self.files_in(&of.dir).iter().filter_map(|at| {
-            let members = self.records[*at].declared_types.supertypes.get(&of.name)?;
+            let members = self.records[*at].declared_types.members.get(&of.name)?;
             Some(members.iter().map(|member| (*at, member.as_str())))
         });
         files.flatten().collect()

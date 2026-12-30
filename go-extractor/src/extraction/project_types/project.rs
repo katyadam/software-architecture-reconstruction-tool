@@ -266,7 +266,7 @@ impl<'a> Project<'a> {
     ) -> Option<(usize, &'a Callable)> {
         self.files_in(&holder.dir).iter().find_map(|at| {
             let mut callables = self.records[*at].callables.iter().map(|c| &c.metadata);
-            let is_own = |n: &Namespace| matches!(n, Namespace::Class(own) if *own == holder.name);
+            let is_own = |n: &Namespace| matches!(n, Namespace::Class(own) if own.split('[').next() == Some(&holder.name));
             let found = callables.find(|c| c.name == name && is_own(&c.namespace))?;
             Some((*at, found))
         })

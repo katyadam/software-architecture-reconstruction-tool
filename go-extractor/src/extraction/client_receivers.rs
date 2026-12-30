@@ -19,6 +19,8 @@ use super::shared::{node_text, walk_named};
 
 /// The HTTP method of a function that sends a request to its first argument.
 pub(super) fn verb(name: &str) -> Option<HttpMethod> {
+    // A chain over several lines has a space after the dot.
+    let name = name.trim();
     let is_title = name.starts_with(char::is_uppercase) && name.ends_with(char::is_lowercase);
     let method = if name == "PostForm" { "POST" } else { name };
     HttpMethod::from_str(method).ok().filter(|_| is_title)
@@ -42,10 +44,12 @@ fn is_http_client(datatype: &Struct) -> bool {
     is_http_library(module) && (is_client || is_fluent && module != "net/http")
 }
 
-/// `client.R()`, `request.SetBody(..)`: what sends no request gives a client again.
+/// `client.R()`, `request.SetBody(..)` give a client again, `client.Header()` does not.
 pub(super) fn gives_builder(holder: &Struct, method: &str) -> bool {
-    let sends = verb(method).is_some() || matches!(method, "Do" | "Execute" | "Send");
-    is_http_client(holder) && holder.dir != "net/http" && !sends
+    let builders = ["R", "New", "Set", "Add", "With", "Enable", "Disable"];
+    is_http_client(holder)
+        && holder.dir != "net/http"
+        && builders.iter().any(|start| method.starts_with(start))
 }
 
 /// Finds the calls in all files.
@@ -63,12 +67,12 @@ pub(super) fn resolve(files: &mut [TypedFileRecord], sources: &[Source]) {
     let find = |at| project.client_calls(at);
     let found: Vec<_> = (0..records.len()).map(find).collect();
     for (source, calls) in sources.iter().zip(found) {
-        files[source.index].declared_types.client_calls = calls;
+        files[source.index].declared_types.client_calls = calls.unwrap_or_default();
     }
 }
 
 impl<'a> Project<'a> {
-    fn client_calls(&'a self, at: usize) -> BTreeSet<(u32, u32)> {
+    fn client_calls(&'a self, at: usize) -> Option<BTreeSet<(u32, u32)>> {
         let is_candidate = |call: &&ParsedCallStatement| {
             let call = &call.metadata;
             // `result.Get(0)` of a mock is no reason to parse the file.
@@ -78,18 +82,15 @@ impl<'a> Project<'a> {
         };
         let calls = self.records[at].call_statements.iter();
         let candidates: BTreeSet<_> = calls.filter(is_candidate).map(super::at).collect();
+        let file = (!candidates.is_empty()).then(|| self.source(at))??;
         let mut found = BTreeSet::new();
-        let Some(file) = (!candidates.is_empty()).then(|| self.source(at)).flatten() else {
-            return found;
-        };
         // The type of a receiver, worked out once for a block and a declaration of its variable.
         let mut known = HashMap::new();
         // Where the last declaration of a name ends.
-        let mut ends = HashMap::<&str, usize>::new();
+        let mut ends = HashMap::new();
         walk_named(file.tree.root_node(), &mut |node| {
             for (name, _) in declared(node) {
-                let end = ends.entry(node_text(name, &file.code)).or_default();
-                *end = node.end_byte().max(*end);
+                ends.insert(node_text(name, &file.code), node.end_byte());
             }
             let span = (node.start_byte() as u32, node.end_byte() as u32);
             let callee = Place { node, file }.field("function");
@@ -106,7 +107,7 @@ impl<'a> Project<'a> {
                 found.insert(span);
             }
         });
-        found
+        Some(found)
     }
 
     /// Whether the method `callee` sends an HTTP request, by the type of its receiver.
@@ -124,18 +125,13 @@ impl<'a> Project<'a> {
             let members = self.members(&holder).into_iter();
             let mut methods = members.filter_map(|(_, member)| member.strip_prefix(method));
             if let Some(signature) = methods.find(|rest| rest.starts_with('(')) {
-                return gives_response(signature);
+                // `(url string) (*http.Response, error)`
+                let first = signature.split([',', ')']).next().unwrap_or_default();
+                return first.ends_with("string") && signature.contains("http.Response");
             }
         }
         false
     }
-}
-
-/// `(url string) (*http.Response, error)` of an interface.
-fn gives_response(signature: &str) -> bool {
-    let (parameters, result) = signature.split_once(')').unwrap_or_default();
-    let first = parameters.split(',').next().unwrap_or_default();
-    first.ends_with("string") && result.contains("http.Response")
 }
 
 #[cfg(test)]
@@ -211,6 +207,18 @@ mod tests {
                 r#"w.R().Get("/items")"#,
             ),
             (api, r#"http.DefaultClient.Get("/items")"#),
+            (
+                "type api struct { *resty.Client }",
+                "c.R().\n\tSetHeader(\"a\", \"b\").\n\tGet(\"/items\")",
+            ),
+            (
+                "type api struct{}\nfunc (c *api) web() (w *http.Client, err error) { return nil, nil }",
+                "w, _ := c.web()\nw.Get(\"/items\")",
+            ),
+            (
+                "type api struct{ x *box[int] }\ntype box[T any] struct{ web *http.Client }",
+                r#"c.x.web.Get("/items")"#,
+            ),
             (api, r#"retryablehttp.Get("/items")"#),
         ] {
             assert_eq!(requests(top, call), ["GET /items"], "{top} {call}");
@@ -226,6 +234,8 @@ mod tests {
             "type keys interface { Get(key string) ([]byte, error) }\ntype api struct { x keys }";
         assert!(requests(keys, r#"c.x.Get("/items")"#).is_empty());
         assert!(of_field("*http.Client", "c.x.CloseIdleConnections()").is_empty());
+        assert!(of_field("*v3.Client", r#"c.x.Header().Get("/items")"#).is_empty());
+        assert!(requests("type api struct {}", r#"http.Delete("/items")"#).is_empty());
         // Without a known type the name decides, for `Get` and `Post`.
         let named = r#"client.Get("/items")
 client.Delete("/items")"#;

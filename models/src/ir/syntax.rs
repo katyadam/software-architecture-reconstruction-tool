@@ -48,9 +48,10 @@ pub struct DeclaredTypes {
     /// Dotted type path (`Outer.Inner`) -> constant -> value as source text.
     /// Go: struct -> field -> its type, and the same for package variables under `""`.
     pub constants: BTreeMap<String, BTreeMap<String, String>>,
-    /// Dotted type path -> types it extends or implements, as written. Go: type ->
-    /// embedded types, and the methods of an interface.
+    /// Dotted type path -> types it extends or implements, as written. Java only.
     pub supertypes: BTreeMap<String, Vec<String>>,
+    /// Go: type -> its embedded types and the methods of an interface, as written.
+    pub members: BTreeMap<String, Vec<String>>,
     /// Simple names in the file that can denote a type, declared here or not. Go: only
     /// declared ones. Python: only the names that a file with a star import uses.
     pub mentioned: BTreeSet<String>,

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use models::{
-    Argument, CallStatement, HttpMethod, ParsedCallStatement, ParsedCallable, RestCall, Scope,
+    Argument, CallStatement, HttpMethod, Import, ParsedCallStatement, ParsedCallable, RestCall,
+    Scope,
     ir::ast::{Expr, Stmt},
     ir::project::TypedFileRecord,
 };
@@ -92,7 +93,8 @@ impl RestCallIdentificationStrategy for ExchangeStrategy {
 impl RestCallIdentificationStrategy for NetHttpVerbStrategy {
     fn identify(&self, ctx: &IdentifyContext<'_>) -> Option<RestCall> {
         let (_, name) = ctx.call.function_name.rsplit_once('.')?;
-        direct_http_verb(name, verb(name)?, ctx)
+        let is_function = matches!(name, "Get" | "Head" | "Post" | "PostForm");
+        direct_http_verb(name, verb(name).filter(|_| is_function)?, ctx)
     }
 }
 
@@ -170,11 +172,8 @@ fn is_net_http_call(function_name: &str, method: &str, file: &TypedFileRecord) -
     let Some((receiver, selector)) = function_name.rsplit_once('.') else {
         return false;
     };
-    selector == method
-        && (receiver == "http"
-            || file.imports.iter().any(|import| {
-                is_http_library(&import.orig_module) && package_name(import) == receiver
-            }))
+    let is_library = |i: &Import| is_http_library(&i.orig_module) && package_name(i) == receiver;
+    selector == method && (receiver == "http" || file.imports.iter().any(is_library))
 }
 
 fn is_http_client_receiver(receiver: &str, scope: &HashMap<String, String>) -> bool {
