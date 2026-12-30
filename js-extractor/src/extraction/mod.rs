@@ -18,14 +18,21 @@ pub fn should_extract_file(path: &Path) -> bool {
 }
 
 pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, ExtractionError> {
+    let is_ts = file_name.ends_with(".ts") || file_name.ends_with(".tsx");
     let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_javascript::LANGUAGE.into())
-        .map_err(|_| ExtractionError::Process("Error loading JavaScript grammar".into()))?;
+    if is_ts {
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .map_err(|_| ExtractionError::Process("Error loading TypeScript grammar".into()))?;
+    } else {
+        parser
+            .set_language(&tree_sitter_javascript::LANGUAGE.into())
+            .map_err(|_| ExtractionError::Process("Error loading JavaScript grammar".into()))?;
+    }
 
     let tree = parser
         .parse(code, None)
-        .ok_or_else(|| ExtractionError::Process("Error parsing JavaScript source".into()))?;
+        .ok_or_else(|| ExtractionError::Process("Error parsing JavaScript/TypeScript source".into()))?;
 
     let mut calls = None;
 

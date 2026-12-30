@@ -8,6 +8,7 @@ models = { workspace = true }
 statix = { workspace = true }
 tree-sitter = { workspace = true }
 tree-sitter-javascript = { workspace = true }
+tree-sitter-typescript = { workspace = true }
 once_cell = { workspace = true }
 log = { workspace = true }
 rayon = { workspace = true }
