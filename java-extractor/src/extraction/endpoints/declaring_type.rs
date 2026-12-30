@@ -6,7 +6,7 @@ use tree_sitter::Node;
 
 use crate::extraction::{
     endpoints::annotations::{get_annotations_from_modifiers, is_named},
-    restcalls::identification::feign::mapped_interface,
+    restcalls::identification::declared_clients::mapped_interfaces::mapped_interface,
 };
 
 pub(crate) const TYPE_KINDS: &[&str] = &[

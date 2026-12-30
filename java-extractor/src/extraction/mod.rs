@@ -28,7 +28,7 @@ use crate::extraction::{
     restcalls::{
         evaluation::url_sources,
         identification::{
-            client_types::project_types, feign_calls::feign_calls,
+            client_types::project_types, declared_clients::feign_calls::feign_calls,
             spring::SpringIdentificationStrategy, strategy::IdentificationStrategy,
         },
     },

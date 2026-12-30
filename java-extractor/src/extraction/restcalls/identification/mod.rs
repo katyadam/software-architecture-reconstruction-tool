@@ -1,6 +1,5 @@
 pub mod client_types;
-pub mod feign;
-pub(crate) mod feign_calls;
+pub mod declared_clients;
 pub mod rest_template;
 pub mod spring;
 pub mod strategy;
