@@ -170,13 +170,10 @@ impl<'a> Calls<'a> {
     fn assign(&mut self, node: Node, pairs: Vec<(String, Node)>) {
         for (name, value) in pairs {
             let is_new = node.kind() != "assignment_statement";
-            let before = match is_new {
-                true => Vec::new(),
-                false => self.values.before_loop(&name),
-            };
+            let is_repeated = !is_new && self.values.is_from_outside_loop(&name);
             for path in self.values.paths_mut() {
                 let place = (name.as_str(), self.code);
-                match value_after(path, (node, value), place, &before) {
+                match value_after(path, (node, value), place, is_repeated) {
                     Some(value) if is_new => path.declare(name.clone(), value),
                     Some(value) => drop(path.scope.insert(name.clone(), value)),
                     None => {}

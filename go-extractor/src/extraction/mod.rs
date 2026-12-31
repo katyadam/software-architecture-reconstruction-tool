@@ -1,3 +1,4 @@
+mod appended_statements;
 mod block_scopes;
 mod call_statements;
 mod changed_variables;

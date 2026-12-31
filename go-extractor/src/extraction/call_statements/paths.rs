@@ -100,18 +100,13 @@ impl Values {
         &mut self.now.all
     }
 
-    /// The values of `name` before the nearest loop around this place, none for one of its own.
-    pub(super) fn before_loop(&self, name: &str) -> Vec<String> {
+    /// Is this place in a loop, and `name` a variable from outside of it?
+    pub(super) fn is_from_outside_loop(&self, name: &str) -> bool {
         let fork = self.forks.iter().rfind(|fork| fork.is_loop);
-        let mut found = Vec::new();
-        for (fork, now) in fork.into_iter().zip(self.now.all.first()) {
+        fork.zip(self.now.all.first()).is_some_and(|(fork, now)| {
             // The block of the statement itself has the variable of `range`.
-            if !now.is_new_since(fork.depth.saturating_sub(1), name) {
-                let values = fork.before.all.iter().map(|path| path.scope.get(name));
-                found.extend(values.map(|value| value.cloned().unwrap_or(name.to_string())));
-            }
-        }
-        found
+            !now.is_new_since(fork.depth.saturating_sub(1), name)
+        })
     }
 
     pub(super) fn open(&mut self) {

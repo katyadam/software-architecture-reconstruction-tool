@@ -15,10 +15,10 @@ use super::{
     block_scopes::{declared, reads_outer},
     changed_variables, client_receivers, extract, import_suffix,
     imports::default_alias,
-    ir::references_binding,
     module_imports::Packages,
     package_routers,
     shared::{PACKAGE_MEMBER, node_text, package_member, walk_named},
+    source_form::references_binding,
     struct_types::PACKAGE_VARIABLES,
 };
 

@@ -14,13 +14,15 @@ The four points of the task have three roots.
 
 - **Remove the second lookup, no guard.** Once requests and messages are found, the variables in the functions of Go have no values any more (`evaluated_variables.rs`). They still hide constants of their name. The step comes after the messages, which read the statements of constructors.
 - **Appends.** An assignment that reads its own variable gives a value only if the variable stands as a part of the text itself, not in another call or a computation. A number that changes is unknown. For a value without a known text, `url` and `url/items` both stay after an `if`.
-- **Appends in a loop.** A variable from outside the loop gets the text of the first run and the unknown end that too long texts have, `{unknown()}`. A second run adds nothing.
+- **Appends in a loop.** A variable from outside the loop, without a new value in each run, gets the text of the first run and the unknown end that too long texts have, `{unknown()}`. A second run adds nothing.
+- **Guards.** `url = "http://" + url` keeps the old value if that is unknown or already has such a start: the code before it asks for that.
 - **Both in one change.** Appends alone lose a correct link: the later steps look up `url` again in the new target `url/items` of a parameter (fixture `open_param_append`).
 
 ## Placement
 
 - Appends: `go-extractor/src/extraction/call_statements/appended_values.rs`.
-- Values before a loop: `go-extractor/src/extraction/call_statements/paths.rs`.
+- Appends in the statements of helpers and constructors: `go-extractor/src/extraction/appended_statements.rs`.
+- Variables from outside a loop: `go-extractor/src/extraction/call_statements/paths.rs`.
 - No second lookup: `go-extractor/src/extraction/evaluated_variables.rs`.
 
 ## Limits

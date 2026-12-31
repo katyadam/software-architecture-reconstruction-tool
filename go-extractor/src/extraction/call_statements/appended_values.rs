@@ -1,22 +1,24 @@
 //! The value that an assignment leaves in a variable which already had one: `url += "/items"`.
 
+use std::iter::successors;
+
 use statix::strings::{UNKNOWN_END, is_number, joined_text, unquote};
 use tree_sitter::Node;
 
 use super::paths::Path;
 use crate::extraction::{
-    ir::references_binding,
+    block_scopes::assigned_pairs,
     shared::{is_addition, node_text, operands},
-    source_form::{assigned_value, literal_content, source_form},
+    source_form::{assigned_value, literal_content, references_binding, source_form},
 };
 
 /// The value of `name` in `path` after `node` assigns it `value`; `None` if it keeps the old one.
-/// `before`: the values that `name` has before a loop which runs `node` again and again.
+/// `is_repeated`: a loop runs `node` again with the value of the run before.
 pub(super) fn value_after(
     path: &Path,
     (node, value): (Node, Node),
     (name, code): (&str, &str),
-    before: &[String],
+    is_repeated: bool,
 ) -> Option<String> {
     let given = assigned_value(value, code, &path.scope);
     let operator = operator(node, code);
@@ -27,19 +29,22 @@ pub(super) fn value_after(
     let is_unset = old == name && path.scope.contains_key(&unset(name));
     let old = match old {
         _ if is_unset => "",
-        // The variable of a loop has the source of the list.
-        _ if old.starts_with('[') => name,
+        // The variable of a loop has the source of the list or map.
+        _ if old.starts_with('[') || old.starts_with("map[") => name,
         _ => old,
     };
     let text = match operator {
-        _ if [old, &given].into_iter().any(is_number) => return Some(name.to_string()),
+        _ if (operator != "=" || value.kind() == "binary_expression")
+            && [old, &given].into_iter().any(is_number) =>
+        {
+            return Some(name.to_string());
+        }
         "+=" => appended(old, &given),
-        "=" if extends(value, code, name) => given,
+        "=" if extends(value, code, name) && !is_guarded(old, &given) => given,
         "=" => return None,
         _ => return Some(name.to_string()),
     };
-    let is_first = before.iter().any(|value| value == old || is_unset);
-    if !is_first && !old.ends_with(UNKNOWN_END) {
+    if !is_repeated || is_reset(node, name, code) {
         return Some(text);
     }
     let (old, text) = (literal_content(old), literal_content(&text));
@@ -48,6 +53,33 @@ pub(super) fn value_after(
         true => Some(format!("{text}{UNKNOWN_END}")),
         false => Some(name.to_string()),
     }
+}
+
+/// `url = "http://" + url` where `url` can have a scheme: the code before it asks for that.
+fn is_guarded(old: &str, given: &str) -> bool {
+    let start = literal_content(given).strip_suffix(literal_content(old));
+    let has = |start| unquote(old).is_none_or(|old| old.contains("://") || old.starts_with(start));
+    !old.is_empty() && start.is_some_and(|start| !start.is_empty() && has(start))
+}
+
+/// Does each run of the loop around `node` give `name` a new value before it?
+fn is_reset(node: Node, name: &str, code: &str) -> bool {
+    let sets = |statement: Node| {
+        statement.kind() == "assignment_statement"
+            && operator(statement, code) == "="
+            && assigned_pairs(statement, code)
+                .into_iter()
+                .any(|(own, value)| own == name && !references_binding(value, code, name))
+    };
+    let around = successors(Some(node), Node::parent).take_while(|n| n.kind() != "for_statement");
+    around
+        .filter_map(|n| Some((n, n.parent()?)))
+        .any(|(inner, block)| {
+            let mut cursor = block.walk();
+            let mut statements = block.named_children(&mut cursor);
+            statements
+                .any(|statement| statement.end_byte() <= inner.start_byte() && sets(statement))
+        })
 }
 
 /// Stands in a scope if `name` was declared without a value, `var url string`: an append starts it.
@@ -172,5 +204,30 @@ mod tests {
             after("url := id; if id == \"\" { url = idle.URL }"),
             "idle.URL"
         );
+    }
+
+    #[test]
+    fn a_guarded_start_is_not_doubled() {
+        for (old, start) in [
+            ("\"http://a\"", "http://"),
+            ("\"/a\"", "/"),
+            ("id", "http://"),
+        ] {
+            let guard = format!("url := {old}; if ok {{ url = \"{start}\" + url }}");
+            assert_eq!(after(&guard), old.trim_matches('"'), "{guard}");
+        }
+    }
+
+    #[test]
+    fn copies_and_resets() {
+        assert_eq!(
+            after("n := 80; url := n; { url := url; http.Get(url) }"),
+            "80 80"
+        );
+        let run = "url = b; if ok { url += \"/b\"; url += \"/c\"; http.Get(url) }";
+        let function = format!("func f() {{ b := \"/a\"; url := b; for range id {{ {run} }} }}");
+        assert_eq!(targets(&[&function]), ["/a/b/c"]);
+        let map = "for _, u := range map[string]string{\"a\": \"/a\"} { u += \"/c\"; http.Get(u) }";
+        assert_eq!(targets(&[&format!("func f() {{ {map} }}")]), ["u/c"]);
     }
 }
