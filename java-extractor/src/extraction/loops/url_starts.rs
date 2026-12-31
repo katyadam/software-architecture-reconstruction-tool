@@ -42,7 +42,7 @@ impl<'t> Requests<'t> {
             let is_declared = |by: Node| bound_name(by) == Some(*n);
             let is_other =
                 is_declared(*n) || n.parent().is_some_and(|p| is_field(p) || is_declared(p));
-            n.kind() == "identifier" && self.text(*n) == name && !is_other
+            n.kind() == "identifier" && &self.code[n.byte_range()] == name && !is_other
         };
         let mut uses = descendants(scope).into_iter().filter(is_use);
         uses.all(|n| n.parent() == Some(scope) || self.is_start(n, names))
@@ -58,9 +58,7 @@ impl<'t> Requests<'t> {
                     is_first &= parent.child_by_field_name("left") == Some(text);
                 }
                 "argument_list" => {
-                    let Some(call) = parent.parent() else {
-                        return false;
-                    };
+                    let call = parent.parent().unwrap_or(parent);
                     if is_first && field_text(call, "object", self.code).ends_with("URI") {
                         text = call;
                         continue;
@@ -80,9 +78,5 @@ impl<'t> Requests<'t> {
             text = parent;
         }
         false
-    }
-
-    fn text(&self, node: Node) -> &'t str {
-        &self.code[node.byte_range()]
     }
 }

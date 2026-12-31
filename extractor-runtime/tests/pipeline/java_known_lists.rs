@@ -20,7 +20,7 @@ fn one_call_for_each_element() {
     for body in [
         "LIST.forEach(url -> rest.delete(url, id));",
         "LIST.forEach(url -> rest.exchange(url, HttpMethod.DELETE, null, X.class));",
-        "LIST.forEach(url -> rest.delete(URI.create(url)));",
+        "LIST.forEach(url -> rest.delete(java.net.URI.create(url)));",
         r#"String[] all = {"http://a", "http://b"}; for (String u : all) rest.delete(u);"#,
         r#"LIST.forEach((url) -> { log.info("to {}", url); rest.delete(url); });"#,
         "LIST.forEach((String url) -> rest.delete(url));",
@@ -148,7 +148,11 @@ fn long_lists_and_nested_loops_stay_small() {
         .collect();
     let url: Vec<_> = (0..12).map(|i| format!("u{i}")).collect();
     let nested = format!("{loops} rest.delete({});", url.join(" + "));
-    assert!(found(LIST, &nested).len() <= 256);
+    let elements: Vec<_> = (0..32).map(|i| format!("\"http://{i}/\"")).collect();
+    let long = LIST.replace(r#""http://a", "http://b""#, &elements.join(", "));
+    assert!(found(&long, &nested).len() <= 256);
+    let many = "LIST.forEach(u -> rest.delete(u));".repeat(50);
+    assert_eq!(found(&long, &many).len(), 50 * 32);
     // Each variable gets the last one twice.
     let copies: String = (0..40)
         .map(|i| format!("String c{} = c{i} + c{i}; ", i + 1))

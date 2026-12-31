@@ -41,18 +41,14 @@ pub(in crate::extraction) fn pass(
         .filter_map(|node| {
             let (run, texts) = run_for_each(node, &declared, types)?;
             let name = declared.text(variable(run)?);
-            if !requests.start_with(name, run, MAX_NAMES) {
-                return None;
-            }
+            let starts = requests.start_with(name, run, MAX_NAMES);
             let vals = texts.into_iter().map(Expr::Literal).collect();
             let span = (run.start_byte() as u32, run.end_byte() as u32);
-            Some((span, (name, Expr::Joined { vals })))
+            starts.then_some((span, (name, Expr::Joined { vals })))
         });
     let known: HashMap<_, _> = known.collect();
-    if !known.is_empty() {
-        for ParsedCallable { ast, .. } in callables {
-            fill(&mut ast.statements, &known, &mut None);
-        }
+    for ParsedCallable { ast, .. } in callables {
+        fill(&mut ast.statements, &known, &mut None);
     }
 }
 

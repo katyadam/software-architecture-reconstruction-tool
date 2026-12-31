@@ -100,21 +100,15 @@ impl<'t> Declared<'t> {
             Some([value]) => *value,
             _ => list,
         };
-        let items = match (list.kind(), self.method(list)) {
-            ("array_initializer", _) => list,
-            ("array_creation_expression", _) => list.child_by_field_name("value")?,
-            (_, ("of", "List" | "Set") | ("asList", "Arrays")) => {
+        let [class, method] = ["object", "name"].map(|field| field_text(list, field, self.code));
+        let items = match (list.kind(), class.rsplit('.').next(), method) {
+            ("array_initializer", ..) => list,
+            ("array_creation_expression", ..) => list.child_by_field_name("value")?,
+            (_, Some("List" | "Set"), "of") | (_, Some("Arrays"), "asList") => {
                 list.child_by_field_name("arguments")?
             }
             _ => return None,
         };
         Some((list, named_operands(items)))
-    }
-
-    /// The name of the method that `call` runs and the last part of its object.
-    fn method(&self, call: Node) -> (&'t str, &'t str) {
-        let object = field_text(call, "object", self.code);
-        let object = object.rsplit('.').next().unwrap_or(object);
-        (field_text(call, "name", self.code), object)
     }
 }

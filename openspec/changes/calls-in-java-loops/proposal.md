@@ -6,7 +6,8 @@
 
 ## What Changes
 
-- The variable of a loop or a lambda over a list of urls that the file tells for sure has the value of each element.
+- The variable of a loop or a lambda over a list of urls that the file tells for sure has the value of each element, where it only starts the urls of requests.
+- A text that a method doubles again and again no longer fills the memory (`statix`, all languages).
 - No new matching rule.
 
 ## Impact
