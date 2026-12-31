@@ -5,9 +5,12 @@ use models::{Argument, CallStatement, HttpMethod, RestCall};
 use crate::{
     extraction::{
         calls::http_methods::{is_type, named_in},
-        restcalls::identification::{
-            HTTP_METHODS,
-            client_types::{ProjectTypes, is_rest_client},
+        restcalls::{
+            evaluation::base_urls::with_base,
+            identification::{
+                HTTP_METHODS,
+                client_types::{ProjectTypes, is_rest_client},
+            },
         },
     },
     parsing::calls::split_receiver_and_name,
@@ -38,13 +41,16 @@ pub(super) fn match_call(
     if !is_rest_client(call.invoked_on.as_deref()?, project_types) {
         return None;
     }
-    let url = call.arguments.first()?.value.clone();
-    let (_, name) = split_receiver_and_name(&call.function_name)?;
+    let url = &call.arguments.first()?.value;
+    let (client, name) = split_receiver_and_name(&call.function_name)?;
     let verb = match name {
         "exchange" | "execute" => verb_from_second_arg(&call.arguments)?,
         _ => verb_from_name(name)?,
     };
-    Some((verb, url))
+    // Only this has the root of `rootUri(..)` in front.
+    let is_path = url.starts_with("\"/");
+    let target = is_path.then(|| with_base(client, url));
+    Some((verb, target.unwrap_or_else(|| url.clone())))
 }
 
 fn verb_from_name(name: &str) -> Option<HttpMethod> {

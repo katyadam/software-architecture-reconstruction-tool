@@ -12,7 +12,10 @@ use models::{
     },
     placeholders::{OPEN, Properties, PropertyScopes, expand_known, names_secret},
 };
-use statix::strings::{split_concat, unquote};
+use statix::{
+    java::client_bases::client_base,
+    strings::{split_concat, unquote},
+};
 use tree_sitter::Node;
 
 use crate::extraction::{
@@ -196,7 +199,9 @@ fn assigned_setting(
             (!is_changed(operand)).then(|| setting.text.clone())
         }
     };
-    let operands = split_concat(field_text(assignment, "right", code));
+    let right = assignment.child_by_field_name("right")?;
+    let right = client_base(right, code).unwrap_or(right);
+    let operands = split_concat(&code[right.byte_range()]);
     // Of any type, like a list of topics.
     if let [name] = operands[..] {
         return parameters.get(name).filter(|_| !is_changed(name)).cloned();

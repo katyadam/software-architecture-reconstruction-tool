@@ -9,6 +9,7 @@ use statix::{
     symbolic::AnalysisResult,
 };
 
+use super::base_urls::{join, split_base};
 use crate::extraction::endpoints::annotations::is_string_literal;
 
 /// Every value one operand can have.
@@ -27,11 +28,24 @@ const MAX_TARGET_URIS: usize = 256;
 /// - `String.format` is a concatenation of its text and arguments; a choice has both values.
 /// - Character literals, parentheses and casts have the value of what is in them.
 ///
+/// - A base url stands in front of the path that it is for, see [`join`].
+///
 /// The resolved parts are combined via Cartesian product, so a template with two
 /// `Joined` parts of sizes 2 and 3 produces 6 URIs, at most `MAX_TARGET_URIS`.
 pub fn generate_target_uris(template: &str, analysis_result: &AnalysisResult) -> Vec<String> {
-    let parts = split_concat(template);
-    let mut uris = combine(parts.iter().map(|part| resolve_part(part, analysis_result)));
+    let values = |template: &str| {
+        let parts = split_concat(template);
+        combine(parts.iter().map(|part| resolve_part(part, analysis_result)))
+    };
+    let (base, path) = split_base(template);
+    let mut uris = values(path);
+    if let Some(base) = base {
+        let mut seen = HashSet::new();
+        let bases = values(base).into_iter();
+        let joined = bases.flat_map(|b| uris.iter().map(move |p| join(&b, p)).collect::<Vec<_>>());
+        let joined = joined.filter(|uri| seen.insert(uri.clone()));
+        uris = joined.take(MAX_TARGET_URIS).collect();
+    }
     drop_unknown_hosts(&mut uris);
     uris
 }
@@ -59,14 +73,14 @@ fn drop_unknown_hosts(uris: &mut Vec<String>) {
 }
 
 /// `http://shop:80/a/b` -> `shop`, `a/b`; `{base}/a` -> `{base}`, `a`.
-fn host_and_path(uri: &str) -> (&str, &str) {
+pub(super) fn host_and_path(uri: &str) -> (&str, &str) {
     let rest = uri.split_once("://").map_or(uri, |(_, rest)| rest);
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
     (authority.split(':').next().unwrap_or(authority), path)
 }
 
 /// The host of a local run says nothing about the deployed one.
-fn is_loopback(host: &str) -> bool {
+pub(super) fn is_loopback(host: &str) -> bool {
     host == "localhost" || host.starts_with("127.")
 }
 

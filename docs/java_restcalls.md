@@ -66,6 +66,10 @@ String result = client.get()
         .block();
 ```
 
+The base url reaches the request: `https://api.example.com/data`. `RestClient` (Spring 6.1) has the same chain and
+the same rule, and `RestTemplateBuilder.rootUri(url)` gives a `RestTemplate` its base. Without a known base, or with
+one of the own machine, only the path decides. A client that a `@Bean` method makes has no known base yet.
+
 > Declarative clients
 
 ## OpenFeign

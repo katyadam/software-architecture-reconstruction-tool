@@ -1,6 +1,7 @@
 use models::Argument;
 use models::ir::ast::Expr;
 use statix::expr::is_text;
+use statix::java::client_bases::client_base;
 use statix::java::parser::{parse_expr, parse_expression, wrapped_operand};
 use statix::util::{node_field_text, node_text_without_comments};
 use tree_sitter::Node;
@@ -46,7 +47,8 @@ fn plain_text(value: Node, code: &str) -> Option<String> {
         "assignment_expression" if value.child_by_field_name("operator")?.kind() == "=" => {
             plain_text(value.child_by_field_name("right")?, code)
         }
-        "method_invocation" => {
+        // A client keeps its type.
+        "method_invocation" if client_base(value, code).is_none() => {
             let text = parse_expr(value, code).ok()?;
             // A format with arguments reads better as it is.
             let is_format = node_field_text(value, "name", code).ok()? == "format"

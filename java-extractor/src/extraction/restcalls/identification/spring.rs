@@ -19,7 +19,7 @@ impl SpringIdentificationStrategy {
 impl IdentificationStrategy for SpringIdentificationStrategy {
     fn identify_restcall(&self, call: &CallStatement, file_path: &str) -> Option<RestCall> {
         let (http_method, target_uri) = rest_template::match_call(call, &self.project_types)
-            .or_else(|| web_client::match_call(call))?;
+            .or_else(|| web_client::match_call(call, &self.project_types))?;
 
         Some(RestCall {
             function_name: call.enclosing_function_name.clone().unwrap_or_default(),

@@ -4,7 +4,10 @@ use std::collections::{HashMap, HashSet};
 
 use models::ir::project::TypedFileRecord;
 
-use crate::extraction::type_imports::{TypeIndex, resolve};
+use crate::extraction::{
+    type_imports::{TypeIndex, resolve},
+    type_names::explicit_import,
+};
 
 /// Types declared in the project, by the name one file writes -> is it a REST client?
 /// A name that is absent is a library type.
@@ -31,14 +34,15 @@ fn is_test_client(written: &str) -> bool {
     written.rsplit('.').next() == Some("TestRestTemplate")
 }
 
-/// Judges every receiver type of `file` that the project declares.
+/// Judges every receiver type of `file` that the project declares or that only has the name of a
+/// client.
 pub fn project_types(file: &TypedFileRecord, index: &TypeIndex) -> ProjectTypes {
     file.call_statements
         .iter()
         .filter_map(|call| call.metadata.invoked_on.as_deref())
         .collect::<HashSet<_>>()
         .into_iter()
-        .filter(|name| resolve(name, file, index).is_some())
+        .filter(|name| resolve(name, file, index).is_some() || is_foreign(name, file))
         .map(|name| {
             let mut roots = Vec::new();
             library_supertypes(name, file, index, &mut HashSet::new(), &mut roots);
@@ -47,6 +51,13 @@ pub fn project_types(file: &TypedFileRecord, index: &TypeIndex) -> ProjectTypes 
             (name.to_string(), is_client)
         })
         .collect()
+}
+
+/// Is `written` another `RestClient` than Spring's, like that of Elasticsearch?
+fn is_foreign(written: &str, file: &TypedFileRecord) -> bool {
+    let imported = explicit_import(written, &file.imports);
+    written.starts_with("RestClient")
+        && imported.is_some_and(|name| !name.starts_with("org.springframework."))
 }
 
 /// Is the type `written` a library type that `is_wanted` names, or a project type that

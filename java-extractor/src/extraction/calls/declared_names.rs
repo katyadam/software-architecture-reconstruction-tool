@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use models::ParsedCallStatement;
+use statix::java::client_bases::CLIENTS;
 use tree_sitter::{Node, Tree};
 
 /// Nodes whose names are also seen behind them, up to the end of the node around.
@@ -184,7 +185,11 @@ impl<'c> Scopes<'c> {
                 o
             }
         });
-        if let Some(datatype) = object.and_then(|object| self.type_of(object)) {
+        // `WebClient.create(url).get().uri(path)`
+        let class = object.map(|object| self.text(object));
+        let class = class.filter(|c| name == Some("uri") && CLIENTS.contains(c));
+        let datatype = object.and_then(|object| self.type_of(object));
+        if let Some(datatype) = datatype.or(class) {
             let span = (node.start_byte() as u32, node.end_byte() as u32);
             self.found.insert(span, datatype);
         }
