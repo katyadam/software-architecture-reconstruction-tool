@@ -45,8 +45,8 @@ fn join_lambda(base: &str, authority: &str, path: &str) -> String {
     let (old, base_path) = rest.split_once('/').unwrap_or((rest, ""));
     let old = old.rsplit('@').next().unwrap_or(old);
     let [new, old] = [authority, old].map(|a| a.split_once(':').unwrap_or((a, "")));
-    let either = |new, old| if new == "" { old } else { new };
-    let (host, port) = (either(new.0, old.0), either(new.1, old.1));
+    let host = if new.0.is_empty() { old.0 } else { new.0 };
+    let port = if new.1.is_empty() { old.1 } else { new.1 };
     let (base_path, path) = match path.strip_prefix(ON_BASE) {
         Some(path) => ("", path),
         None => (base_path, path),
