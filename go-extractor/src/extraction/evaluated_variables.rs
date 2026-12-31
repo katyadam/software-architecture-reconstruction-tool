@@ -14,7 +14,13 @@ pub(super) fn forget(files: &mut [TypedFileRecord]) {
         match statement {
             // The variable still hides others of its name.
             Stmt::Declaration { value, .. } => *value = Expr::Empty,
-            Stmt::Assignment { .. } => *statement = Stmt::Empty,
+            Stmt::Assignment { name, .. } => {
+                *statement = Stmt::Declaration {
+                    name: std::mem::take(name),
+                    dtype: None,
+                    value: Expr::Empty,
+                }
+            }
             _ => {}
         }
     }

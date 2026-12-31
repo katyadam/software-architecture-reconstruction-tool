@@ -11,24 +11,30 @@ use crate::extraction::{
 };
 
 /// The value of `name` in `path` after `node` assigns it `value`; `None` if it keeps the old one.
-/// `is_repeated`: a loop runs `node` again with the value of the run before.
+/// `before`: the values that `name` has before a loop which runs `node` again and again.
 pub(super) fn value_after(
     path: &Path,
     (node, value): (Node, Node),
     (name, code): (&str, &str),
-    is_repeated: bool,
+    before: &[String],
 ) -> Option<String> {
     let given = assigned_value(value, code, &path.scope);
+    let operator = operator(node, code);
+    if operator == "=" && !references_binding(value, code, name) {
+        return Some(given);
+    }
     let old = path.scope.get(name).map_or(name, String::as_str);
-    let text = match operator(node, code) {
-        "+=" if [old, &given].into_iter().any(is_number) => return Some(name.to_string()),
+    let is_unset = old == name && path.scope.contains_key(&unset(name));
+    let old = if is_unset { "" } else { old };
+    let text = match operator {
+        _ if [old, &given].into_iter().any(is_number) => return Some(name.to_string()),
         "+=" => appended(old, &given),
-        "=" if !references_binding(value, code, name) => return Some(given),
         "=" if extends(value, code, name) => given,
         "=" => return None,
         _ => return Some(name.to_string()),
     };
-    if !is_repeated {
+    let is_first = before.iter().any(|value| value == old || is_unset);
+    if !is_first && !old.ends_with(UNKNOWN_END) {
         return Some(text);
     }
     let (old, text) = (literal_content(old), literal_content(&text));
@@ -37,6 +43,11 @@ pub(super) fn value_after(
         true => Some(format!("{text}{UNKNOWN_END}")),
         false => Some(name.to_string()),
     }
+}
+
+/// Stands in a scope if `name` was declared without a value, `var url string`: an append starts it.
+pub(super) fn unset(name: &str) -> String {
+    format!("var {name}")
 }
 
 /// `+=` of `url += "/items"`; `=` also stands for a declaration.
@@ -122,6 +133,37 @@ mod tests {
         assert_eq!(
             targets(&[&format!("func f(id string) {{ {own} }}")]),
             ["a/b"]
+        );
+    }
+
+    #[test]
+    fn a_variable_without_a_value_starts_empty() {
+        let set = "var url string; url += \"http://a\"; url += \"/b\"";
+        assert_eq!(after(set), "http://a/b");
+        assert_eq!(
+            after("var url string; for range id { url += \"/b\" }"),
+            "/b{unknown()}"
+        );
+    }
+
+    #[test]
+    fn a_value_of_the_same_run_is_no_append_of_the_loop() {
+        let run = "url = \"/a\"; url += \"/b\"; url += \"/c\"; http.Get(url)";
+        let function = format!("func f(id string) {{ var url string; for range id {{ {run} }} }}");
+        assert_eq!(targets(&[&function]), ["/a/b/c"]);
+        let inner = "for range id { url := url + \"/b\"; http.Get(url) }";
+        assert_eq!(
+            targets(&[&format!("func f(id string) {{ url := \"/a\"; {inner} }}")]),
+            ["/a/b"]
+        );
+    }
+
+    #[test]
+    fn numbers_and_other_names_are_no_text() {
+        assert_eq!(after("url := 8000; n := 1; url = url + n"), "url");
+        assert_eq!(
+            after("url := id; if id == \"\" { url = idle.URL }"),
+            "idle.URL"
         );
     }
 }

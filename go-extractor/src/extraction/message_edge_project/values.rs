@@ -368,12 +368,14 @@ pub(in crate::extraction) fn composite_items(value: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut depth = 0usize;
     let mut item_start = start + 1;
-    let mut quote = None;
+    let (mut quote, mut escaped) = (None, false);
     for (index, character) in value[start + 1..end].char_indices() {
         match character {
             '"' | '`' if quote.is_none() => quote = Some(character),
-            _ if quote == Some(character) => quote = None,
-            _ if quote.is_some() => {}
+            _ if quote.is_some() => {
+                quote = quote.filter(|open| escaped || *open != character);
+                escaped = !escaped && quote == Some('"') && character == '\\';
+            }
             '{' | '[' | '(' => depth += 1,
             '}' | ']' | ')' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {

@@ -123,10 +123,18 @@ impl Values {
         }
     }
 
-    /// The number of blocks around the nearest loop, its own not counted.
-    pub(super) fn loop_depth(&self) -> Option<usize> {
-        let fork = self.forks.iter().rfind(|fork| fork.is_loop)?;
-        Some(fork.depth.saturating_sub(1))
+    /// The values of `name` before the nearest loop around this place, none for one of its own.
+    pub(super) fn before_loop(&self, name: &str) -> Vec<String> {
+        let fork = self.forks.iter().rfind(|fork| fork.is_loop);
+        let mut found = Vec::new();
+        for (fork, now) in fork.into_iter().zip(self.now.all.first()) {
+            // The block of the statement itself has the variable of `range`.
+            if !now.is_new_since(fork.depth.saturating_sub(1), name) {
+                let values = fork.before.all.iter().map(|path| path.scope.get(name));
+                found.extend(values.map(|value| value.cloned().unwrap_or(name.to_string())));
+            }
+        }
+        found
     }
 
     pub(super) fn open(&mut self) {
@@ -254,13 +262,9 @@ fn merged(mut paths: Vec<Path>, max: usize) -> Vec<Path> {
         };
         // A text before a value of the environment is only its default.
         let is_default = reads_env(&latest);
-        // `url` and `url/items`, after an append in one branch.
-        let is_part = |v: &String| {
-            !v.is_empty() && (latest.starts_with(v.as_str()) || v.starts_with(&latest))
-        };
         for path in &mut paths {
             let value = path.scope.get(name);
-            if !value.is_some_and(is_part)
+            if !value.is_some_and(|v| is_start(v, &latest) || is_start(&latest, v))
                 && (is_default || !value.is_some_and(|value| is_text(value)))
             {
                 path.scope.insert(name.clone(), latest.clone());
@@ -275,6 +279,13 @@ fn merged(mut paths: Vec<Path>, max: usize) -> Vec<Path> {
     }
     found.reverse();
     found
+}
+
+/// Is `text` made of `start` by an append, as `url/items` of `url`? Not `user.URL` of `u`.
+fn is_start(start: &str, text: &str) -> bool {
+    let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+    let rest = text.strip_prefix(start).filter(|_| !start.is_empty());
+    rest.is_some_and(|rest| !rest.starts_with(is_name))
 }
 
 /// A known text that is not empty, or a URL with unknown parts.

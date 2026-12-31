@@ -174,7 +174,9 @@ fn parse_statements(node: Node, code: &str) -> Vec<Stmt> {
             "short_var_declaration" | "assignment_statement" => {
                 for (name, value) in assignment_pairs(child, code) {
                     let mut value = parse_expression(value, code);
-                    if operator(child, code) == "+=" {
+                    let has_value =
+                        |s: &Stmt| matches!(s, Stmt::Declaration { name: own, .. } if *own == name);
+                    if operator(child, code) == "+=" && statements.iter().any(has_value) {
                         let old = Box::new(Expr::Var(name.clone()));
                         value = Expr::Concat(old, Box::new(value));
                     }
@@ -502,11 +504,15 @@ pub(super) fn collect_local_assignments(
         "short_var_declaration" | "assignment_statement" => {
             let pairs = assignment_pairs(node, code);
             for (name, value_node) in pairs {
-                let assignment =
-                    evaluate_assignment(name.clone(), Some(value_node), code, &scope_values);
+                let assignment = match operator(node, code) {
+                    "=" => evaluate_assignment(name.clone(), Some(value_node), code, &scope_values),
+                    _ => unknown_value(&scope, &name).1,
+                };
                 // Preserve the previous binding when the assignment references
                 // itself, e.g. `r.Body = wrap(r.Body)`.
-                if operator(node, code) != "=" || references_binding(value_node, code, &name) {
+                if references_binding(value_node, code, &name)
+                    || operator(node, code) != "=" && name.contains('.')
+                {
                     continue;
                 }
                 assignments.insert(

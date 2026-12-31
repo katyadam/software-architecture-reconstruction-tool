@@ -22,7 +22,7 @@ use super::{
     source_form::{is_literal_node, source_bindings},
 };
 pub(super) use appended_values::operator;
-use appended_values::value_after;
+use appended_values::{unset, value_after};
 use branches::{assigning, branches, is_loop, leave};
 pub(super) use loop_elements::{elements, range_variable};
 use paths::{Path, To, Values};
@@ -170,14 +170,15 @@ impl<'a> Calls<'a> {
     }
 
     fn assign(&mut self, node: Node, pairs: Vec<(String, Node)>) {
-        let depth = self.values.loop_depth();
         for (name, value) in pairs {
             let is_new = node.kind() != "assignment_statement";
+            let before = match is_new {
+                true => Vec::new(),
+                false => self.values.before_loop(&name),
+            };
             for path in self.values.paths_mut() {
-                let is_repeated =
-                    !is_new && depth.is_some_and(|depth| !path.is_new_since(depth, &name));
                 let place = (name.as_str(), self.code);
-                match value_after(path, (node, value), place, is_repeated) {
+                match value_after(path, (node, value), place, &before) {
                     Some(value) if is_new => path.declare(name.clone(), value),
                     Some(value) => drop(path.scope.insert(name.clone(), value)),
                     None => {}
@@ -206,10 +207,16 @@ impl<'a> Calls<'a> {
 
     /// Binds the names that `node` declares without a value to themselves, which hides others.
     fn declare(&mut self, node: Node) {
+        let datatype = node.child_by_field_name("type");
+        let is_text = node.kind() == "var_spec"
+            && datatype.is_some_and(|datatype| node_text(datatype, self.code) == "string");
         for (name, _) in declared(node).into_iter().filter(|(_, v)| v.is_none()) {
             let name = node_text(name, self.code);
             for path in self.values.paths_mut() {
                 path.declare(name.to_string(), name.to_string());
+                if is_text {
+                    path.declare(unset(name), String::new());
+                }
             }
         }
     }

@@ -47,7 +47,7 @@ pub(in crate::extraction) fn elements(
 
 fn is_url(value: &str) -> bool {
     let text = literal_content(value);
-    (text.contains("://") || text.starts_with('/')) && !text.contains(['"', '`', '{'])
+    (text.contains("://") || text.starts_with('/')) && !text.contains(['"', '`'])
 }
 
 #[cfg(test)]
@@ -74,6 +74,8 @@ mod tests {
             each("b := \"/a\"", "[]string{b + \"/x\", id}"),
             "/a/x/c u/c"
         );
+        let quoted = "[]string{\"/a?q=\\\"x\", \"/b\"}";
+        assert_eq!(each("", quoted), "/b/c u/c");
         let appended = "l := []string{\"/a\"}; l = append(l, id)";
         assert_eq!(each(appended, "l"), "/a/c");
         let many = vec!["\"/a\""; 33].join(", ");
