@@ -9,7 +9,7 @@ use statix::strings::{hash_text, normalize_whitespace, strip_quotes};
 use tree_sitter::Node;
 
 use super::{
-    call_statements::collect_call_statements,
+    call_statements::{collect_call_statements, elements, operator, range_variable},
     initializers,
     package_constants::{OuterNames, hidden_names, own_texts, unknown_value},
     shared::{
@@ -173,7 +173,11 @@ fn parse_statements(node: Node, code: &str) -> Vec<Stmt> {
             "statement_list" => statements.extend(parse_statements(child, code)),
             "short_var_declaration" | "assignment_statement" => {
                 for (name, value) in assignment_pairs(child, code) {
-                    let value = parse_expression(value, code);
+                    let mut value = parse_expression(value, code);
+                    if operator(child, code) == "+=" {
+                        let old = Box::new(Expr::Var(name.clone()));
+                        value = Expr::Concat(old, Box::new(value));
+                    }
                     if child.kind() == "short_var_declaration" {
                         statements.push(Stmt::Declaration {
                             name,
@@ -502,7 +506,7 @@ pub(super) fn collect_local_assignments(
                     evaluate_assignment(name.clone(), Some(value_node), code, &scope_values);
                 // Preserve the previous binding when the assignment references
                 // itself, e.g. `r.Body = wrap(r.Body)`.
-                if references_binding(value_node, code, &name) {
+                if operator(node, code) != "=" || references_binding(value_node, code, &name) {
                     continue;
                 }
                 assignments.insert(
@@ -545,18 +549,14 @@ pub(super) fn collect_local_assignments(
             let Some(iterable) = node.child_by_field_name("right") else {
                 return;
             };
-            let Some(binding) = node.child_by_field_name("left") else {
-                return;
-            };
-            let Some(variable) = binding
-                .named_children(&mut binding.walk())
-                .filter(|child| child.kind() == "identifier")
-                .last()
-            else {
+            let Some(variable) = range_variable(node) else {
                 return;
             };
             let name = node_text(variable, code).to_string();
-            let value = evaluate_expression_node(iterable, code, &scope_values);
+            let value = match elements(node, code, &name, &scope_values) {
+                Some(_) => name.clone(),
+                None => evaluate_expression_node(iterable, code, &scope_values),
+            };
             assignments.insert(
                 AssignmentKey {
                     scope: scope.clone(),

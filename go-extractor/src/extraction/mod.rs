@@ -4,6 +4,7 @@ mod changed_variables;
 mod client_receivers;
 mod endpoint_frameworks;
 mod endpoints;
+mod evaluated_variables;
 mod evaluator;
 mod files;
 mod grpc_definitions;
@@ -214,6 +215,7 @@ pub fn identify_project_restcalls(files: &mut [TypedFileRecord]) {
 pub fn mark_unknown_hosts(files: &mut [TypedFileRecord]) {
     literal_hosts::mark(files, |path| std::fs::read_to_string(path).ok());
     unknown_bases::mark(files);
+    evaluated_variables::forget(files);
 }
 
 /// Also takes out all that functions send which no code can call.

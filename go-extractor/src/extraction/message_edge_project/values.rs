@@ -358,7 +358,7 @@ fn concrete_values(value: &str, known_values: &HashMap<String, Vec<String>>) -> 
 }
 
 /// Extracts top-level items from a Go composite literal such as `[]QueueConfig{a, b}`.
-pub(super) fn composite_items(value: &str) -> Vec<String> {
+pub(in crate::extraction) fn composite_items(value: &str) -> Vec<String> {
     let Some(start) = value.find('{') else {
         return vec![];
     };
@@ -368,8 +368,12 @@ pub(super) fn composite_items(value: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut depth = 0usize;
     let mut item_start = start + 1;
+    let mut quote = None;
     for (index, character) in value[start + 1..end].char_indices() {
         match character {
+            '"' | '`' if quote.is_none() => quote = Some(character),
+            _ if quote == Some(character) => quote = None,
+            _ if quote.is_some() => {}
             '{' | '[' | '(' => depth += 1,
             '}' | ']' | ')' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {

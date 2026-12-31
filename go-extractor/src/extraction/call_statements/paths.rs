@@ -6,6 +6,8 @@ use statix::strings::unquote;
 
 /// Most paths of one place. The oldest go first, the latest has the values without branches.
 const MAX_PATHS: usize = 8;
+/// Most paths that a loop over a list makes; the elements of more are unknown.
+const MAX_ELEMENTS: usize = 32;
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Path {
@@ -22,6 +24,12 @@ impl Path {
         if let Some(block) = self.hidden.last_mut() {
             block.push((name, before));
         }
+    }
+
+    /// Did a block declare `name` since `depth` were open?
+    pub(super) fn is_new_since(&self, depth: usize, name: &str) -> bool {
+        let mut names = self.hidden.iter().skip(depth).flatten();
+        names.any(|(own, _)| own == name)
     }
 
     /// Ends blocks until `depth` are open.
@@ -42,6 +50,7 @@ fn rev<T>(items: Vec<T>) -> impl Iterator<Item = T> {
 /// A statement with branches.
 struct Fork {
     node: usize,
+    is_loop: bool,
     /// The number of blocks around it.
     depth: usize,
     before: Paths,
@@ -93,6 +102,33 @@ impl Values {
         &mut self.now.all
     }
 
+    /// Goes on with one path for each of `values`, those of `name` in a path.
+    pub(super) fn split(&mut self, name: &str, values: impl Fn(&Path) -> Vec<String>) {
+        let mut all: Vec<Path> = Vec::new();
+        for path in std::mem::take(&mut self.now.all) {
+            if !all.contains(&path) {
+                all.push(path);
+            }
+        }
+        let values: Vec<_> = all.iter().map(values).collect();
+        let is_known = values.iter().map(Vec::len).sum::<usize>() <= MAX_ELEMENTS;
+        for (mut path, mut values) in all.into_iter().zip(values) {
+            if !is_known {
+                values = vec![name.to_string()];
+            }
+            self.now.all.extend(values.into_iter().map(|value| {
+                path.scope.insert(name.to_string(), value);
+                path.clone()
+            }));
+        }
+    }
+
+    /// The number of blocks around the nearest loop, its own not counted.
+    pub(super) fn loop_depth(&self) -> Option<usize> {
+        let fork = self.forks.iter().rfind(|fork| fork.is_loop)?;
+        Some(fork.depth.saturating_sub(1))
+    }
+
     pub(super) fn open(&mut self) {
         for path in &mut self.now.all {
             path.hidden.push(Vec::new());
@@ -105,9 +141,10 @@ impl Values {
         }
     }
 
-    pub(super) fn fork(&mut self, node: usize) {
+    pub(super) fn fork(&mut self, node: usize, is_loop: bool) {
         self.forks.push(Fork {
             node,
+            is_loop,
             depth: self.now.all.first().map_or(0, |path| path.hidden.len()),
             before: self.now.clone(),
             done: Vec::new(),
@@ -137,8 +174,9 @@ impl Values {
             return false;
         };
         // The values from before are the latest here: unknown ones of the run do not count.
+        let max = fork.before.all.len().max(MAX_PATHS);
         let first = fork.before.all.iter().cloned();
-        let all = merged(fork.next.iter().cloned().chain(first).collect());
+        let all = merged(fork.next.iter().cloned().chain(first).collect(), max);
         let is_changed = all != fork.before.all;
         if is_changed {
             self.now = Paths {
@@ -165,7 +203,7 @@ impl Values {
                 ..fork.before
             },
             false => Paths {
-                all: merged(all),
+                all: merged(all, fork.before.all.len().max(MAX_PATHS)),
                 is_dead: false,
             },
         };
@@ -201,7 +239,7 @@ fn outside(paths: &[Path], depth: usize) -> Vec<Path> {
 }
 
 /// `paths`, each once. Those that differ only in values that do not count are one path.
-fn merged(mut paths: Vec<Path>) -> Vec<Path> {
+fn merged(mut paths: Vec<Path>, max: usize) -> Vec<Path> {
     let different: BTreeSet<String> = {
         let of = |name: &String| paths.iter().map(|p| p.scope.get(name)).collect::<Vec<_>>();
         let names = paths.iter().flat_map(|path| path.scope.keys());
@@ -216,16 +254,22 @@ fn merged(mut paths: Vec<Path>) -> Vec<Path> {
         };
         // A text before a value of the environment is only its default.
         let is_default = reads_env(&latest);
+        // `url` and `url/items`, after an append in one branch.
+        let is_part = |v: &String| {
+            !v.is_empty() && (latest.starts_with(v.as_str()) || v.starts_with(&latest))
+        };
         for path in &mut paths {
             let value = path.scope.get(name);
-            if is_default || !value.is_some_and(|value| is_text(value)) {
+            if !value.is_some_and(is_part)
+                && (is_default || !value.is_some_and(|value| is_text(value)))
+            {
                 path.scope.insert(name.clone(), latest.clone());
             }
         }
     }
     let mut found: Vec<Path> = Vec::new();
     for path in paths.into_iter().rev() {
-        if found.len() < MAX_PATHS && !found.contains(&path) {
+        if found.len() < max && !found.contains(&path) {
             found.push(path);
         }
     }

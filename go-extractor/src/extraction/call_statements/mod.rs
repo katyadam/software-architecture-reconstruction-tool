@@ -1,7 +1,9 @@
 //! The calls of a function body in source order, with evaluated arguments. A call has one entry
 //! for each value that its arguments can have there.
 
+mod appended_values;
 mod branches;
+mod loop_elements;
 mod paths;
 
 use std::collections::{HashMap, HashSet};
@@ -10,20 +12,19 @@ use models::{
     Argument, Assignment, AssignmentKey, CallStatement, Callable, Namespace, ParsedCallStatement,
     Scope, source_code::SourceSpan,
 };
-use statix::{
-    strings::{normalize_whitespace, unquote},
-    util::node_text_without_comments,
-};
+use statix::{strings::normalize_whitespace, util::node_text_without_comments};
 use tree_sitter::Node;
 
 use super::project_types::bindings::router_holder;
 use super::{
     block_scopes::{assigned_pairs, declared, is_scope, takes_its_name},
-    ir::references_binding,
     shared::{evaluate_expression_node, first_operand, node_text, operands},
-    source_form::{assigned_value, is_literal_node, source_bindings},
+    source_form::{is_literal_node, source_bindings},
 };
+pub(super) use appended_values::operator;
+use appended_values::value_after;
 use branches::{assigning, branches, is_loop, leave};
+pub(super) use loop_elements::{elements, range_variable};
 use paths::{Path, To, Values};
 
 /// The calls of `function`: a function, a method or a package variable with its value.
@@ -53,7 +54,7 @@ pub(super) fn collect_call_statements(
             Step::Call(node) => calls.call(node),
             Step::Send(node) => calls.send(node),
             Step::Leave(node) => calls.leave(node),
-            Step::Fork(node) => calls.values.fork(node.id()),
+            Step::Fork(node) => calls.values.fork(node.id(), is_loop(node)),
             Step::BeginBranch => calls.values.begin_branch(),
             Step::EndBranch(to) => calls.values.end_branch(to),
             Step::Again(body) => calls.again(body, &mut pending),
@@ -169,23 +170,38 @@ impl<'a> Calls<'a> {
     }
 
     fn assign(&mut self, node: Node, pairs: Vec<(String, Node)>) {
+        let depth = self.values.loop_depth();
         for (name, value) in pairs {
-            // Do not turn assignments such as `r.Body = wrap(r.Body)` into
-            // recursive scope bindings. `:=` makes another variable.
             let is_new = node.kind() != "assignment_statement";
-            let is_own = references_binding(value, self.code, &name);
             for path in self.values.paths_mut() {
-                let resolved = assigned_value(value, self.code, &path.scope);
-                if is_own && !(is_new && unquote(&resolved).is_some()) {
-                    continue;
-                }
-                match is_new {
-                    true => path.declare(name.clone(), resolved),
-                    false => drop(path.scope.insert(name.clone(), resolved)),
+                let is_repeated =
+                    !is_new && depth.is_some_and(|depth| !path.is_new_since(depth, &name));
+                let place = (name.as_str(), self.code);
+                match value_after(path, (node, value), place, is_repeated) {
+                    Some(value) if is_new => path.declare(name.clone(), value),
+                    Some(value) => drop(path.scope.insert(name.clone(), value)),
+                    None => {}
                 }
             }
         }
+        self.change_elements(node);
         self.declare(node);
+    }
+
+    /// `urls[0] = url`: the elements of the list are not known any more.
+    fn change_elements(&mut self, node: Node) {
+        let left = node.child_by_field_name("left").map_or(vec![], operands);
+        for changed in left.iter().filter(|n| n.kind() == "index_expression") {
+            let list = changed.child_by_field_name("operand");
+            let name = list.map_or("", |list| node_text(list, self.code));
+            for path in self.values.paths_mut() {
+                if let Some(value) = path.scope.get_mut(name)
+                    && value.starts_with('[')
+                {
+                    *value = name.to_string();
+                }
+            }
+        }
     }
 
     /// Binds the names that `node` declares without a value to themselves, which hides others.
@@ -199,18 +215,14 @@ impl<'a> Calls<'a> {
     }
 
     fn range(&mut self, node: Node) {
-        let part = |name| node.child_by_field_name(name);
-        if let (Some(iterable), Some(binding)) = (part("right"), part("left"))
-            && let Some(variable) = binding
-                .named_children(&mut binding.walk())
-                .filter(|child| child.kind() == "identifier")
-                .last()
+        if let (Some(list), Some(variable)) =
+            (node.child_by_field_name("right"), range_variable(node))
         {
-            let name = node_text(variable, self.code);
-            for path in self.values.paths_mut() {
-                let value = evaluate_expression_node(iterable, self.code, &path.scope);
-                path.scope.insert(name.to_string(), value);
-            }
+            let (name, code) = (node_text(variable, self.code), self.code);
+            self.values.split(name, |path| {
+                let elements = elements(node, code, name, &path.scope);
+                elements.unwrap_or_else(|| vec![evaluate_expression_node(list, code, &path.scope)])
+            });
         }
     }
 

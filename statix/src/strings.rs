@@ -205,7 +205,7 @@ pub fn concat_text(expr: &str, value_of: &mut dyn FnMut(&str) -> Option<String>)
 /// `b = a + a` doubles a text.
 const MAX_JOINED_TEXT: usize = 10_000;
 /// Stands for the end of a text that is too long.
-const UNKNOWN_END: &str = "{unknown()}";
+pub const UNKNOWN_END: &str = "{unknown()}";
 
 /// `left` and `right` as one text; its end is a hole if it is too long to name anything.
 pub fn joined_text(left: &str, right: &str) -> String {
