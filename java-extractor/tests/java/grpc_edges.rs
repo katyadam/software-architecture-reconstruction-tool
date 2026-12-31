@@ -183,3 +183,38 @@ class Teller {
     let want = ["close", "deposit", "withdraw"].map(|m| format!("Producer Bank/{m}"));
     assert_eq!(grpc_edges(code), want);
 }
+
+#[test]
+fn comments_in_a_chain() {
+    let code = r#"
+import com.acme.proto.BankGrpc;
+class Teller {
+    private BankGrpc.BankBlockingStub bank;
+    void pay() {
+        bank // it's (a.b
+                .withDeadlineAfter(1, SECONDS) /* c.d( */
+                .withdraw(req);
+    }
+}
+"#;
+    assert_eq!(grpc_edges(code), ["Producer Bank/withdraw"]);
+}
+
+#[test]
+fn method_of_a_stub_as_an_argument() {
+    let code = r#"
+import com.acme.proto.BankGrpc;
+class Teller {
+    private BankGrpc.BankBlockingStub bank;
+    private Repo repo;
+    void pay() {
+        requests.forEach(bank::withdraw);
+        requests.map(this.bank::deposit).filter(repo::find).map(BankGrpc::newBlockingStub);
+    }
+}
+"#;
+    assert_eq!(
+        grpc_edges(code),
+        ["Producer Bank/deposit", "Producer Bank/withdraw"]
+    );
+}

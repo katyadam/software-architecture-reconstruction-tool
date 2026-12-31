@@ -9,9 +9,19 @@ use models::grpc_stubs::service_names::simple_name;
 use models::grpc_stubs::{self, GrpcStubRules, split_member, strip_call};
 use models::{Assignment, AssignmentKey, CallStatement, MessageEdge, MessageRole};
 use regex::Regex;
+use tree_sitter::Tree;
+
+use super::grpc_interfaces::{self, INTERFACE};
 
 const GRPC_CLASS_SUFFIX: &str = "Grpc";
 const STUB_SUFFIXES: &[&str] = &["BlockingV2Stub", "BlockingStub", "FutureStub", "Stub"];
+/// Starts the name of the class with the reactive stubs that Quarkus generates for a service:
+/// `MutinyOrdersGrpc.MutinyOrdersStub`, `MutinyOrdersGrpc.OrdersImplBase`.
+pub(super) const MUTINY: &str = "Mutiny";
+const MUTINY_STUB: &str = "MutinyStub";
+/// In the `@Generated` of the stubs, clients and server adapters that Quarkus writes: they stand
+/// in each service that has the `.proto` file.
+const GENERATED: &str = "Mutiny Grpc generator";
 const CONSTRUCTOR_PREFIX: &str = "new";
 /// grpc-java `AbstractStub` methods returning a configured stub.
 const STUB_OPTIONS: &[&str] = &[
@@ -40,15 +50,20 @@ const TYPE_TOKEN_PATTERN: &str = r"[A-Za-z_][A-Za-z0-9_.]*";
 struct JavaGrpcRules {
     /// `S` of every `<S>Grpc` class named in the file (imports included).
     grpc_classes: HashSet<String>,
+    /// Types of injected clients, as written.
+    injected: HashSet<String>,
 }
 
 impl JavaGrpcRules {
-    fn new(code: &str) -> Self {
+    fn new(code: &str, tree: &Tree) -> Self {
         let grpc_classes = regex(&GRPC_CLASS, GRPC_CLASS_PATTERN)
             .captures_iter(code)
             .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
             .collect();
-        Self { grpc_classes }
+        Self {
+            grpc_classes,
+            injected: grpc_interfaces::injected(tree, code),
+        }
     }
 
     /// `S` of `<S>Grpc`, with the Java package if it is written.
@@ -71,13 +86,29 @@ impl JavaGrpcRules {
         let base = base.split('<').next()?.trim();
         let (qualifier, name) = split_member(base).unwrap_or(("", base));
         if let Some(service) = Self::grpc_class(qualifier) {
-            let own_base = name.strip_suffix(SERVER_BASE_SUFFIX) == Some(simple_name(service));
+            let class = simple_name(service);
+            let own_base = name
+                .strip_suffix(SERVER_BASE_SUFFIX)
+                .is_some_and(|own| own == class || class.strip_prefix(MUTINY) == Some(own));
             return (own_base || name == ASYNC_SERVICE).then(|| service.to_string());
         }
         let service = name.strip_suffix(SERVER_BASE_SUFFIX)?;
-        self.grpc_classes
-            .contains(service)
-            .then(|| service.to_string())
+        [service.to_string(), format!("{MUTINY}{service}")]
+            .into_iter()
+            .find(|class| self.grpc_classes.contains(class))
+    }
+
+    /// `S` of a generated stub class.
+    fn stub_service(&self, ty: &str) -> Option<String> {
+        let (qualifier, name) = split_member(ty).unwrap_or(("", ty));
+        let stub_of = Self::stub_class(name)?;
+        match Self::grpc_class(qualifier) {
+            Some(service) => (stub_of == simple_name(service)).then(|| service.to_string()),
+            None => self
+                .grpc_classes
+                .contains(stub_of)
+                .then(|| stub_of.to_string()),
+        }
     }
 }
 
@@ -95,7 +126,7 @@ impl GrpcStubRules for JavaGrpcRules {
                 continue;
             }
             let kind = method.strip_prefix(CONSTRUCTOR_PREFIX)?;
-            if !STUB_SUFFIXES.contains(&kind) {
+            if kind != MUTINY_STUB && !STUB_SUFFIXES.contains(&kind) {
                 return None;
             }
             return Self::grpc_class(qualifier).map(str::to_string);
@@ -104,15 +135,8 @@ impl GrpcStubRules for JavaGrpcRules {
 
     fn type_service(&self, ty: &str) -> Option<String> {
         let ty = ty.trim();
-        let (qualifier, name) = split_member(ty).unwrap_or(("", ty));
-        let stub_of = Self::stub_class(name)?;
-        match Self::grpc_class(qualifier) {
-            Some(service) => (stub_of == simple_name(service)).then(|| service.to_string()),
-            None => self
-                .grpc_classes
-                .contains(stub_of)
-                .then(|| stub_of.to_string()),
-        }
+        let interface = || self.injected.get(ty).map(|ty| format!("{INTERFACE}{ty}"));
+        self.stub_service(ty).or_else(interface)
     }
 
     fn server_call_service(&self, callee: &str) -> Option<String> {
@@ -135,16 +159,39 @@ impl GrpcStubRules for JavaGrpcRules {
 pub fn identify_message_edges(
     calls: &[CallStatement],
     assignments: &HashMap<AssignmentKey, Assignment>,
-    code: &str,
+    (code, tree): (&str, &Tree),
     file_path: &str,
 ) -> Vec<MessageEdge> {
-    let rules = JavaGrpcRules::new(code);
-    if rules.grpc_classes.is_empty() {
+    if code.contains(GENERATED) {
         return vec![];
     }
-    let mut edges = grpc_stubs::edges(&rules, calls, assignments, file_path);
+    let rules = JavaGrpcRules::new(code, tree);
+    let mut edges = grpc_interfaces::servers(tree, code, file_path);
+    if rules.grpc_classes.is_empty() && rules.injected.is_empty() {
+        return grpc_stubs::finish(edges);
+    }
+    let calls = [calls, &referenced_calls(calls)].concat();
+    edges.extend(grpc_stubs::edges(&rules, &calls, assignments, file_path));
     edges.extend(server_edges(&rules, code, file_path));
     grpc_stubs::finish(edges)
+}
+
+/// The call `stub.find()` for each argument `stub::find`, in the place of the call that gets it.
+fn referenced_calls(calls: &[CallStatement]) -> Vec<CallStatement> {
+    let of_call = |call: &CallStatement| {
+        let methods = call.arguments.iter().filter_map(|argument| {
+            let (receiver, method) = argument.value.rsplit_once("::")?;
+            let is_name = method.chars().all(|c| c.is_alphanumeric() || c == '_');
+            is_name.then(|| format!("{receiver}.{method}()"))
+        });
+        let calls = methods.map(|function_name| CallStatement {
+            function_name,
+            arguments: vec![],
+            ..call.clone()
+        });
+        calls.collect::<Vec<_>>()
+    };
+    calls.iter().flat_map(of_call).collect()
 }
 
 /// One consumer per (class, service) whose header extends or implements a server base.
