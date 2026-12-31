@@ -1,4 +1,4 @@
-//! Takes the values of variables out of the functions once the targets of the REST calls have them.
+//! Takes the values of variables out of the functions once the REST calls and messages have them.
 //! Later steps read a target as text, where the path `/items` looks like a variable `items`.
 
 use models::ir::{

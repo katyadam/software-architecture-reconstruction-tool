@@ -215,7 +215,6 @@ pub fn identify_project_restcalls(files: &mut [TypedFileRecord]) {
 pub fn mark_unknown_hosts(files: &mut [TypedFileRecord]) {
     literal_hosts::mark(files, |path| std::fs::read_to_string(path).ok());
     unknown_bases::mark(files);
-    evaluated_variables::forget(files);
 }
 
 /// Also takes out all that functions send which no code can call.
@@ -225,6 +224,7 @@ pub fn resolve_project_message_edges(files: &mut [TypedFileRecord]) {
     message_edge_project::resolve_message_edges(files);
     // The step before finds messages of its own.
     uncalled_functions::drop_sends(files, &dead);
+    evaluated_variables::forget(files);
 }
 
 /// The Go walks use smaller frames than Java and Python: in a debug build they

@@ -49,3 +49,43 @@ fn is_url(value: &str) -> bool {
     let text = literal_content(value);
     (text.contains("://") || text.starts_with('/')) && !text.contains(['"', '`', '{'])
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::extraction::block_scopes::tests::targets;
+
+    /// The targets of `http.Get(u)` in a loop over `list`, after `before`.
+    fn each(before: &str, list: &str) -> String {
+        let get = format!("for _, u := range {list} {{ http.Get(u + \"/c\") }}");
+        let mut found = targets(&[&format!("func f(id string) {{ {before}\n{get} }}")]);
+        found.sort();
+        found.join(" ")
+    }
+
+    #[test]
+    fn one_request_for_each_element() {
+        assert_eq!(
+            each("", "[]string{\"/a?x=1,2\", \"/b\"}"),
+            "/a?x=1,2/c /b/c"
+        );
+        assert_eq!(each("", "[...]string{\"/a\", \"/b\",}"), "/a/c /b/c");
+        assert_eq!(each("l := []string{\"/a\", \"/b\"}", "l"), "/a/c /b/c");
+        assert_eq!(
+            each("b := \"/a\"", "[]string{b + \"/x\", id}"),
+            "/a/x/c u/c"
+        );
+        let appended = "l := []string{\"/a\"}; l = append(l, id)";
+        assert_eq!(each(appended, "l"), "/a/c");
+        let many = vec!["\"/a\""; 33].join(", ");
+        assert_eq!(each("", &format!("[]string{{{many}}}")), "u/c");
+    }
+
+    #[test]
+    fn unsure_elements_are_unknown() {
+        assert_eq!(each("l := []string{\"/a\"}; l[0] = id", "l"), "l/c");
+        let index = "func f() { l := []string{\"/a\"}; for i := range l { http.Get(i) } }";
+        assert_eq!(targets(&[index]), ["i"]);
+        let behind = "u := \"/z\"; for _, u := range []string{\"/a\"} { g(u) }; http.Get(u)";
+        assert_eq!(targets(&[&format!("func f() {{ {behind} }}")]), ["/z"]);
+    }
+}

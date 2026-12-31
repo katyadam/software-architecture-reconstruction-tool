@@ -66,3 +66,62 @@ fn extends(value: Node, code: &str, name: &str) -> bool {
         _ => node_text(value, code) == name || !references_binding(value, code, name),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::extraction::block_scopes::tests::targets;
+
+    /// The target of `http.Get(url)` after `body`; the latest first if there are more.
+    fn after(body: &str) -> String {
+        targets(&[&format!("func f(id string) {{ {body}; http.Get(url) }}")]).join(" ")
+    }
+
+    #[test]
+    fn an_append_keeps_the_text_before_it() {
+        for append in [
+            "url += \"/b\"",
+            "url = url + \"/b\"",
+            "url = fmt.Sprintf(\"%s/b\", url)",
+        ] {
+            assert_eq!(after(&format!("url := \"A\"; {append}")), "A/b", "{append}");
+            assert_eq!(
+                after(&format!("var url string; url = id; {append}")),
+                "id/b"
+            );
+            let branch = format!("url := \"A\"; if id != \"\" {{ {append} }}");
+            assert_eq!(after(&branch), "A/b A", "{append}");
+            let open = format!("url := id; if id != \"\" {{ {append} }}");
+            assert_eq!(after(&open), "id/b id", "{append}");
+        }
+        assert_eq!(after("url := \"A\"; url = \"http://\" + url"), "http://A");
+        assert_eq!(after("url := \"\"; url += \"A\""), "A");
+        let block = "url := \"A\"; if id != \"\" { url := \"B\"; url += \"/b\"; g(url) }";
+        assert_eq!(after(block), "A");
+        assert_eq!(
+            after("url := \"A\"; if ok { url := url + \"/b\"; g(url) }"),
+            "A"
+        );
+    }
+
+    #[test]
+    fn other_changes_are_no_append() {
+        assert_eq!(after("url := \"A\"; url = trim(url) + \"/b\""), "A");
+        assert_eq!(after("url := \"A\"; url = trim(url)"), "A");
+        for change in ["url += 1", "url -= 1", "url *= 2"] {
+            assert_eq!(after(&format!("url := 5; {change}")), "url", "{change}");
+        }
+    }
+
+    #[test]
+    fn a_loop_appends_an_unknown_rest() {
+        let in_loop = |body: &str| after(&format!("url := \"a\"; for range id {{ {body} }}"));
+        assert_eq!(in_loop("url += \"/b\""), "a/b{unknown()} a");
+        assert_eq!(in_loop("url += url"), "aa{unknown()} a");
+        assert_eq!(in_loop("url = \"/b\" + url"), "a");
+        let own = "for range id { url := \"a\"; url += \"/b\"; http.Get(url) }";
+        assert_eq!(
+            targets(&[&format!("func f(id string) {{ {own} }}")]),
+            ["a/b"]
+        );
+    }
+}
