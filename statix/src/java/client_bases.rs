@@ -72,7 +72,7 @@ fn part<'s>(node: Node, field: &str, source: &'s str) -> &'s str {
 }
 
 /// What the calls of the chain `node` start at.
-fn start_of(node: Node) -> Node {
+pub(super) fn start_of(node: Node) -> Node {
     let object = node.child_by_field_name("object");
     let object = object.filter(|_| node.kind() == "method_invocation");
     object.map_or(node, start_of)

@@ -11,7 +11,7 @@ pub mod parser;
 mod statements;
 mod string_calls;
 mod switch_values;
-mod uri_calls;
+pub mod uri_calls;
 
 /// Tree-sitter node kinds that carry an identifier in the Java grammar.
 pub const IDENTIFIER_KINDS: &[&str] = &["identifier", "type_identifier"];

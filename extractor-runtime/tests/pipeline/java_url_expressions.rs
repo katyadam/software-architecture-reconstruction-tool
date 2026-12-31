@@ -120,6 +120,8 @@ fn addresses_and_builders_have_their_text() {
         "UriComponentsBuilder.fromHttpUrl(find(n)).build().toUri()",
         "UriComponentsBuilder.fromUriString(host()).path(\"/i\").toUriString()",
         "UriComponentsBuilder.fromHttpUrl(host()).path(\"/i\").queryParam(\"q\", n).encode().toUriString()",
+        "UriComponentsBuilder.fromHttpUrl(host()).pathSegment(\"i\").toUriString()",
+        "UriComponentsBuilder.newInstance().scheme(\"http\").host(\"a\").path(\"/i\").toUriString()",
     ] {
         assert_eq!(url(value), ["http://a/i"], "{value}");
     }
