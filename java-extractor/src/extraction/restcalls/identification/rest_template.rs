@@ -45,11 +45,7 @@ pub(super) fn match_call(
         "exchange" | "execute" => verb_from_second_arg(&call.arguments)?,
         _ => verb_from_name(name)?,
     };
-    // Only this has the root of `rootUri(..)` in front.
-    match url.starts_with("\"/") {
-        true => Some((verb, with_base(client, url))),
-        false => Some((verb, url.clone())),
-    }
+    Some((verb, with_base(client, url)))
 }
 
 fn verb_from_name(name: &str) -> Option<HttpMethod> {

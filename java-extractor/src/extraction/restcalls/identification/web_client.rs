@@ -8,11 +8,11 @@ use crate::{
 };
 
 const VERB_CALLS: &[(&str, HttpMethod)] = &[
-    ("get()", HttpMethod::GET),
-    ("post()", HttpMethod::POST),
-    ("put()", HttpMethod::PUT),
-    ("delete()", HttpMethod::DELETE),
-    ("patch()", HttpMethod::PATCH),
+    ("get", HttpMethod::GET),
+    ("post", HttpMethod::POST),
+    ("put", HttpMethod::PUT),
+    ("delete", HttpMethod::DELETE),
+    ("patch", HttpMethod::PATCH),
 ];
 
 /// Chains of Spring's `WebClient` and `RestClient`: `<client>.get().uri(url, ...)`. The verb is the
@@ -30,7 +30,7 @@ pub(super) fn match_call(
     let (client, verb) = split_receiver_and_name(receiver).filter(|_| name == "uri")?;
     let verb = match (receiver.rsplit_once("method("), verb) {
         (Some((_, method)), "method") => named_in(method.strip_suffix(')')?)?,
-        _ => VERB_CALLS.iter().find(|(c, _)| receiver.ends_with(c))?.1,
+        _ => VERB_CALLS.iter().find(|(name, _)| *name == verb)?.1,
     };
     Some((verb, with_base(client, &call.arguments.first()?.value)))
 }

@@ -8,20 +8,36 @@ use super::{
     matcher::simple_name,
     parser::{parse_expr, with_expression},
 };
-use crate::util::{named_operands, node_field_text, node_text};
+use crate::util::{named_operands, node_text};
 
 pub const CLIENTS: &[&str] = &["WebClient", "RestClient"];
-const TYPES: &[&str] = &["WebClient", "RestClient", "RestTemplateBuilder"];
+pub const TYPES: &[&str] = &["WebClient", "RestClient", "RestTemplateBuilder"];
 /// Calls that give a builder a base url.
 const SETTERS: &[&str] = &["baseUrl", "rootUri"];
-/// Calls whose result has the base url of their object.
-const KEEPERS: &[&str] = &["build", "clone", "mutate"];
 
-/// The base url of the client or builder that the call `node` gives, or the variable of another
-/// one with the same. `None` for all else, also for a request of a client.
+/// The base url that the call `node` gives a client or builder. `None` for all else, also for a
+/// request of a client.
 pub fn client_base<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
-    // Else `x.build()` can be anything.
-    base_of(node, source, || TYPES.iter().any(|t| source.contains(t)))
+    let mut current = node;
+    // The call on the result of the current one.
+    let mut outer = "";
+    while current.kind() == "method_invocation" {
+        let name = &source[current.child_by_field_name("name")?.byte_range()];
+        let object = current.child_by_field_name("object")?;
+        // They give a client, which only `mutate()` makes a builder again.
+        if matches!(name, "build" | "create") && !matches!(outer, "" | "mutate") {
+            return None;
+        }
+        let class = simple_name(&source[object.byte_range()]);
+        let sets_base = SETTERS.contains(&name) && !is_other_type(object, source);
+        if sets_base || name == "create" && CLIENTS.contains(&class) {
+            let arguments = named_operands(current.child_by_field_name("arguments")?);
+            return arguments.first().filter(|_| arguments.len() == 1).copied();
+        }
+        outer = name;
+        current = object;
+    }
+    None
 }
 
 /// `builder.baseUrl(url);`: the variable then has that text.
@@ -33,45 +49,17 @@ pub(super) fn change(node: Node, source: &str) -> Option<Stmt> {
     Some(Stmt::Assignment { name, value })
 }
 
-/// The base url, as source text, of the client that `text` is.
+/// The base url of the client `text`, as source text: that of the variable that it starts at, if
+/// it does not give one itself.
 pub fn client_base_text(text: &str) -> Option<String> {
     with_expression(text, |node, code| {
-        let base = match node.kind() {
-            "method_invocation" => base_of(node, code, || true)?,
-            "identifier" | "field_access" => node,
-            _ => return None,
-        };
-        node_text(base, code).ok()
+        let is_variable = |n: &Node| matches!(n.kind(), "identifier" | "field_access");
+        let start = Some(start_of(node)).filter(is_variable);
+        let base = client_base(node, code).or(start)?;
+        let text = node_text(base, code).ok()?;
+        let is_choice = base.kind() == "ternary_expression";
+        Some(if is_choice { format!("({text})") } else { text })
     })
-}
-
-fn base_of<'t>(node: Node<'t>, source: &str, has_clients: impl Fn() -> bool) -> Option<Node<'t>> {
-    let mut current = node;
-    // The call on the result of the current one.
-    let mut outer = String::new();
-    let mut only_keeps = true;
-    while current.kind() == "method_invocation" {
-        let name = node_field_text(current, "name", source).ok()?;
-        let object = current.child_by_field_name("object")?;
-        let arguments = named_operands(current.child_by_field_name("arguments")?);
-        // They give a client, which only `mutate()` makes a builder again.
-        let is_client = matches!(name.as_str(), "build" | "create");
-        if is_client && !matches!(outer.as_str(), "" | "mutate") {
-            return None;
-        }
-        let class = simple_name(&source[object.byte_range()]);
-        let sets_base = SETTERS.contains(&name.as_str()) && !is_other_type(object, source);
-        if sets_base || name == "create" && CLIENTS.contains(&class) {
-            return arguments.first().filter(|_| arguments.len() == 1).copied();
-        }
-        only_keeps &= KEEPERS.contains(&name.as_str());
-        outer = name;
-        current = object;
-    }
-    let is_variable = matches!(current.kind(), "identifier" | "field_access");
-    // All calls on `mutate()` are those of a builder.
-    let is_same = only_keeps || outer == "mutate";
-    (is_variable && is_same && current != node && has_clients()).then_some(current)
 }
 
 /// What the calls of the chain `node` start at.

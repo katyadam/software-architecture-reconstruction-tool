@@ -7,7 +7,7 @@ const GET: &str = r#".get().uri("/items").retrieve();"#;
 /// asserts that `RestClient` gives the same.
 fn found(fields: &str, code: &str) -> Vec<String> {
     let [web, rest] = ["WebClient", "RestClient"].map(|class| {
-        let code = format!("class A {{ {fields} void go(String id) {{ {code} }} }}");
+        let code = format!("import org.springframework.web.client.*; class A {{ {fields} void go(String id) {{ {code} }} }}");
         targets(&[("svc/A.java", &code.replace("Client", class))])
     });
     assert_eq!(web, rest, "{fields} {code}");
@@ -46,6 +46,11 @@ fn base_of_a_client() {
             r#"final Client c = Client.create("http://other");"#,
             r#"c.get().uri("http://beta/items");"#.into(),
         ),
+        (
+            r#"Client.Builder b = Client.builder().baseUrl("http://beta");"#,
+            format!(r#"Client c = b.filter(id).build(); {call}"#),
+        ),
+        (field, r#"c.get( ).uri("/items");"#.into()),
         (field, r#"c.method(HttpMethod.GET).uri("items");"#.into()),
     ] {
         assert_eq!(
@@ -91,6 +96,7 @@ fn other_types_are_no_clients() {
     let own = "package p; class RestClient { }";
     let elastic = code("org.elasticsearch.client.RestClient");
     assert!(targets(&[("svc/A.java", &elastic)]).is_empty());
+    assert!(targets(&[("svc/A.java", &code("org.elasticsearch.client.*"))]).is_empty());
     let project = code("p.RestClient");
     assert!(targets(&[("svc/A.java", &project), ("svc/RestClient.java", own)]).is_empty());
     let spring = code("org.springframework.web.client.RestClient");
@@ -103,11 +109,12 @@ fn result_of_a_request_or_another_builder_is_no_base() {
         r#"c.get().uri("http://a/x").retrieve().block()"#,
         r#"this.d.get().uri("http://a/x").retrieve().block()"#,
         r#"WebClient.create("http://decoy").get().uri("http://a/x").retrieve().block()"#,
+        r#"ops.getForObject("http://a/x", String.class)"#,
         r#"new RestTemplateBuilder().rootUri("http://decoy").build().getForObject("http://a/x", String.class)"#,
         r#"Urls.builder().baseUrl("http://decoy").path("/x").build()"#,
     ] {
         let code = format!(
-            r#"class A {{ RestTemplate rest; WebClient d = WebClient.create("http://decoy"); void go() {{ WebClient c = WebClient.create("http://decoy"); String s = {value}; rest.getForObject(s + "/items", X.class); }} }}"#
+            r#"class A {{ RestTemplate rest; WebClient d = WebClient.create("http://decoy"); RestOperations ops = new RestTemplateBuilder().rootUri("http://decoy").build(); void go() {{ WebClient c = WebClient.create("http://decoy"); String s = {value}; rest.getForObject(s + "/items", X.class); }} }}"#
         );
         let got = targets(&[("svc/A.java", &code)]);
         assert!(
@@ -129,6 +136,45 @@ fn root_of_a_rest_template() {
         assert_eq!(
             targets(&[("svc/A.java", &code(url))]),
             ["http://beta/items"]
+        );
+    }
+}
+
+#[test]
+fn a_helper_named_like_a_builder_call_still_runs() {
+    let code = r#"class A { WebClient c; RestTemplate rest; Links links;
+        void go() { String u = links.build("/items"); rest.getForObject(u, X.class); } }
+        class Links { String build(String p) { return "http://beta" + p; } }"#;
+    assert_eq!(targets(&[("svc/A.java", code)]), ["http://beta/items"]);
+    let code = r#"class A { void go(F x) { WebClient.Builder b = WebClient.builder().baseUrl("http://beta");
+        WebClient c = b.filter(x).build(); c.get().uri("/items"); } }
+        class Tool { String build() { return "http://decoy"; } }"#;
+    assert_eq!(targets(&[("svc/A.java", code)]), ["http://beta/items"]);
+}
+
+#[test]
+fn a_choice_or_an_unknown_call_as_base() {
+    let choice = r#"Client.builder().baseUrl(f ? "http://beta" : "http://gamma").build()"#;
+    let got = found("boolean f;", &format!("{choice}{GET}"));
+    assert_eq!(got, ["http://beta/items", "http://gamma/items"]);
+    let open = r#"Client.builder().baseUrl(env.getProperty("u", "http://beta")).build()"#;
+    assert_eq!(found("Env env;", &format!("{open}{GET}")), ["/items"]);
+    let client = r#"final Client c = Client.create("http://beta");"#;
+    assert_eq!(found(client, "c.get().uri(url);"), ["{url}"]);
+}
+
+#[test]
+fn root_uri_in_front_of_any_path() {
+    for url in [r#"P + "/x""#, r#"String.format("/items/%s", "x")"#, "local"] {
+        let code = format!(
+            r#"class A {{ static final String P = "/items"; RestTemplate r;
+            A(RestTemplateBuilder b) {{ this.r = b.rootUri("http://beta").build(); }}
+            void go() {{ String local = "/items/x"; r.getForObject({url}, X.class); }} }}"#
+        );
+        assert_eq!(
+            targets(&[("svc/A.java", &code)]),
+            ["http://beta/items/x"],
+            "{url}"
         );
     }
 }

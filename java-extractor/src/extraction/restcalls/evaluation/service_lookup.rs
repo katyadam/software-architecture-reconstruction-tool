@@ -17,7 +17,7 @@ use statix::{
     strings::{is_number, split_concat},
 };
 
-use super::base_urls::is_response;
+use super::base_urls::client_value;
 use crate::extraction::{
     calls::{http_methods::named_in, type_inference::find_invoked_type},
     constants,
@@ -164,8 +164,8 @@ impl<'a> ServiceLookups<'a> {
         if let Some(id) = self.instance(expr) {
             return id;
         }
-        if is_response(expr, &|start| self.type_of(start)) {
-            return Expr::Empty;
+        if let Some(value) = client_value(expr, &|start| self.type_of(start)) {
+            return self.rewrite(&value);
         }
         match expr {
             Expr::Var(_) | Expr::Attr { .. } => self
