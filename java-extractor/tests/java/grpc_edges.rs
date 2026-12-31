@@ -158,3 +158,28 @@ class FakeUsers extends UserServiceGrpc.UserServiceImplBase {}
 "#;
     assert!(grpc_edges_at(code, "gw/src/test/java/FakeUsers.java").is_empty());
 }
+
+#[test]
+fn chain_over_several_lines() {
+    let code = r#"
+import com.acme.proto.BankGrpc;
+class Teller {
+    private BankGrpc.BankBlockingStub bank;
+    void pay() {
+        bank
+                .withDeadlineAfter(1, SECONDS)
+                .withdraw(req);
+        this
+                .bank
+                .withDeadlineAfter(1, SECONDS)
+                .deposit(req);
+        BankGrpc
+                .newBlockingStub(channel)
+                .withDeadlineAfter(1, SECONDS)
+                .close(req);
+    }
+}
+"#;
+    let want = ["close", "deposit", "withdraw"].map(|m| format!("Producer Bank/{m}"));
+    assert_eq!(grpc_edges(code), want);
+}

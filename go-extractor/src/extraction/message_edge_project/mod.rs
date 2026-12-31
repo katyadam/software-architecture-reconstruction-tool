@@ -18,6 +18,7 @@ mod grpc_provenance;
 mod grpc_stubs;
 mod imported_packages;
 mod list_items;
+mod method_values;
 mod resolution;
 mod struct_fields;
 mod topic_parameters;
