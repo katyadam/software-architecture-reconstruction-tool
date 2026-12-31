@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use models::{
-    AssignmentKey, ParsedCallStatement, ParsedCallable, Scope,
+    ParsedCallStatement, ParsedCallable, Scope,
     ir::{
         ast::{Expr, Stmt},
         project::TypedFileRecord,
@@ -173,16 +173,16 @@ impl<'a> Finder<'a, '_> {
     /// generated constructor, and that no code of the file sets.
     fn inject_fields(&self, (file, path): Class<'a>, made: &mut Made) {
         let (types, assignments) = (&file.declared_types, &file.assignments);
-        let in_method = |key: &&AssignmentKey| matches!(key.scope, Scope::Function(_));
-        let set = assignments.keys().filter(in_method);
+        let set = (assignments.keys()).filter(|key| matches!(key.scope, Scope::Function(_)));
         let is_set = |name| set.clone().any(|k| last_part(&k.variable_name) == name);
-        let generated = types.generated_constructors.get(path);
-        let generated = generated.into_iter().flatten().flatten();
+        let annotated = types.qualifiers.get(path);
+        let generated = types.generated_constructors.get(path).into_iter();
+        let generated = generated.filter(|_| types.managed.contains(path)).flatten();
         let own = Scope::Class(last_part(path).to_string());
         let fields = assignments.iter().filter(|(key, field)| {
-            let (name, field_path) = (&key.variable_name, format!("{path}.{}", key.variable_name));
-            let is_asked =
-                generated.clone().any(|n| n == name) || types.reset.contains(&field_path);
+            let name = &key.variable_name;
+            let is_asked = annotated.is_some_and(|fields| fields.contains_key(name))
+                || generated.clone().flatten().any(|field| field == name);
             key.scope == own && field.value.is_empty() && is_asked && !is_set(name)
         });
         let wanted = fields.map(|(key, f)| (key.variable_name.as_str(), f.variable_type.as_str()));

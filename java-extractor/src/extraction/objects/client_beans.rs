@@ -43,14 +43,11 @@ pub fn record(nodes: &[Node], code: &str, types: &mut DeclaredTypes) {
         let Some(modifiers) = is_client(class).then(|| modifiers(*node)).flatten() else {
             continue;
         };
-        let written = get_annotations_from_modifiers(modifiers, code);
+        let mut written = get_annotations_from_modifiers(modifiers, code);
+        written.retain(|a| !HARMLESS.iter().any(|name| is_named(a, name)));
+        let asked: Vec<_> = written.iter().filter_map(|a| qualifier(a)).collect();
         let bean = written.iter().find(|a| is_named(a, "@Bean"));
-        let ignored = NO_QUALIFIERS.iter().chain(HARMLESS);
-        let asks = |a: &&String| !ignored.clone().any(|name| is_named(a, name));
-        let asked = written
-            .iter()
-            .filter(asks)
-            .map(|a| qualifier(a).to_string());
+        let is_variable = matches!(node.kind(), "formal_parameter" | "field_declaration");
         if let ("method_declaration", Some(bean)) = (node.kind(), bean) {
             let names = bean_names(bean, field_text(*node, "name", code)).into_iter();
             types.client_beans.push(ClientBean {
@@ -59,21 +56,25 @@ pub fn record(nodes: &[Node], code: &str, types: &mut DeclaredTypes) {
                 method: returns_once(*node).then(|| get_hashed_node_value(*node, code)),
                 users: BTreeSet::new(),
             });
-        } else if matches!(node.kind(), "formal_parameter" | "field_declaration") {
+        } else if is_variable && !written.is_empty() {
             let method = method_around(*node).filter(|_| node.kind() == "formal_parameter");
             let hash = method.map(|m| get_hashed_node_value(m, code));
             let scope = hash.unwrap_or_else(|| type_path(*node, code));
-            let declarator = node.child_by_field_name("declarator").unwrap_or(*node);
-            let name = field_text(declarator, "name", code).to_string();
-            (types.qualifiers.entry(scope).or_default()).insert(name, asked.collect());
+            let variables = types.qualifiers.entry(scope).or_default();
+            // A field has its names in declarators.
+            let mut cursor = node.walk();
+            let declarators = node.children_by_field_name("declarator", &mut cursor);
+            for named in declarators.chain([*node]) {
+                variables.insert(field_text(named, "name", code).to_string(), asked.clone());
+            }
         }
     }
 }
 
-fn qualifier(annotation: &str) -> &str {
-    let is_naming = NAMING.iter().any(|name| is_named(annotation, name));
-    let name = first_string_literal(annotation).filter(|_| is_naming);
-    name.unwrap_or(annotation)
+fn qualifier(annotation: &str) -> Option<String> {
+    let is_one_of = |names: &[&str]| names.iter().any(|name| is_named(annotation, name));
+    let name = first_string_literal(annotation).filter(|_| is_one_of(NAMING));
+    (!is_one_of(NO_QUALIFIERS)).then(|| name.unwrap_or(annotation).to_string())
 }
 
 /// Not counted: what a lambda or class in `method` returns.
@@ -106,8 +107,8 @@ pub fn bind(records: &mut [FileRecord], scopes: &PropertyScopes) {
         let module = root(&record.file_path).trim_end_matches('/');
         for bean in &mut record.declared_types.client_beans {
             let users = scopes.uses.iter().filter(|(_, used)| used.contains(module));
-            let users = users.map(|(user, _)| user.as_str());
-            bean.users = users.chain([module]).map(str::to_string).collect();
+            let users = users.map(|(user, _)| user.clone());
+            bean.users = users.chain([module.to_string()]).collect();
         }
     }
 }
@@ -121,8 +122,8 @@ impl<'a> Finder<'a, '_> {
         scope: &str,
         wanted: impl Iterator<Item = (&'n str, &'n str)>,
     ) -> Names {
-        let clients = wanted.filter(|(_, datatype)| is_client(datatype));
         let asked = class.0.declared_types.qualifiers.get(scope);
+        let clients = wanted.filter(|(_, datatype)| is_client(datatype));
         let texts = clients.filter_map(|(name, datatype)| {
             let asked = asked.and_then(|names| names.get(name));
             let (file, bean) = self.bean((class, datatype), name, asked.map_or(&[], |a| a))?;
@@ -147,9 +148,8 @@ impl<'a> Finder<'a, '_> {
         });
         let mut beans: Vec<_> = beans.collect();
         let is_primary = |bean: &ClientBean| bean.names.iter().any(|name| name == "@Primary");
-        if !asked.is_empty() {
-            beans.retain(|(_, bean)| asked.iter().all(|name| bean.names.contains(name)));
-        } else if beans.iter().any(|(_, bean)| is_primary(bean)) {
+        beans.retain(|(_, bean)| asked.iter().all(|name| bean.names.contains(name)));
+        if beans.iter().any(|(_, bean)| is_primary(bean)) {
             beans.retain(|(_, bean)| is_primary(bean));
         } else if beans.len() > 1 {
             beans.retain(|(_, bean)| bean.names.iter().any(|n| n == name));

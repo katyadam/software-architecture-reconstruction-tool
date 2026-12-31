@@ -84,7 +84,8 @@ pub struct DeclaredTypes {
     pub settings: BTreeMap<String, BTreeMap<String, Setting>>,
     /// The Spring HTTP clients that `@Bean` methods make. Java only.
     pub client_beans: Vec<ClientBean>,
-    /// Dotted type path or method hash -> field or parameter for such a client -> its qualifiers.
+    /// Dotted type path or method hash -> annotated field or parameter for such a client -> its
+    /// qualifiers.
     pub qualifiers: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// Dotted path of each JAX-RS application -> its path. Java only.
     pub applications: BTreeMap<String, Application>,

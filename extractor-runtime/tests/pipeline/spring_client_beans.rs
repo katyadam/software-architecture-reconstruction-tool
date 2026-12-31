@@ -67,6 +67,7 @@ fn the_bean_that_is_injected() {
         (r#"@Qualifier("betaClient") WebClient gammaClient"#, format!("{GAMMA} {BETA}")),
         ("WebClient gammaClient", format!("{GAMMA} {primary}")),
         (r#"@Named("betaClient") WebClient x"#, format!("{BETA} {}", GAMMA.replace("@Bean", "@Bean @Primary"))),
+        ("@Lb WebClient betaClient", format!("{} {}", BETA.replace("@Bean", "@Bean @Lb"), GAMMA.replace("@Bean", "@Bean @Lb"))),
         ("@LoadBalanced WebClient x", format!("{GAMMA} {}", BETA.replace("@Bean", r#"@Bean @Qualifier("s") @LoadBalanced"#))),
         ("WebClient s", format!("{named} {GAMMA}")),
         ("WebClient x", r#"@Bean WebClient x(WebClient.Builder b, @Value("${u}") String u) { b.filter((r, n) -> { return n.go(r); }); return b.baseUrl(u).build(); }"#.into()),
@@ -93,6 +94,14 @@ fn no_base_if_the_bean_is_not_clear() {
             format!("{} {GAMMA}", BETA.replace("@Bean", "@Bean @Qualifier(N.B)")),
         ),
         ("@Shop WebClient x", BETA.into()),
+        (
+            "@Lb WebClient x",
+            format!(
+                "{} {}",
+                BETA.replace("@Bean", "@Bean @Lb"),
+                GAMMA.replace("@Bean", "@Bean @Lb")
+            ),
+        ),
         ("WebClient x", choice.into()),
         (
             "WebClient x",
@@ -123,6 +132,8 @@ fn only_fields_that_ask_for_a_client() {
     for (field, target) in [
         ("@Autowired WebClient c;", "http://beta/x"),
         ("WebClient c;", "/x"),
+        ("@NonNull WebClient c;", "/x"),
+        (r#"@Autowired @Qualifier("other") WebClient b, c;"#, "/x"),
         (
             "@Autowired WebClient c; @PostConstruct void init() { c = make(); }",
             "/x",

@@ -6,10 +6,10 @@ Each file records its `@Bean` methods that return an HTTP client, and the qualif
 
 ## Decisions
 
-- **Which bean.** Of the same type as written: by the qualifier, else the primary one, else the only one, else by the name of the variable. Names are those in `@Bean`, else that of the method; `@Qualifier` on the method adds one. Any other annotation of a variable, like `@LoadBalanced`, stands for itself: the bean needs it too. More than one left: no base url, never a mix.
+- **Which bean.** Of the same type as written: by the qualifier, of these the primary one, else the only one, else by the name of the variable. Names are those in `@Bean`, else that of the method; `@Qualifier` on the method adds one. Any other annotation of a variable, like `@LoadBalanced`, stands for itself: the bean needs it too. More than one left: no base url, never a mix.
 - **Which module.** That of the class, and the modules that its build file depends on, directly or not. Not that of another service.
 - **What it returns.** The one `return` of the method, not that of a lambda in it. With several, the url is not known.
-- **Fields.** Those with an annotation or in a generated constructor, if no method or constructor of the file sets them.
+- **Fields.** Those with an annotation, or in the generated constructor of a class that the framework makes, if no method or constructor of the file sets them.
 - **RestTemplate.** Its requests get the template `client + $ + path` of the other clients. A full url stays as it is.
 
 ## Limits
@@ -17,6 +17,7 @@ Each file records its `@Bean` methods that return an HTTP client, and the qualif
 - `uri(b -> b.path("/a").build())` gives nothing, as before (`DELETE` with a path hole: any service).
 - Fields of a superclass, setters, a client that a method returns (`client().get()`) or that `@PostConstruct` makes, a bean method that passes the client to a `new` object.
 - A url from a properties object, `setUriTemplateHandler`, a qualifier whose constant is written in two ways: the path alone decides.
+- `@Resource` without a name, a `return` in a `try`, a bean made from another client bean, an object that a `@Bean` method makes with `new`, a field whose name is also that of a local variable, a name like that of a secret (`tokenClient`): the path alone decides.
 - Profiles and conditions are not read.
 
 ## Placement
