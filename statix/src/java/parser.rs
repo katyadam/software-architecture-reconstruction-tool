@@ -7,8 +7,8 @@ use tree_sitter::Node;
 use crate::{
     error::ParseError,
     java::{
-        builders, statements::parse_block, string_calls::as_concat, switch_values::switch_values,
-        uri_calls::address,
+        builders, client_bases, statements::parse_block, string_calls::as_concat,
+        switch_values::switch_values, uri_calls::address,
     },
     util::{named_operands, node_field_text, node_text},
 };
@@ -85,7 +85,7 @@ pub fn without_wrappers(text: &str) -> Option<String> {
     })
 }
 
-fn with_expression<T>(text: &str, read: impl FnOnce(Node, &str) -> Option<T>) -> Option<T> {
+pub fn with_expression<T>(text: &str, read: impl FnOnce(Node, &str) -> Option<T>) -> Option<T> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&super::ts_language()).ok()?;
     let code = format!("class C {{ Object o = {text}; }}");
@@ -217,10 +217,15 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
     if let Some(text) = builders::text_of(node, source) {
         return Ok(text);
     }
+    if let Some(base) = client_bases::client_base(node, source) {
+        return parse_operand(base, source);
+    }
     let name = node_field_text(node, "name", source)?;
     let object = node.child_by_field_name("object");
-    // A part of an address: `URI.create(..).getPath()`.
-    if object.is_some_and(|n| address(n, source).is_some()) {
+    // A part of an address, `URI.create(..).getPath()`, or a request of a client.
+    let is_part =
+        |n| address(n, source).is_some() || client_bases::client_base(n, source).is_some();
+    if object.is_some_and(is_part) || client_bases::is_made(node, source) {
         return Ok(Expr::Empty);
     }
     let receiver = object

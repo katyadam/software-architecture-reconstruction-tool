@@ -5,7 +5,7 @@ use tree_sitter::Node;
 
 use super::{
     blocks::{has_break, parse_nested, unknown},
-    builders,
+    builders, client_bases,
     parser::{first_operand, parse_expr},
 };
 use crate::{
@@ -38,6 +38,7 @@ pub(super) fn parse_block(node: Node, source: &str) -> Result<Vec<Stmt>, ParseEr
 pub(super) fn parse_stmt(node: Node, source: &str) -> Result<Vec<Stmt>, ParseError> {
     let mut stmts = vec![site(node, SiteKind::Statement)];
     stmts.extend(builders::change(node, source));
+    stmts.extend(client_bases::change(node, source));
     stmts.extend(match node.kind() {
         "return_statement" | "assignment_expression" | "local_variable_declaration" => {
             parse_value_stmt(node, source)?

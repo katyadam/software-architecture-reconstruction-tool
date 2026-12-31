@@ -4,6 +4,7 @@ use tree_sitter::Node;
 
 mod blocks;
 mod builders;
+pub mod client_bases;
 pub mod imports;
 pub mod matcher;
 pub mod parser;

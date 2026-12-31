@@ -17,7 +17,7 @@ use crate::extraction::{
 const LOGS: &[&str] = &["log", "logger", "system.err", "system.out"];
 
 /// Clients that send the url that they get. Not one of the project with a similar name.
-const CLIENTS: &[&str] = &["RestOperations", "RestTemplate", "WebClient"];
+const CLIENTS: &[&str] = &["RestClient", "RestOperations", "RestTemplate", "WebClient"];
 
 pub(super) struct Requests<'t> {
     code: &'t str,

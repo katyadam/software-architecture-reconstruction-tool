@@ -31,14 +31,14 @@ fn is_test_client(written: &str) -> bool {
     written.rsplit('.').next() == Some("TestRestTemplate")
 }
 
-/// Judges every receiver type of `file` that the project declares.
+/// Judges every receiver type of `file` that the project declares, or that has the name of a client.
 pub fn project_types(file: &TypedFileRecord, index: &TypeIndex) -> ProjectTypes {
     file.call_statements
         .iter()
         .filter_map(|call| call.metadata.invoked_on.as_deref())
         .collect::<HashSet<_>>()
         .into_iter()
-        .filter(|name| resolve(name, file, index).is_some())
+        .filter(|name| resolve(name, file, index).is_some() || is_foreign(name, file))
         .map(|name| {
             let mut roots = Vec::new();
             library_supertypes(name, file, index, &mut HashSet::new(), &mut roots);
@@ -47,6 +47,13 @@ pub fn project_types(file: &TypedFileRecord, index: &TypeIndex) -> ProjectTypes 
             (name.to_string(), is_client)
         })
         .collect()
+}
+
+/// Is `written` another `RestClient` than Spring's, like that of Elasticsearch?
+fn is_foreign(written: &str, file: &TypedFileRecord) -> bool {
+    let package = "org.springframework.web.client";
+    let is_spring = |m: &str| matches!(m.strip_prefix(package), Some("" | ".RestClient"));
+    written.starts_with("RestClient") && !file.imports.iter().any(|i| is_spring(&i.orig_module))
 }
 
 /// Is the type `written` a library type that `is_wanted` names, or a project type that

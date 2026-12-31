@@ -62,6 +62,7 @@ mod python_topic_expressions;
 mod python_topic_scopes;
 mod python_url_helpers;
 mod rest_client_identification;
+mod spring_client_bases;
 mod spring_cloud_stream;
 mod spring_data_rest;
 mod topic_wrappers;

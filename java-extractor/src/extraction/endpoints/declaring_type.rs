@@ -1,7 +1,7 @@
 //! The type declaring an annotated method.
 
 use models::ir::syntax::DeclaredTypes;
-use statix::util::node_text_without_comments;
+use statix::{java::client_bases::client_base, util::node_text_without_comments};
 use tree_sitter::Node;
 
 use crate::extraction::{
@@ -86,14 +86,16 @@ fn supertypes_of(declaration: Node, code: &str) -> Vec<String> {
     names
 }
 
-/// Name and value of each constant a field declaration gives a value.
+/// Name and value of each constant a field declaration gives a value; for a client its base url.
 fn constants_of(field: Node, code: &str) -> Vec<(String, String)> {
     field
         .children_by_field_name("declarator", &mut field.walk())
         .filter_map(|d| {
             let part = |field| d.child_by_field_name(field);
-            let text = |field| part(field).map(|n| node_text_without_comments(n, code));
-            Some((text("name")?, text("value")?))
+            let text = |n| node_text_without_comments(n, code);
+            let value = part("value")?;
+            let base = client_base(value, code).unwrap_or(value);
+            Some((text(part("name")?), text(base)))
         })
         .collect()
 }

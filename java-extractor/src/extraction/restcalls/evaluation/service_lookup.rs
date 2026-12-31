@@ -17,6 +17,7 @@ use statix::{
     strings::{is_number, split_concat},
 };
 
+use super::base_urls::client_value;
 use crate::extraction::{
     calls::{http_methods::named_in, type_inference::find_invoked_type},
     constants,
@@ -163,6 +164,10 @@ impl<'a> ServiceLookups<'a> {
         if let Some(id) = self.instance(expr) {
             return id;
         }
+        let is_own = |t: &String| resolve(t, self.file, self.index).is_some();
+        if let Some(value) = client_value(expr, &|v| self.type_of(v).filter(|t| !is_own(t))) {
+            return self.rewrite(&value);
+        }
         match expr {
             Expr::Var(_) | Expr::Attr { .. } => self
                 .constant(expr)
@@ -252,13 +257,14 @@ impl<'a> ServiceLookups<'a> {
         }
     }
 
-    fn is_lookup_client(&self, receiver: &Expr) -> bool {
-        let Expr::Var(name) = receiver else {
-            return false;
+    /// The declared type of a variable or field.
+    fn type_of(&self, variable: &Expr) -> Option<String> {
+        let Expr::Var(name) = variable else {
+            return None;
         };
         let own = name.strip_prefix("this.");
         let parameter = self.method.parameters.iter().find(|p| p.name == *name);
-        let written = match parameter {
+        match parameter {
             Some(parameter) => parameter.datatype.clone(),
             None => find_invoked_type(
                 own.unwrap_or(name),
@@ -266,8 +272,11 @@ impl<'a> ServiceLookups<'a> {
                 &Some(self.class().to_string()),
                 &self.file.assignments,
             ),
-        };
-        written.is_some_and(|written| {
+        }
+    }
+
+    fn is_lookup_client(&self, receiver: &Expr) -> bool {
+        self.type_of(receiver).is_some_and(|written| {
             has_library_type(&written, self.file, self.index, |library| {
                 library.ends_with("LoadBalancerClient") || library.ends_with("DiscoveryClient")
             })
