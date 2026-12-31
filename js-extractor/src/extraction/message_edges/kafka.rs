@@ -80,10 +80,14 @@ impl KafkaEdgesExtractor {
         let mut edges = Vec::new();
         if is_ts {
             edges.extend(self.extract_decorator_consumers(code, tree, file_name));
+            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::emit_query_ts(), MessageRole::Producer));
+            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_producer_query_ts(), MessageRole::Producer));
+            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_consumer_query_ts(), MessageRole::Consumer));
+        } else {
+            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::emit_query(), MessageRole::Producer));
+            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_producer_query(), MessageRole::Producer));
+            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_consumer_query(), MessageRole::Consumer));
         }
-        edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::emit_query(), MessageRole::Producer));
-        edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_producer_query(), MessageRole::Producer));
-        edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_consumer_query(), MessageRole::Consumer));
         edges
     }
 
@@ -206,6 +210,14 @@ impl KafkaEdgesExtractor {
         })
     }
 
+    fn emit_query_ts() -> &'static Query {
+        static Q: OnceLock<Query> = OnceLock::new();
+        Q.get_or_init(|| {
+            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), KAFKA_EMIT_QUERY)
+                .expect("Failed to compile Kafka emit query (TS)")
+        })
+    }
+
     fn kafkajs_producer_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
@@ -217,6 +229,17 @@ impl KafkaEdgesExtractor {
         })
     }
 
+    fn kafkajs_producer_query_ts() -> &'static Query {
+        static Q: OnceLock<Query> = OnceLock::new();
+        Q.get_or_init(|| {
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                KAFKAJS_PRODUCER_QUERY,
+            )
+            .expect("Failed to compile kafkajs producer query (TS)")
+        })
+    }
+
     fn kafkajs_consumer_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
@@ -225,6 +248,17 @@ impl KafkaEdgesExtractor {
                 KAFKAJS_CONSUMER_QUERY,
             )
             .expect("Failed to compile kafkajs consumer query")
+        })
+    }
+
+    fn kafkajs_consumer_query_ts() -> &'static Query {
+        static Q: OnceLock<Query> = OnceLock::new();
+        Q.get_or_init(|| {
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                KAFKAJS_CONSUMER_QUERY,
+            )
+            .expect("Failed to compile kafkajs consumer query (TS)")
         })
     }
 }
