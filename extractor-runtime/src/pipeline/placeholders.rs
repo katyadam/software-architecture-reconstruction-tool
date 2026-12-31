@@ -32,6 +32,7 @@ pub fn scopes_in_memory(files: &[(String, String)]) -> PropertyScopes {
 /// and removes the edges and endpoints that it does not bind or serve.
 pub fn bind_configuration(records: &mut [FileRecord], scopes: &PropertyScopes) {
     java_extractor::extraction::spring_values::bind(records, scopes);
+    java_extractor::extraction::objects::client_beans::bind(records, scopes);
     java_extractor::extraction::endpoints::spring_data_rest::bind(records, scopes);
     java_extractor::extraction::message_edges::stream_bindings::bind(records, scopes);
 }

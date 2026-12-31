@@ -55,6 +55,11 @@ pub(crate) fn normalized(paths: &[PathBuf]) -> Vec<String> {
 pub fn scopes_with(paths: &[String], read: impl Fn(&str) -> Option<String>) -> PropertyScopes {
     let mut out = PropertyScopes::default();
     let modules = module_properties(paths, &read);
+    for m in &modules {
+        // A Maven and a Gradle build can share a root.
+        let used = out.uses.entry(m.root.clone()).or_default();
+        used.extend(m.uses.iter().map(|i| modules[*i].root.clone()));
+    }
     let added = libraries::from_services(&modules);
     let configured = modules.iter().filter(|m| !m.properties.is_empty());
     let configured: Vec<String> = configured.map(|m| m.root.clone()).collect();

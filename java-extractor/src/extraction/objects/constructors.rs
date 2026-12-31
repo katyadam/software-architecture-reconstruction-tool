@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use models::{
-    ParsedCallStatement, ParsedCallable,
+    ParsedCallStatement, ParsedCallable, Scope,
     ir::{
         ast::{Expr, Stmt},
         project::TypedFileRecord,
@@ -42,6 +42,9 @@ impl<'a> Finder<'a, '_> {
     pub fn construct(&self, class: Class<'a>, arguments: Option<&Arguments>) -> Made {
         let mut made = Made::default();
         self.run(class, arguments, &mut made, MAX_CHAIN);
+        if arguments.is_none() {
+            self.inject_fields(class, &mut made);
+        }
         made
     }
 
@@ -90,8 +93,10 @@ impl<'a> Finder<'a, '_> {
             return;
         };
         let function = without_settings(function);
+        let parameters = constructor.metadata.parameters.iter();
+        let wanted = parameters.filter_map(|p| Some((p.name.as_str(), p.datatype.as_deref()?)));
         let passed = arguments.map(|a| by_name(&constructor.metadata, a));
-        let passed = passed.unwrap_or_default();
+        let passed = passed.unwrap_or_else(|| self.injected(class, hash, wanted));
         made.parameters.insert(hash.clone(), passed.clone());
         self.run_other(class, constructor, &passed, made, left);
         let before = self.fields_seen(class, made, false);
@@ -162,6 +167,28 @@ impl<'a> Finder<'a, '_> {
             (field.to_string(), text.filter(|text| !is_number(text)))
         });
         self.set_fields(class, set, made);
+    }
+
+    /// Gives the clients of the framework to the fields that ask for one, with an annotation or in a
+    /// generated constructor, and that no code of the file sets.
+    fn inject_fields(&self, (file, path): Class<'a>, made: &mut Made) {
+        let (types, assignments) = (&file.declared_types, &file.assignments);
+        let set = (assignments.keys()).filter(|key| matches!(key.scope, Scope::Function(_)));
+        let is_set = |name| set.clone().any(|k| last_part(&k.variable_name) == name);
+        let annotated = types.qualifiers.get(path);
+        let generated = types.generated_constructors.get(path).into_iter();
+        let generated = generated.filter(|_| types.managed.contains(path)).flatten();
+        let own = Scope::Class(last_part(path).to_string());
+        let fields = assignments.iter().filter(|(key, field)| {
+            let name = &key.variable_name;
+            let is_asked = annotated.is_some_and(|fields| fields.contains_key(name))
+                || generated.clone().flatten().any(|field| field == name);
+            key.scope == own && field.value.is_empty() && is_asked && !is_set(name)
+        });
+        let wanted = fields.map(|(key, f)| (key.variable_name.as_str(), f.variable_type.as_str()));
+        let found = self.injected((file, path), path, wanted);
+        let key = (file.file_path.clone(), path.to_string());
+        made.fields.entry(key).or_default().extend(found);
     }
 
     fn set_fields(

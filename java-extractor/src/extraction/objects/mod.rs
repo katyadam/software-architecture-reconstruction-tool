@@ -1,6 +1,7 @@
 //! The objects that `new` makes, and the values that their constructors give the fields.
 
 mod arguments;
+pub mod client_beans;
 mod constructors;
 mod index;
 mod named;

@@ -23,6 +23,8 @@ pub struct PropertyScopes {
     scopes: Vec<(String, Properties)>,
     /// Ports of the local host that tell a service.
     pub local_ports: BTreeSet<String>,
+    /// Module root -> the roots of the modules that it depends on, directly or not, and its own.
+    pub uses: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl PropertyScopes {

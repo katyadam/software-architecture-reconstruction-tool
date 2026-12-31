@@ -1,9 +1,10 @@
 //! The base url of a client in front of the path of its request.
 
 use models::ir::ast::Expr;
-use statix::java::client_bases::{CLIENTS, client_base_text};
+use statix::java::client_bases::{TYPES, client_base_text};
 
 use super::uri_generator::{host_and_path, is_loopback};
+use crate::extraction::restcalls::identification::client_types::is_library_client;
 
 /// Stands between the two in a URL template. No operand is just this.
 pub(super) const BASE: &str = " + $ + ";
@@ -52,7 +53,7 @@ pub(super) fn client_value(expr: &Expr, type_of: &dyn Fn(&Expr) -> Option<String
     }
     let written = type_of(start).filter(|_| !outer.is_empty())?;
     let class = written.strip_suffix(".Builder").unwrap_or(&written);
-    CLIENTS.contains(&class).then_some(())?;
+    (TYPES.contains(&class) || is_library_client(class)).then_some(())?;
     let is_same = is_client && (written.ends_with("Builder") || outer == "mutate");
     Some(if is_same { start.clone() } else { Expr::Empty })
 }

@@ -21,7 +21,7 @@ pub(super) fn is_rest_client(written: &str, project: &ProjectTypes) -> bool {
 }
 
 /// `RestTemplate`, its interface `RestOperations` and their variants (`OAuth2RestOperations`).
-fn is_library_client(written: &str) -> bool {
+pub(in crate::extraction) fn is_library_client(written: &str) -> bool {
     !is_test_client(written)
         && (written.ends_with("RestTemplate") || written.ends_with("RestOperations"))
 }

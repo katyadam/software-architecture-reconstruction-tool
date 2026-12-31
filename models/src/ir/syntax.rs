@@ -82,6 +82,11 @@ pub struct DeclaredTypes {
     /// Dotted type path or method hash -> field or parameter that gets the value of a setting.
     /// Java only, until the settings are bound.
     pub settings: BTreeMap<String, BTreeMap<String, Setting>>,
+    /// The Spring HTTP clients that `@Bean` methods make. Java only.
+    pub client_beans: Vec<ClientBean>,
+    /// Dotted type path or method hash -> annotated field or parameter for such a client -> its
+    /// qualifiers.
+    pub qualifiers: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// Dotted path of each JAX-RS application -> its path. Java only.
     pub applications: BTreeMap<String, Application>,
     /// Dotted path of each interface -> its request mappings. Java only.
@@ -115,6 +120,19 @@ pub struct UrlWords {
     pub variables: HashSet<String>,
     /// Words of string literals up to a verb: `api` and `/item-` of `"api/item-%s"`.
     pub literals: HashSet<String>,
+}
+
+/// A method with `@Bean` that makes an HTTP client.
+#[derive(Debug)]
+pub struct ClientBean {
+    /// As written.
+    pub class: String,
+    /// Also its annotations.
+    pub names: Vec<String>,
+    /// Hash of the method, unless it returns at several places.
+    pub method: Option<String>,
+    /// Root directories of the modules that can get it.
+    pub users: BTreeSet<String>,
 }
 
 /// A class with `@ApplicationPath`.
