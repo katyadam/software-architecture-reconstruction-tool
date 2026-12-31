@@ -25,6 +25,7 @@
 - Python: RabbitMQ bindings and exchange types, queue variables, server-named queues, `aio_pika`, names from `BaseSettings` parameters and from calls on a class (`Orders.publish(..)`) (#139)
 - Links to the login service when only a library asks it for keys, user data or a token: Spring Security and Spring OAuth settings, `mp.jwt.verify.publickey.location`, `PyJWKClient`; common variables of a compose file (`<<: *keys`) have values; `{application}` in the `search-locations` of a config server (#407)
 - Java: MicroProfile REST clients (`@RegisterRestClient`) send HTTP calls, with urls from `quarkus.rest-client.*`, `*/mp-rest/url`, the environment and `baseUri`; the interface is no endpoint of its own service (#411)
+- Java HTTP calls in loops and lambdas over a list of urls that the file tells (`LIST.forEach(url -> rest.delete(url))`); a text that doubles with each line no longer fills the memory (#412)
 - Python calls of a function that `asyncio.to_thread`, `run_in_executor`, `run_in_threadpool` or `functools.partial` gets (#412)
 - `agentic`: gateway routes to `localhost` or to a placeholder without a value find their service by port and path (#119)
 - `agentic`: explicit Zuul and Spring Cloud Gateway routes name the endpoints that they reach, after `stripPrefix`, `StripPrefix` and `PrefixPath` (#162)

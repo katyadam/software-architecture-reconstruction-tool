@@ -1,21 +1,21 @@
-//! What the variables of a file hold that name a queue or list keys.
+//! What the variables of a file hold, also the elements of lists.
 
 use std::{cell::OnceCell, collections::HashMap};
 
 use models::source_code::SourceSpan;
+use statix::util::named_operands;
 use tree_sitter::{Node, Tree};
 
-use crate::extraction::{
-    fields::{assigned_target, bound_name, descendants, field_text, has_annotation},
-    message_edges::eventuate_tram::named_children,
+use crate::extraction::fields::{
+    assigned_target, bound_name, descendants, field_text, has_annotation,
 };
 
 /// By name of the variable, `None` if not all its values are known.
 type Values<'t> = HashMap<&'t str, Option<Vec<Node<'t>>>>;
 
-pub(super) struct Declared<'t> {
+pub(in crate::extraction) struct Declared<'t> {
     root: Node<'t>,
-    code: &'t str,
+    pub code: &'t str,
     values: OnceCell<Values<'t>>,
 }
 
@@ -26,7 +26,7 @@ impl<'t> Declared<'t> {
     }
 
     /// The values that the file gives the variables called `name`.
-    fn values(&self, name: &str) -> Option<&[Node<'t>]> {
+    pub fn values(&self, name: &str) -> Option<&[Node<'t>]> {
         let values = self.values.get_or_init(|| self.all_values());
         values.get(name.trim_start_matches("this."))?.as_deref()
     }
@@ -62,32 +62,8 @@ impl<'t> Declared<'t> {
         values
     }
 
-    fn text(&self, node: Node) -> &'t str {
+    pub fn text(&self, node: Node) -> &'t str {
         &self.code[node.byte_range()]
-    }
-
-    /// The name that the queue in the variable `queue` was declared with, empty if the server picks
-    /// one: `queue = ch.queueDeclare().getQueue()`.
-    pub fn queue(&self, queue: &str) -> Option<&'t str> {
-        let values = self.values(queue)?.iter();
-        let mut names = Vec::from_iter(values.map(|value| self.declared_queue(*value)));
-        names.dedup();
-        names.pop().filter(|_| names.is_empty())?
-    }
-
-    /// `"q"` for `ch.queueDeclare("q", ..).getQueue()`.
-    fn declared_queue(&self, value: Node<'t>) -> Option<&'t str> {
-        let declaration = value.child_by_field_name("object")?;
-        let methods = [value, declaration].map(|call| field_text(call, "name", self.code));
-        let arguments = declaration.child_by_field_name("arguments");
-        let arguments = arguments.filter(|_| methods == ["getQueue", "queueDeclare"])?;
-        let Some(name) = named_children(arguments).first().copied() else {
-            return Some("");
-        };
-        // The same name can be another variable where the queue is read.
-        let is_sure = |name| self.values(name).is_some_and(|values| values.len() == 1);
-        let text = self.text(name);
-        (name.kind() == "string_literal" || is_sure(text)).then_some(text)
     }
 
     /// The names of the elements in the loops around the call at `span`, with the source texts of
@@ -99,15 +75,16 @@ impl<'t> Declared<'t> {
         let around = around.take_while(|n| n.kind() != "class_body");
         let loops = around.filter(|n| n.kind() == "enhanced_for_statement");
         let known = loops.filter_map(|each| {
-            let elements = self.elements(each.child_by_field_name("value")?)?;
-            Some((field_text(each, "name", self.code), elements))
+            let (_, elements) = self.elements(each.child_by_field_name("value")?)?;
+            let elements = elements.into_iter().map(|element| self.text(element));
+            Some((field_text(each, "name", self.code), elements.collect()))
         });
         known.collect()
     }
 
-    /// The elements of `list`: an array, a call that makes a list, or a variable that only ever
-    /// holds one of them.
-    fn elements(&self, list: Node<'t>) -> Option<Vec<&'t str>> {
+    /// The elements of `list`, and where they are written. It is an array, a call that makes a list, or
+    /// a variable that only ever holds one of them.
+    pub fn elements(&self, list: Node<'t>) -> Option<(Node<'t>, Vec<Node<'t>>)> {
         let list = match self.values(self.text(list)) {
             Some([value]) => *value,
             _ => list,
@@ -121,7 +98,6 @@ impl<'t> Declared<'t> {
             }
             _ => return None,
         };
-        let items = named_children(items).into_iter();
-        Some(items.map(|item| self.text(item)).collect())
+        Some((list, named_operands(items)))
     }
 }

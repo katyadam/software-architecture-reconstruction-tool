@@ -2,7 +2,7 @@
 
 use models::ir::ast::Expr;
 
-/// Most nodes a joined value can have: each branch that extends a variable doubles its value.
+/// Most nodes a joined value or a `+` can have: each branch that extends a variable doubles its value.
 const MAX_JOINED_NODES: usize = 10_000;
 
 /// Both values; only `b`, the one without the branch, if they are too large.
@@ -15,6 +15,14 @@ pub(super) fn joined(a: &Expr, b: &Expr) -> Expr {
     } else {
         b.clone()
     }
+}
+
+/// `left + right`, its end unknown if it is too large: each `b = a + a` doubles it.
+pub(super) fn concat(left: Expr, right: Expr) -> Expr {
+    let mut nodes = MAX_JOINED_NODES;
+    let is_small = fits(&left, &mut nodes) && fits(&right, &mut nodes);
+    let right = if is_small { right } else { Expr::Empty };
+    Expr::Concat(Box::new(left), Box::new(right))
 }
 
 /// Takes the nodes of `expr` from `left`; false once none are left.

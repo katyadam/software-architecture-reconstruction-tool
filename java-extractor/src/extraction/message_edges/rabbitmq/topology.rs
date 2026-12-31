@@ -6,11 +6,8 @@ use models::{
 };
 use tree_sitter::Tree;
 
-use super::{
-    declared_values::Declared,
-    identification::{edge, method_name},
-};
-use crate::extraction::message_edges::clean_java_value;
+use super::identification::{edge, method_name};
+use crate::extraction::{loops::declared_values::Declared, message_edges::clean_java_value};
 
 /// For one call: the lists of nested loops multiply.
 const MAX_BINDINGS: usize = 256;

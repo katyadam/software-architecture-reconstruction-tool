@@ -103,10 +103,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
             return Ok((concat_datatype, texts));
         }
 
-        Ok((
-            concat_datatype,
-            Expr::Concat(Box::new(left), Box::new(right)),
-        ))
+        Ok((concat_datatype, super::values::concat(left, right)))
     }
 
     fn visit_call(

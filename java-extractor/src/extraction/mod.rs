@@ -25,6 +25,7 @@ use crate::extraction::{
     entities::extractor::EntitiesExtractor,
     extractor::Extractor,
     imports::extractor::ImportsExtractor,
+    loops::passed_elements,
     restcalls::{
         evaluation::url_sources,
         identification::{
@@ -55,6 +56,7 @@ pub mod imports;
 mod inherited_constants;
 mod initializers;
 pub(crate) mod injected_beans;
+mod loops;
 pub mod message_edges;
 pub mod objects;
 pub mod properties;
@@ -106,6 +108,7 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
     let raw_message_edges = message_edges::identify(&calls, &assignments, code, &tree, file_name);
     let raw_message_edges = spring_values::name_settings(raw_message_edges, &declared_types);
     declared_names::record(&tree, code, &mut calls);
+    passed_elements::pass(&tree, code, &declared_types, &calls, &mut parsed_callables);
 
     Ok(FileRecord {
         file_path: file_name.to_string(),
