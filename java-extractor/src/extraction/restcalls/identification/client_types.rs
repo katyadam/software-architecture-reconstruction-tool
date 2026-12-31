@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use models::{Import, ir::project::TypedFileRecord};
+use models::ir::project::TypedFileRecord;
 
 use crate::extraction::type_imports::{TypeIndex, resolve};
 
@@ -21,7 +21,7 @@ pub(super) fn is_rest_client(written: &str, project: &ProjectTypes) -> bool {
 }
 
 /// `RestTemplate`, its interface `RestOperations` and their variants (`OAuth2RestOperations`).
-pub(in crate::extraction) fn is_library_client(written: &str) -> bool {
+fn is_library_client(written: &str) -> bool {
     !is_test_client(written)
         && (written.ends_with("RestTemplate") || written.ends_with("RestOperations"))
 }
@@ -51,11 +51,9 @@ pub fn project_types(file: &TypedFileRecord, index: &TypeIndex) -> ProjectTypes 
 
 /// Is `written` another `RestClient` than Spring's, like that of Elasticsearch?
 fn is_foreign(written: &str, file: &TypedFileRecord) -> bool {
-    let is_spring = |i: &Import| {
-        i.orig_module.starts_with("org.springframework.web.client")
-            && matches!(i.orig_name.as_str(), "*" | "RestClient")
-    };
-    written.starts_with("RestClient") && !file.imports.iter().any(is_spring)
+    let package = "org.springframework.web.client";
+    let is_spring = |m: &str| matches!(m.strip_prefix(package), Some("" | ".RestClient"));
+    written.starts_with("RestClient") && !file.imports.iter().any(|i| is_spring(&i.orig_module))
 }
 
 /// Is the type `written` a library type that `is_wanted` names, or a project type that

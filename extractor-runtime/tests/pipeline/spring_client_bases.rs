@@ -109,33 +109,15 @@ fn result_of_a_request_or_another_builder_is_no_base() {
         r#"c.get().uri("http://a/x").retrieve().block()"#,
         r#"this.d.get().uri("http://a/x").retrieve().block()"#,
         r#"WebClient.create("http://decoy").get().uri("http://a/x").retrieve().block()"#,
-        r#"ops.getForObject("http://a/x", String.class)"#,
-        r#"new RestTemplateBuilder().rootUri("http://decoy").build().getForObject("http://a/x", String.class)"#,
         r#"Urls.builder().baseUrl("http://decoy").path("/x").build()"#,
     ] {
         let code = format!(
-            r#"class A {{ RestTemplate rest; WebClient d = WebClient.create("http://decoy"); RestOperations ops = new RestTemplateBuilder().rootUri("http://decoy").build(); void go() {{ WebClient c = WebClient.create("http://decoy"); String s = {value}; rest.getForObject(s + "/items", X.class); }} }}"#
+            r#"class A {{ RestTemplate rest; WebClient d = WebClient.create("http://decoy"); void go() {{ WebClient c = WebClient.create("http://decoy"); String s = {value}; rest.getForObject(s + "/items", X.class); }} }}"#
         );
         let got = targets(&[("svc/A.java", &code)]);
         assert!(
             got.iter().all(|uri| !uri.contains("decoy")),
             "{value}: {got:?}"
-        );
-    }
-}
-
-#[test]
-fn root_of_a_rest_template() {
-    let code = |url: &str| {
-        format!(
-            r#"class A {{ RestTemplate r; A(RestTemplateBuilder b) {{ this.r = b.rootUri("http://beta").build(); }}
-            void go() {{ r.getForObject({url}, X.class); }} }}"#
-        )
-    };
-    for url in [r#""/items""#, r#""http://beta/items""#] {
-        assert_eq!(
-            targets(&[("svc/A.java", &code(url))]),
-            ["http://beta/items"]
         );
     }
 }
@@ -164,17 +146,53 @@ fn a_choice_or_an_unknown_call_as_base() {
 }
 
 #[test]
-fn root_uri_in_front_of_any_path() {
-    for url in [r#"P + "/x""#, r#"String.format("/items/%s", "x")"#, "local"] {
-        let code = format!(
-            r#"class A {{ static final String P = "/items"; RestTemplate r;
-            A(RestTemplateBuilder b) {{ this.r = b.rootUri("http://beta").build(); }}
-            void go() {{ String local = "/items/x"; r.getForObject({url}, X.class); }} }}"#
-        );
+fn helpers_of_the_project_still_run() {
+    let urls = r#"class Urls { String baseUrl(String s) { return "http://" + s; } }"#;
+    let own =
+        r#"class ORestTemplate extends RestTemplate { String base() { return "http://beta"; } }"#;
+    for (code, other) in [
+        (
+            r#"RestTemplate r; Urls urls; void go() { r.getForObject(urls.baseUrl("beta") + "/items", X.class); }"#,
+            urls,
+        ),
+        (
+            r#"WebClient c; Urls urls; void go() { c.get().uri(urls.baseUrl("beta") + "/items"); }"#,
+            urls,
+        ),
+        (
+            r#"ORestTemplate r; void go() { String b = r.base(); r.getForObject(b + "/items", X.class); }"#,
+            own,
+        ),
+    ] {
+        let code = format!("class A {{ {code} }} {other}");
         assert_eq!(
             targets(&[("svc/A.java", &code)]),
-            ["http://beta/items/x"],
-            "{url}"
+            ["http://beta/items"],
+            "{code}"
         );
     }
+}
+
+#[test]
+fn a_changed_builder_and_a_client_without_base() {
+    let builder = r#"Client.Builder b = Client.builder().baseUrl("http://beta");"#;
+    let changed = r#"Client g = b.baseUrl("http://gamma").build();"#;
+    let copied = r#"Client g = b.clone().baseUrl("http://gamma").build();"#;
+    for (code, target) in [
+        (changed, "http://gamma/items"),
+        (copied, "http://beta/items"),
+    ] {
+        assert_eq!(
+            found("", &format!("{builder} {code} b.build(){GET}")),
+            [target]
+        );
+    }
+    let decoy = r#"static class Tool { String build() { return "http://decoy"; } }"#;
+    let code = format!("Client c = Client.builder().build(); c{GET}");
+    assert_eq!(found(decoy, &code), ["/items"]);
+    let local = r#"Client.builder().baseUrl(f ? "http://localhost" : "http://beta").build()"#;
+    assert_eq!(
+        found("boolean f;", &format!("{local}{GET}")),
+        ["http://beta/items"]
+    );
 }

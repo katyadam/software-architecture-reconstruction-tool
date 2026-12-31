@@ -186,10 +186,9 @@ impl<'c> Scopes<'c> {
             }
         });
         // `WebClient.create(url).get().uri(path)`
-        let class = object.map(|object| self.text(object));
-        let class = class.filter(|c| name == Some("uri") && CLIENTS.contains(c));
-        let datatype = object.and_then(|object| self.type_of(object));
-        if let Some(datatype) = datatype.or(class) {
+        let is_class = |c: &&str| name == Some("uri") && CLIENTS.contains(c);
+        let class = object.map(|o| self.text(o)).filter(is_class);
+        if let Some(datatype) = object.and_then(|o| self.type_of(o)).or(class) {
             let span = (node.start_byte() as u32, node.end_byte() as u32);
             self.found.insert(span, datatype);
         }

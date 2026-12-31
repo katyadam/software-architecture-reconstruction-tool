@@ -9,7 +9,7 @@ use statix::{
     symbolic::AnalysisResult,
 };
 
-use super::base_urls::{BASE, join};
+use super::base_urls::{BASE, is_known, join};
 use crate::extraction::endpoints::annotations::is_string_literal;
 
 /// Every value one operand can have.
@@ -37,10 +37,11 @@ pub fn generate_target_uris(template: &str, analysis_result: &AnalysisResult) ->
         combine(parts.iter().map(|part| resolve_part(part, analysis_result)))
     };
     let (base, path) = template.split_once(BASE).unwrap_or(("\"\"", template));
-    let (bases, paths) = (values(base), values(path));
-    let joined = bases
-        .iter()
-        .flat_map(|b| paths.iter().map(move |p| join(b, p)));
+    let (mut bases, paths) = (values(base), values(path));
+    let is_sure = bases.iter().any(|base| is_known(base));
+    bases.retain(|base| !is_sure || is_known(base));
+    let bases = bases.iter();
+    let joined = bases.flat_map(|b| paths.iter().map(move |p| join(b, p)));
     let mut seen = HashSet::new();
     let known = joined.filter(|uri| seen.insert(uri.clone()));
     let mut uris = known.take(MAX_TARGET_URIS).collect();

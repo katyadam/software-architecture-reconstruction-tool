@@ -1,39 +1,38 @@
 //! The base url of a client in front of the path of its request.
 
 use models::ir::ast::Expr;
-use statix::java::client_bases::{TYPES, client_base_text};
+use statix::java::client_bases::{CLIENTS, client_base_text};
 
 use super::uri_generator::{host_and_path, is_loopback};
-use crate::extraction::restcalls::identification::client_types::is_library_client;
 
 /// Stands between the two in a URL template. No operand is just this.
 pub(super) const BASE: &str = " + $ + ";
 
 /// The template of a request with `path` on `client`, as written.
 pub fn with_base(client: &str, path: &str) -> String {
-    match client_base_text(client) {
-        Some(base) => format!("{base}{BASE}{path}"),
-        None => path.to_string(),
-    }
+    let base = client_base_text(client).map(|base| base + BASE);
+    base.unwrap_or_default() + path
 }
 
-/// `path` on `base`, joined like Spring does. `path` alone if it is or can be a full url, or if the
-/// host of `base` is not known or that of a local run: it does not tell the service.
+/// Does `base` tell the service? Not without a known host, or with that of a local run.
+pub(super) fn is_known(base: &str) -> bool {
+    let (host, scheme) = (host_and_path(base).0, base.split_once("://").map(|s| s.0));
+    let is_url = scheme.is_some_and(|s| !s.is_empty() && s.chars().all(char::is_alphanumeric));
+    is_url && !host.is_empty() && !host.contains('{') && !is_loopback(host)
+}
+
+/// `path` on `base`, joined like Spring does. `path` alone if it is or can be a full url, or if
+/// `base` is not known.
 pub(super) fn join(base: &str, path: &str) -> String {
-    let (host, base_path) = host_and_path(base);
-    let scheme = base.split_once("://").map_or("", |(scheme, _)| scheme);
-    let is_url = !scheme.is_empty() && scheme.chars().all(char::is_alphanumeric);
-    let is_known = is_url && !host.is_empty() && !host.contains('{') && !is_loopback(host);
     let is_full = path.split('/').next().is_some_and(|s| s.ends_with(':'));
-    if !is_known || is_full || path.starts_with('{') {
+    if !is_known(base) || is_full || path.starts_with('{') {
         return path.to_string();
     }
-    let trimmed = base.trim_end_matches('/');
-    match path.starts_with('/') {
-        true => format!("{trimmed}{path}"),
-        // `http://shop` + `items`, but `http://shop/api` + `items` is `/apiitems`.
-        false if base_path.is_empty() && !path.is_empty() => format!("{trimmed}/{path}"),
-        false => format!("{base}{path}"),
+    // `http://shop` + `items` gets a slash, but `http://shop/api` + `items` is `/apiitems`.
+    let is_host = host_and_path(base).1.is_empty() && !path.is_empty();
+    match path.strip_prefix('/').or(is_host.then_some(path)) {
+        Some(path) => format!("{}/{path}", base.trim_end_matches('/')),
+        None => format!("{base}{path}"),
     }
 }
 
@@ -53,12 +52,9 @@ pub(super) fn client_value(expr: &Expr, type_of: &dyn Fn(&Expr) -> Option<String
     }
     let written = type_of(start).filter(|_| !outer.is_empty())?;
     let class = written.strip_suffix(".Builder").unwrap_or(&written);
-    if !TYPES.contains(&class) && !is_library_client(class) {
-        return None;
-    }
-    let is_builder = written.ends_with("Builder") || outer == "mutate";
-    let same = (is_client && is_builder).then(|| start.clone());
-    Some(same.unwrap_or(Expr::Empty))
+    CLIENTS.contains(&class).then_some(())?;
+    let is_same = is_client && (written.ends_with("Builder") || outer == "mutate");
+    Some(if is_same { start.clone() } else { Expr::Empty })
 }
 
 #[cfg(test)]
