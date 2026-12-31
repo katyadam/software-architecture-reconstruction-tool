@@ -55,6 +55,7 @@
 
 ## Fixes
 
+- A text that doubles (`x1 = x0 + x0`, `x += x`, format calls, helpers, constants) or a setting that names others many times is unknown once it is too long for a url, topic or address, and no longer fills the memory
 - Java: REST calls on clients in parameters, lambdas, `var`, `this.x` and fields of records, enums and interfaces; the innermost declaration of a name decides (#219)
 - Python: adjacent string literals in assignments are joined (#86)
 - Python: branch-local variables in if/elif/else (#89)

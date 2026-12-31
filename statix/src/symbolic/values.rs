@@ -2,7 +2,10 @@
 
 use models::ir::ast::Expr;
 
-/// Most nodes a joined value or a `+` can have: each branch that extends a variable doubles its value.
+use crate::strings::joined_text;
+
+/// Most nodes and bytes of text a joined value or a `+` can have: each branch that extends a
+/// variable doubles its value.
 const MAX_JOINED_NODES: usize = 10_000;
 
 /// Both values; only `b`, the one without the branch, if they are too large.
@@ -25,13 +28,31 @@ pub(super) fn concat(left: Expr, right: Expr) -> Expr {
     Expr::Concat(Box::new(left), Box::new(right))
 }
 
-/// Takes the nodes of `expr` from `left`; false once none are left.
+/// `left + right`, as one text if both are known.
+pub(crate) fn plus(left: Expr, right: Expr) -> Expr {
+    match (&left, &right) {
+        (Expr::Literal(l), Expr::Literal(r)) => text(l, r),
+        _ => concat(left, right),
+    }
+}
+
+/// The texts `left` and `right` as one, unknown if it is too long.
+pub(crate) fn text(left: &str, right: &str) -> Expr {
+    joined_text(left, right).map_or(Expr::Empty, Expr::Literal)
+}
+
+/// Takes the nodes and texts of `expr` from `left`; false once none are left.
 fn fits(expr: &Expr, left: &mut usize) -> bool {
     if *left == 0 {
         return false;
     }
     *left -= 1;
     match expr {
+        Expr::Literal(text) => {
+            let rest = left.checked_sub(text.len());
+            *left = rest.unwrap_or(0);
+            rest.is_some()
+        }
         Expr::Concat(a, b) => fits(a, left) && fits(b, left),
         Expr::Joined { vals } => vals.iter().all(|value| fits(value, left)),
         _ => true,
@@ -53,13 +74,9 @@ pub(crate) fn each_concat(left: &Expr, right: &Expr) -> Option<Expr> {
     if left.len() * right.len() > MAX_CONCATS {
         return None;
     }
-    let concat = |l: &Expr, r: &Expr| match (l, r) {
-        (Expr::Literal(l), Expr::Literal(r)) => Expr::Literal(format!("{l}{r}")),
-        (l, r) => Expr::Concat(Box::new(l.clone()), Box::new(r.clone())),
-    };
     let vals = left
         .iter()
-        .flat_map(|l| right.iter().map(move |r| concat(l, r)))
+        .flat_map(|l| right.iter().map(move |r| plus((*l).clone(), (*r).clone())))
         .collect();
     Some(Expr::Joined { vals })
 }

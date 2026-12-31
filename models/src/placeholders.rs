@@ -14,6 +14,8 @@ pub type Properties = BTreeMap<String, String>;
 pub const OPEN: &str = "${";
 /// Bounds nested and self-referencing placeholders.
 const MAX_DEPTH: usize = 8;
+/// Most texts with placeholders that are read for one: a value can name others many times.
+const MAX_TEXTS: usize = 1_000;
 
 /// Property scopes by module root; a file belongs to the deepest root above it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -104,6 +106,8 @@ struct Missing {
     any: bool,
     /// Leave them as `${key}` instead of the bare key.
     keep: bool,
+    /// Texts read so far.
+    texts: usize,
 }
 
 /// Sets `missing.any` when a placeholder has neither value nor default.
@@ -113,10 +117,11 @@ fn expand_at(
     depth: usize,
     missing: &mut Missing,
 ) -> String {
-    if depth > MAX_DEPTH || !raw.contains(OPEN) {
+    if depth > MAX_DEPTH || missing.texts >= MAX_TEXTS || !raw.contains(OPEN) {
         missing.any |= raw.contains(OPEN);
         return raw.to_string();
     }
+    missing.texts += 1;
     let mut out = String::new();
     let mut rest = raw;
     while let Some(start) = rest.find(OPEN) {
@@ -157,9 +162,10 @@ fn lookup(
     let (key, default) = split_default(body);
     let mut unknown_key = Missing {
         any: false,
-        keep: missing.keep,
+        ..*missing
     };
     let key = expand_at(key, properties, depth + 1, &mut unknown_key);
+    missing.texts = unknown_key.texts;
     let is_secret = names_secret(&key);
     let default = default.filter(|_| !is_secret);
     match properties.and_then(|p| p.get(key.trim())) {
@@ -296,6 +302,24 @@ mod tests {
     fn self_reference_bounded() {
         let p = props(&[("a", "${a}")]);
         assert!(expand("${a}", Some(&p)).contains("${a}"));
+    }
+
+    #[test]
+    fn values_that_multiply_are_bounded() {
+        let mut p = props(&[("ok", "x"), ("k0", "a")]);
+        for i in 0..9 {
+            p.insert(format!("k{}", i + 1), format!("${{k{i}}}").repeat(9));
+            p.insert(format!("n{}", i + 1), format!("${{${{n{i}}}}}").repeat(9));
+        }
+        for last in ["${k9}", "${n9}", "${none:${k9}}"] {
+            let len = expand(last, Some(&p)).len();
+            assert!(len < 1_000_000, "{last}: {len}");
+            assert!(expand_known(last, Some(&p)).contains(OPEN));
+        }
+        assert_eq!(
+            expand_known("${ok}/${k2}", Some(&p)),
+            format!("x/{}", "a".repeat(81))
+        );
     }
 
     #[test]

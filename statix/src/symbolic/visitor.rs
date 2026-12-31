@@ -4,7 +4,7 @@ use models::ir::ast::{Expr, Stmt};
 
 use super::{
     SymbolicEvaluator, VarType, calls::is_bound, each_concat, expressions::is_tuple, has_effect,
-    names::Names, one_of, values::joined,
+    names::Names, one_of, text, values::joined,
 };
 use crate::{
     call_site::{finally_returns, is_for_calls, never_passed},
@@ -92,7 +92,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if concat_datatype == Some("String".to_string())
             && let (Expr::Literal(ls), Expr::Literal(rs)) = (&left, &right)
         {
-            return Ok((concat_datatype, Expr::Literal(format!("{}{}", ls, rs))));
+            return Ok((concat_datatype, text(ls, rs)));
         }
 
         // ponytail: Python only, as its URL generator reads no value inside a `+`.

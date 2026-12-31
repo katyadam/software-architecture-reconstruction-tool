@@ -4,12 +4,15 @@ use models::{
     ParsedCallable,
     ir::ast::{Expr, Stmt},
 };
+use statix::strings::joined_or_hole;
 
 use super::shared::{apply_sprintf, evaluate_expression_text};
 
 /// Upper bound on nested call-text expansions. Real URL helpers in Go
 /// services nest a few calls deep at most.
 const MAX_CALL_TEXT_DEPTH: usize = 16;
+/// Most calls that are followed for one text: helpers that call others twice double them.
+const MAX_CALLS: usize = 1_000;
 
 /// The functions and the package-level names that the code of a package sees.
 #[derive(Clone, Copy)]
@@ -30,6 +33,7 @@ struct Visiting<'a> {
     globals: &'a HashMap<String, String>,
     callables: HashSet<String>,
     expressions: HashSet<String>,
+    calls_left: usize,
 }
 
 pub(super) fn evaluate_call_text(
@@ -41,6 +45,7 @@ pub(super) fn evaluate_call_text(
         globals,
         callables: HashSet::new(),
         expressions: HashSet::new(),
+        calls_left: MAX_CALLS,
     };
     evaluate_call_text_inner(expression, callables, scope, &mut visiting)
         .or_else(|| evaluate_embedded_call(expression, callables, scope, &mut visiting))
@@ -143,6 +148,7 @@ fn evaluate_callable(
         callable.metadata.name == name && callable.metadata.parameters.len() == args.len()
     });
     let callable = matches.next()?;
+    visiting.calls_left = visiting.calls_left.checked_sub(1)?;
     if matches.next().is_some() || !visiting.callables.insert(callable.metadata.hash.clone()) {
         return None;
     }
@@ -188,10 +194,11 @@ fn evaluate_expr(
     match expression {
         Expr::Literal(value) => Some(value.clone()),
         Expr::Var(name) => Some(resolve_text(name, callables, env, visiting)),
-        Expr::Concat(left, right) => Some(
-            evaluate_expr(left, callables, env, visiting)?
-                + &evaluate_expr(right, callables, env, visiting)?,
-        ),
+        Expr::Concat(left, right) => {
+            let left = evaluate_expr(left, callables, env, visiting)?;
+            let right = evaluate_expr(right, callables, env, visiting)?;
+            Some(joined_or_hole([left, right]))
+        }
         Expr::StructLiteral { .. } => None,
         Expr::Attr { object, field } => {
             let key = format!("{}.{}", expression_name(object)?, field);

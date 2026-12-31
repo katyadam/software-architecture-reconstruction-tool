@@ -6,7 +6,7 @@ use std::{
 
 use models::{Assignment, AssignmentKey, Callable, HttpMethod, Scope};
 use statix::{
-    strings::{normalize_whitespace, strip_quotes},
+    strings::{joined_or_hole, normalize_whitespace, strip_quotes},
     util::node_text_without_comments,
 };
 use tree_sitter::Node;
@@ -70,8 +70,8 @@ pub(super) fn evaluate_expression_node(
         "binary_expression" => {
             let children = operands(node);
             if children.len() == 2 && is_addition(node, code) {
-                return evaluate_expression_node(children[0], code, scope)
-                    + &evaluate_expression_node(children[1], code, scope);
+                let sides = children.into_iter();
+                return joined_or_hole(sides.map(|s| evaluate_expression_node(s, code, scope)));
             }
             source_text()
         }
@@ -337,10 +337,8 @@ fn evaluate_expression_text_inner(
             evaluate_expression_text_inner(value, scope, seen)
         }
     } else if let Some(parts) = split_top_level_plus(trimmed) {
-        parts
-            .into_iter()
-            .map(|part| evaluate_expression_text_inner(&part, scope, seen))
-            .collect::<String>()
+        let parts = parts.iter();
+        joined_or_hole(parts.map(|part| evaluate_expression_text_inner(part, scope, seen)))
     } else if (trimmed.starts_with('"') && trimmed.ends_with('"'))
         || (trimmed.starts_with('`') && trimmed.ends_with('`'))
     {
@@ -481,7 +479,7 @@ pub(super) fn apply_sprintf(format: &str, args: &[String]) -> String {
         }
     }
 
-    result
+    joined_or_hole([result])
 }
 
 pub(super) fn parse_index_expression(expr: &str) -> Option<(&str, &str)> {

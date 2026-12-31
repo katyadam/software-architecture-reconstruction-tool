@@ -9,6 +9,7 @@ use crate::{
     helper_text::{is_text, text_or},
     symbolic::{
         SymbolicEvaluator, VarType, each_concat, is_name, is_none, is_own_field, leaves, one_of,
+        text,
     },
     visitor::Visitor,
 };
@@ -155,7 +156,7 @@ fn concat(parts: Vec<Expr>) -> Expr {
     let joined = parts
         .into_iter()
         .reduce(|left, right| match (&left, &right) {
-            (Expr::Literal(l), Expr::Literal(r)) => Expr::Literal(format!("{l}{r}")),
+            (Expr::Literal(l), Expr::Literal(r)) => text(l, r),
             _ => each_concat(&left, &right).unwrap_or_default(),
         });
     joined.unwrap_or_default()

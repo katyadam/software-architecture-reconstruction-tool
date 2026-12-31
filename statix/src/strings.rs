@@ -201,6 +201,22 @@ pub fn concat_text(expr: &str, value_of: &mut dyn FnMut(&str) -> Option<String>)
     (!adds).then(|| values.concat())
 }
 
+/// Most bytes of a text made of others. No URL, topic or address comes near it, but each
+/// `b = a + a` doubles a text.
+const MAX_JOINED_TEXT: usize = 10_000;
+
+/// `left` and `right` as one text; `None`, so unknown, if it is too long to name anything.
+pub fn joined_text(left: &str, right: &str) -> Option<String> {
+    (left.len() + right.len() <= MAX_JOINED_TEXT).then(|| format!("{left}{right}"))
+}
+
+/// `parts` as one text, a hole if it is too long. The parts behind that are not read.
+pub fn joined_or_hole(parts: impl IntoIterator<Item = String>) -> String {
+    let mut parts = parts.into_iter();
+    let joined = parts.try_fold(String::new(), |text, part| joined_text(&text, &part));
+    joined.unwrap_or_else(|| "{unknown()}".to_string())
+}
+
 /// Operands of a `+` concatenation, trimmed; a `+` in quotes or parentheses does not split.
 pub fn split_concat(expr: &str) -> Vec<&str> {
     let (mut operands, mut quote, mut escaped) = (Vec::new(), None, false);
