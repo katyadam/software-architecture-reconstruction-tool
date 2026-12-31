@@ -164,11 +164,8 @@ impl<'a> ServiceLookups<'a> {
         if let Some(id) = self.instance(expr) {
             return id;
         }
-        let library_type = |start: &Expr| {
-            let is_library = |t: &String| resolve(t, self.file, self.index).is_none();
-            self.type_of(start).filter(is_library)
-        };
-        if let Some(value) = client_value(expr, &library_type) {
+        let is_own = |t: &String| resolve(t, self.file, self.index).is_some();
+        if let Some(value) = client_value(expr, &|v| self.type_of(v).filter(|t| !is_own(t))) {
             return self.rewrite(&value);
         }
         match expr {
