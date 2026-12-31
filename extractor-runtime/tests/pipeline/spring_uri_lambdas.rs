@@ -75,6 +75,7 @@ fn other_lambdas_are_not_read() {
     for url in [
         r#"b -> other.path("/items").build()"#,
         r#"b -> b.path("/items").shop("a").build()"#,
+        r#"b -> b.replacePath(null).path("/items").build()"#,
         r#"b -> { b.path("/items"); return b.build(); }"#,
         "A::items",
     ] {

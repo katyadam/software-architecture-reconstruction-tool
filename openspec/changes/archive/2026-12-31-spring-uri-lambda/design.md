@@ -15,6 +15,8 @@ A lambda `b -> b.<calls>` as the 1st `uri` argument of a Spring client is read a
 ## Limits
 
 - Not read, as before: a method reference, a lambda in a variable or in parentheses, a block with more statements, a choice between two chains, a method that gets the builder.
+- `replacePath(null)`: the lambda is not read. An IPv6 host is not read.
+- `pathSegment` behind a url from a variable that has a query: the segments are lost, like those of `path`.
 - A `pathSegment` with a list is one segment.
 
 ## Placement

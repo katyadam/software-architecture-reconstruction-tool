@@ -72,7 +72,7 @@ pub(super) fn built(builder: &Expr) -> Option<Vec<Expr>> {
     if url.is_on_base {
         parts.extend(literal(ON_BASE));
         parts.extend(literal(ON_BASE).filter(|_| url.is_replaced));
-    } else if has_host && !url.path.first().is_some_and(is_rooted) {
+    } else if has_host && url.path.first().is_some_and(|path| !is_rooted(path)) {
         parts.extend(literal("/"));
     }
     parts.extend(url.path);
@@ -111,7 +111,8 @@ fn read(builder: &Expr) -> Option<Built> {
     match name {
         "path" => url.add_path(args.first()?)?,
         "pathSegment" => url.add_segments(args)?,
-        "replacePath" if is_open => {
+        // `null` is unknown here.
+        "replacePath" if is_open && args.first() != Some(&Expr::Empty) => {
             (url.path, url.is_segment, url.is_replaced) = (vec![], false, true);
             url.add_path(args.first()?)?;
         }

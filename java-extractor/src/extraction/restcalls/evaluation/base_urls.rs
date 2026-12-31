@@ -38,8 +38,12 @@ pub(super) fn join(base: &str, path: &str) -> String {
 
 /// `path` from a lambda, which is no full url, on `base` with the host and port in `authority`.
 fn join_lambda(base: &str, authority: &str, path: &str) -> String {
-    let (scheme, rest) = base.split_once("://").unwrap_or(("http", ""));
+    // An unknown host can have any text in it.
+    let is_split = is_known(base) || !base.contains('{');
+    let parts = base.split_once("://").filter(|_| is_split);
+    let (scheme, rest) = parts.unwrap_or(("http", ""));
     let (old, base_path) = rest.split_once('/').unwrap_or((rest, ""));
+    let old = old.rsplit('@').next().unwrap_or(old);
     let [new, old] = [authority, old].map(|a| a.split_once(':').unwrap_or((a, "")));
     let either = |new, old| if new == "" { old } else { new };
     let (host, port) = (either(new.0, old.0), either(new.1, old.1));
@@ -47,13 +51,13 @@ fn join_lambda(base: &str, authority: &str, path: &str) -> String {
         Some(path) => ("", path),
         None => (base_path, path),
     };
-    let rooted = format!("/{}", path.trim_start_matches('/'));
-    let port = if port.is_empty() {
-        String::new()
-    } else {
-        format!(":{port}")
+    let after = |sign, part: &str| match part {
+        "" => String::new(),
+        part => format!("{sign}{part}"),
     };
-    let base = format!("{scheme}://{host}{port}/{base_path}");
+    let (port, base_path) = (after(":", port), after("/", base_path));
+    let rooted = after("/", path.trim_start_matches('/'));
+    let base = format!("{scheme}://{host}{port}{base_path}");
     match is_known(&base) {
         true if path.starts_with('{') => append(&base, &rooted),
         true => append(&base, path),
@@ -122,6 +126,11 @@ mod tests {
             ("http://b", "{h}$|/a", "/a"),
             ("{base}", "$|{p}/a", "/{p}/a"),
             ("{base}", "$|//a", "/a"),
+            ("{base}", "$|", ""),
+            ("http://b", "$|", "http://b"),
+            (r#"{env.get("u", "http://b")}"#, "c$|/a", "http://c/a"),
+            ("http://localhost:80/api", "c$|/a", "http://c:80/api/a"),
+            ("http://u:p@b:80/api", "c$|/a", "http://c:80/api/a"),
         ] {
             assert_eq!(join(base, path), expected, "{base} {path}");
         }
