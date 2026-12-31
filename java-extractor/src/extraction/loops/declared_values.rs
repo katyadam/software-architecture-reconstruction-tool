@@ -93,25 +93,17 @@ impl<'t> Declared<'t> {
         known.collect()
     }
 
-    /// The elements of `list`, and where they are written. It is an array, a call that makes a list, a
-    /// variable that only ever holds one of them, or a stream of it.
+    /// The elements of `list`, and where they are written. It is an array, a call that makes a list, or
+    /// a variable that only ever holds one of them.
     pub fn elements(&self, list: Node<'t>) -> Option<(Node<'t>, Vec<Node<'t>>)> {
-        let mut list = list;
-        if let ("stream" | "parallelStream", object) = self.method(list) {
-            let arguments = named_operands(list.child_by_field_name("arguments")?);
-            list = match (object, &arguments[..]) {
-                ("Arrays", [array]) => *array,
-                (_, []) => list.child_by_field_name("object")?,
-                _ => return None,
-            };
-        }
-        if let Some([value]) = self.values(self.text(list)) {
-            list = *value;
-        }
+        let list = match self.values(self.text(list)) {
+            Some([value]) => *value,
+            _ => list,
+        };
         let items = match (list.kind(), self.method(list)) {
             ("array_initializer", _) => list,
             ("array_creation_expression", _) => list.child_by_field_name("value")?,
-            (_, ("of", "List" | "Set" | "Stream") | ("asList", "Arrays")) => {
+            (_, ("of", "List" | "Set") | ("asList", "Arrays")) => {
                 list.child_by_field_name("arguments")?
             }
             _ => return None,

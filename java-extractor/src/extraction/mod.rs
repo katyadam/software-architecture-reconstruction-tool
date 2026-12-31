@@ -107,9 +107,8 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 
     let raw_message_edges = message_edges::identify(&calls, &assignments, code, &tree, file_name);
     let raw_message_edges = spring_values::name_settings(raw_message_edges, &declared_types);
-    let (types, edges) = (&declared_types, &raw_message_edges);
-    passed_elements::pass(&tree, code, types, edges, &mut parsed_callables);
     declared_names::record(&tree, code, &mut calls);
+    passed_elements::pass(&tree, code, &declared_types, &calls, &mut parsed_callables);
 
     Ok(FileRecord {
         file_path: file_name.to_string(),

@@ -4,57 +4,50 @@
 use std::collections::HashMap;
 
 use models::{
-    MessageEdge, ParsedCallable,
+    ParsedCallStatement, ParsedCallable,
     ir::{
         ast::{Expr, Stmt},
-        project::Sited,
         syntax::DeclaredTypes,
     },
 };
-use statix::{strings::unquote, util::named_operands};
+use statix::util::named_operands;
 use tree_sitter::{Node, Tree};
 
-use super::declared_values::Declared;
+use super::{declared_values::Declared, url_starts::Requests};
 use crate::extraction::{
     endpoints::declaring_type::type_path,
     fields::{bound_name, descendants, field_text},
 };
 
-/// Methods that run their argument for each element.
-const EACH: &[&str] = &["flatMap", "forEach", "forEachOrdered", "map", "peek"];
-
 /// Longest list whose elements are read.
 const MAX_ELEMENTS: usize = 32;
 
-/// Longest chain of names that an element is read through.
+/// Longest chain of names that an element is read through, before or after the loop.
 const MAX_NAMES: usize = 2;
 
-/// Gives the variables of the loops and lambdas in `callables` a value from each element. All are of
-/// the file of `tree`, like `messages`.
+/// Gives the variables of the loops and lambdas in `callables` a value from each element, if they
+/// only start the urls of requests. `callables` and `calls`: all of the file of `tree`.
 pub(in crate::extraction) fn pass(
     tree: &Tree,
     code: &str,
     types: &DeclaredTypes,
-    messages: &[Sited<MessageEdge>],
+    calls: &[ParsedCallStatement],
     callables: &mut [ParsedCallable],
 ) {
     let declared = Declared::new(tree, code);
-    let nodes = descendants(tree.root_node());
-    if nodes.iter().any(|node| chooses_method(*node, code))
-        || messages.iter().any(|edge| is_open(&edge.item, &declared))
-    {
-        return;
-    }
-    let known = nodes.into_iter().filter_map(|node| {
-        let (run, texts) = run_for_each(node, &declared, types)?;
-        let name = declared.text(variable(run)?);
-        if descendants(run).iter().any(|n| repeats(*n, name, code)) {
-            return None;
-        }
-        let vals = texts.into_iter().map(Expr::Literal).collect();
-        let span = (run.start_byte() as u32, run.end_byte() as u32);
-        Some((span, (name, Expr::Joined { vals })))
-    });
+    let requests = Requests::new(code, calls);
+    let known = descendants(tree.root_node())
+        .into_iter()
+        .filter_map(|node| {
+            let (run, texts) = run_for_each(node, &declared, types)?;
+            let name = declared.text(variable(run)?);
+            if !requests.start_with(name, run, MAX_NAMES) {
+                return None;
+            }
+            let vals = texts.into_iter().map(Expr::Literal).collect();
+            let span = (run.start_byte() as u32, run.end_byte() as u32);
+            Some((span, (name, Expr::Joined { vals })))
+        });
     let known: HashMap<_, _> = known.collect();
     if !known.is_empty() {
         for ParsedCallable { ast, .. } in callables {
@@ -74,7 +67,7 @@ fn run_for_each<'t>(
     let code = declared.code;
     let (list, run) = match node.kind() {
         "enhanced_for_statement" => (node.child_by_field_name("value")?, node),
-        "method_invocation" if EACH.contains(&field_text(node, "name", code)) => {
+        "method_invocation" if field_text(node, "name", code) == "forEach" => {
             let arguments = named_operands(node.child_by_field_name("arguments")?);
             (node.child_by_field_name("object")?, *arguments.first()?)
         }
@@ -132,43 +125,6 @@ fn is_sure(value: Node, read: Node, code: &str, types: &DeclaredTypes) -> bool {
         types.assigned.contains(&path) || types.exposed.contains(&path)
     });
     is_seen && !is_set
-}
-
-/// Does the code choose an HTTP method at `node`? Which URL has which method would not be known, so
-/// the calls would get lost.
-// ponytail: not seen if a method in another file chooses it.
-fn chooses_method(node: Node, code: &str) -> bool {
-    let text = &code[node.byte_range()];
-    match node.kind() {
-        "type_identifier" => text == "HttpMethod",
-        "method_invocation" => field_text(node, "object", code).ends_with("HttpMethod"),
-        "ternary_expression" | "switch_expression" => text.contains("HttpMethod"),
-        _ => false,
-    }
-}
-
-/// Can both the exchange and the key of `edge` have several values? Which belong together would not
-/// be known, so the exchange would get lost.
-fn is_open(edge: &MessageEdge, declared: &Declared) -> bool {
-    let is_text = |value: &[Node]| matches!(value, [text] if text.kind() == "string_literal");
-    [&edge.exchange, &edge.routing_key].iter().all(|field| {
-        let field = field.as_deref().filter(|text| unquote(text).is_none());
-        field.is_some_and(|name| !declared.values(name).is_some_and(is_text))
-    })
-}
-
-/// Is `node` a text with the variable `name` twice? It would mix two elements.
-// ponytail: not seen if a part of the text is in another variable.
-fn repeats(node: Node, name: &str, code: &str) -> bool {
-    let is_text = match node.kind() {
-        "binary_expression" => field_text(node, "operator", code) == "+",
-        "method_invocation" => {
-            ["concat", "format", "formatted"].contains(&field_text(node, "name", code))
-        }
-        _ => false,
-    };
-    let is_name = |n: &Node| n.kind() == "identifier" && &code[n.byte_range()] == name;
-    is_text && descendants(node).into_iter().filter(is_name).count() > 1
 }
 
 /// The name of the variable of a loop, or of a lambda with one.

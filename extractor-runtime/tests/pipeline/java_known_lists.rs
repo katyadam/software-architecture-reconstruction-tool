@@ -19,30 +19,47 @@ fn found(members: &str, body: &str) -> Vec<String> {
 fn one_call_for_each_element() {
     for body in [
         "LIST.forEach(url -> rest.delete(url, id));",
-        "LIST.forEach((url) -> { log(url); rest.delete(url); });",
+        "LIST.forEach(url -> rest.exchange(url, HttpMethod.DELETE, null, X.class));",
+        "LIST.forEach(url -> rest.delete(URI.create(url)));",
+        r#"String[] all = {"http://a", "http://b"}; for (String u : all) rest.delete(u);"#,
+        r#"LIST.forEach((url) -> { log.info("to {}", url); rest.delete(url); });"#,
         "LIST.forEach((String url) -> rest.delete(url));",
-        "LIST.stream().map(url -> rest.getForObject(url, X.class)).toList();",
         "for (String url : LIST) { rest.delete(url); }",
         "for (String url : LIST) { String full = url; rest.delete(full); }",
         r#"for (String u : new String[] {"http://a", "http://b"}) rest.delete(u);"#,
         r#"Arrays.asList("http://a", "http://b").forEach(u -> rest.delete(u));"#,
-        r#"Stream.of("http://a", "http://b").forEach(u -> rest.delete(u));"#,
-        r#"String[] all = {"http://a", "http://b"}; Arrays.stream(all).forEach(u -> rest.delete(u));"#,
         r#"String b = "http://" + "b"; List.of("http://a", b).forEach(u -> rest.delete(u));"#,
     ] {
         assert_eq!(found(LIST, body), BOTH, "{body}");
     }
 }
 
+/// Several values there would mix, or hide what is known without them.
 #[test]
-fn a_method_that_gets_each_element() {
-    let members = format!("{LIST} void call(String url) {{ rest.delete(url); }}");
-    for body in [
-        "LIST.stream().map(url -> call(url)).toList();",
-        "LIST.forEach(url -> call(url));",
-        "for (String url : LIST) call(url);",
+fn a_url_elsewhere_than_at_the_start_of_a_request_stays_unknown() {
+    let members = |loops: &str| {
+        format!(
+            "{LIST} private void call(String url) {{ rest.delete(url); }} void run(String id) {{ {loops} }}"
+        )
+    };
+    for each in [
+        "call(url);",
+        "sender.send(url, id == null);",
+        r#"rest.delete("http://c/x/" + url);"#,
+        r#"rest.delete(String.format("http://c/x/%s", url));"#,
+        r#"rest.delete("http://c/x/{id}", url);"#,
+        r#"String key = "http://c/x/" + url; rest.delete(key);"#,
+        r#"String full = url; rest.delete("http://c/x/" + full);"#,
+        "rest.delete(new StringBuilder().append(url).append(url).toString());",
+        "var m = HttpMethod.PUT; if (id == null) { m = HttpMethod.POST; } rest.exchange(url, m, null, X.class);",
     ] {
-        assert_eq!(found(&members, body), BOTH, "{body}");
+        let of = |list: &str| {
+            found(
+                &members(&format!("for (String url : {list}) {{ {each} }}")),
+                "",
+            )
+        };
+        assert_eq!(of("LIST"), of("load()"), "{each}");
     }
 }
 
@@ -106,7 +123,7 @@ fn a_url_with_the_variable_twice_mixes_no_elements() {
         };
         assert_eq!(sent("LIST"), sent("load()"), "{url}");
     }
-    let apart = r#"LIST.forEach(u -> { log("to " + u); rest.delete(u + "/x"); });"#;
+    let apart = r#"LIST.forEach(u -> { log.info("to " + u); rest.delete(u + "/x"); });"#;
     assert_eq!(found(LIST, apart), ["http://a/x", "http://b/x"]);
 }
 
@@ -114,7 +131,7 @@ fn a_url_with_the_variable_twice_mixes_no_elements() {
 fn each_loop_has_its_own_elements() {
     let two = r#"for (String u : List.of("http://a")) { rest.delete(u); } for (String u : List.of("http://b")) { rest.delete(u + "/x"); }"#;
     assert_eq!(found("", two), ["http://a", "http://b/x"]);
-    let behind = r#"for (String url : LIST) { log(url); } rest.delete(this.url);"#;
+    let behind = r#"for (String url : LIST) { log.info(url); } rest.delete(this.url);"#;
     let members = format!(r#"{LIST} private final String url = "http://c";"#);
     assert_eq!(found(&members, behind), ["http://c"]);
 }
@@ -126,22 +143,19 @@ fn long_lists_and_nested_loops_stay_small() {
     assert_eq!(found("", &over(32)), ["http://a"]);
     assert_eq!(found("", &over(33)), ["{url}"]);
     let start = std::time::Instant::now();
-    let elements: Vec<_> = (0..32).map(|i| format!("\"http://{i}/\"")).collect();
-    let members = format!(
-        "private static final List<String> LIST = List.of({}); void call(String url) {{ rest.delete(url); }}",
-        elements.join(", ")
-    );
     let loops: String = (0..12)
         .map(|i| format!("for (String u{i} : LIST) "))
         .collect();
     let url: Vec<_> = (0..12).map(|i| format!("u{i}")).collect();
     let nested = format!("{loops} rest.delete({});", url.join(" + "));
-    let nested = found(&members, &nested).len();
-    // And `call`, which nothing calls here.
-    assert!(nested <= 256 + 1, "{nested}");
-    assert_eq!(
-        found(&members, &"LIST.forEach(u -> call(u));".repeat(50)).len(),
-        32
+    assert!(found(LIST, &nested).len() <= 256);
+    // Each variable gets the last one twice.
+    let copies: String = (0..40)
+        .map(|i| format!("String c{} = c{i} + c{i}; ", i + 1))
+        .collect();
+    found(
+        LIST,
+        &format!("for (String c0 : LIST) {{ {copies} rest.delete(c40); }}"),
     );
     assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
 }
@@ -186,5 +200,5 @@ fn a_key_from_a_loop_keeps_the_exchanges() {
         }
     }
     let one = sent(r#"String x = "a";"#, r#"List.of("http://k/1")"#);
-    assert_eq!(one, [r#"Some("a") Some("http://k/1")"#]);
+    assert_eq!(one, [r#"Some("a") Some("key")"#]);
 }
