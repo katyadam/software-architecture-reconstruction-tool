@@ -13,8 +13,11 @@ use crate::extraction::{
     },
 };
 
-/// Methods that only write their arguments to a log.
-const LOGS: &[&str] = &["debug", "error", "info", "println", "trace", "warn"];
+/// Objects that only write their arguments to a log.
+const LOGS: &[&str] = &["log", "logger", "system.err", "system.out"];
+
+/// Clients that send the url that they get. Not one of the project with a similar name.
+const CLIENTS: &[&str] = &["RestOperations", "RestTemplate", "WebClient"];
 
 pub(super) struct Requests<'t> {
     code: &'t str,
@@ -27,7 +30,9 @@ impl<'t> Requests<'t> {
         let clients = SpringIdentificationStrategy::with_project_types(ProjectTypes::new());
         let is_sent = |call: &&ParsedCallStatement| {
             let request = clients.identify_restcall(&call.metadata, "");
-            request.is_some_and(|request| request.http_method != HttpMethod::Unknown)
+            let client = call.metadata.invoked_on.as_deref();
+            client.is_some_and(|client| CLIENTS.contains(&client))
+                && request.is_some_and(|request| request.http_method != HttpMethod::Unknown)
         };
         let sent = calls.iter().filter(is_sent).map(|call| &call.call_span);
         let sent = sent.map(|span| (span.start_byte, span.end_byte)).collect();
@@ -45,7 +50,7 @@ impl<'t> Requests<'t> {
             n.kind() == "identifier" && &self.code[n.byte_range()] == name && !is_other
         };
         let mut uses = descendants(scope).into_iter().filter(is_use);
-        uses.all(|n| n.parent() == Some(scope) || self.is_start(n, names))
+        uses.all(|n| self.is_start(n, names))
     }
 
     /// Is the text around `part` one that `start_with` allows?
@@ -59,14 +64,15 @@ impl<'t> Requests<'t> {
                 }
                 "argument_list" => {
                     let call = parent.parent().unwrap_or(parent);
-                    if is_first && field_text(call, "object", self.code).ends_with("URI") {
+                    let object = field_text(call, "object", self.code);
+                    if is_first && matches!(object, "URI" | "java.net.URI") {
                         text = call;
                         continue;
                     }
                     let span = (call.start_byte() as u32, call.end_byte() as u32);
                     let is_url = named_operands(parent).first() == Some(&text);
                     let is_sent = is_first && is_url && self.sent.contains(&span);
-                    return is_sent || LOGS.contains(&field_text(call, "name", self.code));
+                    return is_sent || LOGS.contains(&&*object.to_lowercase());
                 }
                 "variable_declarator" if is_first && names > 0 => {
                     let block = parent.parent().and_then(|declaration| declaration.parent());

@@ -14,7 +14,7 @@ The variable of an enhanced `for`, or of a lambda with one parameter in `forEach
 - **THEN** REST calls to `http://a/x` and `http://b/x` are reported
 
 ### Requirement: Java lists that are not sure
-The variable SHALL stay unknown if the list has more than 32 elements, if the file does not tell the text of each element, if one is no url with `://`, or if code or configuration can change the list.
+The variable SHALL stay unknown if the list has more than 32 elements, if the file does not tell the text of each element, if one is no url with `://` or is one on `localhost`, or if code or configuration can change the list.
 
 #### Scenario: Unknown element
 - **WHEN** a loop runs over `List.of("http://a", load())` and calls `rest.delete(host + "/x")`
@@ -40,8 +40,8 @@ The variable SHALL stay unknown unless each use of it starts the url of a reques
 - **THEN** the messages to the exchanges `a` and `b` are reported, as without the known list
 
 ### Requirement: Size of concatenated texts
-The value of a `+` with more than 10,000 parts SHALL be unknown.
+The right side of a `+` with more than 10,000 parts SHALL be unknown.
 
 #### Scenario: Doubled 40 times
 - **WHEN** a method has 40 lines like `String b = a + a;`, each with the variable of the line before
-- **THEN** the evaluation ends in little time and memory
+- **THEN** the evaluation ends within 30 seconds

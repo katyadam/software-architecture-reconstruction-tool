@@ -34,8 +34,7 @@ impl<'t> Declared<'t> {
     fn all_values(&self) -> Values<'t> {
         let mut values = Values::new();
         for node in descendants(self.root) {
-            let target = assigned_target(node).or_else(|| bound_name(node));
-            let Some(target) = target.or_else(|| self.changed_list(node)) else {
+            let Some(target) = assigned_target(node).or_else(|| bound_name(node)) else {
                 continue;
             };
             let target = self.text(target).trim_start_matches("this.");
@@ -61,16 +60,6 @@ impl<'t> Declared<'t> {
             }
         }
         values
-    }
-
-    /// `list` of `list.set(0, x)`: only that changes a list with a fixed number of elements.
-    // ponytail: a method that gets the list can change it; that needs a look at what it does.
-    fn changed_list(&self, node: Node<'t>) -> Option<Node<'t>> {
-        let arguments = named_operands(node.child_by_field_name("arguments")?);
-        // Not `text.replaceAll("a", "b")`.
-        let change = (field_text(node, "name", self.code), arguments.len());
-        let is_change = matches!(change, ("set", 2) | ("replaceAll", 1));
-        node.child_by_field_name("object").filter(|_| is_change)
     }
 
     pub fn text(&self, node: Node) -> &'t str {

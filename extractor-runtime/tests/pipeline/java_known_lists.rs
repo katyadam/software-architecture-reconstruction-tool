@@ -206,3 +206,18 @@ fn a_key_from_a_loop_keeps_the_exchanges() {
     let one = sent(r#"String x = "a";"#, r#"List.of("http://k/1")"#);
     assert_eq!(one, [r#"Some("a") Some("key")"#]);
 }
+
+#[test]
+fn a_change_of_another_object_keeps_the_bindings() {
+    let bound = |other: &str| {
+        let code = format!(
+            r#"package p; import com.rabbitmq.client.Channel; class A {{ static final String[] KEYS = {{"a", "b"}};
+            void go(Channel ch) {{ for (String k : KEYS) ch.queueBind("q", "x", k); }} }} class B {{ Cache KEYS; void put() {{ {other} }} }}"#
+        );
+        let edges = evaluated(&[("svc/A.java", &code)]).message_edges;
+        let mut keys: Vec<_> = edges.into_iter().filter_map(|e| e.routing_key).collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(bound("KEYS.set(1, 2);"), bound("KEYS.get(1);"));
+}

@@ -17,13 +17,12 @@ pub(super) fn joined(a: &Expr, b: &Expr) -> Expr {
     }
 }
 
-/// `left + right`; unknown if it is too large: each `b = a + a` doubles it.
+/// `left + right`, its end unknown if it is too large: each `b = a + a` doubles it.
 pub(super) fn concat(left: Expr, right: Expr) -> Expr {
     let mut nodes = MAX_JOINED_NODES;
-    match fits(&left, &mut nodes) && fits(&right, &mut nodes) {
-        true => Expr::Concat(Box::new(left), Box::new(right)),
-        false => Expr::Empty,
-    }
+    let is_small = fits(&left, &mut nodes) && fits(&right, &mut nodes);
+    let right = if is_small { right } else { Expr::Empty };
+    Expr::Concat(Box::new(left), Box::new(right))
 }
 
 /// Takes the nodes of `expr` from `left`; false once none are left.
