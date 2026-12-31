@@ -17,9 +17,14 @@ pub mod extractor;
 pub mod message_edges;
 pub mod queries;
 
+/// Skip test, spec, and e2e files.
 pub fn should_extract_file(path: &Path) -> bool {
     let p = path.to_string_lossy();
-    !p.contains("/test/") && !p.contains("\\test\\")
+    if p.contains("/test/") || p.contains("\\test\\") || p.contains("/e2e/") || p.contains("\\e2e\\") {
+        return false;
+    }
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    !stem.ends_with(".spec") && !stem.ends_with(".test")
 }
 
 pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, ExtractionError> {
