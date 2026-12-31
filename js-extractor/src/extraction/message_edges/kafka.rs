@@ -193,6 +193,10 @@ impl KafkaEdgesExtractor {
     }
 
     // ── Lazy query accessors ───────────────────────────────────────────────
+    // JS and TS grammars embed different node-type IDs at compile time; a query
+    // compiled for JS returns no matches on a TS-parsed tree and vice versa.
+    // The decorator query is TS-only (decorators are a TS feature). The other
+    // three patterns exist in both JS and TS files so each has a _ts variant.
 
     fn decorator_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
