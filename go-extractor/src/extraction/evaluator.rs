@@ -4,7 +4,7 @@ use models::{
     ParsedCallable,
     ir::ast::{Expr, Stmt},
 };
-use statix::strings::joined_or_hole;
+use statix::strings::joined_text;
 
 use super::shared::{apply_sprintf, evaluate_expression_text};
 
@@ -194,11 +194,10 @@ fn evaluate_expr(
     match expression {
         Expr::Literal(value) => Some(value.clone()),
         Expr::Var(name) => Some(resolve_text(name, callables, env, visiting)),
-        Expr::Concat(left, right) => {
-            let left = evaluate_expr(left, callables, env, visiting)?;
-            let right = evaluate_expr(right, callables, env, visiting)?;
-            Some(joined_or_hole([left, right]))
-        }
+        Expr::Concat(left, right) => Some(joined_text(
+            &evaluate_expr(left, callables, env, visiting)?,
+            &evaluate_expr(right, callables, env, visiting)?,
+        )),
         Expr::StructLiteral { .. } => None,
         Expr::Attr { object, field } => {
             let key = format!("{}.{}", expression_name(object)?, field);

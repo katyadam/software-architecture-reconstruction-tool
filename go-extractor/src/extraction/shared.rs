@@ -6,7 +6,7 @@ use std::{
 
 use models::{Assignment, AssignmentKey, Callable, HttpMethod, Scope};
 use statix::{
-    strings::{joined_or_hole, normalize_whitespace, strip_quotes},
+    strings::{joined_text, normalize_whitespace, strip_quotes},
     util::node_text_without_comments,
 };
 use tree_sitter::Node;
@@ -70,8 +70,8 @@ pub(super) fn evaluate_expression_node(
         "binary_expression" => {
             let children = operands(node);
             if children.len() == 2 && is_addition(node, code) {
-                let sides = children.into_iter();
-                return joined_or_hole(sides.map(|s| evaluate_expression_node(s, code, scope)));
+                let side = |at: usize| evaluate_expression_node(children[at], code, scope);
+                return joined_text(&side(0), &side(1));
             }
             source_text()
         }
@@ -337,8 +337,10 @@ fn evaluate_expression_text_inner(
             evaluate_expression_text_inner(value, scope, seen)
         }
     } else if let Some(parts) = split_top_level_plus(trimmed) {
-        let parts = parts.iter();
-        joined_or_hole(parts.map(|part| evaluate_expression_text_inner(part, scope, seen)))
+        parts
+            .into_iter()
+            .map(|part| evaluate_expression_text_inner(&part, scope, seen))
+            .fold(String::new(), |text, part| joined_text(&text, &part))
     } else if (trimmed.starts_with('"') && trimmed.ends_with('"'))
         || (trimmed.starts_with('`') && trimmed.ends_with('`'))
     {
@@ -474,12 +476,12 @@ pub(super) fn apply_sprintf(format: &str, args: &[String]) -> String {
 
         if matches!(verb, Some('s' | 'd' | 'v' | 'q')) {
             let value = args.get(arg_index).cloned().unwrap_or_default();
-            result.push_str(&strip_quotes(value.trim()));
+            result = joined_text(&result, &strip_quotes(value.trim()));
             arg_index += 1;
         }
     }
 
-    joined_or_hole([result])
+    result
 }
 
 pub(super) fn parse_index_expression(expr: &str) -> Option<(&str, &str)> {

@@ -14,8 +14,8 @@ pub type Properties = BTreeMap<String, String>;
 pub const OPEN: &str = "${";
 /// Bounds nested and self-referencing placeholders.
 const MAX_DEPTH: usize = 8;
-/// Most texts with placeholders that are read for one: a value can name others many times.
-const MAX_TEXTS: usize = 1_000;
+/// Most bytes of values that are read for one text: a value can name others many times.
+const MAX_READ: usize = 100_000;
 
 /// Property scopes by module root; a file belongs to the deepest root above it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -106,8 +106,8 @@ struct Missing {
     any: bool,
     /// Leave them as `${key}` instead of the bare key.
     keep: bool,
-    /// Texts read so far.
-    texts: usize,
+    /// Bytes of values read so far, and one for each placeholder.
+    read: usize,
 }
 
 /// Sets `missing.any` when a placeholder has neither value nor default.
@@ -117,11 +117,10 @@ fn expand_at(
     depth: usize,
     missing: &mut Missing,
 ) -> String {
-    if depth > MAX_DEPTH || missing.texts >= MAX_TEXTS || !raw.contains(OPEN) {
+    if depth > MAX_DEPTH || !raw.contains(OPEN) {
         missing.any |= raw.contains(OPEN);
         return raw.to_string();
     }
-    missing.texts += 1;
     let mut out = String::new();
     let mut rest = raw;
     while let Some(start) = rest.find(OPEN) {
@@ -165,10 +164,16 @@ fn lookup(
         ..*missing
     };
     let key = expand_at(key, properties, depth + 1, &mut unknown_key);
-    missing.texts = unknown_key.texts;
+    let value = properties.and_then(|p| p.get(key.trim()));
+    missing.read = unknown_key.read + value.map_or(0, String::len) + 1;
+    if missing.read > MAX_READ {
+        missing.any = true;
+        // Without its default, which can be that of a secret.
+        return format!("{OPEN}{}}}", key.trim());
+    }
     let is_secret = names_secret(&key);
     let default = default.filter(|_| !is_secret);
-    match properties.and_then(|p| p.get(key.trim())) {
+    match value {
         Some(value) if !is_secret => {
             missing.any |= unknown_key.any;
             expand_at(value, properties, depth + 1, missing)
@@ -306,20 +311,20 @@ mod tests {
 
     #[test]
     fn values_that_multiply_are_bounded() {
-        let mut p = props(&[("ok", "x"), ("k0", "a")]);
+        let mut p = props(&[("ok", "x"), ("k0", "a"), ("which", "db.password")]);
+        p.insert("big0".to_string(), "b".repeat(9_000));
         for i in 0..9 {
             p.insert(format!("k{}", i + 1), format!("${{k{i}}}").repeat(9));
             p.insert(format!("n{}", i + 1), format!("${{${{n{i}}}}}").repeat(9));
+            p.insert(format!("big{}", i + 1), format!("${{big{i}}}").repeat(99));
         }
-        for last in ["${k9}", "${n9}", "${none:${k9}}"] {
-            let len = expand(last, Some(&p)).len();
-            assert!(len < 1_000_000, "{last}: {len}");
-            assert!(expand_known(last, Some(&p)).contains(OPEN));
+        for last in ["${k9}", "${n9}", "${big2}", "${none:${k9}}"] {
+            let text = expand_known(&format!("{last}${{${{which}}:S3CRET}}"), Some(&p));
+            assert!(text.len() < 1_000_000, "{last}: {}", text.len());
+            assert!(text.contains(OPEN) && !text.contains("S3CRET"), "{last}");
         }
-        assert_eq!(
-            expand_known("${ok}/${k2}", Some(&p)),
-            format!("x/{}", "a".repeat(81))
-        );
+        let known = format!("x/{}", "a".repeat(81));
+        assert_eq!(expand_known("${ok}/${k2}", Some(&p)), known);
     }
 
     #[test]

@@ -7,9 +7,9 @@ use crate::{
     env_lookup::ENV_LOOKUP,
     expr::flatten_attr_to_dot_key,
     helper_text::{is_text, text_or},
+    strings::joined_text,
     symbolic::{
         SymbolicEvaluator, VarType, each_concat, is_name, is_none, is_own_field, leaves, one_of,
-        text,
     },
     visitor::Visitor,
 };
@@ -156,7 +156,7 @@ fn concat(parts: Vec<Expr>) -> Expr {
     let joined = parts
         .into_iter()
         .reduce(|left, right| match (&left, &right) {
-            (Expr::Literal(l), Expr::Literal(r)) => text(l, r),
+            (Expr::Literal(l), Expr::Literal(r)) => Expr::Literal(joined_text(l, r)),
             _ => each_concat(&left, &right).unwrap_or_default(),
         });
     joined.unwrap_or_default()

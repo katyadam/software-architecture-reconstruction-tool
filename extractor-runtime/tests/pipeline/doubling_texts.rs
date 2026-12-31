@@ -1,4 +1,4 @@
-//! Texts that double with each line are unknown, and the normal URL beside them stays known.
+//! Texts that double with each line stay short, and the normal URL beside them is known.
 
 use crate::pipeline::call_site_values::targets;
 

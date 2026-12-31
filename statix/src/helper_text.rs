@@ -4,7 +4,8 @@ use models::ir::ast::Expr;
 
 use crate::{
     error::EvalError,
-    symbolic::{SymbolicEvaluator, each_concat, has_text, is_none, leaves, plus, text},
+    strings::joined_text,
+    symbolic::{SymbolicEvaluator, each_concat, has_text, is_none, leaves, plus},
     visitor::Visitor,
 };
 
@@ -52,7 +53,7 @@ fn join(name: &str, parts: &[(Option<Expr>, Expr)]) -> Option<Expr> {
         .map(|(value, hole)| text_or(value.as_ref(), hole))
         .try_fold(Expr::Literal(String::new()), |left, right| {
             match (&left, &right) {
-                (Expr::Literal(l), Expr::Literal(r)) => Some(text(l, r)),
+                (Expr::Literal(l), Expr::Literal(r)) => Some(Expr::Literal(joined_text(l, r))),
                 _ => each_concat(&left, &right),
             }
         })?;

@@ -204,17 +204,15 @@ pub fn concat_text(expr: &str, value_of: &mut dyn FnMut(&str) -> Option<String>)
 /// Most bytes of a text made of others. No URL, topic or address comes near it, but each
 /// `b = a + a` doubles a text.
 const MAX_JOINED_TEXT: usize = 10_000;
+/// Stands for the end of a text that is too long.
+const UNKNOWN_END: &str = "{unknown()}";
 
-/// `left` and `right` as one text; `None`, so unknown, if it is too long to name anything.
-pub fn joined_text(left: &str, right: &str) -> Option<String> {
-    (left.len() + right.len() <= MAX_JOINED_TEXT).then(|| format!("{left}{right}"))
-}
-
-/// `parts` as one text, a hole if it is too long. The parts behind that are not read.
-pub fn joined_or_hole(parts: impl IntoIterator<Item = String>) -> String {
-    let mut parts = parts.into_iter();
-    let joined = parts.try_fold(String::new(), |text, part| joined_text(&text, &part));
-    joined.unwrap_or_else(|| "{unknown()}".to_string())
+/// `left` and `right` as one text; its end is a hole if it is too long to name anything.
+pub fn joined_text(left: &str, right: &str) -> String {
+    if left.len() + right.len() <= MAX_JOINED_TEXT {
+        return format!("{left}{right}");
+    }
+    format!("{}{UNKNOWN_END}", left.trim_end_matches(UNKNOWN_END))
 }
 
 /// Operands of a `+` concatenation, trimmed; a `+` in quotes or parentheses does not split.
@@ -272,6 +270,16 @@ mod tests {
         assert_eq!(join_url("http://a", ""), "http://a");
         assert_eq!(join_url("http://a", "/"), "http://a/");
         assert_eq!(join_url("", "http://a"), "http://a");
+    }
+
+    #[test]
+    fn long_texts_keep_their_start() {
+        let (half, long) = ("b".repeat(5_000), "a".repeat(10_001));
+        assert_eq!(joined_text(&half, &half), "b".repeat(10_000));
+        let open = joined_text("http://beta/?q=", &long);
+        assert_eq!(open, "http://beta/?q={unknown()}");
+        assert_eq!(joined_text(&open, &long), open);
+        assert_eq!(joined_text(&open, "/x"), format!("{open}/x"));
     }
 
     #[test]

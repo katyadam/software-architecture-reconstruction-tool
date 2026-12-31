@@ -2,9 +2,7 @@
 
 use models::ir::ast::Expr;
 
-use super::{
-    SymbolicEvaluator, VarType, is_none, leaves, one_of, plus, text as joined_text, values::joined,
-};
+use super::{SymbolicEvaluator, VarType, is_none, leaves, one_of, plus, values::joined};
 use crate::{env_lookup::has_name_hole, error::EvalError, visitor::Visitor};
 
 impl<'a> SymbolicEvaluator<'a> {
@@ -29,7 +27,7 @@ impl<'a> SymbolicEvaluator<'a> {
             }
             _ => None,
         };
-        joined_text(&self.ctx.matcher.fill_holes(text, &value_of), "")
+        Expr::Literal(self.ctx.matcher.fill_holes(text, &value_of))
     }
 }
 

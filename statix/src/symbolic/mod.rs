@@ -21,7 +21,7 @@ use crate::{call_site::Ends, callables::CallableLookup, matcher::CallableMatcher
 pub use branches::has_effect;
 pub use calls::is_own_field;
 use names::Names;
-pub(crate) use values::{each_concat, one_of, plus, text};
+pub(crate) use values::{each_concat, one_of, plus};
 pub use values::{has_text, is_none, leaves};
 pub(crate) use visitor::is_name;
 

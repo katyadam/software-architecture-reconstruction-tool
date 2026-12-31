@@ -4,13 +4,14 @@ use models::ir::ast::Expr;
 
 use crate::strings::joined_text;
 
-/// Most nodes and bytes of text a joined value or a `+` can have: each branch that extends a
-/// variable doubles its value.
-const MAX_JOINED_NODES: usize = 10_000;
+/// Most bytes a joined value or a `+` can have: each branch that extends a variable doubles its value.
+const MAX_VALUE_SIZE: usize = 1_000_000;
+/// Counted for each node, beside its text.
+const NODE_SIZE: usize = 100;
 
 /// Both values; only `b`, the one without the branch, if they are too large.
 pub(super) fn joined(a: &Expr, b: &Expr) -> Expr {
-    let mut left = MAX_JOINED_NODES;
+    let mut left = MAX_VALUE_SIZE;
     if fits(a, &mut left) && fits(b, &mut left) {
         Expr::Joined {
             vals: vec![a.clone(), b.clone()],
@@ -22,8 +23,8 @@ pub(super) fn joined(a: &Expr, b: &Expr) -> Expr {
 
 /// `left + right`, its end unknown if it is too large: each `b = a + a` doubles it.
 pub(super) fn concat(left: Expr, right: Expr) -> Expr {
-    let mut nodes = MAX_JOINED_NODES;
-    let is_small = fits(&left, &mut nodes) && fits(&right, &mut nodes);
+    let mut size = MAX_VALUE_SIZE;
+    let is_small = fits(&left, &mut size) && fits(&right, &mut size);
     let right = if is_small { right } else { Expr::Empty };
     Expr::Concat(Box::new(left), Box::new(right))
 }
@@ -31,28 +32,22 @@ pub(super) fn concat(left: Expr, right: Expr) -> Expr {
 /// `left + right`, as one text if both are known.
 pub(crate) fn plus(left: Expr, right: Expr) -> Expr {
     match (&left, &right) {
-        (Expr::Literal(l), Expr::Literal(r)) => text(l, r),
+        (Expr::Literal(l), Expr::Literal(r)) => Expr::Literal(joined_text(l, r)),
         _ => concat(left, right),
     }
 }
 
-/// The texts `left` and `right` as one, unknown if it is too long.
-pub(crate) fn text(left: &str, right: &str) -> Expr {
-    joined_text(left, right).map_or(Expr::Empty, Expr::Literal)
-}
-
-/// Takes the nodes and texts of `expr` from `left`; false once none are left.
+/// Takes the size of `expr` from `left`; false if it is larger.
 fn fits(expr: &Expr, left: &mut usize) -> bool {
-    if *left == 0 {
+    let text = match expr {
+        Expr::Literal(text) => text.len(),
+        _ => 0,
+    };
+    let Some(rest) = left.checked_sub(NODE_SIZE + text) else {
         return false;
-    }
-    *left -= 1;
+    };
+    *left = rest;
     match expr {
-        Expr::Literal(text) => {
-            let rest = left.checked_sub(text.len());
-            *left = rest.unwrap_or(0);
-            rest.is_some()
-        }
         Expr::Concat(a, b) => fits(a, left) && fits(b, left),
         Expr::Joined { vals } => vals.iter().all(|value| fits(value, left)),
         _ => true,
