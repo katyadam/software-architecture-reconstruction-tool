@@ -19,6 +19,9 @@ const STUB_SUFFIXES: &[&str] = &["BlockingV2Stub", "BlockingStub", "FutureStub",
 /// `MutinyOrdersGrpc.MutinyOrdersStub`, `MutinyOrdersGrpc.OrdersImplBase`.
 pub(super) const MUTINY: &str = "Mutiny";
 const MUTINY_STUB: &str = "MutinyStub";
+/// In the `@Generated` of the stubs, clients and server adapters that Quarkus writes: they stand
+/// in each service that has the `.proto` file.
+const GENERATED: &str = "Mutiny Grpc generator";
 const CONSTRUCTOR_PREFIX: &str = "new";
 /// grpc-java `AbstractStub` methods returning a configured stub.
 const STUB_OPTIONS: &[&str] = &[
@@ -159,14 +162,16 @@ pub fn identify_message_edges(
     (code, tree): (&str, &Tree),
     file_path: &str,
 ) -> Vec<MessageEdge> {
+    if code.contains(GENERATED) {
+        return vec![];
+    }
     let rules = JavaGrpcRules::new(code, tree);
     let mut edges = grpc_interfaces::servers(tree, code, file_path);
     if rules.grpc_classes.is_empty() && rules.injected.is_empty() {
         return grpc_stubs::finish(edges);
     }
-    for calls in [calls, &referenced_calls(calls)] {
-        edges.extend(grpc_stubs::edges(&rules, calls, assignments, file_path));
-    }
+    let calls = [calls, &referenced_calls(calls)].concat();
+    edges.extend(grpc_stubs::edges(&rules, &calls, assignments, file_path));
     edges.extend(server_edges(&rules, code, file_path));
     grpc_stubs::finish(edges)
 }

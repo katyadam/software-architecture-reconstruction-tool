@@ -323,6 +323,20 @@ fn quarkus_server_by_the_service_interface() {
     let server = "@GrpcService class A implements Closeable, /* the */ Orders {}";
     assert_eq!(quarkus("com.shop.*", server), SERVER);
     assert_eq!(quarkus("com.model.Orders", server), "");
+    let own = format!("{server}\ninterface Orders {{}}");
+    assert_eq!(quarkus("com.shop.*", &own), "");
     let bean = "@Service class A implements Orders {}";
     assert_eq!(quarkus("com.shop.*", bean), "");
+}
+
+#[test]
+fn two_definitions_with_one_java_name_leave_the_simple_name() {
+    let v2 = PROTO.replace("package shop;", "package shop.v2;");
+    let code = "import com.shop.*;\n@GrpcService class A implements Orders {}";
+    let files = [
+        ("p/orders.proto", PROTO),
+        ("q/orders.proto", v2.as_str()),
+        ("a/A.java", code),
+    ];
+    assert_eq!(edges(&files), ["a/A.java < Orders"]);
 }

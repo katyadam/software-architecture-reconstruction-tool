@@ -18,6 +18,17 @@ A Java field or parameter with `@GrpcClient` whose type is the interface of a se
 - **WHEN** a field `Stock stock` has no `@GrpcClient`, or a class with `@GrpcService` implements `org.model.Stock`
 - **THEN** there is no edge
 
+#### Scenario: Interface of the own package
+- **WHEN** a server has `import org.shop.stock.*` and its own package declares an interface `Stock` that it implements
+- **THEN** it is no server of the service `Stock`
+
+### Requirement: Generated Quarkus files give no edges
+A Java file that the gRPC generator of Quarkus wrote SHALL give no gRPC edges.
+
+#### Scenario: Adapter in the build folder of a client
+- **WHEN** a service that only calls `Stock` holds the generated `StockBean`
+- **THEN** it is no server of `Stock`
+
 ### Requirement: Comments in Java chains
 A Java call SHALL be read as if its receiver had no comments.
 

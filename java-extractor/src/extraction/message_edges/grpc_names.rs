@@ -20,7 +20,9 @@ pub(crate) fn resolve(files: &mut [TypedFileRecord]) {
         .iter()
         .map(|file| {
             let edges = file.raw_message_edges.iter();
-            edges.map(|edge| destination(edge, file, &known)).collect()
+            edges
+                .map(|edge| destination(edge, file, files, &known))
+                .collect()
         })
         .collect();
     for (file, names) in files.iter_mut().zip(names) {
@@ -39,15 +41,25 @@ pub(crate) fn resolve(files: &mut [TypedFileRecord]) {
 }
 
 /// `None` for an interface that is not generated for a service.
-fn destination(edge: &MessageEdge, file: &TypedFileRecord, known: &[Definition]) -> Option<String> {
+fn destination(
+    edge: &MessageEdge,
+    file: &TypedFileRecord,
+    files: &[TypedFileRecord],
+    known: &[Definition],
+) -> Option<String> {
     if file.language != Language::Java || edge.protocol != CommunicationProtocol::Grpc {
         return Some(edge.destination.clone());
     }
     let written = service_of(&edge.destination);
+    let method = &edge.destination[written.len()..];
     let interface = written.strip_prefix(INTERFACE);
     let class = interface.unwrap_or(written);
     let service = simple_name(class);
-    let classes = generated_classes(class, interface.map_or(GRPC, |_| ""), file);
+    let mut classes = generated_classes(class, interface.map_or(GRPC, |_| ""), file);
+    if interface.is_some() && is_in_own_package(service, file, files) {
+        // Hides those of wildcard imports.
+        classes.truncate(1);
+    }
     let of_class = known.iter().copied().filter(|(_, definition)| {
         let proto_package = definition.full_name.rsplit_once('.').map_or("", |(p, _)| p);
         let options = &definition.language_packages;
@@ -59,11 +71,27 @@ fn destination(edge: &MessageEdge, file: &TypedFileRecord, known: &[Definition])
     let proto_name = |service| full_name(service, &file.file_path, of_class.clone());
     let name = match (proto_name(service), service.strip_prefix(MUTINY)) {
         (Some(name), _) => name,
-        _ if interface.is_some() => return None,
+        _ if interface.is_some() => {
+            // Of two with one Java name, the simple name is left.
+            let mut defined = of_class.map(|(_, d)| simple_name(&d.full_name));
+            return defined
+                .any(|name| name == service)
+                .then(|| format!("{service}{method}"));
+        }
         (None, Some(service)) if !service.is_empty() => proto_name(service).unwrap_or(service),
         _ => service,
     };
-    Some(format!("{name}{}", &edge.destination[written.len()..]))
+    Some(format!("{name}{method}"))
+}
+
+/// Does the project declare the type `name` in the package of `file`?
+fn is_in_own_package(name: &str, file: &TypedFileRecord, files: &[TypedFileRecord]) -> bool {
+    let package = &file.declared_types.package;
+    files.iter().any(|f| {
+        f.language == Language::Java
+            && f.declared_types.package == *package
+            && f.declared_types.constants.contains_key(name)
+    })
 }
 
 /// The qualified names, without `suffix`, that the class of the service `written` can have.
