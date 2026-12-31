@@ -66,6 +66,7 @@ mod spring_client_bases;
 mod spring_client_beans;
 mod spring_cloud_stream;
 mod spring_data_rest;
+mod spring_uri_lambdas;
 mod topic_wrappers;
 mod type_inference;
 mod unknown_http_methods;
