@@ -209,10 +209,12 @@ const UNKNOWN_END: &str = "{unknown()}";
 
 /// `left` and `right` as one text; its end is a hole if it is too long to name anything.
 pub fn joined_text(left: &str, right: &str) -> String {
-    if left.len() + right.len() <= MAX_JOINED_TEXT {
-        return format!("{left}{right}");
+    let mut text = format!("{left}{right}");
+    if text.len() > MAX_JOINED_TEXT {
+        text.truncate(text.floor_char_boundary(MAX_JOINED_TEXT));
+        text.push_str(UNKNOWN_END);
     }
-    format!("{}{UNKNOWN_END}", left.trim_end_matches(UNKNOWN_END))
+    text
 }
 
 /// Operands of a `+` concatenation, trimmed; a `+` in quotes or parentheses does not split.
@@ -277,9 +279,18 @@ mod tests {
         let (half, long) = ("b".repeat(5_000), "a".repeat(10_001));
         assert_eq!(joined_text(&half, &half), "b".repeat(10_000));
         let open = joined_text("http://beta/?q=", &long);
-        assert_eq!(open, "http://beta/?q={unknown()}");
-        assert_eq!(joined_text(&open, &long), open);
-        assert_eq!(joined_text(&open, "/x"), format!("{open}/x"));
+        assert!(open.starts_with("http://beta/?q=aa") && open.ends_with("a{unknown()}"));
+        for (left, right) in [("", &*open), (&open, ""), (&open, "/x"), (&open, &long)] {
+            assert_eq!(joined_text(left, right), open);
+        }
+        assert_eq!(
+            joined_text(&long[1..], "ä"),
+            format!("{}{{unknown()}}", &long[1..])
+        );
+        assert_eq!(
+            joined_text(&long[2..], "ä"),
+            format!("{}{{unknown()}}", &long[2..])
+        );
     }
 
     #[test]

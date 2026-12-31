@@ -49,6 +49,8 @@ pub(super) fn evaluate_call_text(
     };
     evaluate_call_text_inner(expression, callables, scope, &mut visiting)
         .or_else(|| evaluate_embedded_call(expression, callables, scope, &mut visiting))
+        // Else a variable could have kept an older value.
+        .filter(|_| visiting.calls_left > 0)
 }
 
 fn evaluate_embedded_call(
@@ -325,6 +327,31 @@ mod tests {
             globals: &scope,
         };
         assert_eq!(evaluate_call_text("wrap(v, 1)", package, &scope), None);
+    }
+
+    #[test]
+    fn too_many_calls_leave_the_text_unknown() {
+        let fans = |depth: usize| {
+            let next = |i| {
+                format!(
+                    "func h{}(t string) string {{ return h{i}(t) + h{i}(t) }}\n",
+                    i + 1
+                )
+            };
+            let helpers: String = (0..depth).map(next).collect();
+            let code = format!(
+                "package main\n\nimport \"net/http\"\n\nfunc h0(t string) string {{ return t }}\n{helpers}\
+                 func add(t string) string {{ return t + \"/x\" }}\n\
+                 func u() string {{ url := \"http://a\"; tag := h{depth}(url); url = add(url); return url }}\n\
+                 func f() {{ http.Get(u()) }}\n"
+            );
+            let record = crate::extraction::extract_syntactic(&code, "p/0.go");
+            let mut file = record.expect("Go source parses").into();
+            crate::extraction::identify(&mut file);
+            file.raw_restcalls[0].target_uri.clone()
+        };
+        assert_eq!(fans(3), "http://a/x");
+        assert_eq!(fans(20), "u()");
     }
 
     #[test]
