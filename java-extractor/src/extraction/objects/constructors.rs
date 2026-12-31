@@ -177,15 +177,15 @@ impl<'a> Finder<'a, '_> {
     /// Gives the fields that no code of the file sets the clients of the framework.
     fn inject_fields(&self, class: Class<'a>, made: &mut Made) {
         let assignments = &class.0.assignments;
-        let is_set = |name: &str| {
-            let mut keys = assignments.keys();
-            keys.any(|key| {
-                matches!(key.scope, Scope::Function(_)) && last_part(&key.variable_name) == name
-            })
-        };
+        let in_methods = assignments
+            .keys()
+            .filter(|key| matches!(key.scope, Scope::Function(_)));
+        let set: BTreeSet<_> = in_methods
+            .map(|key| last_part(&key.variable_name))
+            .collect();
         let own = Scope::Class(last_part(class.1).to_string());
         let fields = assignments.iter().filter(|(key, field)| {
-            key.scope == own && field.value.is_empty() && !is_set(&key.variable_name)
+            key.scope == own && field.value.is_empty() && !set.contains(key.variable_name.as_str())
         });
         let wanted = fields.map(|(key, f)| (key.variable_name.as_str(), f.variable_type.as_str()));
         let found = self.injected(class, class.1, wanted);

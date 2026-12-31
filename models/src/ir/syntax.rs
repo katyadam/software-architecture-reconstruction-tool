@@ -129,9 +129,9 @@ pub struct ClientBean {
     pub class: String,
     pub names: Vec<String>,
     pub is_primary: bool,
-    /// Hash of the method.
-    pub method: String,
-    /// Root directories of the other modules that can get it.
+    /// Hash of the method, unless it returns at several places.
+    pub method: Option<String>,
+    /// Root directories of the modules that can get it.
     pub users: BTreeSet<String>,
 }
 
