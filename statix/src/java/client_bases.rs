@@ -9,6 +9,7 @@ use super::parser::{parse_expr, with_expression};
 use crate::util::{named_operands, node_text};
 
 pub const CLIENTS: &[&str] = &["WebClient", "RestClient"];
+pub const TYPES: &[&str] = &["WebClient", "RestClient", "RestTemplateBuilder"];
 
 /// The base url that the call `node` gives a client or builder. `None` for all else, also for a
 /// request of a client.
@@ -27,7 +28,9 @@ fn base_of<'t>(node: Node<'t>, source: &str, is_client: impl Fn(Node) -> bool) -
         if matches!(name, "build" | "create") && !matches!(outer, "" | "mutate") {
             return None;
         }
-        if name == "baseUrl" && is_client(object) || name == "create" && is_made(current, source) {
+        if matches!(name, "baseUrl" | "rootUri") && is_client(object)
+            || name == "create" && is_made(current, source)
+        {
             let arguments = named_operands(current.child_by_field_name("arguments")?);
             return arguments.first().filter(|_| arguments.len() == 1).copied();
         }
@@ -76,6 +79,9 @@ fn start_of(node: Node) -> Node {
 /// Does the chain `node` start at `WebClient.create` or `WebClient.builder`?
 pub(super) fn is_made(node: Node, source: &str) -> bool {
     let start = start_of(node);
+    if let Some(class) = start.child_by_field_name("type") {
+        return simple_name(&source[class.byte_range()]) == "RestTemplateBuilder";
+    }
     let first = start.parent().map_or("", |call| part(call, "name", source));
     let class = simple_name(&source[start.byte_range()]);
     matches!(first, "builder" | "create") && CLIENTS.contains(&class)
@@ -91,7 +97,7 @@ fn is_client(node: Node, source: &str) -> bool {
         let before = source[..at].trim_end();
         let class = before.rsplit(|c| !is_name(c)).next().unwrap_or_default();
         let class = simple_name(class.strip_suffix(".Builder").unwrap_or(class));
-        is_whole && before.len() < at && CLIENTS.contains(&class)
+        is_whole && before.len() < at && TYPES.contains(&class)
     });
     is_declared || is_made(node, source)
 }

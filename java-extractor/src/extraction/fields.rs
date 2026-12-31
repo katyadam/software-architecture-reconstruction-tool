@@ -13,6 +13,7 @@ use crate::extraction::{
     },
     generated_constructors,
     initializers::{initializer_around, initializer_hash, is_initializer},
+    objects::client_beans,
     spring_values::{method_around, type_of_parameter},
 };
 
@@ -80,6 +81,7 @@ pub fn record_changes(root: Node, code: &str, types: &mut DeclaredTypes) {
         types.assigned.insert(path);
     }
     generated_constructors::record(&nodes, code, types);
+    client_beans::record(&nodes, code, types);
     let bound = bound_names(&nodes, code);
     for target in nodes.iter().filter_map(|n| assigned_target(*n)) {
         record_assignment(target, code, &declared, &bound, types);

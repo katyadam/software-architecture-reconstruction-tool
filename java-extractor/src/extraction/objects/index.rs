@@ -179,7 +179,7 @@ impl<'a> Objects<'a> {
 }
 
 /// Test code says nothing about the running system.
-fn counts(file: &TypedFileRecord, declaring: &TypedFileRecord) -> bool {
+pub(super) fn counts(file: &TypedFileRecord, declaring: &TypedFileRecord) -> bool {
     !is_test(file) || is_test(declaring)
 }
 
