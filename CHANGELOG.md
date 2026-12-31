@@ -26,6 +26,7 @@
 - Links to the login service when only a library asks it for keys, user data or a token: Spring Security and Spring OAuth settings, `mp.jwt.verify.publickey.location`, `PyJWKClient`; common variables of a compose file (`<<: *keys`) have values; `{application}` in the `search-locations` of a config server (#407)
 - Java: MicroProfile REST clients (`@RegisterRestClient`) send HTTP calls, with urls from `quarkus.rest-client.*`, `*/mp-rest/url`, the environment and `baseUri`; the interface is no endpoint of its own service (#411)
 - Java: calls of Spring's `RestClient`; the base url of a `WebClient` or `RestClient` (`create(url)`, `baseUrl(url)`) stands in front of the path of a request, for clients in fields, local variables, constructors and parameters
+- Java: the path of a `WebClient` or `RestClient` request from a lambda (`uri(b -> b.path("/a").build())`); `pathSegment` and `newInstance()` of `UriComponentsBuilder`
 - Java HTTP calls in loops and lambdas over a list of urls that the file tells (`LIST.forEach(url -> rest.delete(url))`); a text that doubles with each line no longer fills the memory (#412)
 - Python calls of a function that `asyncio.to_thread`, `run_in_executor`, `run_in_threadpool` or `functools.partial` gets (#412)
 - `agentic`: gateway routes to `localhost` or to a placeholder without a value find their service by port and path (#119)
