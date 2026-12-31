@@ -1,7 +1,7 @@
 use crate::callables::CallableLookup;
 use crate::{
-    matcher::find_closest_callable_impl, python::text_methods, symbolic::VarType,
-    text_calls::TextMethod,
+    matcher::find_closest_callable_impl, python::text_methods, strings::joined_text,
+    symbolic::VarType, text_calls::TextMethod,
 };
 
 #[derive(Clone, Default)]
@@ -37,7 +37,7 @@ impl crate::matcher::CallableMatcher for PythonCallableMatcher {
         for part in parts {
             let hole = part.split_once('}');
             match hole.and_then(|(name, rest)| Some((value_of(name.trim())?, rest))) {
-                Some((value, rest)) => filled += &(value + rest),
+                Some((value, rest)) => filled = joined_text(&filled, &value) + rest,
                 None => {
                     filled.push('{');
                     filled += part;

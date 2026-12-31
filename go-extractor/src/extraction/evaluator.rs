@@ -4,12 +4,15 @@ use models::{
     ParsedCallable,
     ir::ast::{Expr, Stmt},
 };
+use statix::strings::joined_text;
 
 use super::shared::{apply_sprintf, evaluate_expression_text};
 
 /// Upper bound on nested call-text expansions. Real URL helpers in Go
 /// services nest a few calls deep at most.
 const MAX_CALL_TEXT_DEPTH: usize = 16;
+/// Most calls that are followed for one text: helpers that call others twice double them.
+const MAX_CALLS: usize = 1_000;
 
 /// The functions and the package-level names that the code of a package sees.
 #[derive(Clone, Copy)]
@@ -30,6 +33,7 @@ struct Visiting<'a> {
     globals: &'a HashMap<String, String>,
     callables: HashSet<String>,
     expressions: HashSet<String>,
+    calls_left: usize,
 }
 
 pub(super) fn evaluate_call_text(
@@ -41,9 +45,12 @@ pub(super) fn evaluate_call_text(
         globals,
         callables: HashSet::new(),
         expressions: HashSet::new(),
+        calls_left: MAX_CALLS,
     };
     evaluate_call_text_inner(expression, callables, scope, &mut visiting)
         .or_else(|| evaluate_embedded_call(expression, callables, scope, &mut visiting))
+        // Else a variable could have kept an older value.
+        .filter(|_| visiting.calls_left > 0)
 }
 
 fn evaluate_embedded_call(
@@ -143,6 +150,7 @@ fn evaluate_callable(
         callable.metadata.name == name && callable.metadata.parameters.len() == args.len()
     });
     let callable = matches.next()?;
+    visiting.calls_left = visiting.calls_left.checked_sub(1)?;
     if matches.next().is_some() || !visiting.callables.insert(callable.metadata.hash.clone()) {
         return None;
     }
@@ -188,10 +196,10 @@ fn evaluate_expr(
     match expression {
         Expr::Literal(value) => Some(value.clone()),
         Expr::Var(name) => Some(resolve_text(name, callables, env, visiting)),
-        Expr::Concat(left, right) => Some(
-            evaluate_expr(left, callables, env, visiting)?
-                + &evaluate_expr(right, callables, env, visiting)?,
-        ),
+        Expr::Concat(left, right) => Some(joined_text(
+            &evaluate_expr(left, callables, env, visiting)?,
+            &evaluate_expr(right, callables, env, visiting)?,
+        )),
         Expr::StructLiteral { .. } => None,
         Expr::Attr { object, field } => {
             let key = format!("{}.{}", expression_name(object)?, field);
@@ -319,6 +327,31 @@ mod tests {
             globals: &scope,
         };
         assert_eq!(evaluate_call_text("wrap(v, 1)", package, &scope), None);
+    }
+
+    #[test]
+    fn too_many_calls_leave_the_text_unknown() {
+        let fans = |depth: usize| {
+            let next = |i| {
+                format!(
+                    "func h{}(t string) string {{ return h{i}(t) + h{i}(t) }}\n",
+                    i + 1
+                )
+            };
+            let helpers: String = (0..depth).map(next).collect();
+            let code = format!(
+                "package main\n\nimport \"net/http\"\n\nfunc h0(t string) string {{ return t }}\n{helpers}\
+                 func add(t string) string {{ return t + \"/x\" }}\n\
+                 func u() string {{ url := \"http://a\"; tag := h{depth}(url); url = add(url); return url }}\n\
+                 func f() {{ http.Get(u()) }}\n"
+            );
+            let record = crate::extraction::extract_syntactic(&code, "p/0.go");
+            let mut file = record.expect("Go source parses").into();
+            crate::extraction::identify(&mut file);
+            file.raw_restcalls[0].target_uri.clone()
+        };
+        assert_eq!(fans(3), "http://a/x");
+        assert_eq!(fans(20), "u()");
     }
 
     #[test]

@@ -5,6 +5,7 @@ mod callers_fact;
 mod class_hierarchy;
 mod cross_file_resolution;
 mod default_destinations;
+mod doubling_texts;
 mod empty_texts;
 mod entity_field_resolution;
 mod eventuate_tram;

@@ -4,7 +4,8 @@ use models::ir::ast::Expr;
 
 use crate::{
     error::EvalError,
-    symbolic::{SymbolicEvaluator, each_concat, has_text, is_none, leaves},
+    strings::joined_text,
+    symbolic::{SymbolicEvaluator, each_concat, has_text, is_none, leaves, plus},
     visitor::Visitor,
 };
 
@@ -39,11 +40,8 @@ impl SymbolicEvaluator<'_> {
         }
         let values: Result<Vec<_>, _> = values.into_iter().collect();
         let values = values?.into_iter().map(|(_, value)| self.text_part(value));
-        let whole = values.reduce(|left, right| match (left, right) {
-            (Expr::Literal(l), Expr::Literal(r)) => Expr::Literal(l + &r),
-            (left, right) => each_concat(&left, &right)
-                .unwrap_or_else(|| Expr::Concat(Box::new(left), Box::new(right))),
-        });
+        let whole = values
+            .reduce(|left, right| each_concat(&left, &right).unwrap_or_else(|| plus(left, right)));
         Ok(whole.unwrap_or_default())
     }
 }
@@ -55,7 +53,7 @@ fn join(name: &str, parts: &[(Option<Expr>, Expr)]) -> Option<Expr> {
         .map(|(value, hole)| text_or(value.as_ref(), hole))
         .try_fold(Expr::Literal(String::new()), |left, right| {
             match (&left, &right) {
-                (Expr::Literal(l), Expr::Literal(r)) => Some(Expr::Literal(format!("{l}{r}"))),
+                (Expr::Literal(l), Expr::Literal(r)) => Some(Expr::Literal(joined_text(l, r))),
                 _ => each_concat(&left, &right),
             }
         })?;

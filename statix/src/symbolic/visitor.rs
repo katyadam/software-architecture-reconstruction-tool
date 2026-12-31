@@ -12,6 +12,7 @@ use crate::{
     error::EvalError,
     expr::{concat_datatype, flatten_attr_to_dot_key},
     handlers::{caught, skips_errors},
+    strings::joined_text,
     text_calls::TEXT_CALL,
     visitor::Visitor,
 };
@@ -92,7 +93,7 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if concat_datatype == Some("String".to_string())
             && let (Expr::Literal(ls), Expr::Literal(rs)) = (&left, &right)
         {
-            return Ok((concat_datatype, Expr::Literal(format!("{}{}", ls, rs))));
+            return Ok((concat_datatype, Expr::Literal(joined_text(ls, rs))));
         }
 
         // ponytail: Python only, as its URL generator reads no value inside a `+`.

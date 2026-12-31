@@ -201,6 +201,22 @@ pub fn concat_text(expr: &str, value_of: &mut dyn FnMut(&str) -> Option<String>)
     (!adds).then(|| values.concat())
 }
 
+/// Most bytes of a text made of others. No URL, topic or address comes near it, but each
+/// `b = a + a` doubles a text.
+const MAX_JOINED_TEXT: usize = 10_000;
+/// Stands for the end of a text that is too long.
+const UNKNOWN_END: &str = "{unknown()}";
+
+/// `left` and `right` as one text; its end is a hole if it is too long to name anything.
+pub fn joined_text(left: &str, right: &str) -> String {
+    let mut text = format!("{left}{right}");
+    if text.len() > MAX_JOINED_TEXT {
+        text.truncate(text.floor_char_boundary(MAX_JOINED_TEXT));
+        text.push_str(UNKNOWN_END);
+    }
+    text
+}
+
 /// Operands of a `+` concatenation, trimmed; a `+` in quotes or parentheses does not split.
 pub fn split_concat(expr: &str) -> Vec<&str> {
     let (mut operands, mut quote, mut escaped) = (Vec::new(), None, false);
@@ -256,6 +272,25 @@ mod tests {
         assert_eq!(join_url("http://a", ""), "http://a");
         assert_eq!(join_url("http://a", "/"), "http://a/");
         assert_eq!(join_url("", "http://a"), "http://a");
+    }
+
+    #[test]
+    fn long_texts_keep_their_start() {
+        let (half, long) = ("b".repeat(5_000), "a".repeat(10_001));
+        assert_eq!(joined_text(&half, &half), "b".repeat(10_000));
+        let open = joined_text("http://beta/?q=", &long);
+        assert!(open.starts_with("http://beta/?q=aa") && open.ends_with("a{unknown()}"));
+        for (left, right) in [("", &*open), (&open, ""), (&open, "/x"), (&open, &long)] {
+            assert_eq!(joined_text(left, right), open);
+        }
+        assert_eq!(
+            joined_text(&long[1..], "ä"),
+            format!("{}{{unknown()}}", &long[1..])
+        );
+        assert_eq!(
+            joined_text(&long[2..], "ä"),
+            format!("{}{{unknown()}}", &long[2..])
+        );
     }
 
     #[test]
