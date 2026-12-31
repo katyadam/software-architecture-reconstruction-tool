@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Reactive stubs of Quarkus
-In Java, `Mutiny<S>Grpc` SHALL count as a generated class of the service `<S>`, for its stubs and for `Mutiny<S>Grpc.<S>ImplBase`, unless a definition shows a service with the name `Mutiny<S>`.
+In Java, `Mutiny<S>Grpc` SHALL count as a generated class of the service `<S>`, for its stubs and for `Mutiny<S>Grpc.<S>ImplBase`, if a definition of `<S>` fits and none of a service `Mutiny<S>`.
 
 #### Scenario: Reactive client
 - **WHEN** a class calls `find` on a field `MutinyStockGrpc.MutinyStockStub stock`
