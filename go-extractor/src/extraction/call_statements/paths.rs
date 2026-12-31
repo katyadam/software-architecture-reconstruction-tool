@@ -6,8 +6,6 @@ use statix::strings::unquote;
 
 /// Most paths of one place. The oldest go first, the latest has the values without branches.
 const MAX_PATHS: usize = 8;
-/// Most paths that a loop over a list makes; the elements of more are unknown.
-const MAX_ELEMENTS: usize = 32;
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Path {
@@ -102,27 +100,6 @@ impl Values {
         &mut self.now.all
     }
 
-    /// Goes on with one path for each of `values`, those of `name` in a path.
-    pub(super) fn split(&mut self, name: &str, values: impl Fn(&Path) -> Vec<String>) {
-        let mut all: Vec<Path> = Vec::new();
-        for path in std::mem::take(&mut self.now.all) {
-            if !all.contains(&path) {
-                all.push(path);
-            }
-        }
-        let values: Vec<_> = all.iter().map(values).collect();
-        let is_known = values.iter().map(Vec::len).sum::<usize>() <= MAX_ELEMENTS;
-        for (mut path, mut values) in all.into_iter().zip(values) {
-            if !is_known {
-                values = vec![name.to_string()];
-            }
-            self.now.all.extend(values.into_iter().map(|value| {
-                path.scope.insert(name.to_string(), value);
-                path.clone()
-            }));
-        }
-    }
-
     /// The values of `name` before the nearest loop around this place, none for one of its own.
     pub(super) fn before_loop(&self, name: &str) -> Vec<String> {
         let fork = self.forks.iter().rfind(|fork| fork.is_loop);
@@ -182,9 +159,8 @@ impl Values {
             return false;
         };
         // The values from before are the latest here: unknown ones of the run do not count.
-        let max = fork.before.all.len().max(MAX_PATHS);
         let first = fork.before.all.iter().cloned();
-        let all = merged(fork.next.iter().cloned().chain(first).collect(), max);
+        let all = merged(fork.next.iter().cloned().chain(first).collect());
         let is_changed = all != fork.before.all;
         if is_changed {
             self.now = Paths {
@@ -211,7 +187,7 @@ impl Values {
                 ..fork.before
             },
             false => Paths {
-                all: merged(all, fork.before.all.len().max(MAX_PATHS)),
+                all: merged(all),
                 is_dead: false,
             },
         };
@@ -247,7 +223,7 @@ fn outside(paths: &[Path], depth: usize) -> Vec<Path> {
 }
 
 /// `paths`, each once. Those that differ only in values that do not count are one path.
-fn merged(mut paths: Vec<Path>, max: usize) -> Vec<Path> {
+fn merged(mut paths: Vec<Path>) -> Vec<Path> {
     let different: BTreeSet<String> = {
         let of = |name: &String| paths.iter().map(|p| p.scope.get(name)).collect::<Vec<_>>();
         let names = paths.iter().flat_map(|path| path.scope.keys());
@@ -273,7 +249,7 @@ fn merged(mut paths: Vec<Path>, max: usize) -> Vec<Path> {
     }
     let mut found: Vec<Path> = Vec::new();
     for path in paths.into_iter().rev() {
-        if found.len() < max && !found.contains(&path) {
+        if found.len() < MAX_PATHS && !found.contains(&path) {
             found.push(path);
         }
     }

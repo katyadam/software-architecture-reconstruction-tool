@@ -9,7 +9,7 @@ use statix::strings::{hash_text, normalize_whitespace, strip_quotes};
 use tree_sitter::Node;
 
 use super::{
-    call_statements::{collect_call_statements, elements, operator, range_variable},
+    call_statements::{collect_call_statements, operator},
     initializers,
     package_constants::{OuterNames, hidden_names, own_texts, unknown_value},
     shared::{
@@ -555,14 +555,18 @@ pub(super) fn collect_local_assignments(
             let Some(iterable) = node.child_by_field_name("right") else {
                 return;
             };
-            let Some(variable) = range_variable(node) else {
+            let Some(binding) = node.child_by_field_name("left") else {
+                return;
+            };
+            let Some(variable) = binding
+                .named_children(&mut binding.walk())
+                .filter(|child| child.kind() == "identifier")
+                .last()
+            else {
                 return;
             };
             let name = node_text(variable, code).to_string();
-            let value = match elements(node, code, &name, &scope_values) {
-                Some(_) => name.clone(),
-                None => evaluate_expression_node(iterable, code, &scope_values),
-            };
+            let value = evaluate_expression_node(iterable, code, &scope_values);
             assignments.insert(
                 AssignmentKey {
                     scope: scope.clone(),

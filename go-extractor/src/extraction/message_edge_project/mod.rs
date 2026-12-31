@@ -22,7 +22,7 @@ mod method_values;
 mod resolution;
 mod struct_fields;
 mod topic_parameters;
-pub(super) mod values;
+mod values;
 mod wrapped_literals;
 
 use ambiguous_names::is_ambiguous;

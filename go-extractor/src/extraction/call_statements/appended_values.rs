@@ -25,7 +25,12 @@ pub(super) fn value_after(
     }
     let old = path.scope.get(name).map_or(name, String::as_str);
     let is_unset = old == name && path.scope.contains_key(&unset(name));
-    let old = if is_unset { "" } else { old };
+    let old = match old {
+        _ if is_unset => "",
+        // The variable of a loop has the source of the list.
+        _ if old.starts_with('[') => name,
+        _ => old,
+    };
     let text = match operator {
         _ if [old, &given].into_iter().any(is_number) => return Some(name.to_string()),
         "+=" => appended(old, &given),
@@ -161,6 +166,8 @@ mod tests {
     #[test]
     fn numbers_and_other_names_are_no_text() {
         assert_eq!(after("url := 8000; n := 1; url = url + n"), "url");
+        let list = "for _, u := range []string{\"/a\", \"/b\"} { u += \"/c\"; http.Get(u) }";
+        assert_eq!(targets(&[&format!("func f() {{ {list} }}")]), ["u/c"]);
         assert_eq!(
             after("url := id; if id == \"\" { url = idle.URL }"),
             "idle.URL"

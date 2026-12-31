@@ -3,7 +3,6 @@
 
 mod appended_values;
 mod branches;
-mod loop_elements;
 mod paths;
 
 use std::collections::{HashMap, HashSet};
@@ -24,7 +23,6 @@ use super::{
 pub(super) use appended_values::operator;
 use appended_values::{unset, value_after};
 use branches::{assigning, branches, is_loop, leave};
-pub(super) use loop_elements::{elements, range_variable};
 use paths::{Path, To, Values};
 
 /// The calls of `function`: a function, a method or a package variable with its value.
@@ -185,24 +183,7 @@ impl<'a> Calls<'a> {
                 }
             }
         }
-        self.change_elements(node);
         self.declare(node);
-    }
-
-    /// `urls[0] = url`: the elements of the list are not known any more.
-    fn change_elements(&mut self, node: Node) {
-        let left = node.child_by_field_name("left").map_or(vec![], operands);
-        for changed in left.iter().filter(|n| n.kind() == "index_expression") {
-            let list = changed.child_by_field_name("operand");
-            let name = list.map_or("", |list| node_text(list, self.code));
-            for path in self.values.paths_mut() {
-                if let Some(value) = path.scope.get_mut(name)
-                    && value.starts_with('[')
-                {
-                    *value = name.to_string();
-                }
-            }
-        }
     }
 
     /// Binds the names that `node` declares without a value to themselves, which hides others.
@@ -222,14 +203,18 @@ impl<'a> Calls<'a> {
     }
 
     fn range(&mut self, node: Node) {
-        if let (Some(list), Some(variable)) =
-            (node.child_by_field_name("right"), range_variable(node))
+        let part = |name| node.child_by_field_name(name);
+        if let (Some(iterable), Some(binding)) = (part("right"), part("left"))
+            && let Some(variable) = binding
+                .named_children(&mut binding.walk())
+                .filter(|child| child.kind() == "identifier")
+                .last()
         {
-            let (name, code) = (node_text(variable, self.code), self.code);
-            self.values.split(name, |path| {
-                let elements = elements(node, code, name, &path.scope);
-                elements.unwrap_or_else(|| vec![evaluate_expression_node(list, code, &path.scope)])
-            });
+            let name = node_text(variable, self.code);
+            for path in self.values.paths_mut() {
+                let value = evaluate_expression_node(iterable, self.code, &path.scope);
+                path.scope.insert(name.to_string(), value);
+            }
         }
     }
 
