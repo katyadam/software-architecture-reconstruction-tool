@@ -2,6 +2,7 @@
 
 use models::ir::ast::Expr;
 use statix::java::client_bases::{TYPES, client_base_text};
+use statix::java::uri_calls::ON_BASE;
 
 use super::uri_generator::{host_and_path, is_loopback};
 use crate::extraction::restcalls::identification::client_types::is_library_client;
@@ -25,10 +26,42 @@ pub(super) fn is_known(base: &str) -> bool {
 /// `path` on `base`, joined like Spring does. `path` alone if it is or can be a full url, or if
 /// `base` is not known.
 pub(super) fn join(base: &str, path: &str) -> String {
+    if let Some((authority, path)) = path.split_once(ON_BASE) {
+        return join_lambda(base, authority, path);
+    }
     let is_full = path.split('/').next().is_some_and(|s| s.ends_with(':'));
     if !is_known(base) || is_full || path.starts_with('{') {
         return path.to_string();
     }
+    append(base, path)
+}
+
+/// `path` from a lambda, which is no full url, on `base` with the host and port in `authority`.
+fn join_lambda(base: &str, authority: &str, path: &str) -> String {
+    let (scheme, rest) = base.split_once("://").unwrap_or(("http", ""));
+    let (old, base_path) = rest.split_once('/').unwrap_or((rest, ""));
+    let [new, old] = [authority, old].map(|a| a.split_once(':').unwrap_or((a, "")));
+    let either = |new, old| if new == "" { old } else { new };
+    let (host, port) = (either(new.0, old.0), either(new.1, old.1));
+    let (base_path, path) = match path.strip_prefix(ON_BASE) {
+        Some(path) => ("", path),
+        None => (base_path, path),
+    };
+    let rooted = format!("/{}", path.trim_start_matches('/'));
+    let port = if port.is_empty() {
+        String::new()
+    } else {
+        format!(":{port}")
+    };
+    let base = format!("{scheme}://{host}{port}/{base_path}");
+    match is_known(&base) {
+        true if path.starts_with('{') => append(&base, &rooted),
+        true => append(&base, path),
+        false => rooted,
+    }
+}
+
+fn append(base: &str, path: &str) -> String {
     // `http://shop` + `items` gets a slash, but `http://shop/api` + `items` is `/apiitems`.
     let is_host = host_and_path(base).1.is_empty() && !path.is_empty();
     match path.strip_prefix('/').or(is_host.then_some(path)) {
@@ -80,6 +113,15 @@ mod tests {
             ("http://localhost:81/api", "/a", "/a"),
             ("WebClient.create()", "/a", "/a"),
             (r#"{env.get("u", "http://b")}"#, "/a", "/a"),
+            ("http://b:80/api", "$|/a", "http://b:80/api/a"),
+            ("http://b/api", "$|{p}/a", "http://b/api/{p}/a"),
+            ("http://b:80/api", "$|$|/a", "http://b:80/a"),
+            ("http://b:80/api", "c$|/a", "http://c:80/api/a"),
+            ("http://b:80/api", ":81$|/a", "http://b:81/api/a"),
+            ("{base}", "c:81$|a", "http://c:81/a"),
+            ("http://b", "{h}$|/a", "/a"),
+            ("{base}", "$|{p}/a", "/{p}/a"),
+            ("{base}", "$|//a", "/a"),
         ] {
             assert_eq!(join(base, path), expected, "{base} {path}");
         }

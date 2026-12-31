@@ -128,6 +128,7 @@ fn addresses_and_builders_have_their_text() {
     for value in [
         r#"UriComponentsBuilder.fromHttpUrl("http://decoy/i").host("a").toUriString()"#,
         r#"URI.create("http://decoy/i").resolve("http://a/i")"#,
+        r#"UriComponentsBuilder.fromUriString("http://decoy/i?a=b").pathSegment("c").toUriString()"#,
     ] {
         let found = urls(&format!(
             "URI url = {value}; rest.getForObject(url, X.class);"

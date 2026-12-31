@@ -29,11 +29,6 @@ fn path_on_the_base_url() {
             r#"b -> b.pathSegment("items").path("all").build()"#,
             "/items/all",
         ),
-        (
-            r#"b -> b.path("/no").replacePath("/items").build()"#,
-            "/items",
-        ),
-        (r#"b -> b.port(81).path("/items").build()"#, "/items"),
         (r#"(b) -> { return b.path("/items").build(); }"#, "/items"),
         (
             r#"(final UriBuilder b) -> b.path("/items").build()"#,
@@ -55,15 +50,20 @@ fn host_of_the_lambda_wins() {
     for (url, expected) in [
         (
             r#"b -> b.scheme("http").host("shop").port(81).path("/items").build()"#,
-            "http://shop:81/items",
+            "http://shop:81/api/items",
         ),
         (
-            r#"b -> b.path("items").host("shop").build()"#,
-            "http://shop/items",
+            r#"b -> b.path("/items").host("shop").build()"#,
+            "http://shop/api/items",
+        ),
+        (r#"b -> b.host(id).pathSegment("items").build()"#, "/items"),
+        (
+            r#"b -> b.port(81).path("/items").build()"#,
+            "http://beta:81/api/items",
         ),
         (
-            r#"b -> b.host(id).pathSegment("items").build()"#,
-            "http://{id}/items",
+            r#"b -> b.path("/no").replacePath("/items").build()"#,
+            "http://beta/items",
         ),
     ] {
         assert_eq!(target(FIELDS, url), expected, "{url}");
