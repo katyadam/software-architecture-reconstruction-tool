@@ -12,10 +12,8 @@ use models::{
     },
     placeholders::{OPEN, Properties, PropertyScopes, expand_known, names_secret},
 };
-use statix::{
-    java::client_bases::client_base,
-    strings::{split_concat, unquote},
-};
+use statix::java::client_bases::client_base;
+use statix::strings::{split_concat, unquote};
 use tree_sitter::Node;
 
 use crate::extraction::{

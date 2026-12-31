@@ -9,7 +9,7 @@ use statix::{
     symbolic::AnalysisResult,
 };
 
-use super::base_urls::{join, split_base};
+use super::base_urls::{BASE, join};
 use crate::extraction::endpoints::annotations::is_string_literal;
 
 /// Every value one operand can have.
@@ -27,7 +27,6 @@ const MAX_TARGET_URIS: usize = 256;
 ///   result set, and an unknown operand inside it becomes a `{hole}`.
 /// - `String.format` is a concatenation of its text and arguments; a choice has both values.
 /// - Character literals, parentheses and casts have the value of what is in them.
-///
 /// - A base url stands in front of the path that it is for, see [`join`].
 ///
 /// The resolved parts are combined via Cartesian product, so a template with two
@@ -37,15 +36,14 @@ pub fn generate_target_uris(template: &str, analysis_result: &AnalysisResult) ->
         let parts = split_concat(template);
         combine(parts.iter().map(|part| resolve_part(part, analysis_result)))
     };
-    let (base, path) = split_base(template);
-    let mut uris = values(path);
-    if let Some(base) = base {
-        let mut seen = HashSet::new();
-        let bases = values(base).into_iter();
-        let joined = bases.flat_map(|b| uris.iter().map(move |p| join(&b, p)).collect::<Vec<_>>());
-        let joined = joined.filter(|uri| seen.insert(uri.clone()));
-        uris = joined.take(MAX_TARGET_URIS).collect();
-    }
+    let (base, path) = template.split_once(BASE).unwrap_or(("\"\"", template));
+    let (bases, paths) = (values(base), values(path));
+    let joined = bases
+        .iter()
+        .flat_map(|b| paths.iter().map(move |p| join(b, p)));
+    let mut seen = HashSet::new();
+    let known = joined.filter(|uri| seen.insert(uri.clone()));
+    let mut uris = known.take(MAX_TARGET_URIS).collect();
     drop_unknown_hosts(&mut uris);
     uris
 }

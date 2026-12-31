@@ -6,7 +6,7 @@ use statix::java::client_bases::{CLIENTS, client_base_text};
 use super::uri_generator::{host_and_path, is_loopback};
 
 /// Stands between the two in a URL template. No operand is just this.
-const BASE: &str = " + $ + ";
+pub(super) const BASE: &str = " + $ + ";
 
 /// The template of a request with `path` on `client`, as written.
 pub fn with_base(client: &str, path: &str) -> String {
@@ -14,12 +14,6 @@ pub fn with_base(client: &str, path: &str) -> String {
         Some(base) => format!("{base}{BASE}{path}"),
         None => path.to_string(),
     }
-}
-
-/// The templates of the base url, if it has one, and of the path.
-pub(super) fn split_base(template: &str) -> (Option<&str>, &str) {
-    let parts = template.split_once(BASE);
-    parts.map_or((None, template), |(base, path)| (Some(base), path))
 }
 
 /// `path` on `base`, joined like Spring does. `path` alone if it is a full url, or if the host of

@@ -28,7 +28,7 @@ pub fn client_base<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
 pub(super) fn change(node: Node, source: &str) -> Option<Stmt> {
     let call = node.named_child(0);
     let call = call.filter(|_| node.kind() == "expression_statement")?;
-    let name = node_text(start_of(call)?, source).ok()?;
+    let name = node_text(start_of(call), source).ok()?;
     let value = parse_expr(client_base(call, source)?, source).ok()?;
     Some(Stmt::Assignment { name, value })
 }
@@ -54,19 +54,15 @@ fn base_of<'t>(node: Node<'t>, source: &str, has_clients: impl Fn() -> bool) -> 
         let name = node_field_text(current, "name", source).ok()?;
         let object = current.child_by_field_name("object")?;
         let arguments = named_operands(current.child_by_field_name("arguments")?);
-        if SETTERS.contains(&name.as_str()) {
-            let is_base = arguments.len() == 1 && !is_other_type(object, source);
-            return arguments.first().filter(|_| is_base).copied();
-        }
         // They give a client, which only `mutate()` makes a builder again.
         let is_client = matches!(name.as_str(), "build" | "create");
         if is_client && !matches!(outer.as_str(), "" | "mutate") {
             return None;
         }
-        if name == "create" {
-            let class = node_text(object, source).ok()?;
-            let is_base = CLIENTS.contains(&simple_name(&class)) && arguments.len() == 1;
-            return arguments.first().filter(|_| is_base).copied();
+        let class = simple_name(&source[object.byte_range()]);
+        let sets_base = SETTERS.contains(&name.as_str()) && !is_other_type(object, source);
+        if sets_base || name == "create" && CLIENTS.contains(&class) {
+            return arguments.first().filter(|_| arguments.len() == 1).copied();
         }
         only_keeps &= KEEPERS.contains(&name.as_str());
         outer = name;
@@ -79,18 +75,16 @@ fn base_of<'t>(node: Node<'t>, source: &str, has_clients: impl Fn() -> bool) -> 
 }
 
 /// What the calls of the chain `node` start at.
-fn start_of(mut node: Node) -> Option<Node> {
-    while node.kind() == "method_invocation" {
-        node = node.child_by_field_name("object")?;
-    }
-    Some(node)
+fn start_of(node: Node) -> Node {
+    let object = node.child_by_field_name("object");
+    let object = object.filter(|_| node.kind() == "method_invocation");
+    object.map_or(node, start_of)
 }
 
 /// Does the chain `node` start at a type or a new object that is no client of Spring?
 fn is_other_type(node: Node, source: &str) -> bool {
     let start = start_of(node);
-    let start = start.map(|n| n.child_by_field_name("type").unwrap_or(n));
-    let name = start.and_then(|n| node_text(n, source).ok());
-    let name = name.as_deref().map(simple_name).unwrap_or_default();
+    let start = start.child_by_field_name("type").unwrap_or(start);
+    let name = simple_name(&source[start.byte_range()]);
     name.starts_with(char::is_uppercase) && !TYPES.contains(&name)
 }

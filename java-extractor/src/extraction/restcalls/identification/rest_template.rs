@@ -5,12 +5,10 @@ use models::{Argument, CallStatement, HttpMethod, RestCall};
 use crate::{
     extraction::{
         calls::http_methods::{is_type, named_in},
-        restcalls::{
-            evaluation::base_urls::with_base,
-            identification::{
-                HTTP_METHODS,
-                client_types::{ProjectTypes, is_rest_client},
-            },
+        restcalls::evaluation::base_urls::with_base,
+        restcalls::identification::{
+            HTTP_METHODS,
+            client_types::{ProjectTypes, is_rest_client},
         },
     },
     parsing::calls::split_receiver_and_name,
@@ -48,9 +46,10 @@ pub(super) fn match_call(
         _ => verb_from_name(name)?,
     };
     // Only this has the root of `rootUri(..)` in front.
-    let is_path = url.starts_with("\"/");
-    let target = is_path.then(|| with_base(client, url));
-    Some((verb, target.unwrap_or_else(|| url.clone())))
+    match url.starts_with("\"/") {
+        true => Some((verb, with_base(client, url))),
+        false => Some((verb, url.clone())),
+    }
 }
 
 fn verb_from_name(name: &str) -> Option<HttpMethod> {

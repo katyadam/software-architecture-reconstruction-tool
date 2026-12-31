@@ -4,10 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use models::ir::project::TypedFileRecord;
 
-use crate::extraction::{
-    type_imports::{TypeIndex, resolve},
-    type_names::explicit_import,
-};
+use crate::extraction::type_imports::{TypeIndex, resolve};
+use crate::extraction::type_names::explicit_import;
 
 /// Types declared in the project, by the name one file writes -> is it a REST client?
 /// A name that is absent is a library type.
@@ -34,8 +32,7 @@ fn is_test_client(written: &str) -> bool {
     written.rsplit('.').next() == Some("TestRestTemplate")
 }
 
-/// Judges every receiver type of `file` that the project declares or that only has the name of a
-/// client.
+/// Judges every receiver type of `file` that the project declares, or that has the name of a client.
 pub fn project_types(file: &TypedFileRecord, index: &TypeIndex) -> ProjectTypes {
     file.call_statements
         .iter()

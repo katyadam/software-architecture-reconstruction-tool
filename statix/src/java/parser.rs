@@ -226,11 +226,8 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
     let name = node_field_text(node, "name", source)?;
     let object = node.child_by_field_name("object");
     // A part of an address, `URI.create(..).getPath()`, or a request of a client.
-    if object.is_some_and(|n| {
-        address(n, source)
-            .or_else(|| client_base(n, source))
-            .is_some()
-    }) {
+    let is_part = |n| address(n, source).is_some() || client_base(n, source).is_some();
+    if object.is_some_and(is_part) {
         return Ok(Expr::Empty);
     }
     let receiver = object
