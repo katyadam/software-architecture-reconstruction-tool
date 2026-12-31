@@ -1,3 +1,6 @@
+// Extracted at Pass 1 (syntactic) rather than Pass 2: the JS call_statements
+// extractor does not populate Argument.value, so URLs are unavailable at Pass 2.
+
 use std::sync::OnceLock;
 use std::str::FromStr;
 
@@ -21,6 +24,9 @@ const FETCH_CALL_QUERY: &str = r#"
   arguments: (arguments . (_) @url))
 "#;
 
+// Each query is compiled once per grammar. A query compiled against the JS grammar
+// embeds JS node-type IDs and returns no matches when run against a TS-parsed tree,
+// so we keep separate instances for JS and TS.
 fn http_method_call_query_js() -> &'static Query {
     static Q: OnceLock<Query> = OnceLock::new();
     Q.get_or_init(|| {
@@ -64,75 +70,48 @@ pub struct RestCallsExtractor;
 impl RestCallsExtractor {
     pub fn extract(&self, code: &str, tree: &Tree, file_name: &str) -> Vec<RestCall> {
         let is_ts = file_name.ends_with(".ts") || file_name.ends_with(".tsx");
-        let (method_query, fetch_query) = if is_ts {
+        let (method_q, fetch_q) = if is_ts {
             (http_method_call_query_ts(), fetch_query_ts())
         } else {
             (http_method_call_query_js(), fetch_query_js())
         };
-
-        let mut restcalls = Vec::new();
-        restcalls.extend(self.extract_method_calls(code, tree, file_name, method_query));
-        restcalls.extend(self.extract_fetch_calls(code, tree, file_name, fetch_query));
+        // shortcut: fetch() without options defaults to GET; method in options object not parsed
+        let mut restcalls = self.run_query(code, tree, file_name, method_q, None);
+        restcalls.extend(self.run_query(code, tree, file_name, fetch_q, Some(HttpMethod::GET)));
         restcalls
     }
 
-    fn extract_method_calls(
+    /// Runs one query and builds restcalls from its `@method` / `@url` captures.
+    /// `method_override` is used when the query has no `@method` capture (e.g. fetch).
+    fn run_query(
         &self,
         code: &str,
         tree: &Tree,
         file_name: &str,
         query: &Query,
+        method_override: Option<HttpMethod>,
     ) -> Vec<RestCall> {
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
         let mut restcalls = Vec::new();
 
         while let Some(m) = matches.next() {
-            let mut method_str = String::new();
+            let mut method_str = method_override.map(|m| m.as_str().to_lowercase());
             let mut url_text = String::new();
 
             for capture in m.captures {
                 let text = &code[capture.node.start_byte()..capture.node.end_byte()];
                 match query.capture_names()[capture.index as usize] {
-                    "method" => method_str = text.to_string(),
+                    "method" => method_str = Some(text.to_string()),
                     "url" => url_text = text.to_string(),
                     _ => {}
                 }
             }
 
-            if let Some(restcall) = build_restcall(
-                &method_str,
-                &url_text,
-                file_name,
-            ) {
-                restcalls.push(restcall);
-            }
-        }
-        restcalls
-    }
-
-    fn extract_fetch_calls(
-        &self,
-        code: &str,
-        tree: &Tree,
-        file_name: &str,
-        query: &Query,
-    ) -> Vec<RestCall> {
-        let mut cursor = QueryCursor::new();
-        let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
-        let mut restcalls = Vec::new();
-
-        while let Some(m) = matches.next() {
-            let mut url_text = String::new();
-            for capture in m.captures {
-                let text = &code[capture.node.start_byte()..capture.node.end_byte()];
-                if query.capture_names()[capture.index as usize] == "url" {
-                    url_text = text.to_string();
+            if let Some(method) = method_str {
+                if let Some(restcall) = build_restcall(&method, &url_text, file_name) {
+                    restcalls.push(restcall);
                 }
-            }
-            // shortcut: fetch() without options defaults to GET; method in options not parsed
-            if let Some(restcall) = build_restcall("get", &url_text, file_name) {
-                restcalls.push(restcall);
             }
         }
         restcalls
@@ -142,7 +121,8 @@ impl RestCallsExtractor {
 fn build_restcall(method_str: &str, url_text: &str, file_name: &str) -> Option<RestCall> {
     let http_method = HttpMethod::from_str(&method_str.to_uppercase()).ok()?;
     let target_uri = clean_js_url(url_text);
-    // Skip string literals that don't look like URLs (e.g. dict.get("key"))
+    // String literals without `/` or `http` are not URLs — they are non-HTTP method calls
+    // that happen to share a verb name (e.g. `cache.get("key")`, `map.delete("x")`).
     let is_literal = url_text.starts_with('"') || url_text.starts_with('\'') || url_text.starts_with('`');
     if is_literal && !target_uri.contains('/') && !target_uri.starts_with("http") {
         return None;
