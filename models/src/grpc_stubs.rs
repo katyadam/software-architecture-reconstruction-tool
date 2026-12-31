@@ -232,9 +232,10 @@ fn function_classes(calls: &[CallStatement]) -> HashMap<String, Option<String>> 
 
 /// `stub` of `this.stub` / `self.stub`; `None` for any other receiver.
 fn member(receiver: &str) -> Option<&str> {
-    ["this.", "self."]
+    ["this", "self"]
         .iter()
-        .find_map(|p| receiver.strip_prefix(p))
+        .find_map(|p| receiver.strip_prefix(p)?.trim_start().strip_prefix('.'))
+        .map(str::trim_start)
         .filter(|name| !name.contains('.'))
 }
 
@@ -260,14 +261,15 @@ pub fn strip_call(expr: &str) -> &str {
     expr
 }
 
-/// Splits at the last `.` outside brackets: `a.b(x.y).c` -> (`a.b(x.y)`, `c`).
+/// Splits at the last `.` outside brackets: `a.b(x.y).c` -> (`a.b(x.y)`, `c`). The parts of a
+/// chain can stand on lines of their own.
 pub fn split_member(expr: &str) -> Option<(&str, &str)> {
     let mut depth = 0usize;
     for (i, ch) in expr.char_indices().rev() {
         match ch {
             ')' | ']' => depth += 1,
             '(' | '[' => depth = depth.saturating_sub(1),
-            '.' if depth == 0 => return Some((&expr[..i], &expr[i + 1..])),
+            '.' if depth == 0 => return Some((expr[..i].trim_end(), expr[i + 1..].trim_start())),
             _ => {}
         }
     }

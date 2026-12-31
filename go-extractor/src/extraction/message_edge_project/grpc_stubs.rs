@@ -11,7 +11,11 @@ use models::{
     CallStatement, CommunicationProtocol, MessageEdge, MessageRole, ParsedCallStatement, Scope,
 };
 
-use super::{grpc_packages::GrpcPackages, struct_fields::Structs};
+use super::{
+    grpc_packages::GrpcPackages,
+    method_values::{Client, Syntax, method_value},
+    struct_fields::Structs,
+};
 use crate::extraction::{
     at, grpc_message_edges, message_edge_strategies::identify_message_edges,
     source_form::merged_source_bindings,
@@ -43,7 +47,7 @@ impl GeneratedCalls {
     pub(super) fn find(files: &[TypedFileRecord], read: impl Fn(&Path) -> Option<String>) -> Self {
         let project = ProjectFiles::new(files.iter().map(|f| f.file_path.as_str()));
         let stubs = Stubs {
-            packages: GrpcPackages::new(files, &project, read),
+            packages: GrpcPackages::new(files, &project, &read),
             structs: Structs::new(files),
         };
         let mut edges = Vec::new();
@@ -51,8 +55,20 @@ impl GeneratedCalls {
         let mut seen = HashSet::new();
         let go = files.iter().enumerate();
         for (file_at, file) in go.filter(|(_, f)| f.language == Language::Go) {
+            let syntax = Syntax::new(file, &read);
+            let mut variables = HashMap::new();
             for (call_at, call) in file.call_statements.iter().enumerate() {
-                let Some((role, destination)) = stubs.edge(call, file) else {
+                let function = &call.metadata.enclosing_function_name;
+                let known = variables.entry(function).or_insert_with(|| {
+                    let scope = function.clone().map_or(Scope::Global, Scope::Function);
+                    merged_source_bindings(&file.assignments, &scope)
+                });
+                for edge in stubs.passed(call, file, known, &syntax) {
+                    if seen.insert((file_at, at(call), edge.destination.clone())) {
+                        edges.push((file_at, vec![], edge));
+                    }
+                }
+                let Some((role, destination)) = stubs.edge(call, file, known) else {
                     continue;
                 };
                 if role == MessageRole::Producer {
@@ -94,6 +110,7 @@ impl Stubs<'_> {
         &self,
         call: &ParsedCallStatement,
         file: &TypedFileRecord,
+        known: &HashMap<String, String>,
     ) -> Option<(MessageRole, String)> {
         let call = &call.metadata;
         let (receiver, method) = match call.function_name.rsplit_once('.') {
@@ -104,27 +121,80 @@ impl Stubs<'_> {
             let service = self.packages.service(receiver, method, service, file)?;
             return Some((role, format!("{RESOLVED}{service}")));
         }
-        let service = self.stub(receiver?, call, file)?;
+        let service = self.stub(receiver?, call, file, known)?;
         let edge = format!("{RESOLVED}{service}/{method}");
         Some((MessageRole::Producer, edge))
     }
 
+    /// The methods of client stubs that `call` gets as values, for other code to call, or that
+    /// it calls by a variable.
+    fn passed(
+        &self,
+        call: &ParsedCallStatement,
+        file: &TypedFileRecord,
+        known: &HashMap<String, String>,
+        syntax: &Syntax<impl Fn(&Path) -> Option<String>>,
+    ) -> Vec<MessageEdge> {
+        let arguments = call.raw_arguments.iter().enumerate();
+        let arguments = arguments.map(|(index, argument)| (Some(index), argument));
+        let callee = Some((None, &call.metadata.function_name));
+        let callee = callee.filter(|(_, name)| known.contains_key(*name));
+        let found = arguments.chain(callee).filter_map(|(index, written)| {
+            // Without a client of that name in the function, the syntax tells no other.
+            let (receiver, _) = method_value(known.get(written).unwrap_or(written))?;
+            self.stub(receiver, &call.metadata, file, known)?;
+            let (client, method) = syntax.method(index, call)?;
+            let service = match client {
+                Client::Value(value) => self.made(&value, file),
+                Client::Type(datatype) => self.typed(&datatype, file),
+                Client::Field(field) => self.declared(&field, &call.metadata, file),
+            }?;
+            let destination = format!("{RESOLVED}{service}/{method}");
+            let (role, path) = (MessageRole::Producer, &file.file_path);
+            let mut edge = grpc_message_edges::edge(role, destination, &call.metadata, path);
+            if index.is_some() {
+                // The method gets other arguments than `call`.
+                edge.call_arguments.clear();
+            }
+            Some(edge)
+        });
+        found.collect()
+    }
+
     /// The service of the client stub `receiver`.
-    fn stub(&self, receiver: &str, call: &CallStatement, file: &TypedFileRecord) -> Option<String> {
-        let scope = call.enclosing_function_name.clone();
-        let scope = scope.map_or(Scope::Global, Scope::Function);
-        let bindings = merged_source_bindings(&file.assignments, &scope);
-        let value = bindings.get(receiver).map_or(receiver, String::as_str);
+    fn stub(
+        &self,
+        receiver: &str,
+        call: &CallStatement,
+        file: &TypedFileRecord,
+        known: &HashMap<String, String>,
+    ) -> Option<String> {
+        let value = known.get(receiver).map_or(receiver, String::as_str);
         let value = value.trim();
         if value.contains('(') {
-            let (qualifier, name) = qualified(constructor(value)?);
-            let service = name.strip_prefix("New")?.strip_suffix(CLIENT)?;
-            return self.packages.service(qualifier, name, service, file);
+            return self.made(value, file);
         }
+        self.declared(value, call, file)
+    }
+
+    /// The service of `pb.NewOrdersClient(conn)`.
+    fn made(&self, value: &str, file: &TypedFileRecord) -> Option<String> {
+        let (qualifier, name) = qualified(constructor(value)?);
+        let service = name.strip_prefix("New")?.strip_suffix(CLIENT)?;
+        self.packages.service(qualifier, name, service, file)
+    }
+
+    /// The service of a parameter, or of a field of the receiver or of a parameter.
+    fn declared(&self, name: &str, call: &CallStatement, file: &TypedFileRecord) -> Option<String> {
         let hash = call.enclosing_function_hash.as_ref()?;
         let mut callables = file.callables.iter();
         let callable = callables.find(|c| c.metadata.hash == *hash)?;
-        let (datatype, file) = self.structs.type_of(value, callable, file)?;
+        let (datatype, file) = self.structs.type_of(name, callable, file)?;
+        self.typed(datatype, file)
+    }
+
+    /// The service of the type `pb.OrdersClient`.
+    fn typed(&self, datatype: &str, file: &TypedFileRecord) -> Option<String> {
         let (qualifier, name) = qualified(datatype.trim_start_matches('*'));
         self.packages
             .service(qualifier, name, name.strip_suffix(CLIENT)?, file)

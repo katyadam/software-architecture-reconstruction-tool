@@ -158,6 +158,9 @@ fn server_registration_is_consumer() {
 fn split_and_strip_respect_brackets() {
     assert_eq!(strip_call("a.b(x).c(y, z(1))"), "a.b(x).c");
     assert_eq!(split_member("a.b(x.y).c"), Some(("a.b(x.y)", "c")));
+    assert_eq!(split_member("a\n  .b(x)\n  .c"), Some(("a\n  .b(x)", "c")));
+    assert_eq!(member("this\n  .stub"), Some("stub"));
+    assert_eq!(member("thisStub.a"), None);
     assert_eq!(split_member("plain"), None);
 }
 
