@@ -80,4 +80,23 @@ class IntermediaryService {
         assert_eq!(edges[0].routing_key.as_deref(), Some("shop.order.placed"));
         assert_eq!(edges[0].destination, "shop.topic/shop.order.placed");
     }
+
+    #[test]
+    fn amqp_connection_publish_ts() {
+        let code = r#"
+class IntermediaryService {
+    async createOrder(orderData: OrderDto): Promise<void> {
+        await this.amqpConnection.publish(
+            'shop.topic',
+            'shop.order.placed',
+            orderData,
+        );
+    }
+}
+"#;
+        let edges = extract(code, "test.ts");
+        assert_eq!(edges.len(), 1, "amqp publish should work in .ts files");
+        assert_eq!(edges[0].role, MessageRole::Producer);
+        assert_eq!(edges[0].exchange.as_deref(), Some("shop.topic"));
+    }
 }

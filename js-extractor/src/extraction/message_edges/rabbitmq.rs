@@ -39,11 +39,16 @@ pub struct RabbitMqEdgesExtractor;
 impl RabbitMqEdgesExtractor {
     pub fn extract(&self, code: &str, tree: &Tree, file_name: &str) -> Vec<MessageEdge> {
         let is_ts = file_name.ends_with(".ts") || file_name.ends_with(".tsx");
+        let amqp_query = if is_ts {
+            Self::amqp_publish_query_ts()
+        } else {
+            Self::amqp_publish_query()
+        };
         let mut edges = Vec::new();
         if is_ts {
             edges.extend(self.extract_decorator_consumers(code, tree, file_name));
         }
-        edges.extend(self.extract_amqp_publishers(code, tree, file_name));
+        edges.extend(self.extract_amqp_publishers(code, tree, file_name, amqp_query));
         edges
     }
 
@@ -142,8 +147,8 @@ impl RabbitMqEdgesExtractor {
         code: &str,
         tree: &Tree,
         file_name: &str,
+        query: &Query,
     ) -> Vec<MessageEdge> {
-        let query = Self::amqp_publish_query();
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
         let mut edges = Vec::new();
@@ -197,6 +202,11 @@ impl RabbitMqEdgesExtractor {
         edges
     }
 
+    // JS and TS grammars embed different node-type IDs at compile time; a query
+    // compiled for JS returns no matches on a TS-parsed tree and vice versa.
+    // The decorator query is TS-only (decorators are a TS feature). The publish
+    // query covers both JS and TS files so it has a _ts variant.
+
     fn decorator_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
@@ -210,6 +220,14 @@ impl RabbitMqEdgesExtractor {
         Q.get_or_init(|| {
             Query::new(&tree_sitter_javascript::LANGUAGE.into(), AMQP_PUBLISH_QUERY)
                 .expect("Failed to compile AMQP publish query")
+        })
+    }
+
+    fn amqp_publish_query_ts() -> &'static Query {
+        static Q: OnceLock<Query> = OnceLock::new();
+        Q.get_or_init(|| {
+            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), AMQP_PUBLISH_QUERY)
+                .expect("Failed to compile AMQP publish query (TS)")
         })
     }
 }
