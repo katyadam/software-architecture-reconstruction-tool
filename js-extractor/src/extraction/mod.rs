@@ -10,12 +10,14 @@ use crate::extraction::{
     calls::extractor::CallStatementsExtractor,
     endpoints::EndpointsExtractor,
     extractor::Extractor,
+    restcalls::RestCallsExtractor,
 };
 
 pub mod calls;
 pub mod endpoints;
 pub mod extractor;
 pub mod queries;
+pub mod restcalls;
 
 pub fn should_extract_file(path: &Path) -> bool {
     let p = path.to_string_lossy();
@@ -41,10 +43,12 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 
     let mut calls = None;
     let mut endpoints = None;
+    let mut restcalls = None;
 
     rayon::scope(|s| {
         s.spawn(|_| calls = Some(CallStatementsExtractor.extract(code, &tree, file_name)));
         s.spawn(|_| endpoints = Some(EndpointsExtractor.extract(code, &tree, file_name)));
+        s.spawn(|_| restcalls = Some(RestCallsExtractor.extract(code, &tree, file_name)));
     });
 
     Ok(FileRecord {
@@ -58,5 +62,6 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
         assignments: HashMap::new(),
         enums: vec![],
         raw_message_edges: vec![],
+        raw_restcalls: restcalls.unwrap_or_default(),
     })
 }
