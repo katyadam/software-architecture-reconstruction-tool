@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use models::{
-    ParsedCallStatement, ParsedCallable, Scope,
+    AssignmentKey, ParsedCallStatement, ParsedCallable, Scope,
     ir::{
         ast::{Expr, Stmt},
         project::TypedFileRecord,
@@ -93,15 +93,10 @@ impl<'a> Finder<'a, '_> {
             return;
         };
         let function = without_settings(function);
-        let passed = match arguments {
-            Some(arguments) => by_name(&constructor.metadata, arguments),
-            None => {
-                let parameters = constructor.metadata.parameters.iter();
-                let wanted =
-                    parameters.filter_map(|p| Some((p.name.as_str(), p.datatype.as_deref()?)));
-                self.injected(class, hash, wanted)
-            }
-        };
+        let parameters = constructor.metadata.parameters.iter();
+        let wanted = parameters.filter_map(|p| Some((p.name.as_str(), p.datatype.as_deref()?)));
+        let passed = arguments.map(|a| by_name(&constructor.metadata, a));
+        let passed = passed.unwrap_or_else(|| self.injected(class, hash, wanted));
         made.parameters.insert(hash.clone(), passed.clone());
         self.run_other(class, constructor, &passed, made, left);
         let before = self.fields_seen(class, made, false);
@@ -174,22 +169,25 @@ impl<'a> Finder<'a, '_> {
         self.set_fields(class, set, made);
     }
 
-    /// Gives the fields that no code of the file sets the clients of the framework.
-    fn inject_fields(&self, class: Class<'a>, made: &mut Made) {
-        let assignments = &class.0.assignments;
-        let in_methods = assignments
-            .keys()
-            .filter(|key| matches!(key.scope, Scope::Function(_)));
-        let set: BTreeSet<_> = in_methods
-            .map(|key| last_part(&key.variable_name))
-            .collect();
-        let own = Scope::Class(last_part(class.1).to_string());
+    /// Gives the clients of the framework to the fields that ask for one, with an annotation or in a
+    /// generated constructor, and that no code of the file sets.
+    fn inject_fields(&self, (file, path): Class<'a>, made: &mut Made) {
+        let (types, assignments) = (&file.declared_types, &file.assignments);
+        let in_method = |key: &&AssignmentKey| matches!(key.scope, Scope::Function(_));
+        let set = assignments.keys().filter(in_method);
+        let is_set = |name| set.clone().any(|k| last_part(&k.variable_name) == name);
+        let generated = types.generated_constructors.get(path);
+        let generated = generated.into_iter().flatten().flatten();
+        let own = Scope::Class(last_part(path).to_string());
         let fields = assignments.iter().filter(|(key, field)| {
-            key.scope == own && field.value.is_empty() && !set.contains(key.variable_name.as_str())
+            let (name, field_path) = (&key.variable_name, format!("{path}.{}", key.variable_name));
+            let is_asked =
+                generated.clone().any(|n| n == name) || types.reset.contains(&field_path);
+            key.scope == own && field.value.is_empty() && is_asked && !is_set(name)
         });
         let wanted = fields.map(|(key, f)| (key.variable_name.as_str(), f.variable_type.as_str()));
-        let found = self.injected(class, class.1, wanted);
-        let key = (class.0.file_path.clone(), class.1.to_string());
+        let found = self.injected((file, path), path, wanted);
+        let key = (file.file_path.clone(), path.to_string());
         made.fields.entry(key).or_default().extend(found);
     }
 

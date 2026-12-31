@@ -19,7 +19,7 @@ use crate::extraction::{
 
 /// Annotations that leave a field alone. Any other can inject a value (`@Value`, `@Autowired`,
 /// `@NacosValue`) or generate code that sets it (`@Setter`).
-const HARMLESS: &[&str] = &[
+pub(super) const HARMLESS: &[&str] = &[
     "@Deprecated",
     "@Getter",
     "@NonNull",

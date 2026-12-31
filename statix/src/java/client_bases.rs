@@ -40,7 +40,7 @@ fn base_of<'t>(node: Node<'t>, source: &str, is_client: impl Fn(Node) -> bool) -
 }
 
 /// `builder.baseUrl(url)`, also in `c = builder.baseUrl(url).build()`: the builder then has that
-/// text. A copy of it has not.
+/// text. A copy of it has not, and `rootUri` always gives one.
 pub(super) fn change(node: Node, source: &str) -> Option<Stmt> {
     let last = node.named_child(node.named_child_count().checked_sub(1)? as u32)?;
     let value = last.child_by_field_name("value");
@@ -48,7 +48,9 @@ pub(super) fn change(node: Node, source: &str) -> Option<Stmt> {
     let value = parse_expr(client_base(call, source)?, source).ok()?;
     let name = node_text(start_of(call), source).ok()?;
     let first = part(start_of(call).parent()?, "name", source);
-    let is_changed = name.starts_with(char::is_lowercase) && !matches!(first, "clone" | "mutate");
+    let is_copy =
+        matches!(first, "clone" | "mutate") || source[call.byte_range()].contains(".rootUri(");
+    let is_changed = name.starts_with(char::is_lowercase) && !is_copy;
     is_changed.then_some(Stmt::Assignment { name, value })
 }
 

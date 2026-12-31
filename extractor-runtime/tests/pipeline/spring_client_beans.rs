@@ -66,6 +66,8 @@ fn the_bean_that_is_injected() {
         ("WebClient betaClient", format!("{BETA} {GAMMA}")),
         (r#"@Qualifier("betaClient") WebClient gammaClient"#, format!("{GAMMA} {BETA}")),
         ("WebClient gammaClient", format!("{GAMMA} {primary}")),
+        (r#"@Named("betaClient") WebClient x"#, format!("{BETA} {}", GAMMA.replace("@Bean", "@Bean @Primary"))),
+        ("@LoadBalanced WebClient x", format!("{GAMMA} {}", BETA.replace("@Bean", r#"@Bean @Qualifier("s") @LoadBalanced"#))),
         ("WebClient s", format!("{named} {GAMMA}")),
         ("WebClient x", r#"@Bean WebClient x(WebClient.Builder b, @Value("${u}") String u) { b.filter((r, n) -> { return n.go(r); }); return b.baseUrl(u).build(); }"#.into()),
     ] {
@@ -86,6 +88,11 @@ fn no_base_if_the_bean_is_not_clear() {
             "WebClient betaClient",
             format!("{BETA} {}", GAMMA.replace("gammaC", "betaC")),
         ),
+        (
+            "@Qualifier(N.G) WebClient x",
+            format!("{} {GAMMA}", BETA.replace("@Bean", "@Bean @Qualifier(N.B)")),
+        ),
+        ("@Shop WebClient x", BETA.into()),
         ("WebClient x", choice.into()),
         (
             "WebClient x",
@@ -107,6 +114,25 @@ fn only_beans_of_the_module_and_its_libraries() {
         ("a/src/test/java/Conf.java", "/x"),
     ] {
         assert_eq!(found(user, (path, BETA)), [target], "{path}");
+    }
+}
+
+#[test]
+fn only_fields_that_ask_for_a_client() {
+    let go = r#"void go() { c.get().uri("/x"); }"#;
+    for (field, target) in [
+        ("@Autowired WebClient c;", "http://beta/x"),
+        ("WebClient c;", "/x"),
+        (
+            "@Autowired WebClient c; @PostConstruct void init() { c = make(); }",
+            "/x",
+        ),
+    ] {
+        let got = found(
+            &format!("{field} {go}"),
+            ("a/src/main/java/Conf.java", BETA),
+        );
+        assert_eq!(got, [target], "{field}");
     }
 }
 
@@ -140,4 +166,8 @@ fn root_uri_of_a_rest_template() {
         let got = found(&user, ("a/src/main/java/Conf.java", beans));
         assert_eq!(got, ["http://beta/x", "http://c/x"], "{make}");
     }
+    // The builder itself does not change.
+    let user = r#"final RestTemplate r; final RestTemplate s; A(RestTemplateBuilder b) { this.r = b.rootUri("http://beta").build(); this.s = b.build(); }
+        void go() { s.getForObject("/x", X.class); }"#;
+    assert_eq!(found(user, ("a/src/main/java/Conf.java", "")), ["/x"]);
 }
