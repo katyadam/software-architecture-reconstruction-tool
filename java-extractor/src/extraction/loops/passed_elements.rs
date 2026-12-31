@@ -4,13 +4,14 @@
 use std::collections::HashMap;
 
 use models::{
-    ParsedCallable,
+    MessageEdge, ParsedCallable,
     ir::{
         ast::{Expr, Stmt},
+        project::Sited,
         syntax::DeclaredTypes,
     },
 };
-use statix::util::named_operands;
+use statix::{strings::unquote, util::named_operands};
 use tree_sitter::{Node, Tree};
 
 use super::declared_values::Declared;
@@ -28,22 +29,28 @@ const MAX_ELEMENTS: usize = 32;
 /// Longest chain of names that an element is read through.
 const MAX_NAMES: usize = 2;
 
-/// Gives the variables of the loops and lambdas in `callables`, all of the file of `tree`, a value
-/// from each element.
+/// Gives the variables of the loops and lambdas in `callables` a value from each element. All are of
+/// the file of `tree`, like `messages`.
 pub(in crate::extraction) fn pass(
     tree: &Tree,
     code: &str,
     types: &DeclaredTypes,
+    messages: &[Sited<MessageEdge>],
     callables: &mut [ParsedCallable],
 ) {
     let declared = Declared::new(tree, code);
     let nodes = descendants(tree.root_node());
-    if nodes.iter().any(|node| chooses_method(*node, code)) {
+    if nodes.iter().any(|node| chooses_method(*node, code))
+        || messages.iter().any(|edge| is_open(&edge.item, &declared))
+    {
         return;
     }
     let known = nodes.into_iter().filter_map(|node| {
         let (run, texts) = run_for_each(node, &declared, types)?;
         let name = declared.text(variable(run)?);
+        if descendants(run).iter().any(|n| repeats(*n, name, code)) {
+            return None;
+        }
         let vals = texts.into_iter().map(Expr::Literal).collect();
         let span = (run.start_byte() as u32, run.end_byte() as u32);
         Some((span, (name, Expr::Joined { vals })))
@@ -138,6 +145,30 @@ fn chooses_method(node: Node, code: &str) -> bool {
         "ternary_expression" | "switch_expression" => text.contains("HttpMethod"),
         _ => false,
     }
+}
+
+/// Can both the exchange and the key of `edge` have several values? Which belong together would not
+/// be known, so the exchange would get lost.
+fn is_open(edge: &MessageEdge, declared: &Declared) -> bool {
+    let is_text = |value: &[Node]| matches!(value, [text] if text.kind() == "string_literal");
+    [&edge.exchange, &edge.routing_key].iter().all(|field| {
+        let field = field.as_deref().filter(|text| unquote(text).is_none());
+        field.is_some_and(|name| !declared.values(name).is_some_and(is_text))
+    })
+}
+
+/// Is `node` a text with the variable `name` twice? It would mix two elements.
+// ponytail: not seen if a part of the text is in another variable.
+fn repeats(node: Node, name: &str, code: &str) -> bool {
+    let is_text = match node.kind() {
+        "binary_expression" => field_text(node, "operator", code) == "+",
+        "method_invocation" => {
+            ["concat", "format", "formatted"].contains(&field_text(node, "name", code))
+        }
+        _ => false,
+    };
+    let is_name = |n: &Node| n.kind() == "identifier" && &code[n.byte_range()] == name;
+    is_text && descendants(node).into_iter().filter(is_name).count() > 1
 }
 
 /// The name of the variable of a loop, or of a lambda with one.

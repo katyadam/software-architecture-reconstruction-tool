@@ -30,3 +30,17 @@ The variable SHALL stay unknown in a file that chooses an HTTP method at run tim
 #### Scenario: Two methods
 - **WHEN** `HttpMethod m = f ? HttpMethod.PUT : HttpMethod.POST` and a loop over two urls calls `rest.exchange(host + "/x", m, null, X.class)`
 - **THEN** PUT and POST `{host}/x` are reported, as without the known list
+
+### Requirement: Java messages with an open exchange
+The variable SHALL stay unknown in a file with a message whose exchange and routing key both have no single known text.
+
+#### Scenario: Two exchanges
+- **WHEN** `x` is `"a"` or `"b"` and a loop over two known urls runs `rabbit.convertAndSend(x, key, m)`
+- **THEN** the messages to the exchanges `a` and `b` are reported, as without the known list
+
+### Requirement: Java urls with the variable twice
+The variable SHALL stay unknown if one concatenation or `format` call has it more than once.
+
+#### Scenario: Format
+- **WHEN** a loop over `http://a` and `http://b` calls `rest.delete(String.format("%s/x?from=%s", u, u))`
+- **THEN** no target has the host of one element and the text of the other

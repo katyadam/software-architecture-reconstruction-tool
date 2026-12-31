@@ -9,6 +9,8 @@
 - **All elements or none.** Each must be a text in the file. Known elements beside an unknown one would hide the call to the unknown host, which the path alone can still find.
 - **Only urls, with `://`.** Paths, names and message keys stay unknown: two variables with several values each would mix elements that never meet, or hide each other in a message.
 - **Not in a file that chooses an HTTP method** (`HttpMethod m = f ? GET : DELETE`). With several urls and several methods it is not known which belong together, and the calls would get lost.
+- **Not in a file that sends a message whose exchange and routing key can both have several values.** The exchanges would get lost, for the same reason.
+- **Not if one text has the variable twice** (`u + "/x?from=" + u`, `String.format("%s/x?from=%s", u, u)`): each place would get every element.
 - **Growth.** Lists over 32 elements count as unknown, as in Python. Nested loops multiply only up to the 256 urls that one call can have.
 
 ## Placement
@@ -20,4 +22,6 @@
 
 - Method references (`LIST.forEach(this::call)`), `Map.of(..).forEach((key, url) -> ..)`, constants of other classes, elements from a method or a setting.
 - A list of paths or service names, also inside a loop over urls.
+- Constants of other classes as exchange and key (`Names.EXCHANGE`, `Names.KEY`) count as open: that file gets no elements.
+- A part of the url in another variable (`String q = "?from=" + u; rest.delete(u + q)`) can mix the elements behind the host.
 - An array that a method gets and changes counts as known.

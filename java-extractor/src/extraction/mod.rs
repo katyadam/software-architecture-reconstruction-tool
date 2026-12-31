@@ -104,10 +104,11 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
 
     let mut parsed_callables = with_bodies(callables, &tree, code, &declared_types);
     parsed_callables.extend(initializers::initializers(&calls, &tree, code, file_name));
-    passed_elements::pass(&tree, code, &declared_types, &mut parsed_callables);
 
     let raw_message_edges = message_edges::identify(&calls, &assignments, code, &tree, file_name);
     let raw_message_edges = spring_values::name_settings(raw_message_edges, &declared_types);
+    let (types, edges) = (&declared_types, &raw_message_edges);
+    passed_elements::pass(&tree, code, types, edges, &mut parsed_callables);
     declared_names::record(&tree, code, &mut calls);
 
     Ok(FileRecord {

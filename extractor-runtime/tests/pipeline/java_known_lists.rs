@@ -92,6 +92,25 @@ fn a_list_that_is_not_sure_gives_nothing() {
 }
 
 #[test]
+fn a_url_with_the_variable_twice_mixes_no_elements() {
+    for url in [
+        r#"String.format("%s/x?from=%s", u, u)"#,
+        r#""%s/x?from=%s".formatted(u, u)"#,
+        r#"u + "/x?from=" + u"#,
+    ] {
+        let sent = |list: &str| {
+            found(
+                LIST,
+                &format!("for (String u : {list}) rest.delete({url});"),
+            )
+        };
+        assert_eq!(sent("LIST"), sent("load()"), "{url}");
+    }
+    let apart = r#"LIST.forEach(u -> { log("to " + u); rest.delete(u + "/x"); });"#;
+    assert_eq!(found(LIST, apart), ["http://a/x", "http://b/x"]);
+}
+
+#[test]
 fn each_loop_has_its_own_elements() {
     let two = r#"for (String u : List.of("http://a")) { rest.delete(u); } for (String u : List.of("http://b")) { rest.delete(u + "/x"); }"#;
     assert_eq!(found("", two), ["http://a", "http://b/x"]);
@@ -139,11 +158,11 @@ fn a_chosen_method_keeps_its_calls() {
 
 #[test]
 fn a_key_from_a_loop_keeps_the_exchanges() {
-    let sent = |list: &str| {
+    let sent = |exchange: &str, list: &str| {
         let code = format!(
             r#"package p; import org.springframework.amqp.rabbit.core.RabbitTemplate;
             class S {{ RabbitTemplate rabbit; void go(int n, Object m) {{
-            String x; if (n > 0) {{ x = "a"; }} else {{ x = "b"; }}
+            {exchange}
             for (String key : {list}) rabbit.convertAndSend(x, key, m); }} }}"#
         );
         let edges = evaluated(&[("svc/S.java", &code)])
@@ -152,9 +171,20 @@ fn a_key_from_a_loop_keeps_the_exchanges() {
         let edges = edges.map(|edge| format!("{:?} {:?}", edge.exchange, edge.routing_key));
         edges.collect::<Vec<_>>()
     };
-    let unknown = sent("load()");
-    assert_eq!(unknown.len(), 2, "{unknown:?}");
-    for list in [r#"List.of("k1", "k2")"#, r#"List.of("k/1", "k/2")"#] {
-        assert_eq!(sent(list), unknown);
+    for exchange in [
+        r#"String x; if (n > 0) { x = "a"; } else { x = "b"; }"#,
+        r#"String x = n > 0 ? "a" : "b";"#,
+    ] {
+        let unknown = sent(exchange, "load()");
+        assert_eq!(unknown.len(), 2, "{unknown:?}");
+        for list in [
+            r#"List.of("k1", "k2")"#,
+            r#"List.of("k/1", "k/2")"#,
+            r#"List.of("http://k/1", "http://k/2")"#,
+        ] {
+            assert_eq!(sent(exchange, list), unknown, "{list}");
+        }
     }
+    let one = sent(r#"String x = "a";"#, r#"List.of("http://k/1")"#);
+    assert_eq!(one, [r#"Some("a") Some("http://k/1")"#]);
 }
