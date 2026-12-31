@@ -74,7 +74,7 @@ impl CallStatementsExtractor {
                         if value == "super" {
                             is_super_invoke = true;
                         }
-                        invoked_on = Some(value);
+                        invoked_on = Some(receiver(capture.node, value, code));
                     }
                     "args" => {
                         arguments = parse_call_arguments(capture.node, code);
@@ -144,6 +144,14 @@ impl CallStatementsExtractor {
             });
         }
         calls
+    }
+}
+
+/// `text` of `node` without its comments. Few have one, and a long chain has many receivers.
+fn receiver(node: Node, text: String, code: &str) -> String {
+    match text.contains("//") || text.contains("/*") {
+        true => node_text_without_comments(node, code),
+        false => text,
     }
 }
 

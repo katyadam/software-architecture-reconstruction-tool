@@ -36,6 +36,7 @@
 - `agentic`: Go reverse proxies made in a loop over a route table (map, slice or array, also of structs) give one gateway route per entry, with its prefix (#409)
 - Go: an unexported function or method that no code of its package can lead to sends no HTTP call, gRPC call or message
 - gRPC: services of one name are told apart by their proto package, read from `.proto` files and generated code (Go, Java, Python); Go: grpc-gateway handlers are clients of the service, client stubs in fields and parameters are known by their type (#129)
+- Java gRPC: Quarkus reactive stubs (`MutinyOrdersGrpc`) and service interfaces (`@GrpcClient Orders orders`, `@GrpcService class A implements Orders`), comments in a call chain, methods of a stub as arguments (`stub::find`) (#413)
 - Env lookups in code read the service's own deployment: Kubernetes `env`, `configMapKeyRef` and `envFrom`, kustomize overlays, and containers launched by code (`agentic` always, `cli` with `--scrape`) (#140)
 - Python: `urllib.request` calls, unpacked tuples, HTTP methods of class-based Django views (#140)
 - Python: string defaults of topic, queue, exchange and routing key parameters, and the known arguments of their callers (#251)

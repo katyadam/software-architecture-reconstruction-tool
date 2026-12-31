@@ -1,6 +1,7 @@
 mod choices;
 pub(crate) mod eventuate_tram;
 pub mod grpc;
+mod grpc_interfaces;
 pub(crate) mod grpc_names;
 pub mod kafka;
 mod kafka_records;
@@ -59,7 +60,7 @@ pub(crate) fn identify(
     edges.extend(unplaced(grpc::identify_message_edges(
         &plain_calls,
         assignments,
-        code,
+        (code, tree),
         file_name,
     )));
     edges.into_iter().flat_map(choices::each_side).collect()

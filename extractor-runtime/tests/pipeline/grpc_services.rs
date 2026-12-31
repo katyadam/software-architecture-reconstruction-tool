@@ -270,3 +270,59 @@ fn proto_of_another_module_or_a_test_does_not_count() {
     let import = "from gen import orders_pb2_grpc";
     assert_eq!(name(import, "a/protos/orders.proto"), unknown);
 }
+
+/// The edges of a class with `body` and one of `import`, for two services with the name `Orders`.
+fn quarkus(import: &str, body: &str) -> String {
+    let code = format!("package a;\nimport {import};\n{body}\n");
+    let protos = [("p/orders.proto", PROTO), ("q/orders.proto", OTHER_PROTO)];
+    edges(&[protos[0], protos[1], ("a/A.java", &code)]).join(" ")
+}
+
+const CLIENT: &str = "a/A.java > shop.Orders/list";
+const SERVER: &str = "a/A.java < shop.Orders";
+
+#[test]
+fn quarkus_reactive_stubs() {
+    let calls = |member: &str| format!("class A {{ {member} void go() {{ s.list(r); }} }}");
+    let stub = calls("@GrpcClient(\"o\") MutinyOrdersGrpc.MutinyOrdersStub s;");
+    assert_eq!(quarkus("com.shop.*", &stub), CLIENT);
+    assert_eq!(quarkus("com.shop.MutinyOrdersGrpc", &stub), CLIENT);
+    let created = "class A { void go() { MutinyOrdersGrpc.newMutinyStub(c).list(r); } }";
+    assert_eq!(quarkus("com.shop.*", created), CLIENT);
+    let server = "@GrpcService class A extends MutinyOrdersGrpc.OrdersImplBase {}";
+    assert_eq!(quarkus("com.shop.*", server), SERVER);
+    let short = "class A extends OrdersImplBase {}";
+    let import = "com.shop.MutinyOrdersGrpc.OrdersImplBase";
+    assert_eq!(quarkus(import, short), SERVER);
+}
+
+#[test]
+fn service_with_the_name_of_a_reactive_stub() {
+    let proto = "package shop;\noption java_package = \"com.shop\";\nservice MutinyFeed {}\n";
+    let code = "import com.shop.MutinyFeedGrpc;\nclass A { MutinyFeedGrpc.MutinyFeedStub s; void go() { s.read(r); } }";
+    let found = edges(&[("p/feed.proto", proto), ("a/A.java", code)]);
+    assert_eq!(found, ["a/A.java > shop.MutinyFeed/read"]);
+}
+
+#[test]
+fn quarkus_client_by_the_service_interface() {
+    let calls = |member: &str| format!("class A {{ {member} void go() {{ s.list(r); }} }}");
+    let injected = calls("@Inject @GrpcClient Orders s;");
+    assert_eq!(quarkus("com.shop.*", &injected), CLIENT);
+    assert_eq!(quarkus("com.shop.Orders", &injected), CLIENT);
+    let by_constructor = calls("final Orders s; A(@GrpcClient(\"o\") Orders s) { this.s = s; }");
+    assert_eq!(quarkus("com.shop.Orders", &by_constructor), CLIENT);
+    // No service, not annotated, no interface.
+    assert_eq!(quarkus("com.other.Orders", &injected), "");
+    assert_eq!(quarkus("com.shop.*", &calls("@Inject Orders s;")), "");
+    assert_eq!(quarkus("com.shop.*", &calls("@GrpcClient Channel s;")), "");
+}
+
+#[test]
+fn quarkus_server_by_the_service_interface() {
+    let server = "@GrpcService class A implements Closeable, /* the */ Orders {}";
+    assert_eq!(quarkus("com.shop.*", server), SERVER);
+    assert_eq!(quarkus("com.model.Orders", server), "");
+    let bean = "@Service class A implements Orders {}";
+    assert_eq!(quarkus("com.shop.*", bean), "");
+}
