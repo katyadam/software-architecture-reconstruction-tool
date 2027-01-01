@@ -148,8 +148,19 @@ fn build_restcall(method_str: &str, url_text: &str, file_name: &str) -> Option<R
 }
 
 fn clean_js_url(raw: &str) -> String {
-    raw.trim_matches(|c| c == '"' || c == '\'' || c == '`')
-        .to_string()
+    if raw.len() >= 2 {
+        let first = raw.chars().next().unwrap();
+        let last = raw.chars().last().unwrap();
+        // Only strip when the whole expression is a single quoted/backtick string.
+        // Concatenation like `'/api/' + id` has first='\'', last='d' — not stripped.
+        if (first == '"' && last == '"')
+            || (first == '\'' && last == '\'')
+            || (first == '`' && last == '`')
+        {
+            return raw[1..raw.len() - 1].to_string();
+        }
+    }
+    raw.to_string()
 }
 
 #[cfg(test)]
@@ -227,5 +238,7 @@ await axios.delete('/api/users/' + id);
         let calls = extract(code, "service.ts");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].http_method, HttpMethod::DELETE);
+        // Concatenation expression stored raw; Pass 3 resolves it
+        assert_eq!(calls[0].target_uri, "'/api/users/' + id");
     }
 }
