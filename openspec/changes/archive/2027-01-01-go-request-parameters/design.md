@@ -4,7 +4,7 @@
 
 - `go-extractor/src/extraction/project_types/given_fields/given_parameters.rs`: the callers of a request and what they pass.
 - `call_statements/mod.rs`: marks around the names of parameters, on demand.
-- `project_types/project.rs`: calls of a file by name, so that many callers stay fast.
+- `project_types/project.rs`: where each name stands in the code of a file, so that many callers stay fast, and so that a field, a comment or a text with the name of the function is no use of it.
 - `extractor-runtime/src/pipeline/pass3/callers/call_sites.rs`: no search for callers in a language whose extraction gives all values (`reads_project_constants`).
 
 ## Decisions

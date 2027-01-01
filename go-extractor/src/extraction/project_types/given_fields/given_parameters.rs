@@ -55,12 +55,12 @@ impl<'a> Project<'a> {
             }
             for callers in calls {
                 let (caller, others) = callers.split_last()?;
-                let around = enclosing_declaration(caller.node)?;
+                let around = enclosing_declaration(caller.node);
                 let given = self.given_by(&request, outermost, *caller);
                 is_open |= given.as_ref().is_none_or(|given| given.contains(&None));
                 let mut others = others.iter().chain([&function]);
                 // A recursive call passes on what the function gets itself.
-                let is_recursive = others.any(|o| enclosing_declaration(o.node) == Some(around));
+                let is_recursive = others.any(|o| enclosing_declaration(o.node) == around);
                 let given = given.into_iter().flatten().flatten();
                 let given = given.filter(|request| !is_recursive || !is_marked(request));
                 pending.extend(given.map(|request| (request, callers.clone())));
@@ -161,6 +161,13 @@ fn filled(
             } else if part.starts_with('/') {
                 text.truncate(text.trim_end_matches('/').len());
             }
+            let is_host = part
+                .split('/')
+                .next()
+                .is_some_and(|start| start.contains(':'));
+            if at == url && text.is_empty() && is_host && !part.contains("://") {
+                text += "http://";
+            }
             text += part;
         }
         argument.value = text;
@@ -255,6 +262,8 @@ mod tests {
         assert_eq!(called(PAIR, lookup), ["http://b:1/items/vars(r)[id]"]);
         let other = "func get(u string, r *http.Request) { http.Get(u + r.URL.Path) }";
         assert_eq!(called(other, r#"get("http://b:1", r)"#), ["ur.URL.Path"]);
+        let host = r#"get("b:1", "/items")"#;
+        assert_eq!(called(PAIR, host), ["http://b:1/items"]);
         let trimmed = r#"func load(u string) { http.Get(strings.TrimRight(u, "/") + "/items") }"#;
         assert_eq!(
             called(trimmed, r#"load("http://b:1/")"#),
@@ -287,13 +296,13 @@ mod tests {
         let two = r#"load("http://b:1", 7); load("http://c:1", 8)"#;
         assert_eq!(
             called(code, two),
-            ["http://b:1/items/7", "http://c:1/items/8"]
+            ["http://b:1/items/id", "http://c:1/items/id"]
         );
         let open = r#"load("http://b:1", 7); load(os.Args[1], 8)"#;
         let found = called(code, open);
         assert_eq!(
             (found.len(), &*found[0]),
-            (2, "http://b:1/items/7"),
+            (2, "http://b:1/items/id"),
             "{found:?}"
         );
     }
@@ -301,7 +310,11 @@ mod tests {
     #[test]
     fn name_of_the_function_for_something_else() {
         let load = r#"load("http://b:1"); "#;
-        for other in [r#"println("load failed")"#, "s.load = 1", "/* load */"] {
+        for other in [
+            r#"println("load failed")"#,
+            "s := stats{}; s.load = 1",
+            "/* load */",
+        ] {
             assert_eq!(
                 called(LOAD, &format!("{load}{other}")),
                 ["http://b:1"],

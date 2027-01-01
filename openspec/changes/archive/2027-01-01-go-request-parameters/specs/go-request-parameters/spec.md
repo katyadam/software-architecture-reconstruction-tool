@@ -30,6 +30,14 @@ If a call passes an unknown text for the host or the whole url, or the function 
 - **WHEN** `load("http://beta:8080")` and `load(os.Args[1])` call the function
 - **THEN** `beta` is linked, and the request also matches by its path
 
+#### Scenario: Name of the function for something else
+- **WHEN** the only call is `load("http://beta:8080")`, and the package has a field `load`, a comment or the text `"load failed"`
+- **THEN** only `beta` is linked
+
+#### Scenario: Call without an import
+- **WHEN** a package that does not import the one of the method calls it by a field, `d.Client.Load(u)`
+- **THEN** the request also stays as it is
+
 #### Scenario: Unknown path
 - **WHEN** the only call is `get("http://beta:8080", os.Args[1])`
 - **THEN** no target has a host made of `beta` and the name of a variable

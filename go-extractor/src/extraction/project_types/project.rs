@@ -218,9 +218,11 @@ impl<'a> Project<'a> {
     }
 
     fn find_calls(&'a self, function: Place<'a>, name: &str) -> Vec<Place<'a>> {
-        let dir = function.file.dir();
-        let uses = self.files_seeing(&dir).filter_map(|at| self.uses(at, name));
-        let calls = uses.flatten().filter_map(call_of);
+        // A field of another type gives its methods without an import.
+        let is_run = |at: &usize| !self.records[*at].file_path.ends_with("_test.go");
+        let files = (0..self.records.len()).filter(is_run);
+        let uses = files.filter_map(|at| self.uses(at, name)).flatten();
+        let calls = uses.filter_map(call_of);
         calls.filter(|c| self.is_call_of(*c, function)).collect()
     }
 
@@ -245,28 +247,33 @@ impl<'a> Project<'a> {
     /// use too many only leaves a value unknown.
     pub(super) fn has_other_uses(&'a self, place: Place<'a>) -> Option<bool> {
         let function = place.at(enclosing_declaration(place.node)?);
-        let (name, dir) = (function.field("name")?.text(), place.file.dir());
-        let uses = self.files_seeing(&dir).filter_map(|at| self.uses(at, name));
-        let (calls, others): (Vec<_>, Vec<_>) = uses.flatten().partition(|u| call_of(*u).is_some());
+        let (own, dir) = (function.field("name")?, place.file.dir());
+        let name = own.text();
+        let files = self.files_seeing(&dir);
+        let uses = files.filter_map(|at| self.uses(at, name)).flatten();
+        let is_known = |u: &_| call_of(*u).is_some_and(|c| self.is_call_of(c, function));
+        let mut others = uses.filter(|u| u.node != own.node && !is_known(u));
         let is_method = function.field("receiver").is_some();
-        let mut values = (others.into_iter()).filter_map(|o| self.is_value(o, is_method));
-        let has_more = calls.len() > self.calls_around(place).len();
         // Code that does not import the package can call a method by an interface.
         let types = self.records.iter().map(|file| &file.declared_types);
         let mut members = types.flat_map(|types| types.members.values().flatten());
-        let has_more = has_more || members.any(|member| member.split('(').next() == Some(name));
-        Some(values.any(|is_value| is_value) || is_method && has_more)
+        let has_member = members.any(|member| member.split('(').next() == Some(name));
+        let has_value = others.any(|u| self.is_value(u, is_method, &dir));
+        Some(has_value || is_method && has_member)
     }
 
-    /// Can `name` stand for a method or function here, and not for a field or variable?
-    fn is_value(&self, name: Place<'a>, is_method: bool) -> Option<bool> {
-        let whole = name.at(with_operand(name.node));
-        if let Some(operand) = whole.field("operand") {
-            return Some(is_method || self.is_import(operand));
-        }
-        let is_declared = name.node.parent()?.child_by_field_name("name") == Some(name.node);
-        let is_own = is_method || is_declared || name.node.kind() != "identifier";
-        Some(!is_own && matches!(binding(name.node, &name.file.code), Binding::Outer))
+    /// Can `name` stand for the method, or the function of the package in `dir`?
+    fn is_value(&self, name: Place<'a>, is_method: bool, dir: &str) -> bool {
+        let operand = name.at(with_operand(name.node)).field("operand");
+        let (first, file) = (operand.unwrap_or(name), name.file);
+        // A package can have another name than its directory.
+        let is_own = match file.module_of(first.text()).filter(|_| operand.is_some()) {
+            Some(_) => self.imported_dir(first.text(), file.record).as_deref() == Some(dir),
+            None => operand.is_some() || file.dir() == dir,
+        };
+        let is_outer = matches!(binding(first.node, &file.code), Binding::Outer);
+        let is_function = is_own && is_outer && first.node.kind() == "identifier";
+        is_method && operand.is_some() || !is_method && is_function
     }
 
     fn is_call_of(&'a self, call: Place<'a>, function: Place<'a>) -> bool {
