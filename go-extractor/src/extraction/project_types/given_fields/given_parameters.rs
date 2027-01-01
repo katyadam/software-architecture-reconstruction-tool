@@ -6,22 +6,19 @@ use std::rc::Rc;
 
 use models::ParsedCallStatement;
 
-use super::bindings::{enclosing_declaration, named};
-use super::given_fields::{known_text, selectors};
-use super::project::{Place, Project};
+use super::{Calls, Place, Project, known_text, selectors};
 use crate::extraction::{
     at,
     call_statements::{MARK, collect_call_statements},
-    package_constants::is_text_value,
+    project_types::bindings::{enclosing_declaration, named},
     shared::parse_http_method_value,
 };
 
 /// Most calls that are followed for one request. With more it also stays unknown.
 const MAX_CALLS: usize = 4096;
 
-type Calls = Vec<ParsedCallStatement>;
 /// The calls of a function, with marks around the names of its parameters, and its selectors.
-pub(super) type Marked<'a> = Rc<(Calls, Vec<Place<'a>>)>;
+pub(in crate::extraction) type Marked<'a> = Rc<(Calls, Vec<Place<'a>>)>;
 
 impl<'a> Project<'a> {
     /// The request `call` of `function` for each known way to run it, and whether there are others.
@@ -51,13 +48,14 @@ impl<'a> Project<'a> {
             let outermost = *callers.last().unwrap_or(&function);
             let calls = self.with_callers(function, &callers);
             count += calls.len();
-            is_open |= calls.is_empty() || self.has_other_uses(outermost) != Some(false);
+            is_open = is_open || calls.is_empty() || self.has_other_uses(outermost) != Some(false);
             if count > MAX_CALLS {
                 return Some((found, true));
             }
             for callers in calls {
                 let given = self.given_by(&request, outermost, *callers.last()?);
-                is_open |= given.is_none();
+                let given = given.unwrap_or(vec![None]);
+                is_open |= given.contains(&None);
                 let around = callers.iter().chain([&function]);
                 let mut around: Vec<_> = around.map(|c| enclosing_declaration(c.node)).collect();
                 let caller = around.remove(callers.len() - 1);
@@ -77,10 +75,13 @@ impl<'a> Project<'a> {
         if let Some(known) = self.marked.borrow().get(&key) {
             return Some(known.clone());
         }
-        let (name, record) = (function.field("name")?.text(), function.file.record);
+        let (record, bytes) = (function.file.record, function.node.byte_range());
+        let mut calls = record.call_statements.iter();
+        let inner = calls.find(|c| bytes.contains(&(at(c).0 as usize)))?;
+        let hash = inner.metadata.enclosing_function_hash.as_ref()?;
         let mut callables = record.callables.iter().map(|c| &c.metadata);
         let (node, code) = ((function.node, true), &function.file.code);
-        let (callable, mut found) = (callables.find(|c| c.name == name)?, Vec::new());
+        let (callable, mut found) = (callables.find(|c| c.hash == *hash)?, Vec::new());
         collect_call_statements(node, code, callable, &record.assignments, &mut found);
         let found = Rc::new((found, selectors(function.node, function.file)));
         self.marked.borrow_mut().insert(key, found.clone());
@@ -88,13 +89,13 @@ impl<'a> Project<'a> {
     }
 
     /// `request` with what `call` passes to the function around `inner`, for each of the values that
-    /// its arguments have together. `None` if one of them leaves it unknown.
+    /// its arguments have together: `None` if they leave it unknown.
     fn given_by(
         &'a self,
         request: &ParsedCallStatement,
         inner: Place<'a>,
         call: Place<'a>,
-    ) -> Option<Calls> {
+    ) -> Option<Vec<Option<ParsedCallStatement>>> {
         // ponytail: another program can share a package, with its own values. Follow calls from
         // other packages once the programs of a package are known.
         if inner.file.dir() != call.file.dir() {
@@ -112,10 +113,11 @@ impl<'a> Project<'a> {
                 let is_known = given.literal_arguments.get(index)? | is_url_part(value);
                 let text = || self.text(*call.arguments().get(index)?, &[]).ok();
                 let text = if is_known { value } else { &text()? };
-                Some(known_text(name, text)?.1)
+                let known = || Some(known_text(name, &text.replace('"', ""))?.1);
+                text.is_empty().then(String::new).or_else(known)
             })
         });
-        given.collect()
+        Some(given.collect())
     }
 }
 
@@ -125,19 +127,29 @@ fn is_marked(call: &ParsedCallStatement) -> bool {
 }
 
 /// `call` with what `given` tells for the marked names. An unknown one stays as a name, but there is
-/// no url if it can be a part of the host.
+/// no url if that or another name can be a part of the host.
 fn filled(
     call: &ParsedCallStatement,
     given: impl Fn(&str) -> Option<String>,
 ) -> Option<ParsedCallStatement> {
     let mut call = call.clone();
-    for argument in &mut call.metadata.arguments {
+    let name = call.metadata.function_name.rsplit('.').next()?;
+    // Behind the method and the context.
+    let url = name.starts_with("NewRequest") as usize + name.ends_with("WithContext") as usize;
+    for (at, argument) in call.metadata.arguments.iter_mut().enumerate() {
         let mut text = String::new();
         for (index, part) in argument.value.split(MARK).enumerate() {
             let (_, host) = text.split_once("://").unwrap_or(("", &text));
-            let known = if index % 2 == 0 { None } else { given(part) };
-            if index % 2 == 1 && known.is_none() && !host.contains('/') {
+            let (known, is_name) = match index % 2 {
+                0 => (None, index > 0 && part.starts_with(char::is_alphanumeric)),
+                _ => (given(part), true),
+            };
+            if at == url && known.is_none() && is_name && !host.contains('/') {
                 return None;
+            }
+            if part.starts_with('/') {
+                // `strings.TrimRight` saw the mark only.
+                text.truncate(text.trim_end_matches('/').len());
             }
             text += known.as_deref().unwrap_or(part);
         }
@@ -149,8 +161,10 @@ fn filled(
 /// Is `value`, which is not only made of literals, a part of a request?
 fn is_url_part(value: &str) -> bool {
     let starts = ["/", "http://", "https://"];
+    let setting = value.split(['/', ':']).next().unwrap_or_default();
+    let in_setting = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
     starts.iter().any(|start| value.starts_with(start))
-        || is_text_value(value, false)
+        || !setting.is_empty() && setting.chars().all(in_setting)
         || parse_http_method_value(value).is_some()
 }
 
@@ -227,6 +241,24 @@ mod tests {
         assert_eq!(called(PAIR, path), ["basepath"]);
         let id = "func get(u, id string) { http.Get(u + \"/items/\" + id) }\n";
         assert_eq!(called(id, path), ["http://b:1/items/id"]);
+        let empty = r#"get("http://b:1", "")"#;
+        assert_eq!(called(PAIR, empty), ["http://b:1"]);
+        let lookup = r#"get("http://b:1", "/items/" + vars(r)["id"])"#;
+        assert_eq!(called(PAIR, lookup), ["http://b:1/items/vars(r)[id]"]);
+        let other = "func get(u string, r *http.Request) { http.Get(u + r.URL.Path) }";
+        assert_eq!(called(other, r#"get("http://b:1", r)"#), ["ur.URL.Path"]);
+        let trimmed = r#"func load(u string) { http.Get(strings.TrimRight(u, "/") + "/items") }"#;
+        assert_eq!(
+            called(trimmed, r#"load("http://b:1/")"#),
+            ["http://b:1/items"]
+        );
+        let kind = "func get(u, kind string) { http.Post(u, kind, nil) }";
+        assert_eq!(called(kind, path), ["http://b:1"]);
+        let branch = r#"u := "http://b:1"; if ok { u = os.Args[1] }; load(u)"#;
+        assert_eq!(called(LOAD, branch), ["http://b:1", "u"]);
+        // The field is one of the caller.
+        let field = "type api struct{ url string }\nfunc newApi() *api { return &api{url: \"http://b:1\"} }\nfunc (c *api) load(u string) { http.Get(u) }\ntype orders struct{ api *api; url string }\nfunc (c *orders) list() { c.api.load(c.url + \"/items\") }";
+        assert_eq!(called(field, ""), unknown);
         let test = r#"func f() { load("http://b:1") }"#;
         assert_eq!(urls(&[LOAD, "func main() {}", test]), unknown);
     }
@@ -240,10 +272,41 @@ mod tests {
             (r#"if ok { u := "http://c:1"; http.Get(u) }"#, "http://c:1"),
             ("u = read(); http.Get(u)", "read()"),
             (r#"http.Get(u); u = "x""#, "http://b:1"),
+            (r#"if ok { u = "http://" + u }; http.Get(u)"#, "http://b:1"),
         ] {
             let function = format!("func load(_, u string, n ...string) {{ {body} }}\n");
             let found = called(&function, r#"load("http://d:1", "http://b:1", "x", "y")"#);
             assert_eq!(found, [expected], "{body}");
+        }
+    }
+
+    #[test]
+    fn requests_stay_in_their_method() {
+        let code = r#"type users struct{}
+type orders struct{}
+func (u *users) load(path string) { http.Get("http://b:1" + path) }
+func (o *orders) load(path string) { http.Get("http://c:1" + path) }
+func main() { (&users{}).load("/u"); (&orders{}).load("/o") }"#;
+        let code = format!("package p\n\nimport \"net/http\"\n\n{code}");
+        let mut files = vec![extract_syntactic(&code, "p/a.go").unwrap().into()];
+        resolve_package_constants(&mut files);
+        files.iter_mut().for_each(identify);
+        let hash =
+            |call: &models::ParsedCallStatement| call.metadata.enclosing_function_hash.clone();
+        let calls = files[0].call_statements.iter();
+        let calls: Vec<_> = calls
+            .filter(|c| c.metadata.function_name == "http.Get")
+            .collect();
+        // As written and with the passed path.
+        for (base, other) in [("b:1", "c:1"), ("c:1", "b:1")] {
+            let of = |base| {
+                calls
+                    .iter()
+                    .filter(move |c| c.metadata.arguments[0].value.contains(base))
+            };
+            assert_eq!(of(base).count(), 2);
+            assert!(of(base).all(|c| of(base).all(|d| hash(c) == hash(d))));
+            assert!(of(base).all(|c| of(other).all(|d| hash(c) != hash(d))));
         }
     }
 

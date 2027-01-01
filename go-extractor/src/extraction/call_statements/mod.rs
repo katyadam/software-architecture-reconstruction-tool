@@ -195,12 +195,9 @@ impl<'a> Calls<'a> {
     fn declare(&mut self, node: Node) {
         let datatype = node.child_by_field_name("type");
         let is_text = datatype.is_some_and(|datatype| node_text(datatype, self.code) == "string");
-        let list = node.parent().map(|list| list.id());
-        let is_marked = self.marked.is_some()
-            && list == self.marked
-            && is_text
-            && node.kind() == "parameter_declaration";
-        let is_text = is_text && node.kind() == "var_spec";
+        let list = node.parent().map(|list| list.id()).filter(|_| is_text);
+        let (is_text, kind) = (is_text && node.kind() == "var_spec", node.kind());
+        let is_marked = list.is_some() && list == self.marked && kind == "parameter_declaration";
         for (name, _) in declared(node).into_iter().filter(|(_, v)| v.is_none()) {
             let name = node_text(name, self.code);
             for path in self.values.paths_mut() {

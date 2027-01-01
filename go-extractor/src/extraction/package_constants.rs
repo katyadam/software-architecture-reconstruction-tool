@@ -209,13 +209,10 @@ fn declarations<'a>(
 /// A string or number, a URL or address with unknown parts, or the name of an environment variable.
 /// Other expressions mean something only in the file that contains them.
 pub(super) fn is_text(assignment: &Assignment) -> bool {
-    is_text_value(&assignment.value, assignment.literal)
-}
-
-pub(super) fn is_text_value(value: &str, is_literal: bool) -> bool {
+    let value = assignment.value.as_str();
     let expression = |c: char| c.is_whitespace() || "()[]{}&".contains(c);
     let setting = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
-    is_literal
+    assignment.literal
         || is_number(value)
         || (value.contains([':', '/']) && !value.contains(expression) && !has_member(value))
         || (!value.is_empty() && value.chars().all(setting))

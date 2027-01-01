@@ -1,6 +1,8 @@
 //! The base url of a request in a field: `c.base` of `http.Get(c.base + "/items")`. The request
 //! counts once for each text that literals, assignments and constructors give the field.
 
+pub(super) mod given_parameters;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use models::{Import, ParsedCallStatement, interaction_kind::is_reflexive, placeholders::OPEN};
@@ -75,11 +77,7 @@ impl<'a> Project<'a> {
     }
 
     /// `call` with the texts of the `fields` in its arguments, for each way to run its function.
-    pub(super) fn for_each_way(
-        &'a self,
-        fields: &[Place<'a>],
-        call: &ParsedCallStatement,
-    ) -> Calls {
+    fn for_each_way(&'a self, fields: &[Place<'a>], call: &ParsedCallStatement) -> Calls {
         // An unknown field stands there as it is written.
         let arguments = &call.metadata.arguments;
         let is_read = |name| arguments.iter().any(|a| a.value.contains(name));
@@ -167,7 +165,7 @@ impl<'a> Project<'a> {
     }
 }
 
-pub(super) fn selectors<'a>(function: Node<'a>, file: &'a Source<'a>) -> Vec<Place<'a>> {
+fn selectors<'a>(function: Node<'a>, file: &'a Source<'a>) -> Vec<Place<'a>> {
     let mut found = Vec::new();
     walk_named(function, &mut |node| {
         if node.kind() == "selector_expression" {
@@ -197,7 +195,7 @@ fn with_texts(mut call: ParsedCallStatement, texts: &Texts) -> ParsedCallStateme
 }
 
 /// `name` and `text`, with bare names of variables. `None` for this machine: it tells no service.
-pub(super) fn known_text(name: &str, text: &str) -> Option<(String, String)> {
+fn known_text(name: &str, text: &str) -> Option<(String, String)> {
     let mut parts = text.split(OPEN);
     let first = parts.next()?.to_string();
     let text = parts.fold(first, |text, part| text + &part.replacen('}', "", 1));

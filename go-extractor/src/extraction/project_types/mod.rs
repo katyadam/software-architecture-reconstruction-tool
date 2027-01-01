@@ -2,6 +2,5 @@
 
 pub(super) mod bindings;
 mod given_fields;
-mod given_parameters;
 pub(super) mod project;
 pub(super) mod types;

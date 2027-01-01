@@ -5,7 +5,7 @@ use std::iter::successors;
 use statix::strings::{UNKNOWN_END, is_number, joined_text, unquote};
 use tree_sitter::Node;
 
-use super::paths::Path;
+use super::{MARK, paths::Path};
 use crate::extraction::{
     block_scopes::assigned_pairs,
     shared::{is_addition, node_text, operands},
@@ -58,7 +58,8 @@ pub(super) fn value_after(
 /// `url = "http://" + url` where `url` can have a scheme: the code before it asks for that.
 fn is_guarded(old: &str, given: &str) -> bool {
     let start = literal_content(given).strip_suffix(literal_content(old));
-    let has = |start| unquote(old).is_none_or(|old| old.contains("://") || old.starts_with(start));
+    let is_open = |old: &str| old.contains("://") || old.contains(MARK);
+    let has = |start| unquote(old).is_none_or(|old| is_open(old) || old.starts_with(start));
     !old.is_empty() && start.is_some_and(|start| !start.is_empty() && has(start))
 }
 

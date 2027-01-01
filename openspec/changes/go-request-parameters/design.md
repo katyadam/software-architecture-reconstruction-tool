@@ -2,7 +2,7 @@
 
 ## Placement
 
-- `go-extractor/src/extraction/project_types/given_parameters.rs`: the callers of a request and what they pass.
+- `go-extractor/src/extraction/project_types/given_fields/given_parameters.rs`: the callers of a request and what they pass.
 - `call_statements/mod.rs`: marks around the names of parameters, on demand.
 - `project_types/project.rs`: calls of a file by name, so that many callers stay fast.
 - `go-extractor/src/language_rules.rs`: no calls for the shared lookup, since extraction has followed them.

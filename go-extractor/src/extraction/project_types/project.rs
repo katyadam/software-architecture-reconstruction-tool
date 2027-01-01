@@ -9,8 +9,7 @@ use models::{Callable, Namespace, Scope};
 use tree_sitter::{Node, Tree};
 
 use super::bindings::{Binding, binding, enclosing_declaration, names, spec};
-use super::given_fields::{Read, Texts};
-use super::given_parameters::Marked;
+use super::given_fields::{Read, Texts, given_parameters::Marked};
 use super::types::Struct;
 use crate::extraction::{
     imports::package_name,
