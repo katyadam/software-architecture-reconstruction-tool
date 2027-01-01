@@ -51,7 +51,9 @@ pub(in crate::extraction) fn binding<'a>(identifier: Node<'a>, code: &str) -> Bi
                 }
             }
             _ => {
-                if let Some(local) = local(node, identifier, name, code) {
+                if can_set(node_text(node, code), name)
+                    && let Some(local) = local(node, identifier, name, code)
+                {
                     return local;
                 }
             }
@@ -113,9 +115,6 @@ pub(in crate::extraction) fn names(declaration: Node<'_>) -> Vec<Node<'_>> {
 
 /// `name` as a variable that `scope` itself declares before `user`.
 fn local<'a>(scope: Node<'a>, user: Node, name: &str, code: &str) -> Option<Binding<'a>> {
-    if !can_set(node_text(scope, code), name) {
-        return None;
-    }
     let mut declared = false;
     let mut values = Vec::new();
     let mut datatype = None;
@@ -203,7 +202,7 @@ fn can_set(text: &str, name: &str) -> bool {
         let line = || rest.lines().next().unwrap_or_default();
         !rest.starts_with(['.', '(', ')'])
             && !(rest.starts_with(is_word) || text[..at].ends_with(is_word))
-            && (line().contains('=') || line().trim_end() == ",")
+            && (line().contains('=') || rest.trim_start().starts_with([',', '/']))
     };
     text.contains("var") || text.contains("const") || text.match_indices(name).any(can_be_set)
 }

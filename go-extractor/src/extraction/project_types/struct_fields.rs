@@ -172,7 +172,10 @@ impl<'a> Project<'a> {
             types
                 .filter(|(name, _)| *name != PACKAGE_VARIABLES)
                 .flat_map(move |(name, fields)| {
-                    let own = Struct::in_package(dir.clone(), name.clone());
+                    let own = Struct {
+                        dir: dir.clone(),
+                        name: name.clone(),
+                    };
                     fields.iter().filter_map(move |(field, datatype)| {
                         let is_holder = datatype.ends_with(&holder.name)
                             && self.named_type(datatype, self.source(at)?).as_ref() == Some(holder);

@@ -15,8 +15,8 @@ pub(super) fn wrappers<'a>(files: &[&'a TypedFileRecord]) -> HashSet<&'a str> {
         let edges = edges.filter(|edge| !edge.destination.starts_with(RESOLVED));
         let hashes: HashSet<_> = edges.map(|edge| &edge.function_hash).collect();
         let functions = file.callables.iter().map(|callable| &callable.metadata);
-        let functions = functions.filter(|function| hashes.contains(&function.hash));
-        found.extend(functions.map(|function| function.name.as_str()));
+        let functions = functions.filter(|f| hashes.contains(&f.hash));
+        found.extend(functions.map(|f| f.name.as_str()));
     }
     for _ in 0..MAX_RESOLUTION_DEPTH {
         let calls = files.iter().flat_map(|file| {

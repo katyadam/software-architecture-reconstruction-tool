@@ -170,11 +170,8 @@ fn snapshots(
             let calls = calls.filter(|call| wrappers.contains(called(&call.function_name)));
             // A call has an entry for each of its values.
             let spans: HashSet<_> = calls.map(|call| call.source_span.clone()).collect();
-            let known = spans.into_iter().filter_map(|span| {
-                let declaring = types.declaring(own, &span)?;
-                Some((span, declaring))
-            });
-            snapshot.declaring = known.collect();
+            let declaring = |span: SourceSpan| Some((span.clone(), types.owner(own, &span)?));
+            snapshot.declaring = spans.into_iter().filter_map(declaring).collect();
             snapshot
         })
         .collect()
@@ -248,10 +245,9 @@ pub(super) fn matching_calls<'a>(
     };
     let calls_in =
         |file: &'a FileSnapshot| file.calls.iter().map(move |call| Invocation { call, file });
-    let near = files
-        .iter()
-        .filter(|file| package_matches(file, target_file));
-    let calls: Vec<_> = near.flat_map(calls_in).filter(is_named).collect();
+    let is_near = |file: &&FileSnapshot| package_matches(file, target_file);
+    let calls = files.iter().filter(is_near).flat_map(calls_in);
+    let calls: Vec<_> = calls.filter(is_named).collect();
     // The real callers are known: another call of the name is none.
     let is_dropped = |file: &FileSnapshot| {
         file.dropped.contains(&callable.metadata.name) && package_matches(file, target_file)

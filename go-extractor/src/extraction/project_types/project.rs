@@ -77,8 +77,8 @@ impl<'a> Place<'a> {
 pub(in crate::extraction) struct Project<'a> {
     pub(in crate::extraction) records: &'a [&'a TypedFileRecord],
     packages: Packages<'a>,
-    /// Did a search meet something that files declare differently, as with build tags?
-    pub(super) has_variants: Cell<bool>,
+    /// Did a search for a type meet a doubt, as with build tags? `None` if nobody asks.
+    pub(super) is_unsure: Cell<Option<bool>>,
     read: &'a dyn Fn(&Path) -> Option<String>,
     sources: Vec<OnceCell<Option<Source<'a>>>>,
     /// Files of each package directory.
@@ -123,7 +123,7 @@ impl<'a> Project<'a> {
         Self {
             records,
             packages: Packages::new(records, paths, read),
-            has_variants: Cell::default(),
+            is_unsure: Cell::default(),
             read,
             sources: records.iter().map(|_| OnceCell::new()).collect(),
             dirs,
@@ -332,12 +332,14 @@ impl<'a> Project<'a> {
             Some(Place { node, file })
         });
         let found = declarations.next();
-        self.note_variants(found.is_some() && declarations.next().is_some());
+        self.note_unsure(|| found.is_some() && declarations.next().is_some());
         found
     }
 
-    pub(super) fn note_variants(&self, found: bool) {
-        self.has_variants.set(self.has_variants.get() || found);
+    pub(super) fn note_unsure(&self, is_doubt: impl FnOnce() -> bool) {
+        if self.is_unsure.get() == Some(false) && is_doubt() {
+            self.is_unsure.set(Some(true));
+        }
     }
 
     /// The declaration of the project function or method that `call` runs.
@@ -368,7 +370,7 @@ impl<'a> Project<'a> {
             Some((*at, found))
         });
         let (at, found) = declarations.next()?;
-        self.note_variants(declarations.any(|(_, m)| m.return_type != found.return_type));
+        self.note_unsure(|| declarations.any(|(_, m)| m.return_type != found.return_type));
         Some((at, found))
     }
 }
