@@ -9,14 +9,14 @@ use models::{
 };
 use statix::strings::unquote;
 
-use super::{FileSnapshot, Invocation, ambiguous_names::is_ambiguous, is_method, snapshot_for};
+use super::{FileSnapshot, Invocation};
 use crate::extraction::{
     call_statements::{MARK, collect_call_statements},
     ir::build_callable,
     open_texts::{OPEN, filled, open, without_marks},
     package_constants::unknown_value,
     parse_go_tree,
-    shared::{operands, package_path},
+    shared::operands,
     source_form::literal_content,
 };
 
@@ -42,20 +42,12 @@ pub(super) fn with_open_keys(edge: &MessageEdge, file: &FileSnapshot) -> Vec<Mes
     for_each_key(edge, keys.collect())
 }
 
-/// `edges` of `callable` with what the call passes for the parameters in their routing keys, unless
-/// it can be a call of another function.
+/// `edges` of `callable` with what the call passes for the parameters in their routing keys.
 pub(super) fn with_given_keys(
     edges: Vec<MessageEdge>,
     callable: &ParsedCallable,
     Invocation { call, file }: &Invocation<'_>,
-    files: &[FileSnapshot],
 ) -> Vec<MessageEdge> {
-    let path = &callable.metadata.file_path;
-    let is_qualified = is_method(callable) || package_path(path) != package_path(&file.file_path);
-    let can_be_other = |source| is_ambiguous(&edges, callable, source, files);
-    let is_other = edges.iter().any(has_parameter)
-        && (call.function_name.contains('.') != is_qualified
-            || is_qualified && snapshot_for(files, path).is_none_or(can_be_other));
     let names = callable.metadata.parameters.iter().map(|p| &p.name);
     let index = |name: &str| names.clone().position(|own| own == name);
     let given = edges.into_iter().flat_map(|edge| {
@@ -63,10 +55,7 @@ pub(super) fn with_given_keys(
             return vec![edge];
         };
         let given = |way: &[String]| filled(key, |name| way.get(index(name)?).cloned());
-        let ways = match is_other {
-            true => vec![&[][..]],
-            false => open_arguments(file, call),
-        };
+        let ways = open_arguments(file, call);
         for_each_key(&edge, ways.into_iter().map(given).collect())
     });
     given.collect()
@@ -176,4 +165,35 @@ fn open_calls(file: &FileSnapshot) -> Option<OpenCalls> {
         ways.entry(call.call_span).or_default().push(way.collect());
     }
     Some(ways)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extraction::{extract_syntactic, identify};
+
+    #[test]
+    fn only_a_parameter_is_passed_by_callers() {
+        let code = "package main\n\nimport \"github.com/rabbitmq/amqp091-go\"\n\n\
+                    func send(ch *amqp091.Channel) { ch.Publish(\"x\", \"k\", false, false, nil) }\n";
+        let record = extract_syntactic(code, "main.go").expect("Go source parses");
+        let mut file = models::ir::project::TypedFileRecord::from(record);
+        identify(&mut file);
+        let edge = &file.raw_message_edges[0].item;
+        let parameter = format!("{MARK}key{MARK}");
+        for (key, expected) in [
+            ("stock.low".to_string(), false),
+            // A field: no caller passes it.
+            (format!("stock.{}", open("e.kind")), false),
+            (format!("stock.{parameter}"), true),
+            (format!("{}.{parameter}", open("e.kind")), true),
+        ] {
+            assert_eq!(
+                has_parameter(&marked(edge, key.clone())),
+                expected,
+                "{key:?}"
+            );
+        }
+        assert!(!has_parameter(edge));
+    }
 }

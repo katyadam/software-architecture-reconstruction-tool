@@ -90,8 +90,16 @@ fn is_reset(node: Node, name: &str, code: &str) -> bool {
 }
 
 /// The source of a value of which nothing is known. Not `name`, which stands for no value yet.
-pub(super) fn changed(name: &str) -> String {
+fn changed(name: &str) -> String {
     format!("{name}()")
+}
+
+/// What was known in part of `names` can have changed, as by `rewrite(&key)`.
+pub(super) fn forget(paths: &mut [Path], names: impl IntoIterator<Item = String>) {
+    for name in names {
+        let open = paths.iter_mut().filter(|p| has_open_parts(&p.scope));
+        open.for_each(|path| drop(path.scope.insert(name.clone(), changed(&name))));
+    }
 }
 
 /// Stands in a scope if `name` was declared without a value, `var url string`: an append starts it.

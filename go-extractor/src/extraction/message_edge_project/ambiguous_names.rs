@@ -2,12 +2,12 @@
 
 use std::collections::HashSet;
 
-use models::{CommunicationProtocol, MessageEdge, ParsedCallable};
+use models::{CommunicationProtocol, MessageEdge, Namespace, ParsedCallable};
 
 use super::{FileSnapshot, open_keys::has_parameter, package_matches};
 use crate::extraction::shared::package_path;
 
-/// Can a call of `callable` of `source` with `edges` mean another one of the name? If
+/// Can a call of `callable`, a method of `source` with `edges`, mean another method of the name? If
 /// the callers give the exchange or key of a RabbitMQ message or binding, only the methods that
 /// their packages see, also through others, count: each service can have its own `publish`.
 pub(super) fn is_ambiguous(
@@ -16,6 +16,9 @@ pub(super) fn is_ambiguous(
     source: &FileSnapshot,
     files: &[FileSnapshot],
 ) -> bool {
+    if !matches!(callable.metadata.namespace, Namespace::Class(_)) {
+        return false;
+    }
     let is_other = |file: &FileSnapshot, other: &ParsedCallable| {
         let (own, other) = (&callable.metadata, &other.metadata);
         other.name == own.name && (file.file_path != source.file_path || other.hash != own.hash)

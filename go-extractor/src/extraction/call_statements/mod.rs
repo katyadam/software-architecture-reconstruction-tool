@@ -18,12 +18,12 @@ use tree_sitter::Node;
 use super::project_types::bindings::router_holder;
 use super::{
     block_scopes::{assigned_pairs, declared, is_scope, takes_its_name},
-    open_texts::has_open_parts,
     shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{is_literal_node, source_bindings},
+    struct_types::assigned_names,
 };
 pub(super) use appended_values::operator;
-use appended_values::{changed, unset, value_after};
+use appended_values::{forget, unset, value_after};
 use branches::{assigning, branches, is_loop, leave};
 use paths::{Path, To, Values};
 
@@ -148,6 +148,9 @@ impl<'a> Calls<'a> {
                 visit_children(node, pending);
             }
             _ => {
+                if node.kind() == "unary_expression" {
+                    forget(self.values.paths_mut(), assigned_names(node, self.code));
+                }
                 self.declare(node);
                 if is_topic_writer(node, self.code) {
                     self.writer(node);
@@ -181,13 +184,9 @@ impl<'a> Calls<'a> {
         let side = |name| node.child_by_field_name(name).map(operands);
         let left = side("left").filter(|_| node.kind() == "assignment_statement");
         let given = side("right").unwrap_or_default().len();
-        for name in left.into_iter().flatten().skip(given) {
-            let name = node_text(name, self.code);
-            let paths = self.values.paths_mut().iter_mut();
-            for path in paths.filter(|path| has_open_parts(&path.scope)) {
-                path.scope.insert(name.to_string(), changed(name));
-            }
-        }
+        let others = left.into_iter().flatten().skip(given);
+        let others = others.map(|name| node_text(name, self.code).to_string());
+        forget(self.values.paths_mut(), others);
         for (name, value) in pairs {
             let is_new = node.kind() != "assignment_statement";
             let is_repeated = !is_new && self.values.is_from_outside_loop(&name);

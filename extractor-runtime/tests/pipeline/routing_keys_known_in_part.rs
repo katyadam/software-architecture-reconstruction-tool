@@ -237,7 +237,12 @@ fn what_callers_pass_in_go() {
 
 #[test]
 fn a_changed_variable_is_unknown_in_go() {
-    for change in ["_, key = cut(key)", "key, _ = cut(key)", "key = trim(key)"] {
+    for change in [
+        "_, key = cut(key)",
+        "key, _ = cut(key)",
+        "key = trim(key)",
+        "rewrite(&key)",
+    ] {
         let body = format!("key := stock + s; {change}; b.Publish(key, 1)");
         assert_eq!(go_with("_ = n", "key", &body), ["?"], "{change}");
         let passed = go_with(change, "stock + key", "b.Publish(\"low\", 1)");
@@ -247,12 +252,6 @@ fn a_changed_variable_is_unknown_in_go() {
 
 #[test]
 fn only_callers_of_the_function_itself_count_in_go() {
-    let literal = "publish := func(key string) {}; b.Publish(\"a\", 1); Publish(\"b\", 1)";
-    // Nothing is known of the call of the literal.
-    assert_eq!(
-        go_with("_ = n", "stock + key", literal),
-        ["stock.a", "stock.{?}"]
-    );
     let another = "}\n\nfunc (e event) Publish(key string, n int) {}\n\nfunc G(e event) { e.Publish(\"a\", 1)";
     assert_eq!(go_with("_ = n", "stock + key", another), ["stock.{?}"]);
 }

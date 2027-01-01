@@ -93,7 +93,7 @@ fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
                     &known_values,
                 );
                 if (edge.role != MessageRole::Producer && callable.metadata.name.starts_with("New"))
-                    || is_method(callable) && is_ambiguous(&declared, callable, source, snapshots)
+                    || is_ambiguous(&declared, callable, source, snapshots)
                 {
                     return declared;
                 }
@@ -222,10 +222,6 @@ impl FileSnapshot {
     }
 }
 
-fn is_method(callable: &ParsedCallable) -> bool {
-    matches!(callable.metadata.namespace, models::Namespace::Class(_))
-}
-
 /// Finds the snapshot belonging to a known project file.
 pub(super) fn snapshot_for<'a>(
     files: &'a [FileSnapshot],
@@ -263,7 +259,7 @@ pub(super) fn matching_calls<'a>(
     if !calls.is_empty()
         || files.iter().any(is_dropped)
         || edge.destination.starts_with(RESOLVED)
-        || !is_method(callable)
+        || !matches!(callable.metadata.namespace, models::Namespace::Class(_))
     {
         return calls.into_iter().filter(can_run).collect();
     }

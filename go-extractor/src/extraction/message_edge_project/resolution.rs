@@ -27,7 +27,7 @@ pub(super) fn resolve_invocation(
     visited: &mut HashSet<String>,
 ) -> Vec<MessageEdge> {
     let resolved = resolve_edge(edge, callable, &invocation, files, known_values);
-    let resolved = open_keys::with_given_keys(resolved, callable, &invocation, files);
+    let resolved = open_keys::with_given_keys(resolved, callable, &invocation);
     if depth >= MAX_RESOLUTION_DEPTH {
         return resolved;
     }
