@@ -146,8 +146,34 @@ fn build_restcall(method_str: &str, url_text: &str, file_name: &str) -> Option<R
 }
 
 fn clean_js_url(raw: &str) -> String {
-    raw.trim_matches(|c| c == '"' || c == '\'' || c == '`')
-        .to_string()
+    if raw.starts_with('`') {
+        normalize_template_literal(raw.trim_matches('`'))
+    } else {
+        raw.trim_matches(|c| c == '"' || c == '\'').to_string()
+    }
+}
+
+/// Converts JS template-literal interpolations to RFC 6570 URI-template placeholders:
+/// `${expr}` → `{expr}`. Called only for backtick strings.
+fn normalize_template_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '$' && chars.peek() == Some(&'{') {
+            chars.next(); // consume '{'
+            out.push('{');
+            for c2 in chars.by_ref() {
+                if c2 == '}' {
+                    out.push('}');
+                    break;
+                }
+                out.push(c2);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -193,6 +219,17 @@ await this.httpService.post(`${this.baseUrl}/api/orders`, body);
         let calls = extract(code, "service.ts");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].http_method, HttpMethod::POST);
+        assert_eq!(calls[0].target_uri, "{this.baseUrl}/api/orders");
+    }
+
+    #[test]
+    fn template_literal_path_variable() {
+        let code = r#"
+await axios.get(`/api/users/${userId}/orders`);
+"#;
+        let calls = extract(code, "client.js");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].target_uri, "/api/users/{userId}/orders");
     }
 
     #[test]
