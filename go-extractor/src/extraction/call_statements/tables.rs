@@ -42,12 +42,12 @@ impl Calls<'_> {
             if !is_table(&table) || copies.count() != 1 || !is_unchanged(list, &table, code) {
                 return None;
             }
-            if path.is_new_since(0, name) {
+            let package = source_bindings(assignments, &Scope::Global);
+            if path.is_new_since(0, name) || bound_source(name, &package) != table {
                 return elements(&table, &variables, &path.scope);
             }
             // Names in a list of the package are those of the package.
-            let scope = || source_bindings(assignments, &Scope::Global);
-            is_url_table(&table).then(|| elements(&table, &variables, &scope()))?
+            is_url_table(&table).then(|| elements(&table, &variables, &package))?
         };
         let each = self.values.paths().iter().map(known).collect();
         self.declare(clause);
