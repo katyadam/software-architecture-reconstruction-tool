@@ -115,12 +115,13 @@ impl<'a> Project<'a> {
             filled(request, |name| {
                 let (index, _) = named(parameters, name, &inner.file.code)?;
                 let value = &given.metadata.arguments.get(index)?.value;
+                let is_method = parse_http_method_value(value).is_some();
                 let is_known = given.literal_arguments.get(index)? | is_url_part(value);
                 // An unknown field of the caller says nothing about those of this function.
                 let host = value.split("://").last()?.split('/').next()?;
                 let is_field = around.1.iter().any(|field| host.contains(field.text()));
                 let known = known_text(name, &value.replace('"', ""));
-                known.filter(|_| is_known && !is_field).map(|known| known.1)
+                (is_method || is_known && !is_field).then_some(known?.1)
             })
         });
         let mut given: Vec<_> = given.collect();
@@ -172,8 +173,7 @@ fn is_url_part(value: &str) -> bool {
     let setting = value.split(['/', ':']).next().unwrap_or_default();
     let in_setting = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
     // Also nothing, before the first slash.
-    let is_setting = setting.chars().all(in_setting);
-    is_setting || value.contains("://") || parse_http_method_value(value).is_some()
+    setting.chars().all(in_setting) || value.contains("://")
 }
 
 #[cfg(test)]
@@ -259,6 +259,11 @@ mod tests {
         assert_eq!(
             called(trimmed, r#"load("http://b:1/")"#),
             ["http://b:1/items"]
+        );
+        let send = "func send(method, u string) { http.NewRequest(method, u, nil) }";
+        assert_eq!(
+            called(send, r#"send(http.MethodPost, "http://b:1")"#),
+            ["http://b:1"]
         );
         let proxy = r#"func load(u string) { http.Get("http://c:1/to?url=" + u) }"#;
         assert_eq!(
