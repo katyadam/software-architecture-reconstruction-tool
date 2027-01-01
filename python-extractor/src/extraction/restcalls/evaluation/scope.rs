@@ -186,7 +186,7 @@ fn own_class<'a>(file: &'a TypedFileRecord, hash: &str) -> Option<Class<'a>> {
 }
 
 /// Source of the value that the module `file` gives `name`.
-fn constant<'f>(file: &'f TypedFileRecord, name: &str) -> Option<&'f str> {
+pub(super) fn constant<'f>(file: &'f TypedFileRecord, name: &str) -> Option<&'f str> {
     let key = AssignmentKey {
         scope: ModuleScope::Global,
         variable_name: name.to_string(),

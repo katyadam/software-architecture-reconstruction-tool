@@ -35,6 +35,7 @@ pub fn bind_helpers<'a>(
         let hash = &callable.metadata.hash;
         let scope = Scope::of_caller(file, hash);
         binder.is_changed = false;
+        binder.function = Some(callable);
         let statements = binder.statements(&callable.ast.statements, &scope);
         if binder.is_changed {
             bound.push((hash.clone(), with_statements(callable, statements)));
@@ -69,6 +70,7 @@ pub(crate) fn bind_expr<'a>(
     files: &'a [TypedFileRecord],
 ) -> (Expr, Vec<(String, ParsedCallable)>) {
     let mut binder = Binder::new(files);
+    binder.function = file.callables.iter().find(|c| c.metadata.hash == hash);
     let expr = binder.expr(expr, &Scope::of_caller(file, hash));
     (expr, binder.helpers(file))
 }
@@ -91,7 +93,9 @@ fn with_statements(callable: &ParsedCallable, statements: Vec<Stmt>) -> ParsedCa
 
 pub(super) struct Binder<'a> {
     files: &'a [TypedFileRecord],
-    names: Names<'a>,
+    pub(super) names: Names<'a>,
+    /// That of the code outside of helpers.
+    pub(super) function: Option<&'a ParsedCallable>,
     /// The helpers of all calls that are bound so far.
     found: Vec<Helper<'a>>,
     pub(super) is_changed: bool,
@@ -104,6 +108,7 @@ impl<'a> Binder<'a> {
         Self {
             files,
             names: Names::new(files, vec![]),
+            function: None,
             found: Vec::new(),
             is_changed: false,
             own: None,
@@ -208,7 +213,8 @@ impl<'a> Binder<'a> {
                 .and_then(|helper| self.bound_to_class(helper, receiver, args, scope)),
             _ => Some(self.on_class(replacements, args, scope)),
         };
-        if let Some(bound) = bound {
+        let of_table = || (receiver.is_none()).then(|| self.entry_calls(name, args, scope))?;
+        if let Some(bound) = bound.or_else(of_table) {
             return bound;
         }
         // Not a function of another class or module, which the evaluator would take.

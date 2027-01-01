@@ -19,6 +19,12 @@ pub fn of_module(name: &str) -> String {
     format!("module {name}")
 }
 
+/// Stands in `assigned` for a dictionary or list called `name` whose items code changes, or that
+/// gets a second name.
+pub fn changed_items(name: &str) -> String {
+    format!("item {name}")
+}
+
 /// Adds those of the own object to `unread` of its class, those of other objects to `assigned`.
 pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
     let text = |node: Node| code[node.byte_range()].to_string();
@@ -39,6 +45,11 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
             (child, is_part || Some(child) == target)
         }));
         mark_names(types, node, is_target, code);
+        if let Some(changed) = changed_by(node, is_target, code) {
+            let name = text(changed);
+            let last = name.rsplit('.').next().unwrap_or(&name);
+            types.assigned.insert(changed_items(last));
+        }
         if let Some((object, name)) = set_by_node(node, code) {
             mark(types, node, object, name, code);
         }
@@ -60,6 +71,27 @@ pub fn mark_assigned(types: &mut DeclaredTypes, root: Node, code: &str) {
                 types.assigned.insert(name);
             }
         }
+    }
+}
+
+/// The object whose items `node` changes, or gives a second name.
+fn changed_by<'t>(node: Node<'t>, is_target: bool, code: &str) -> Option<Node<'t>> {
+    let is_deleted = || Some(node.parent()?.kind() == "delete_statement");
+    match node.kind() {
+        "subscript" if is_target || is_deleted()? => node.child_by_field_name("value"),
+        "assignment" => {
+            let right = node.child_by_field_name("right");
+            right.filter(|right| matches!(right.kind(), "identifier" | "attribute"))
+        }
+        "call" => {
+            let function = node.child_by_field_name("function")?;
+            let is_change = matches!(
+                &code[function.child_by_field_name("attribute")?.byte_range()],
+                "clear" | "pop" | "popitem" | "setdefault" | "update" | "__setitem__"
+            );
+            function.child_by_field_name("object").filter(|_| is_change)
+        }
+        _ => None,
     }
 }
 

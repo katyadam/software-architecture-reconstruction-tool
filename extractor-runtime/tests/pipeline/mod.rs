@@ -47,6 +47,7 @@ mod python_assignment_forms;
 mod python_attribute_forms;
 mod python_attributes;
 mod python_client_classes;
+mod python_handler_tables;
 mod python_indirect_arguments;
 mod python_loop_elements;
 mod python_made_objects;

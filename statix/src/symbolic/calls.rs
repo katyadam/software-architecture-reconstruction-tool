@@ -9,7 +9,7 @@ use crate::{
     error::EvalError,
     expr::CONCAT_CALL,
     helper_text::{FILL_CALL, JOIN_CALL, has_hole},
-    or_value::{IF_CALL, OR_CALL, UNSET_CALL, is_flag_text},
+    or_value::{ENTRY_CALL, IF_CALL, OR_CALL, UNSET_CALL, is_flag_text},
     python::own_class::{OF_CLASS_CALL, ON_CLASS_CALL},
     visitor::Visitor,
 };
@@ -37,6 +37,9 @@ impl<'a> SymbolicEvaluator<'a> {
         }
         if name == IF_CALL {
             return Ok(Some((Some("String".to_string()), self.visit_either(args))));
+        }
+        if name == ENTRY_CALL {
+            return Ok(Some((Some("String".to_string()), self.visit_entries(args))));
         }
         if let (OF_CLASS_CALL, [class, call]) = (name, args) {
             let value = self.visit_of_class(class, call);

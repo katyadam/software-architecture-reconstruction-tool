@@ -6,7 +6,10 @@ use models::{
     ParsedCallable,
     ir::{ast::Expr, project::TypedFileRecord, syntax::DeclaredClass},
 };
-use statix::python::own_class::{OF_CLASS_CALL, ON_CLASS_CALL};
+use statix::{
+    or_value::ENTRY_CALL,
+    python::own_class::{OF_CLASS_CALL, ON_CLASS_CALL},
+};
 
 use super::{
     helpers::{Helper, KEY},
@@ -114,8 +117,9 @@ pub(super) fn has_replaced(class: Class<'_>) -> bool {
 
 /// Is `expr` a call that is bound to what it runs?
 pub(super) fn is_bound(expr: &Expr) -> bool {
-    let is_key =
-        |name: &str| name.starts_with(KEY) || [ON_CLASS_CALL, OF_CLASS_CALL].contains(&name);
+    let is_key = |name: &str| {
+        name.starts_with(KEY) || [ON_CLASS_CALL, OF_CLASS_CALL, ENTRY_CALL].contains(&name)
+    };
     matches!(expr, Expr::Call { name, .. } if is_key(name))
 }
 

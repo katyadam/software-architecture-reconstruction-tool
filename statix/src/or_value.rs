@@ -14,6 +14,9 @@ pub const OR_CALL: &str = "$or";
 /// Callee name of `a if c else b`, with `a` and `b` as arguments.
 pub const IF_CALL: &str = "$if";
 
+/// Callee name of the call of one entry of a table, with the call of each entry as an argument.
+pub const ENTRY_CALL: &str = "$entry";
+
 /// Name of the condition that its argument has no value. The receiver of it and of `OR_CALL` is
 /// `None` if no other value is false.
 pub const UNSET_CALL: &str = "$unset";
@@ -33,6 +36,14 @@ impl SymbolicEvaluator<'_> {
             true => value,
             false => Expr::Empty,
         }
+    }
+
+    /// The known values of `calls`: each entry counts, and an unknown one adds nothing.
+    pub(crate) fn visit_entries(&mut self, calls: &[Expr]) -> Expr {
+        let values = calls.iter().filter_map(|call| self.visit_expr(call).ok());
+        let all = one_of(values.map(|(_, value)| value).collect()).unwrap_or_default();
+        let known = leaves(&all).into_iter().filter(|value| has_text(value));
+        one_of(known.cloned().collect()).unwrap_or_default()
     }
 
     /// The values of the first side that are true, and those of the next one if there are others.
