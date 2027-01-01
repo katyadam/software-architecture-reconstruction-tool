@@ -297,7 +297,8 @@ mod tests {
             "'/'.join([H, X])",
             "'/'.join(ids)",
         ] {
-            assert_eq!(value(code, true), Expr::Empty, "{code}");
+            let value = value(code, true);
+            assert!(matches!(value, Expr::Concat(..) | Expr::Empty), "{code}");
         }
         let known = Expr::Literal("beta/1".to_string());
         assert_eq!(value("'{}/%s'.format(H) % 1", true), known);

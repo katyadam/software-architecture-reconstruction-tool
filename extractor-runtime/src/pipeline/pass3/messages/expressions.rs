@@ -11,7 +11,10 @@ use crate::pipeline::pass3::{
     captured::is_captured,
     environment::{file_env::Env, pass_module::MODULE_CALLABLE_NAME},
     language_backend::evaluation_for,
-    messages::{destination_fields::fields_of, edges::env_lookup_in, files::MessageFiles},
+    messages::{
+        destination_fields::fields_of, edges::env_lookup_in, files::MessageFiles,
+        open_keys::has_made_key,
+    },
     values::definitions::{MAX_STEPS, declaration, definition, is_local},
 };
 
@@ -78,7 +81,8 @@ impl MessageFiles<'_, '_> {
         (file, env): (&TypedFileRecord, &Env),
         evaluation: &mut FileEvaluation<'_>,
     ) -> Vec<(String, Expr)> {
-        let has_parts = fields_of(edge).any(|field| is_composed(field, edge, file));
+        let is_made = has_made_key(edge);
+        let has_parts = is_made || fields_of(edge).any(|field| is_composed(field, edge, file));
         let names = fields_of(edge).flat_map(names_in);
         let names: Vec<&str> = names
             .filter(|name| {
@@ -93,6 +97,9 @@ impl MessageFiles<'_, '_> {
             if let Some(declared) = declared.filter(|_| !is_given) {
                 let value = self.constant_value(declared, evaluation);
                 return Some((name.to_string(), value.unwrap_or_default()));
+            }
+            if is_made && let Some(value) = self.resolver.values.eval_own(name, file) {
+                return Some((name.to_string(), Expr::Literal(value)));
             }
             // A name alone keeps its text.
             (has_parts && self.is_source(name, env, file)).then(|| (name.to_string(), Expr::Empty))

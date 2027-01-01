@@ -151,13 +151,14 @@ fn is_known(value: &&Expr) -> bool {
     matches!(value, Expr::Literal(_))
 }
 
-/// `parts` as one text, or one for each of their values; empty if one is unknown.
+/// `parts` as one text, or one for each of their values; a `+` of them if one is unknown.
 fn concat(parts: Vec<Expr>) -> Expr {
     let joined = parts
         .into_iter()
         .reduce(|left, right| match (&left, &right) {
             (Expr::Literal(l), Expr::Literal(r)) => Expr::Literal(joined_text(l, r)),
-            _ => each_concat(&left, &right).unwrap_or_default(),
+            _ => each_concat(&left, &right)
+                .unwrap_or_else(|| Expr::Concat(left.into(), right.into())),
         });
     joined.unwrap_or_default()
 }

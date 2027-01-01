@@ -8,7 +8,7 @@ use statix::bindings::is_made_of;
 
 use crate::pipeline::pass3::{
     captured::functions_around,
-    messages::{expressions::is_composed, local_values::is_call},
+    messages::{expressions::is_composed, local_values::is_call, open_keys::is_made_key},
 };
 
 /// `edge` as one of the function that `origin` is in, if that is in another file: a service that
@@ -59,19 +59,23 @@ pub(super) fn fields_of(edge: &MessageEdge) -> impl Iterator<Item = &str> {
 pub(super) fn is_read(parameter: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
     let is_field = |field| {
         field == parameter
-            || mentions(field, parameter) && (is_call(field) || is_composed(field, edge, file))
+            || mentions(field, parameter)
+                && (is_call(field)
+                    || is_composed(field, edge, file)
+                    || edge.exchange.is_none() && is_made_key(field, edge))
     };
     fields_of(edge).any(is_field)
 }
 
-/// Is a destination of `edge` a variable whose value is made of `parameter`?
+/// Is a destination of `edge` a key or a variable whose value is made of `parameter`?
 pub(super) fn is_source(parameter: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
     let is_made = |field: &str| {
         let assignment = file.assignments.get(&AssignmentKey {
             scope: Scope::Function(edge.function_name.clone()),
             variable_name: field.to_string(),
         });
-        assignment.is_some_and(|a| mentions(&a.value, parameter))
+        is_made_key(field, edge) && mentions(field, parameter)
+            || assignment.is_some_and(|a| mentions(&a.value, parameter))
             || functions_around(&edge.function_hash, &file.callables)
                 .any(|(outer, _)| is_made_of(&outer.ast.statements, field, parameter))
     };

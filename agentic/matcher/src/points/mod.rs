@@ -130,7 +130,9 @@ pub fn build(
     for (at, m) in ir.message_edges.iter().enumerate() {
         let is_own = |service: &str| !foreign.contains(&(at, service));
         let address = || message::address(m, substituter);
-        let is_known = || !matches!(address(), Address::Unresolved { .. });
+        // A key that is known in part can link the message too.
+        let has_part = || m.unresolved.iter().any(|mark| mark.known_part.is_some());
+        let is_known = || !matches!(address(), Address::Unresolved { .. }) || has_part();
         let ids_of = |ids| guests::join(&guests, (at, ids), is_known);
         let edge = (m, is_own, ids_of);
         add_message(edge, owners, substituter, metrics, &mut out);

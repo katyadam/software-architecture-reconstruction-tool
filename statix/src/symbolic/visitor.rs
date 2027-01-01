@@ -12,7 +12,7 @@ use crate::{
     error::EvalError,
     expr::{concat_datatype, flatten_attr_to_dot_key},
     handlers::{caught, skips_errors},
-    strings::joined_text,
+    strings::{is_number, joined_text},
     text_calls::TEXT_CALL,
     visitor::Visitor,
 };
@@ -93,6 +93,11 @@ impl<'a> Visitor for SymbolicEvaluator<'a> {
         if concat_datatype == Some("String".to_string())
             && let (Expr::Literal(ls), Expr::Literal(rs)) = (&left, &right)
         {
+            // `SHARD + 1` is an addition.
+            let is_text = matches!(sources.0, Expr::Concat(..)) || !is_number(ls) || !is_number(rs);
+            if self.ctx.exact && !is_text {
+                return Ok((None, Expr::Empty));
+            }
             return Ok((concat_datatype, Expr::Literal(joined_text(ls, rs))));
         }
 

@@ -2,7 +2,7 @@
 //! may be declared by any service, also by one that neither sends nor receives.
 
 use agentic_models::ServiceId;
-use models::{DestinationField, ExchangeType, MessageEdge, MessageRole};
+use models::{DestinationField, ExchangeType, MessageEdge, MessageRole, OPEN_PART};
 
 #[derive(Debug, Default)]
 pub struct Topology {
@@ -91,31 +91,38 @@ fn agrees_on_key(producer: &MessageEdge, binding: &MessageEdge) -> bool {
         || producer.agreement_on(binding, &[DestinationField::RoutingKey]) == Some(true)
 }
 
-/// Whether the key of `producer` matches the pattern of `binding`, both known.
+/// Whether the key of `producer`, known at least in part, matches the known pattern of `binding`.
 fn matches_pattern(producer: &MessageEdge, binding: &MessageEdge) -> bool {
-    let known = |edge: &MessageEdge| {
-        let mark = edge.unresolved(DestinationField::RoutingKey);
-        mark.is_none_or(|mark| mark.guess)
-    };
-    let words = |edge| -> Vec<&str> {
-        let key = key(edge);
-        key.split('.').filter(|_| !key.is_empty()).collect()
-    };
-    known(binding)
-        && (key(binding) == "#"
-            || known(producer) && words_match(&words(binding), &words(producer)))
+    let mark = producer.unresolved(DestinationField::RoutingKey);
+    let known_part = mark.and_then(|mark| mark.known_part.as_deref());
+    let sent = known_part.or_else(|| is_key_known(producer).then(|| key(producer)));
+    let pattern = key(binding);
+    is_key_known(binding) && (pattern == "#" || sent.is_some_and(|sent| matches(pattern, sent)))
 }
 
-/// `*` stands for one word, `#` for any number of them.
-fn words_match(pattern: &[&str], key: &[&str]) -> bool {
-    match (pattern, key) {
-        ([], _) => key.is_empty(),
-        (["#", rest @ ..], _) => (0..=key.len()).any(|at| words_match(rest, &key[at..])),
-        ([word, rest @ ..], [first, others @ ..]) => {
-            (*word == "*" || word == first) && words_match(rest, others)
+fn is_key_known(edge: &MessageEdge) -> bool {
+    let mark = edge.unresolved(DestinationField::RoutingKey);
+    mark.is_none_or(|mark| mark.guess)
+}
+
+/// `*` stands for one word, `#` for any number of them. A word with an open part can be several
+/// ones: only `*` and `#` match these, as it is not known to be a certain word.
+fn matches(pattern: &str, key: &str) -> bool {
+    let key: Vec<_> = key.split('.').filter(|_| !key.is_empty()).collect();
+    // Does the pattern so far match the first words of the key, by their number?
+    let mut matched: Vec<_> = (0..=key.len()).map(|words| words == 0).collect();
+    for word in pattern.split('.') {
+        let mut next = vec![word == "#" && matched[0]];
+        for (at, own) in key.iter().enumerate() {
+            next.push(match word {
+                "#" => matched[at + 1] || next[at],
+                "*" => matched[at] || own.contains(OPEN_PART) && matched[at + 1],
+                word => matched[at] && word == *own,
+            });
         }
-        _ => false,
+        matched = next;
     }
+    matched[key.len()]
 }
 
 #[cfg(test)]

@@ -100,6 +100,7 @@ fn resolve_edge(edge: &mut MessageEdge, scopes: &PropertyScopes) {
                 field,
                 definition: None,
                 guess: false,
+                known_part: None,
             };
             edge.mark(field, Some(mark));
         } else if resolved && whole {
@@ -162,6 +163,7 @@ mod tests {
                 field: DestinationField::Topic,
                 definition: None,
                 guess: false,
+                known_part: None,
             }),
         );
         resolve_message_edges(&mut ir, &scopes);

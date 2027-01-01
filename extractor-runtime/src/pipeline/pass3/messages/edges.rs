@@ -116,6 +116,14 @@ pub(super) fn resolve_fields(
                 .and_then(|u| u.definition.clone())
                 .or_else(|| definition(&name, edge, file, resolver.project_ir)),
             guess: resolved.guess,
+            known_part: None,
+        });
+        // What is known in part is so, whatever the names in its source stand for.
+        let part = edge.unresolved(field).filter(|u| u.known_part.is_some());
+        let mark = part.map_or(mark.clone(), |part| {
+            let known_part = part.known_part.clone();
+            mark.or(Some(part.clone()))
+                .map(|mark| UnresolvedField { known_part, ..mark })
         });
         *out.field_mut(field) = Some(resolved.text);
         out.mark(field, mark);

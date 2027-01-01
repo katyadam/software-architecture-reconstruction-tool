@@ -435,6 +435,7 @@ mod tests {
                 field: models::DestinationField::Topic,
                 definition: None,
                 guess: false,
+                known_part: None,
             });
             edge
         };

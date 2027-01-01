@@ -8,7 +8,7 @@ use extractor_runtime::pipeline::{
 };
 use models::ir::evaluted::EvaluatedIR;
 
-fn evaluated(path: &str, code: &str) -> EvaluatedIR {
+pub(super) fn evaluated(path: &str, code: &str) -> EvaluatedIR {
     let ir = build_project_ir(vec![dispatch_syntactic(code, path).unwrap().unwrap()]);
     let none = HashMap::new();
     let attrs = pass_attr::resolve_all(&ir, &none);
