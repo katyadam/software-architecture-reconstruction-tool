@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use go_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as go_generate_target_uris;
 use java_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as java_generate_target_uris;
+use js_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as js_generate_target_uris;
 use models::ir::language::Language;
 use python_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as python_generate_target_uris;
 use statix::{
@@ -67,9 +68,9 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: go_generate_target_uris,
 };
 
-// JS restcalls are resolved at Pass 1 (tree-sitter level), so no template expansion
-// is needed here. The matcher is never reached: JS restcalls always have an empty
-// function_name and return early in evaluate_single_restcall before the matcher fires.
+// JS restcalls are resolved at Pass 1 (tree-sitter level), so no callable matching
+// is needed. Template literals with ${expr} are expanded by js_generate_target_uris
+// against the symbolic analysis result; unknown expressions fall back to expr text.
 struct JsNoopMatcher;
 impl CallableMatcher for JsNoopMatcher {
     fn find_closest_callable(&self, _: &dyn CallableLookup, _: &str, _: &[VarType]) -> Option<String> {
@@ -82,7 +83,7 @@ impl CallableMatcher for JsNoopMatcher {
 
 static JS_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     matcher_factory: || Box::new(JsNoopMatcher),
-    uri_generator: |template, _, _| vec![template.to_string()],
+    uri_generator: |template, analysis, _enums| js_generate_target_uris(template, analysis),
 };
 
 pub(crate) fn evaluation_for(language: Language) -> &'static dyn LanguageSpecificEvaluator {
