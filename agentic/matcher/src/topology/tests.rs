@@ -161,10 +161,10 @@ fn known_part_of_a_key_decides() {
 
 #[test]
 fn many_wildcards_end() {
-    let pattern = ["#", "a", "*"].repeat(60);
-    let key = ["a", "{?}"].repeat(200);
-    assert!(words_match(&pattern, &key));
-    assert!(!words_match(&[pattern, vec!["b"]].concat(), &key));
+    let pattern = ["#.a.*"; 60].join(".");
+    let key = ["a.{?}"; 200].join(".");
+    assert!(matches(&pattern, &key));
+    assert!(!matches(&format!("{pattern}.b"), &key));
 }
 
 #[test]

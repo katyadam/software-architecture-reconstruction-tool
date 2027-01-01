@@ -21,7 +21,7 @@ use crate::pipeline::pass3::{
     environment::file_env::Env,
     messages::{
         expressions::is_composed,
-        open_keys::{can_be_open, texts_known_in_part},
+        open_keys::{can_be_open, is_made_key, texts_known_in_part},
     },
     values::definitions::is_local,
 };
@@ -36,11 +36,8 @@ pub(super) struct Bound {
 }
 
 impl Bound {
-    /// Is `source` such a constant, or an expression that is no call?
-    fn has(&self, source: &str) -> bool {
-        let others = self.expressions.iter().filter(|(text, _)| !is_call(text));
-        let mut known = self.constants.iter().chain(others);
-        known.any(|(text, _)| text == source)
+    fn has(&self, constant: &str) -> bool {
+        self.constants.iter().any(|(name, _)| name == constant)
     }
 
     /// `names`, those at the call, with the values of all this. A constant that the
@@ -97,6 +94,7 @@ fn local_fields<'e>(
                 || is_call(raw)
                 || is_name(raw) && (is_local(raw, edge, file) || is_outer(raw, edge, file))
                 || is_composed(raw, edge, file)
+                || !bound.expressions.is_empty() && is_made_key(raw, edge)
         })
         .collect()
 }
@@ -172,6 +170,7 @@ pub(super) fn with_local_values(
             object.contains_key(*name)
                 || bound.has(name)
                 || is_composed(name, edge, file)
+                || is_made_key(name, edge)
                 || is_outer(name, edge, file)
         });
         if variables.is_empty() {

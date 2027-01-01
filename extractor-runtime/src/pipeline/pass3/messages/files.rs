@@ -28,7 +28,7 @@ use crate::pipeline::pass3::{
         local_values::{
             Bound, has_locals, is_call, reads_locals, reads_objects, with_local_values,
         },
-        open_keys::{has_open_part, is_made_key},
+        open_keys::{has_made_key, has_open_part, is_made_key},
     },
     values::{evaluations::Evaluations, object_origins::origins_of},
 };
@@ -69,9 +69,8 @@ impl<'e, 'a> MessageFiles<'e, 'a> {
             let objects = objects.get(&edge.function_hash);
             objects.is_some_and(|objects| reads_objects(edge, objects))
         };
-        let makes_key = |edge: &MessageEdge| fields_of(edge).any(|raw| is_made_key(raw, edge));
         let evaluates = reads_locals(file)
-            || edges.any(|e| reads(e) || makes_key(e) || self.reads_expressions(e, file));
+            || edges.any(|e| reads(e) || has_made_key(e) || self.reads_expressions(e, file));
         MessageFile {
             objects,
             ..self.open_with(file, evaluates)
@@ -142,8 +141,8 @@ impl MessageFile<'_, '_> {
             }
         }
         for (found, _) in &mut edges {
-            self.files.close(found, (self.file, &self.env));
             to_default_exchange(found, edge, self.file);
+            self.files.close(found, (self.file, &self.env));
         }
         edges
     }
@@ -257,15 +256,16 @@ impl MessageFile<'_, '_> {
         };
         let (files, own) = (self.files, self.file);
         let function = (edge.function_name.as_str(), edge.function_hash.as_str());
-        let sources = fields_of(edge).filter_map(|raw| {
-            let bound = match is_composed(raw, edge, own) {
-                false if is_made_key(raw, edge) => files.made_key(raw, edge, own, evaluation),
-                false if !is_call(raw) => None,
-                _ => files.bind(raw, function, own, evaluation),
-            };
-            Some((raw.to_string(), bound?))
+        let is_expression =
+            |raw: &&str| is_call(raw) || is_composed(raw, edge, own) || is_made_key(raw, edge);
+        let sources = fields_of(edge).filter(is_expression);
+        let expressions = sources.filter_map(|raw| {
+            let bound = files.bind(raw, function, own, evaluation);
+            let is_made = bound.is_none() && is_made_key(raw, edge);
+            let parsed = is_made.then(|| evaluation.evaluator.parsed(raw));
+            Some((raw.to_string(), bound.or(parsed.flatten())?))
         });
-        let expressions = sources.collect();
+        let expressions = expressions.collect();
         let constants = files.constants(edge, (own, &self.env), evaluation);
         Bound {
             expressions,

@@ -1,6 +1,6 @@
 //! Joins of the values of helper methods with parts that can be unknown.
 
-use models::ir::ast::Expr;
+use models::{OPEN_PART, ir::ast::Expr};
 
 use crate::{
     error::EvalError,
@@ -71,9 +71,9 @@ pub(crate) fn is_text(value: &Expr) -> bool {
     leaves(value).iter().any(is_text)
 }
 
-/// Is a part of the text `value` unknown?
+/// Is a part of the text `value` unknown, but for the open parts that a caller passes?
 pub(crate) fn has_hole(value: &Expr) -> bool {
-    let is_open = |value: &&Expr| matches!(value, Expr::Literal(text) if text.contains(OPEN));
+    let is_open = |value: &&Expr| matches!(value, Expr::Literal(text) if text.replace(OPEN_PART, "").contains(OPEN));
     leaves(value).iter().any(is_open)
 }
 

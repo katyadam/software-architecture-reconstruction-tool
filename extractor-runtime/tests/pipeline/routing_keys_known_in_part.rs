@@ -112,3 +112,16 @@ fn many_choices_end() {
     assert!(known.iter().all(|key| key.starts_with("stock.")));
     assert!((1..=256).contains(&known.len()), "{}", known.len());
 }
+
+/// A name in the source that is also one of a constant does not count, nor an unknown text beside
+/// a known one.
+#[test]
+fn only_the_evaluated_texts_count() {
+    let key = "String TYPE = \"order.placed\"; publish(STOCK + event.type);";
+    assert_eq!(java(key), ["stock.{?}"]);
+    let one_unknown = "publish(channel, 'order.placed' if s else load())";
+    assert_eq!(python(one_unknown), ["order.placed"]);
+    let beside =
+        "key = 'order.placed' if s else load()\n    channel.basic_publish('events', key, b'')";
+    assert_eq!(python(beside), ["?", "?", "order.placed"]);
+}

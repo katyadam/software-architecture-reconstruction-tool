@@ -1,6 +1,6 @@
 //! Routing keys that are known in part: `"stock." + s` has the text `stock.{?}`.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use models::{
     CommunicationProtocol, DestinationField, MessageDestinationKind, MessageEdge, MessageRole,
@@ -13,13 +13,11 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
-    callables::FileEvaluation,
     environment::file_env::Env,
     messages::{
         destination_fields::fields_of, edges::resolve_fields, files::MessageFiles,
         local_values::is_call,
     },
-    values::definitions::is_local,
 };
 
 /// Most texts that one `+` can have.
@@ -38,6 +36,10 @@ pub(super) fn is_made_key(source: &str, edge: &MessageEdge) -> bool {
     is_sent(edge) && (is_call(source) || split_concat(source).len() > 1)
 }
 
+pub(super) fn has_made_key(edge: &MessageEdge) -> bool {
+    fields_of(edge).any(|source| is_made_key(source, edge))
+}
+
 fn is_sent(edge: &MessageEdge) -> bool {
     edge.protocol == CommunicationProtocol::RabbitMq && edge.role == MessageRole::Producer
 }
@@ -47,27 +49,6 @@ pub(super) fn has_open_part(edge: &MessageEdge) -> bool {
 }
 
 impl MessageFiles<'_, '_> {
-    /// `source`, for which `is_made_key` holds, for `evaluation`. What can't be read is unknown.
-    pub fn made_key(
-        &self,
-        source: &str,
-        edge: &MessageEdge,
-        file: &TypedFileRecord,
-        evaluation: &mut FileEvaluation<'_>,
-    ) -> Option<Expr> {
-        let function = (edge.function_name.as_str(), edge.function_hash.as_str());
-        let constant = |part| self.resolver.values.eval_own(part, file);
-        let parts = split_concat(source).into_iter().map(|part| {
-            let known = constant(part).filter(|_| !is_local(part, edge, file));
-            known
-                .map(Expr::Literal)
-                .or_else(|| self.bind(part, function, file, evaluation))
-                .or_else(|| evaluation.evaluator.parsed(part))
-                .unwrap_or_default()
-        });
-        parts.reduce(|left, right| Expr::Concat(left.into(), right.into()))
-    }
-
     /// Gives a routing key that is known in part its text in the source back, that of `raw`, and
     /// marks it with what is known.
     pub fn mark_known_part(
@@ -76,49 +57,56 @@ impl MessageFiles<'_, '_> {
         raw: &MessageEdge,
         (file, env): (&TypedFileRecord, &Env),
     ) {
-        let is_open = |key: &mut String| key.contains(OPEN_PART);
-        let Some(known_part) = edge.routing_key.take_if(is_open) else {
+        let Some(known_part) = edge.routing_key.take_if(|key| key.contains(OPEN_PART)) else {
             return;
         };
         let mut source = raw.clone();
         self.close(&mut source, (file, env));
         let source = resolve_fields(&source, file, env, self.resolver);
-        let mark = source.unresolved(DestinationField::RoutingKey);
-        let mark = mark.cloned().map(|mark| UnresolvedField {
-            known_part: Some(known_part),
-            ..mark
-        });
-        edge.mark(DestinationField::RoutingKey, mark);
+        let field = DestinationField::RoutingKey;
+        let mark = source.unresolved(field);
+        let mark = UnresolvedField {
+            field,
+            definition: mark.and_then(|mark| mark.definition.clone()),
+            // A name in the source can have a value by chance.
+            guess: mark.is_none_or(|mark| mark.guess),
+            known_part: Some(known_part).filter(|text| has_known_word(text)),
+        };
+        edge.mark(field, Some(mark));
         edge.routing_key = source.routing_key;
     }
 }
 
-/// The texts that `value` can have, without those of which no word is known.
+/// The texts that `value` can have, if something is known of one of them.
 pub(super) fn texts_known_in_part(value: &Expr) -> Vec<String> {
-    let mut texts = texts_of(value);
+    let mut texts: Vec<_> = texts_of(value).into_iter().collect();
     texts.retain(|text| {
         let known = text.replace(OPEN_PART, "");
-        let is_open = known.len() < text.len();
-        has_text(&Expr::Literal(text.clone()))
-            && !known.contains(['"', '{', '}'])
-            && (!is_open || known.contains(char::is_alphanumeric))
+        has_text(&Expr::Literal(text.clone())) && !known.contains(['"', '{', '}'])
     });
-    texts
+    let is_known = |text: &String| !text.contains(OPEN_PART) || has_known_word(text);
+    let is_any = texts.iter().any(is_known);
+    is_any.then_some(texts).unwrap_or_default()
 }
 
-fn texts_of(value: &Expr) -> Vec<String> {
-    let texts = leaves(value).into_iter().flat_map(|leaf| match leaf {
+/// Dots alone tell nothing.
+fn has_known_word(text: &str) -> bool {
+    text.replace(OPEN_PART, "").contains(char::is_alphanumeric)
+}
+
+fn texts_of(value: &Expr) -> BTreeSet<String> {
+    let texts_of_leaf = |leaf: &Expr| match leaf {
         Expr::Literal(text) => vec![with_open_parts(text)],
         Expr::Concat(left, right) => {
             let (left, right) = (texts_of(left), texts_of(right));
-            let left = left.iter();
-            let each = left.flat_map(|l| right.iter().map(move |r| joined_text(l, r)));
+            let each = left
+                .iter()
+                .flat_map(|l| right.iter().map(move |r| joined_text(l, r)));
             each.take(MAX_TEXTS).collect()
         }
         _ => vec![OPEN_PART.to_string()],
-    });
-    let mut found = HashSet::new();
-    texts.filter(|text| found.insert(text.clone())).collect()
+    };
+    leaves(value).into_iter().flat_map(texts_of_leaf).collect()
 }
 
 /// `text` with an open part for each `{name}`.
