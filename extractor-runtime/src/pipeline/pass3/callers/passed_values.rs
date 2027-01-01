@@ -161,17 +161,21 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         let (Some(function), Some(around)) = (function, around) else {
             return vec![];
         };
-        if function.metadata.parameters.is_empty() {
+        // Else extraction has given all values.
+        if !rules(file.language).reads_project_constants() {
             return vec![];
         }
+        let calls = self.callers.calls_of(&function.metadata, file.language);
+        if function.metadata.parameters.is_empty() || calls.is_empty() {
+            return vec![];
+        }
+        // Holders of the same object that are not known can pass any value.
+        let has_others = calls.iter().any(|call| self.callers.is_on_given(*call));
         let matters = parameters_that_matter(&function, objects, evaluate);
         let possible = possible_objects(&function, file, sources);
         if matters.is_empty() && possible.is_empty() {
             return vec![];
         }
-        let calls = self.callers.calls_of(&function.metadata, file.language);
-        // Holders of the same object that are not known can pass any value.
-        let has_others = calls.iter().any(|call| self.callers.is_on_given(*call));
         let given = calls.into_iter().flat_map(|(file, call)| {
             let wanted = (&matters[..], &possible[..]);
             let mut given = self.given(&function, wanted, (file, call), &around);

@@ -12,6 +12,6 @@
 
 ## Impact
 
-- `go-extractor`, for both tools. `extractor-runtime` looks for the callers of a function only if one of its parameters matters, with the same results.
+- `go-extractor`, for both tools. `extractor-runtime` no longer looks for the callers of Go functions, which never gave a value.
 - Not solved: calls from other packages; a method of a type that has several known bases (`newClient(a).get("/x")`, `newClient(b).get("/y")`), where the request stays as it was; variadic parameters; empty arguments; a parameter in a helper or `strings.TrimSuffix` within the request; a call beside an index (`m[k] = load(u)`) or as the target of a `range`. There the request stays as it was.
 - Jev input can change: some Go requests have a known target now.
