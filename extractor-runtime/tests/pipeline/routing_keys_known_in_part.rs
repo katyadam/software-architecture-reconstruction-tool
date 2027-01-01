@@ -1,5 +1,7 @@
 //! RabbitMQ routing keys with a computed part (#410).
 
+use models::DestinationField;
+
 use super::call_site_values::evaluated;
 
 /// What is known of each routing key in `body`, where `publish(key)` adds nothing to it, and the
@@ -8,8 +10,9 @@ fn keys(path: &str, code: &str) -> (Vec<String>, Vec<String>) {
     let edges = evaluated(path, code).message_edges.into_iter();
     let (mut known, mut sources) = (Vec::new(), Vec::new());
     for edge in edges.filter(|edge| edge.exchange.as_deref() == Some("events")) {
+        let mark = edge.unresolved(DestinationField::RoutingKey).cloned();
         let key = edge.routing_key.unwrap_or_default();
-        match edge.unresolved.into_iter().next() {
+        match mark {
             Some(mark) => {
                 known.push(mark.known_part.unwrap_or("?".to_string()));
                 sources.push(key);
@@ -155,4 +158,79 @@ fn numbers_that_change_in_the_text_are_open() {
         );
         assert_eq!(keys("svc/S.java", &code).0, [expected], "{key}");
     }
+}
+
+/// The keys of `body` in Go, where `Publish(key)` runs `before` and sends with `sent`.
+fn go_with(before: &str, sent: &str, body: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("main.go");
+    let code = format!(
+        "package main\n\nimport (\n\t\"fmt\"\n\tamqp \"github.com/rabbitmq/amqp091-go\"\n)\n\nconst stock = \"stock.\"\n
+type event struct {{ kind string }}\n\nvar other = event{{kind: \"x\"}}\n
+func (b *bus) Publish(key string, n int) {{ {before}; b.ch.Publish(\"events\", {sent}, false, false, amqp.Publishing{{}}) }}\n
+func Run(b *bus, s, t string, e event, names []string) {{ {body} }}\n"
+    );
+    std::fs::write(&path, &code).expect("writes");
+    keys(path.to_str().expect("a path"), &code).0
+}
+
+fn go(key: &str) -> Vec<String> {
+    go_with("_ = n", "key", &format!("b.Publish({key}, 1)"))
+}
+
+#[test]
+fn computed_parts_are_open_in_go() {
+    for (key, expected) in [
+        ("\"stock.\" + s", "stock.{?}"),
+        ("s + \".low\"", "{?}.low"),
+        ("stock + e.kind", "stock.{?}"),
+        ("\"stock-\" + names[0] + \".a\"", "stock-{?}.a"),
+        ("fmt.Sprintf(\"stock.%s.%d\", s, len(s))", "stock.{?}.{?}"),
+        ("fmt.Sprintf(\"stock.%03d\", 7)", "stock.{?}"),
+        ("stock + \"low\"", "stock.low"),
+        ("s + \".\" + t", "?"),
+        ("e.kind", "?"),
+    ] {
+        assert_eq!(go(key), [expected], "{key}");
+    }
+}
+
+#[test]
+fn variables_with_a_computed_part_in_go() {
+    for (body, expected) in [
+        ("key := stock; key += s", vec!["stock.{?}"]),
+        ("key := stock + s; key = key + \".a\"", vec!["stock.{?}.a"]),
+        ("key := stock + s; key = trim(key)", vec!["?"]),
+        ("key := stock + s; key = t", vec!["?"]),
+        (
+            "key := \"a.\" + s; if t != \"\" { key = \"b.\" + s }",
+            vec!["a.{?}", "b.{?}"],
+        ),
+        (
+            "key := \"stock\"; for _, n := range names { key += \".\" + n }",
+            vec!["stock", "stock.{?}{?}"],
+        ),
+    ] {
+        let got = go_with("_ = n", "key", &format!("{body}; b.Publish(key, 1)"));
+        assert_eq!(got, expected, "{body}");
+    }
+}
+
+#[test]
+fn what_callers_pass_in_go() {
+    let two = "b.Publish(\"low\", 1); b.Publish(\"a.\" + s, 2)";
+    assert_eq!(
+        go_with("_ = n", "stock + key", two),
+        ["stock.a.{?}", "stock.low"]
+    );
+    let copied = go_with("k := key + \".x\"", "k", "b.Publish(stock + s, 1)");
+    assert_eq!(copied, ["stock.{?}.x"]);
+    // No caller, or a parameter that is a number.
+    assert_eq!(go_with("_ = n", "stock + key", ""), ["stock.{?}"]);
+    let number = go_with(
+        "_ = n",
+        "fmt.Sprintf(\"%s.%d\", key, n)",
+        "b.Publish(\"a\", 7)",
+    );
+    assert_eq!(number, ["a.{?}"]);
 }

@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
@@ -19,6 +19,7 @@ mod grpc_stubs;
 mod imported_packages;
 mod list_items;
 mod method_values;
+mod open_keys;
 mod resolution;
 mod struct_fields;
 mod topic_parameters;
@@ -60,23 +61,24 @@ fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
         .iter_mut()
         .filter(|file| file.language == Language::Go)
     {
+        let Some(source) = snapshot_for(snapshots, &file.file_path) else {
+            continue;
+        };
         file.raw_message_edges = file
             .raw_message_edges
             .iter()
+            .flat_map(|edge| open_keys::with_open_keys(edge, source))
             .flat_map(|edge| {
-                let Some(source) = snapshot_for(snapshots, &file.file_path) else {
-                    return vec![edge.item.clone()];
-                };
                 let Some(callable) = source
                     .callables
                     .iter()
                     .find(|callable| callable.metadata.hash == edge.function_hash)
                 else {
-                    return vec![edge.item.clone()];
+                    return vec![edge];
                 };
                 let known_values = values::known_values_for_source(snapshots, &source.file_path);
                 let declared = resolution::resolve_declared_edge(
-                    edge,
+                    &edge,
                     callable,
                     source,
                     snapshots,
@@ -88,7 +90,7 @@ fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
                     return declared;
                 }
                 let resolved = resolve_calls(
-                    edge,
+                    &edge,
                     &declared,
                     (callable, source),
                     snapshots,
@@ -100,7 +102,7 @@ fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
                     resolved
                 }
             })
-            .map(Into::into)
+            .map(|edge| open_keys::finished(edge).into())
             .collect();
     }
 }
@@ -168,6 +170,7 @@ pub(super) struct FileSnapshot {
     pub(super) assignments: HashMap<AssignmentKey, Assignment>,
     /// Names of the functions that only dead code of the file calls.
     dropped: HashSet<String>,
+    open_calls: OnceCell<open_keys::OpenCalls>,
 }
 
 #[derive(Clone, Copy)]
@@ -192,6 +195,7 @@ impl FileSnapshot {
                 .collect(),
             assignments: file.assignments.clone(),
             dropped: file.declared_types.dropped_calls.clone(),
+            open_calls: OnceCell::new(),
         }
     }
 }

@@ -8,6 +8,7 @@ use tree_sitter::Node;
 use super::paths::Path;
 use crate::extraction::{
     block_scopes::assigned_pairs,
+    open_texts::{has_open_parts, open},
     shared::{is_addition, node_text, operands},
     source_form::{assigned_value, literal_content, references_binding, source_form},
 };
@@ -33,15 +34,21 @@ pub(super) fn value_after(
         _ if old.starts_with('[') || old.starts_with("map[") => name,
         _ => old,
     };
+    let is_open = has_open_parts(&path.scope);
+    let known = |value: String| match is_open && !value.is_empty() && unquote(&value).is_none() {
+        true => source_form(&open(&value), true),
+        false => value,
+    };
     let text = match operator {
         _ if (operator != "=" || value.kind() == "binary_expression")
             && [old, &given].into_iter().any(is_number) =>
         {
             return Some(name.to_string());
         }
-        "+=" => appended(old, &given),
+        "+=" => appended(&known(old.to_string()), &known(given)),
         "=" if extends(value, code, name) && !is_guarded(old, &given) => given,
-        "=" => return None,
+        // The code can have changed what is known.
+        "=" => return is_open.then(|| name.to_string()),
         _ => return Some(name.to_string()),
     };
     if !is_repeated || is_reset(node, name, code) {
@@ -50,7 +57,7 @@ pub(super) fn value_after(
     let (old, text) = (literal_content(old), literal_content(&text));
     match text.starts_with(old) {
         _ if old.ends_with(UNKNOWN_END) => None,
-        true => Some(format!("{text}{UNKNOWN_END}")),
+        true => Some(source_form(&format!("{text}{UNKNOWN_END}"), is_open)),
         false => Some(name.to_string()),
     }
 }
