@@ -5,8 +5,12 @@ use java_extractor::extraction::restcalls::evaluation::uri_generator::generate_t
 use models::ir::language::Language;
 use python_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as python_generate_target_uris;
 use statix::{
-    go::matcher::GoCallableMatcher, java::matcher::JavaCallableMatcher, matcher::CallableMatcher,
-    python::matcher::PythonCallableMatcher, symbolic::AnalysisResult,
+    callables::CallableLookup,
+    go::matcher::GoCallableMatcher,
+    java::matcher::JavaCallableMatcher,
+    matcher::CallableMatcher,
+    python::matcher::PythonCallableMatcher,
+    symbolic::{AnalysisResult, VarType},
 };
 
 /// Language-specific behaviour needed during Pass 3 REST-call evaluation.
@@ -63,11 +67,29 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: go_generate_target_uris,
 };
 
+// JS restcalls are resolved at Pass 1 (tree-sitter level), so no template expansion
+// is needed here. The matcher is never reached: JS restcalls always have an empty
+// function_name and return early in evaluate_single_restcall before the matcher fires.
+struct JsNoopMatcher;
+impl CallableMatcher for JsNoopMatcher {
+    fn find_closest_callable(&self, _: &dyn CallableLookup, _: &str, _: &[VarType]) -> Option<String> {
+        None
+    }
+    fn clone_box(&self) -> Box<dyn CallableMatcher> {
+        Box::new(JsNoopMatcher)
+    }
+}
+
+static JS_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
+    matcher_factory: || Box::new(JsNoopMatcher),
+    uri_generator: |template, _, _| vec![template.to_string()],
+};
+
 pub(crate) fn evaluation_for(language: Language) -> &'static dyn LanguageSpecificEvaluator {
     match language {
         Language::Java => &JAVA_EVALUATOR,
         Language::Python => &PYTHON_EVALUATOR,
         Language::Go => &GO_EVALUATOR,
-        Language::JavaScript => unreachable!("JavaScript has no server-side REST endpoints"),
+        Language::JavaScript => &JS_EVALUATOR,
     }
 }
