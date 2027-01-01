@@ -216,6 +216,27 @@ pub(super) fn is_text(assignment: &Assignment) -> bool {
         || is_number(value)
         || (value.contains([':', '/']) && !value.contains(expression) && !has_member(value))
         || (!value.is_empty() && value.chars().all(setting))
+        || is_url_table(value) && names_in(value).next().is_none()
+}
+
+/// Is `value`, in source form, a list or a map?
+pub(super) fn is_table(value: &str) -> bool {
+    value.starts_with('[') || value.starts_with("map[")
+}
+
+/// A list or a map with a url or path in it.
+pub(super) fn is_url_table(value: &str) -> bool {
+    let mut texts = value.split(['"', '`']).skip(1).step_by(2);
+    is_table(value) && texts.any(|text| text.contains("://") || text.starts_with('/'))
+}
+
+/// The names, also `cfg.Base`, in the elements of the list or map `value`.
+pub(super) fn names_in(value: &str) -> impl Iterator<Item = &str> {
+    let elements = value.split_once(['{', '}']).map_or("", |(_, rest)| rest);
+    let between = elements.split(['"', '`']).step_by(2);
+    let words =
+        between.flat_map(|text| text.split(|c: char| !c.is_alphanumeric() && !"_.".contains(c)));
+    words.filter(|word| word.contains(char::is_alphabetic))
 }
 
 /// `http://settings.Host`: the reading file may have another `Host`.
@@ -246,11 +267,11 @@ fn outer_names(
     for (alias, dir) in &source.imports {
         let of_dir = packages
             .iter()
-            .filter(|((d, package, test), _)| d == dir && *package != MAIN && !test);
-        for (name, value) in of_dir.flat_map(|(_, declared)| declared) {
-            if !name.starts_with(char::is_uppercase) {
-                continue;
-            }
+            .filter(|((d, package, test), _)| d == dir && *package != MAIN && !test)
+            .flat_map(|(_, declared)| declared);
+        for (name, value) in of_dir.filter(|(name, _)| name.starts_with(char::is_uppercase)) {
+            // A list would replace its name in other texts.
+            let value = &value.clone().filter(|a| !is_table(&a.value));
             match alias {
                 Some(alias) => {
                     let name = format!("{alias}.{name}");

@@ -90,6 +90,14 @@ fn collect_assigned_names(root: Node, code: &str, types: &mut DeclaredTypes) {
             }
             types.assigned.insert(name);
         }
+        // `urls[0] = url`
+        let change = Some(node).filter(|node| node.kind() == "assignment_statement");
+        let left = change.and_then(|node| node.child_by_field_name("left"));
+        let items = left.map_or(Vec::new(), operands).into_iter();
+        let items = items.filter(|n| n.kind() == "index_expression");
+        let tables = items.filter_map(|n| Some(node_text(n.child_by_field_name("operand")?, code)));
+        let outer = tables.filter(|name| !own.contains(name));
+        types.reset.extend(outer.map(str::to_string));
         if !blocks.is_empty() {
             let names = declared(node).into_iter();
             own.extend(names.map(|(name, _)| node_text(name, code)));

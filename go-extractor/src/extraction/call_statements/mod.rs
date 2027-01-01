@@ -4,6 +4,7 @@
 mod appended_values;
 mod branches;
 mod paths;
+mod tables;
 
 use std::collections::{HashMap, HashSet};
 
@@ -36,6 +37,7 @@ pub(super) fn collect_call_statements(
     let mut calls = Calls {
         code,
         callable,
+        assignments,
         function_span: Some(span(function)),
         values: Values::new(source_bindings(assignments, &Scope::Global)),
         assigning: assigning(function, code),
@@ -87,6 +89,7 @@ enum Step<'t> {
 struct Calls<'a> {
     code: &'a str,
     callable: &'a Callable,
+    assignments: &'a HashMap<AssignmentKey, Assignment>,
     function_span: Option<SourceSpan>,
     values: Values,
     /// The statements whose branches assign variables.
@@ -127,10 +130,7 @@ impl<'a> Calls<'a> {
                 pending.push(Step::Send(node));
                 visit_children(node, pending);
             }
-            "range_clause" => {
-                self.declare(node);
-                self.range(node);
-            }
+            "range_clause" => self.range(node),
             "return_statement"
             | "break_statement"
             | "continue_statement"
@@ -195,22 +195,6 @@ impl<'a> Calls<'a> {
                 if is_text {
                     path.declare(unset(name), String::new());
                 }
-            }
-        }
-    }
-
-    fn range(&mut self, node: Node) {
-        let part = |name| node.child_by_field_name(name);
-        if let (Some(iterable), Some(binding)) = (part("right"), part("left"))
-            && let Some(variable) = binding
-                .named_children(&mut binding.walk())
-                .filter(|child| child.kind() == "identifier")
-                .last()
-        {
-            let name = node_text(variable, self.code);
-            for path in self.values.paths_mut() {
-                let value = evaluate_expression_node(iterable, self.code, &path.scope);
-                path.scope.insert(name.to_string(), value);
             }
         }
     }
