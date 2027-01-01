@@ -24,8 +24,11 @@ const MAX_ENTRIES: usize = 64;
 /// or a variable with one.
 pub(super) fn entry_calls(function: Node, args: &[Expr], source: &str) -> Option<Expr> {
     let read = match function.kind() {
+        // Most calls are of functions: the text tells that faster than the tree.
+        "identifier" if !is_set(&source[function.byte_range()], source) => return None,
         "identifier" => assigned(function, source)?,
-        _ => function,
+        "subscript" | "call" => function,
+        _ => return None,
     };
     let (table, key) = table_read_by(read, source)?;
     let key = &source[key.byte_range()];
@@ -65,6 +68,16 @@ pub(super) fn entry_calls(function: Node, args: &[Expr], source: &str) -> Option
     })
 }
 
+/// Is there `name = ..` or `name: T = ..` in `source`?
+fn is_set(name: &str, source: &str) -> bool {
+    let mut places = source.match_indices(name);
+    places.any(|(at, _)| {
+        source[at + name.len()..]
+            .trim_start()
+            .starts_with(['=', ':'])
+    })
+}
+
 /// `T` and `key` of `T[key]` and `T.get(key)`.
 fn table_read_by<'t>(read: Node<'t>, source: &str) -> Option<(Node<'t>, Node<'t>)> {
     if read.kind() == "subscript" {
@@ -97,22 +110,26 @@ pub(super) fn entry_arguments(
     source: &str,
     scope_vars: &HashSet<String>,
 ) -> Option<Stmt> {
+    // A call in a call; most statements have none.
+    let calls = source[node.byte_range()].matches('(').count();
+    if !matches!(node.kind(), "expression_statement" | "return_statement") || calls < 2 {
+        return None;
+    }
     let mut bound = vec![site(node, SiteKind::ForCalls)];
-    let mut pending = named_operands(node);
-    while let Some(part) = pending.pop() {
+    for part in descendants(node) {
+        let call = match part.kind() {
+            "call" => part,
+            "await" => part.named_child(0).unwrap_or(part),
+            _ => continue,
+        };
         let around = part.parent().map_or("", |around| around.kind());
         let is_argument = matches!(around, "argument_list" | "keyword_argument");
-        let call = Some(part).filter(|part| part.kind() != "await");
-        let call = call.or_else(|| part.named_child(0)).filter(|_| is_argument);
-        let function = call.and_then(|call| call.child_by_field_name("function"));
+        let function = call.child_by_field_name("function").filter(|_| is_argument);
         if function.is_some_and(|function| entry_calls(function, &[], source).is_some())
             && let Ok(call) = parse_expr(part, source)
         {
             let text = source[part.byte_range()].to_string();
             bound.push(bind(text, call, &mut scope_vars.clone()));
-        }
-        if part.kind() != "block" {
-            pending.extend(named_operands(part));
         }
     }
     (bound.len() > 1).then(|| Stmt::If {

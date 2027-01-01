@@ -35,6 +35,7 @@ fn each_entry_counts() {
         direct.clone(),
         direct.replace("HANDLERS[key](m)", "HANDLERS.get(key)(m)"),
         base.replace(TABLE, typed),
+        base.replace("channel.basic", "return channel.basic"),
         base.replace(
             "'events', handler(m), b''",
             "exchange='events', routing_key=handler(m)",
