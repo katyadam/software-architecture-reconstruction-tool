@@ -42,6 +42,10 @@ impl<'p> Callers<'p> {
     /// The calls that run `callee`, each with its file. Those of tests say nothing about the
     /// running system.
     pub fn calls_of(&self, callee: &Callable, language: Language) -> Vec<CallIn<'p>> {
+        // Else extraction has given all values.
+        if !rules(language).reads_project_constants() {
+            return Vec::new();
+        }
         let mut by_language = self.by_language.borrow_mut();
         let finder = by_language.entry(language).or_insert_with(|| {
             let own = rules(language).callers(&self.project_ir.files);

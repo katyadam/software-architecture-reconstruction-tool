@@ -161,10 +161,6 @@ impl<'e, 'a> PassedValues<'e, 'a> {
         let (Some(function), Some(around)) = (function, around) else {
             return vec![];
         };
-        // Else extraction has given all values.
-        if !rules(file.language).reads_project_constants() {
-            return vec![];
-        }
         let calls = self.callers.calls_of(&function.metadata, file.language);
         if function.metadata.parameters.is_empty() || calls.is_empty() {
             return vec![];
