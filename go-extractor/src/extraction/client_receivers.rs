@@ -123,7 +123,7 @@ impl<'a> Project<'a> {
     fn is_client(&'a self, callee: Place<'a>) -> bool {
         let method = callee.field("field").map_or("", Place::text);
         let datatype = callee.field("operand").and_then(|r| self.any_type_of(r));
-        for holder in datatype.map_or(Vec::new(), |found| self.with_embedded(found)) {
+        for holder in datatype.map_or(Vec::new(), |found| self.with_embedded(found, "")) {
             if is_http_client(&holder) {
                 return true;
             }

@@ -1,6 +1,6 @@
 //! The Go files of a project, parsed when needed, with their packages and calls.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -77,6 +77,8 @@ impl<'a> Place<'a> {
 pub(in crate::extraction) struct Project<'a> {
     pub(in crate::extraction) records: &'a [&'a TypedFileRecord],
     packages: Packages<'a>,
+    /// Did a search for a type meet a doubt, as with build tags? `None` if nobody asks.
+    pub(super) is_unsure: Cell<Option<bool>>,
     read: &'a dyn Fn(&Path) -> Option<String>,
     sources: Vec<OnceCell<Option<Source<'a>>>>,
     /// Files of each package directory.
@@ -121,6 +123,7 @@ impl<'a> Project<'a> {
         Self {
             records,
             packages: Packages::new(records, paths, read),
+            is_unsure: Cell::default(),
             read,
             sources: records.iter().map(|_| OnceCell::new()).collect(),
             dirs,
@@ -318,7 +321,7 @@ impl<'a> Project<'a> {
             let mut callables = self.records[**at].callables.iter();
             callables.any(|c| c.metadata.name == name)
         };
-        self.files_in(&dir).iter().filter(has).find_map(|at| {
+        let mut declarations = self.files_in(&dir).iter().filter(has).filter_map(|at| {
             let file = self.source(*at)?;
             let mut children = operands(file.tree.root_node()).into_iter();
             let node = children.find(|c| {
@@ -327,7 +330,16 @@ impl<'a> Project<'a> {
                     && own.iter().any(|n| node_text(*n, &file.code) == name)
             })?;
             Some(Place { node, file })
-        })
+        });
+        let found = declarations.next();
+        self.note_unsure(|| found.is_some() && declarations.next().is_some());
+        found
+    }
+
+    pub(super) fn note_unsure(&self, is_doubt: impl FnOnce() -> bool) {
+        if self.is_unsure.get() == Some(false) && is_doubt() {
+            self.is_unsure.set(Some(true));
+        }
     }
 
     /// The declaration of the project function or method that `call` runs.
@@ -351,11 +363,14 @@ impl<'a> Project<'a> {
         holder: &Struct,
         name: &str,
     ) -> Option<(usize, &'a Callable)> {
-        self.files_in(&holder.dir).iter().find_map(|at| {
+        let mut declarations = self.files_in(&holder.dir).iter().filter_map(|at| {
             let mut callables = self.records[*at].callables.iter().map(|c| &c.metadata);
             let is_own = |n: &Namespace| matches!(n, Namespace::Class(own) if *own == holder.name);
             let found = callables.find(|c| c.name == name && is_own(&c.namespace))?;
             Some((*at, found))
-        })
+        });
+        let (at, found) = declarations.next()?;
+        self.note_unsure(|| declarations.any(|(_, m)| m.return_type != found.return_type));
+        Some((at, found))
     }
 }

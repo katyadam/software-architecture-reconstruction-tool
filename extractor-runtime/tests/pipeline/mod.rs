@@ -11,6 +11,7 @@ mod entity_field_resolution;
 mod eventuate_tram;
 mod feign_inheritance;
 mod framework_endpoints;
+mod go_message_callers;
 mod go_package_constants;
 mod go_router_forms;
 mod go_router_middleware;

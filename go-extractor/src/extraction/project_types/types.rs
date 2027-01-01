@@ -1,12 +1,10 @@
-//! Struct types of expressions, and the values that the fields of a struct get.
+//! Struct types of expressions.
 
-use tree_sitter::Node;
-
-use super::bindings::{Binding, assigned, binding, fields, names};
+use super::bindings::{Binding, binding};
 use super::project::{Place, Project, Source};
 use crate::extraction::{
     client_receivers::gives_builder,
-    shared::{node_text, operands, walk_named},
+    shared::{operands, walk_named},
     struct_types::PACKAGE_VARIABLES,
 };
 
@@ -31,11 +29,16 @@ impl<'a> Project<'a> {
         datatype: &str,
         file: &Source,
     ) -> Option<Struct> {
+        let is_pointer = datatype.starts_with('*');
         let datatype = datatype.trim_start_matches(['*', '&']);
         let (dir, name) = match datatype.split_once('.') {
             Some((alias, name)) => {
                 let dir = self.imported_dir(alias, file.record);
-                (dir.or(file.module_of(alias).map(str::to_string))?, name)
+                let dir = dir.or(file.module_of(alias).map(str::to_string));
+                // A library type that is no pointer can be an interface.
+                let is_open = |dir: &String| !is_pointer && self.files_in(dir).is_empty();
+                self.note_unsure(|| dir.as_ref().is_none_or(is_open));
+                (dir?, name)
             }
             None => (file.dir(), datatype),
         };
@@ -44,12 +47,20 @@ impl<'a> Project<'a> {
     }
 
     /// Index of the file that declares a struct.
-    fn declaration(&self, wanted: &Struct) -> Option<usize> {
-        let mut files = self.files_in(&wanted.dir).iter().copied();
-        files.find(|at| {
+    pub(super) fn declaration(&self, wanted: &Struct) -> Option<usize> {
+        let files = self.files_in(&wanted.dir).iter().copied();
+        let mut files = files.filter(|at| {
             let types = &self.records[*at].declared_types.constants;
             wanted.name != PACKAGE_VARIABLES && types.contains_key(&wanted.name)
-        })
+        });
+        let found = files.next();
+        self.note_unsure(|| files.next().is_some());
+        found
+    }
+
+    pub(super) fn has_field(&self, holder: &Struct, name: &str) -> bool {
+        let fields = |at: usize| &self.records[at].declared_types.constants[&holder.name];
+        (self.declaration(holder)).is_some_and(|at| fields(at).contains_key(name))
     }
 
     /// The struct that `value` is, or points to.
@@ -72,7 +83,11 @@ impl<'a> Project<'a> {
                 let inner = operands(value.node).first().copied()?;
                 self.type_within(value.at(inner), budget)
             }
-            "composite_literal" => self.named_type(value.field("type")?.text(), file),
+            "composite_literal" => {
+                let found = self.named_type(&format!("*{}", value.field("type")?.text()), file)?;
+                self.note_unsure(|| self.is_library(&found) && self.holds_own(value, budget / 2));
+                Some(found)
+            }
             "call_expression" => self.returned_type(value, budget),
             "identifier" => match binding(value.node, &file.code) {
                 Binding::Parameter { datatype, .. }
@@ -95,7 +110,7 @@ impl<'a> Project<'a> {
                     let own = dir.and_then(|dir| self.type_of_variable(&dir, field, budget));
                     return own.or_else(|| self.named_type(value.text(), file));
                 }
-                let types = self.with_embedded(self.type_within(operand, budget)?);
+                let types = self.with_embedded(self.type_within(operand, budget)?, field);
                 let declared = types.iter().find_map(|holder| {
                     let at = self.declaration(holder)?;
                     let fields = &self.records[at].declared_types.constants[&holder.name];
@@ -105,6 +120,23 @@ impl<'a> Project<'a> {
             }
             _ => None,
         }
+    }
+
+    /// Does `literal` hold a value whose type the project declares?
+    fn holds_own(&'a self, literal: Place<'a>, budget: usize) -> bool {
+        let mut found = false;
+        // What cannot be told of a value, as in `Addr: join(host)`, is no doubt.
+        let asked = self.is_unsure.replace(None);
+        walk_named(literal.node, &mut |node| {
+            // `cfg` of `cfg.Addr` is not in the literal.
+            let parent = node.parent().map(|parent| parent.kind());
+            if parent != Some("selector_expression") {
+                let datatype = self.type_within(literal.at(node), budget);
+                found |= datatype.is_some_and(|t| self.is_declared(&t));
+            }
+        });
+        self.is_unsure.set(asked);
+        found
     }
 
     fn returned_type(&'a self, call: Place<'a>, budget: usize) -> Option<Struct> {
@@ -132,10 +164,17 @@ impl<'a> Project<'a> {
     fn result_of_method(&'a self, callee: Place<'a>, budget: usize) -> Option<Struct> {
         let (operand, name) = (callee.field("operand")?, callee.field("field")?.text());
         if self.is_import(operand) {
-            // `resty.New()`: not the type, but it tells the package.
-            return self.named_type(&format!("{}()", callee.text()), callee.file);
+            // `resty.New()`: not the type, but it tells the package. `lo.Must(b)` can give a `b` of
+            // the project. Few steps, so that arguments of arguments do not multiply.
+            let is_known = |value: Place<'a>| match value.node.kind() {
+                "nil" | "int_literal" | "interpreted_string_literal" => true,
+                _ => (self.type_within(value, budget / 2)).is_some_and(|t| self.is_library(&t)),
+            };
+            let call = callee.at(callee.node.parent()?);
+            self.note_unsure(|| !call.arguments().into_iter().all(is_known));
+            return self.named_type(&format!("*{}()", callee.text()), callee.file);
         }
-        let types = self.with_embedded(self.type_within(operand, budget)?);
+        let types = self.with_embedded(self.type_within(operand, budget)?, name);
         if let Some((at, method)) = types.iter().find_map(|t| self.method(t, name)) {
             let results = method.return_type.as_deref()?.trim_start_matches('(');
             // `(web *http.Client, err error)`
@@ -145,12 +184,15 @@ impl<'a> Project<'a> {
         types.into_iter().find(|holder| gives_builder(holder, name))
     }
 
-    /// `start` and the types embedded in it, the nearest first.
-    pub(in crate::extraction) fn with_embedded(&'a self, start: Struct) -> Vec<Struct> {
+    /// `start` and the types embedded in it, the nearest first, up to the one with `name`.
+    pub(in crate::extraction) fn with_embedded(&'a self, start: Struct, name: &str) -> Vec<Struct> {
         let mut found = vec![start];
         let mut next = 0;
         while let Some(holder) = found.get(next).cloned() {
             next += 1;
+            if self.method(&holder, name).is_some() || self.has_field(&holder, name) {
+                break;
+            }
             for (at, member) in self.members(&holder) {
                 let embedded = self.source(at).and_then(|f| self.named_type(member, f));
                 found.extend(embedded.filter(|t| !found.contains(t)));
@@ -178,199 +220,4 @@ impl<'a> Project<'a> {
             }
         }
     }
-
-    /// The declaration of `field` in a struct.
-    pub(in crate::extraction) fn field(
-        &'a self,
-        holder: &Struct,
-        field: &str,
-    ) -> Option<Place<'a>> {
-        let file = self.source(self.declaration(holder)?)?;
-        let is = |node: Node, name: &str| node_text(node, &file.code) == name;
-        let mut found = None;
-        walk_named(file.tree.root_node(), &mut |node| {
-            let of_holder = || {
-                let spec = node.parent().and_then(|l| l.parent()?.parent());
-                let name = spec.and_then(|s| s.child_by_field_name("name"));
-                name.is_some_and(|name| is(name, &holder.name))
-            };
-            if node.kind() == "field_declaration"
-                && names(node).iter().any(|name| is(*name, field))
-                && of_holder()
-            {
-                found = Some(Place { node, file });
-            }
-        });
-        found
-    }
-
-    /// Every value that code gives to `field` of a struct. `None` if one cannot be told, as in
-    /// a literal without field names.
-    pub(in crate::extraction) fn field_values(
-        &'a self,
-        holder: &Struct,
-        field: &str,
-    ) -> Option<Vec<Place<'a>>> {
-        let mut found = Vec::new();
-        let mut is_open = false;
-        for at in self.files_seeing(&holder.dir) {
-            let Some(file) = self.source(at) else {
-                continue;
-            };
-            walk_named(file.tree.root_node(), &mut |node| {
-                let place = Place { node, file };
-                match self.written(place, holder, field) {
-                    Written::Value(value) => found.push(place.at(value)),
-                    Written::Unknown => is_open = true,
-                    Written::Nothing => {}
-                }
-            });
-        }
-        (!is_open).then_some(found)
-    }
-
-    /// The struct that a list or map literal holds.
-    fn element_type(&self, literal: Place) -> Option<Struct> {
-        let datatype = literal.field("type")?;
-        let element = datatype
-            .field("element")
-            .or_else(|| datatype.field("value"))?;
-        let element = self.named_type(element.text(), literal.file)?;
-        self.declaration(&element).map(|_| element)
-    }
-
-    /// What `place`, a literal or an assignment, gives to `field` of `holder`.
-    fn written(&'a self, place: Place<'a>, holder: &Struct, field: &str) -> Written<'a> {
-        let code = place.file.code.as_str();
-        match place.node.kind() {
-            "composite_literal" if self.type_of(place).as_ref() == Some(holder) => {
-                let body = place.field("body").map(|b| operands(b.node));
-                let elements = body.unwrap_or_default();
-                let mut named = fields(elements.iter().copied(), code);
-                match named.find(|(name, _)| *name == field) {
-                    Some((_, value)) => Written::Value(value),
-                    None if elements.iter().any(|e| e.kind() != "keyed_element") => {
-                        Written::Unknown
-                    }
-                    None => Written::Nothing,
-                }
-            }
-            "composite_literal" if self.lists(place, holder, field) => Written::Unknown,
-            "assignment_statement" => self.assigned_to(place, holder, field),
-            // `yaml.Unmarshal(text, &config)`
-            "unary_expression" if place.text().starts_with('&') => {
-                let operand = place.field("operand");
-                // `flag.StringVar(&c.url, ..)`
-                let of_field =
-                    operand.filter(|o| o.field("field").is_some_and(|f| f.text() == field));
-                let operand = of_field.and_then(|o| o.field("operand")).or(operand);
-                let is_holder = operand.and_then(|o| self.type_of(o)).as_ref() == Some(holder);
-                let is_literal = operand.is_some_and(|o| o.node.kind() == "composite_literal");
-                match is_holder && !is_literal && self.is_library_argument(place) {
-                    true => Written::Unknown,
-                    false => Written::Nothing,
-                }
-            }
-            _ => Written::Nothing,
-        }
-    }
-
-    /// Whether `literal` has elements that can be a `holder` with `field`, but do not say so:
-    /// `[]Backend{{URL: ..}}`, `Backends{{URL: ..}}`.
-    fn lists(&self, literal: Place, holder: &Struct, field: &str) -> bool {
-        let element = self.element_type(literal);
-        let body = literal.field("body").map(|b| operands(b.node));
-        let elements = body.unwrap_or_default().into_iter().filter_map(|e| {
-            let value = e.child_by_field_name("value").unwrap_or(e);
-            let value = operands(value).first().copied().unwrap_or(value);
-            (value.kind() == "literal_value").then_some(value)
-        });
-        let code = literal.file.code.as_str();
-        elements.into_iter().any(|e| match &element {
-            Some(element) => element == holder,
-            None => fields(operands(e).into_iter(), code).any(|(name, _)| name == field),
-        })
-    }
-
-    /// What an assignment gives to `field` of `holder`.
-    fn assigned_to(&'a self, statement: Place<'a>, holder: &Struct, field: &str) -> Written<'a> {
-        let code = statement.file.code.as_str();
-        let left = statement.field("left").map(|l| operands(l.node));
-        for target in left.unwrap_or_default() {
-            let target = statement.at(target);
-            let is_field = target.field("field").is_some_and(|f| f.text() == field);
-            let Some(operand) = target.field("operand").filter(|_| is_field) else {
-                continue;
-            };
-            match self.type_of(operand) {
-                Some(found) if found == *holder => {
-                    return assigned(statement.node, target.text(), code)
-                        .map_or(Written::Unknown, Written::Value);
-                }
-                None if is_item(operand.node, code) => return Written::Unknown,
-                _ => {}
-            }
-        }
-        Written::Nothing
-    }
-
-    /// Whether `place` is an argument of a call to no function of the project.
-    fn is_library_argument(&'a self, place: Place<'a>) -> bool {
-        let list = place.node.parent().filter(|p| p.kind() == "argument_list");
-        let callee = list
-            .and_then(|l| l.parent())
-            .and_then(|call| place.at(call).field("function"));
-        callee.is_some_and(|callee| {
-            let of_project = callee.field("operand").and_then(|o| self.type_of(o));
-            of_project.is_none() && self.function(callee).is_none()
-        })
-    }
-
-    /// The fields of project structs that hold a `holder` or a pointer to it.
-    pub(in crate::extraction) fn fields_of_type<'s>(
-        &'a self,
-        holder: &'s Struct,
-    ) -> impl Iterator<Item = Place<'a>> + 's
-    where
-        'a: 's,
-    {
-        self.files_seeing(&holder.dir).flat_map(move |at| {
-            let types = self.records[at].declared_types.constants.iter();
-            let dir = self.source(at).map(Source::dir).unwrap_or_default();
-            types
-                .filter(|(name, _)| *name != PACKAGE_VARIABLES)
-                .flat_map(move |(name, fields)| {
-                    let own = Struct {
-                        dir: dir.clone(),
-                        name: name.clone(),
-                    };
-                    fields.iter().filter_map(move |(field, datatype)| {
-                        let is_holder = datatype.ends_with(&holder.name)
-                            && self.named_type(datatype, self.source(at)?).as_ref() == Some(holder);
-                        self.field(&own, field).filter(|_| is_holder)
-                    })
-                })
-        })
-    }
-}
-
-/// An item of a list or map, or a variable of a loop: its type cannot be told.
-fn is_item(operand: Node, code: &str) -> bool {
-    match operand.kind() {
-        "identifier" => matches!(
-            binding(operand, code),
-            Binding::Local {
-                value: None,
-                datatype: None
-            } | Binding::Item(..)
-        ),
-        "selector_expression" => false,
-        _ => true,
-    }
-}
-
-enum Written<'a> {
-    Value(Node<'a>),
-    Unknown,
-    Nothing,
 }
