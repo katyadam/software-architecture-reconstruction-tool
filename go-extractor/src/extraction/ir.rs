@@ -59,11 +59,11 @@ pub(super) fn collect_callable_ir(
         register_callable_aliases(&metadata, &mut callable_lookup);
 
         if let Some(body) = child.child_by_field_name("body") {
-            let scope = Scope::Function(metadata.signature.clone());
+            let (scope, function) = (Scope::Function(metadata.signature.clone()), (child, false));
             let hidden = hidden_names(child, code, outer, &own);
             assignments.extend(hidden.iter().map(|name| unknown_value(&scope, name)));
             collect_local_assignments(body, code, &metadata.signature, assignments);
-            collect_call_statements(child, code, &metadata, assignments, call_statements);
+            collect_call_statements(function, code, &metadata, assignments, call_statements);
         }
 
         callables.push(callable);

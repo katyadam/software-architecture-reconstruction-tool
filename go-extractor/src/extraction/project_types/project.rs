@@ -10,6 +10,7 @@ use tree_sitter::{Node, Tree};
 
 use super::bindings::{Binding, binding, enclosing_declaration, names, spec};
 use super::given_fields::{Read, Texts};
+use super::given_parameters::Marked;
 use super::types::Struct;
 use crate::extraction::{
     imports::package_name,
@@ -86,6 +87,10 @@ pub(in crate::extraction) struct Project<'a> {
     pub(super) given: RefCell<HashMap<Read<'a>, BTreeSet<Texts>>>,
     /// Function, by node -> its calls.
     calls: RefCell<HashMap<usize, Vec<Place<'a>>>>,
+    /// Function, by node -> its calls with marked parameters.
+    pub(super) marked: RefCell<HashMap<usize, Marked<'a>>>,
+    /// File -> its calls, by the name of what they call.
+    named: RefCell<HashMap<usize, HashMap<&'a str, Vec<Place<'a>>>>>,
 }
 
 impl<'a> Project<'a> {
@@ -109,6 +114,8 @@ impl<'a> Project<'a> {
             field_texts: RefCell::default(),
             given: RefCell::default(),
             calls: RefCell::default(),
+            marked: RefCell::default(),
+            named: RefCell::default(),
         }
     }
 
@@ -202,19 +209,27 @@ impl<'a> Project<'a> {
             let Some(file) = self.source(at).filter(|file| file.code.contains(name)) else {
                 continue;
             };
-            walk_named(file.tree.root_node(), &mut |node| {
-                let call = Place { node, file };
-                let callee = call
-                    .field("function")
-                    .filter(|_| node.kind() == "call_expression");
-                if callee.is_some_and(|c| c.field("field").unwrap_or(c).text() == name)
-                    && self.is_call_of(call, function)
-                {
-                    calls.push(call);
-                }
-            });
+            let named = self.named_calls(at, file, name).into_iter();
+            calls.extend(named.filter(|call| self.is_call_of(*call, function)));
         }
         calls
+    }
+
+    fn named_calls(&'a self, at: usize, file: &'a Source<'a>, name: &str) -> Vec<Place<'a>> {
+        let mut named = self.named.borrow_mut();
+        let named = named.entry(at).or_insert_with(|| {
+            let mut found = HashMap::<_, Vec<_>>::new();
+            walk_named(file.tree.root_node(), &mut |node| {
+                let call = Place { node, file };
+                let callee = call.field("function");
+                if let Some(callee) = callee.filter(|_| node.kind() == "call_expression") {
+                    let name = callee.field("field").unwrap_or(callee).text();
+                    found.entry(name).or_default().push(call);
+                }
+            });
+            found
+        });
+        named.get(name).cloned().unwrap_or_default()
     }
 
     /// Whether the function around `place` can run in a way that `calls_around` does not find. Text

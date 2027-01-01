@@ -87,7 +87,7 @@ fn parameter<'a>(function: Node<'a>, name: &str, code: &str) -> Option<(usize, N
 }
 
 /// Position and type of `name` in a parameter list.
-fn named<'a>(list: Node<'a>, name: &str, code: &str) -> Option<(usize, Node<'a>)> {
+pub(super) fn named<'a>(list: Node<'a>, name: &str, code: &str) -> Option<(usize, Node<'a>)> {
     let names = operands(list).into_iter().flat_map(|declaration| {
         let datatype = declaration.child_by_field_name("type");
         let mut names = names(declaration);

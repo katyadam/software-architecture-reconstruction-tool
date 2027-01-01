@@ -26,16 +26,22 @@ use appended_values::{unset, value_after};
 use branches::{assigning, branches, is_loop, leave};
 use paths::{Path, To, Values};
 
+/// Around the name of a parameter, where its value would stand.
+pub(super) const MARK: char = '\u{2}';
+
 /// The calls of `function`: a function, a method or a package variable with its value.
+/// `is_marked`: with marks around the names of its parameters that are texts.
 pub(super) fn collect_call_statements(
-    function: Node,
+    (function, is_marked): (Node, bool),
     code: &str,
     callable: &Callable,
     assignments: &HashMap<AssignmentKey, Assignment>,
     call_statements: &mut Vec<ParsedCallStatement>,
 ) {
+    let parameters = function.child_by_field_name("parameters");
     let mut calls = Calls {
         code,
+        marked: parameters.filter(|_| is_marked).map(|list| list.id()),
         callable,
         assignments,
         function_span: Some(span(function)),
@@ -88,6 +94,8 @@ enum Step<'t> {
 /// The calls found so far, with the values that names have at this place.
 struct Calls<'a> {
     code: &'a str,
+    /// The list of the parameters that get marks.
+    marked: Option<usize>,
     callable: &'a Callable,
     assignments: &'a HashMap<AssignmentKey, Assignment>,
     function_span: Option<SourceSpan>,
@@ -186,12 +194,21 @@ impl<'a> Calls<'a> {
     /// Binds the names that `node` declares without a value to themselves, which hides others.
     fn declare(&mut self, node: Node) {
         let datatype = node.child_by_field_name("type");
-        let is_text = node.kind() == "var_spec"
-            && datatype.is_some_and(|datatype| node_text(datatype, self.code) == "string");
+        let is_text = datatype.is_some_and(|datatype| node_text(datatype, self.code) == "string");
+        let list = node.parent().map(|list| list.id());
+        let is_marked = self.marked.is_some()
+            && list == self.marked
+            && is_text
+            && node.kind() == "parameter_declaration";
+        let is_text = is_text && node.kind() == "var_spec";
         for (name, _) in declared(node).into_iter().filter(|(_, v)| v.is_none()) {
             let name = node_text(name, self.code);
             for path in self.values.paths_mut() {
-                path.declare(name.to_string(), name.to_string());
+                let value = match is_marked {
+                    true => format!("\"{MARK}{name}{MARK}\""),
+                    false => name.to_string(),
+                };
+                path.declare(name.to_string(), value);
                 if is_text {
                     path.declare(unset(name), String::new());
                 }

@@ -51,6 +51,8 @@ impl<'a> Project<'a> {
             Some((enclosing_declaration(node)?, file))
         };
         let (mut calls, mut fields) = (Vec::new(), HashMap::new());
+        // Whether a request with parameters also stays as it is.
+        let mut done = HashMap::new();
         for call in &record.call_statements {
             let Some((function, source)) = place_of(call) else {
                 calls.push(call.clone());
@@ -58,13 +60,26 @@ impl<'a> Project<'a> {
             };
             let fields = fields.entry(function.id());
             let fields = fields.or_insert_with(|| selectors(function, source));
-            calls.extend(self.for_each_way(fields, call));
+            let is_open = *done.entry(at(call)).or_insert_with(|| {
+                let (node, file) = (function, source);
+                let given = self.with_given_parameters(Place { node, file }, fields, call);
+                let (given, is_open) = given.unwrap_or((Vec::new(), true));
+                calls.extend(given);
+                is_open
+            });
+            if is_open {
+                calls.extend(self.for_each_way(fields, call));
+            }
         }
         (!fields.is_empty()).then_some(calls)
     }
 
     /// `call` with the texts of the `fields` in its arguments, for each way to run its function.
-    fn for_each_way(&'a self, fields: &[Place<'a>], call: &ParsedCallStatement) -> Calls {
+    pub(super) fn for_each_way(
+        &'a self,
+        fields: &[Place<'a>],
+        call: &ParsedCallStatement,
+    ) -> Calls {
         // An unknown field stands there as it is written.
         let arguments = &call.metadata.arguments;
         let is_read = |name| arguments.iter().any(|a| a.value.contains(name));
@@ -152,7 +167,7 @@ impl<'a> Project<'a> {
     }
 }
 
-fn selectors<'a>(function: Node<'a>, file: &'a Source<'a>) -> Vec<Place<'a>> {
+pub(super) fn selectors<'a>(function: Node<'a>, file: &'a Source<'a>) -> Vec<Place<'a>> {
     let mut found = Vec::new();
     walk_named(function, &mut |node| {
         if node.kind() == "selector_expression" {
@@ -182,7 +197,7 @@ fn with_texts(mut call: ParsedCallStatement, texts: &Texts) -> ParsedCallStateme
 }
 
 /// `name` and `text`, with bare names of variables. `None` for this machine: it tells no service.
-fn known_text(name: &str, text: &str) -> Option<(String, String)> {
+pub(super) fn known_text(name: &str, text: &str) -> Option<(String, String)> {
     let mut parts = text.split(OPEN);
     let first = parts.next()?.to_string();
     let text = parts.fold(first, |text, part| text + &part.replacen('}', "", 1));
