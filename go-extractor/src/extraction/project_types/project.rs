@@ -218,9 +218,8 @@ impl<'a> Project<'a> {
     }
 
     fn find_calls(&'a self, function: Place<'a>, name: &str) -> Vec<Place<'a>> {
-        // A field of another type gives its methods without an import.
-        let is_run = |at: &usize| !self.records[*at].file_path.ends_with("_test.go");
-        let files = (0..self.records.len()).filter(is_run);
+        let dir = function.file.dir();
+        let files = self.files_seeing(&dir);
         let uses = files.filter_map(|at| self.uses(at, name)).flatten();
         let calls = uses.filter_map(call_of);
         calls.filter(|c| self.is_call_of(*c, function)).collect()
@@ -259,7 +258,14 @@ impl<'a> Project<'a> {
         let mut members = types.flat_map(|types| types.members.values().flatten());
         let has_member = members.any(|member| member.split('(').next() == Some(name));
         let has_value = others.any(|u| self.is_value(u, is_method, &dir));
-        Some(has_value || is_method && has_member)
+        if has_value || !is_method || has_member || !name.starts_with(char::is_uppercase) {
+            return Some(has_value || is_method && has_member);
+        }
+        // A field of another type gives the method without an import, too.
+        let is_run = |at: &usize| !self.records[*at].file_path.ends_with("_test.go");
+        let files = (0..self.records.len()).filter(is_run);
+        let calls = files.filter_map(|at| self.uses(at, name)).flatten();
+        Some(calls.filter(is_known).count() > self.calls_around(place).len())
     }
 
     /// Can `name` stand for the method, or the function of the package in `dir`?
