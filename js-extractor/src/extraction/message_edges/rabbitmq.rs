@@ -104,7 +104,8 @@ impl RabbitMqEdgesExtractor {
             // In tree-sitter-typescript-next, method decorators are siblings of
             // method_definition within class_body, not children.
             let method_node = match dnode.parent() {
-                Some(p) if p.kind() == "class_body" => dnode.next_named_sibling()
+                Some(p) if p.kind() == "class_body" => dnode
+                    .next_named_sibling()
                     .filter(|s| s.kind() == "method_definition"),
                 Some(p) if p.kind() == "method_definition" => Some(p),
                 _ => None,
@@ -210,8 +211,11 @@ impl RabbitMqEdgesExtractor {
     fn decorator_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), RABBIT_DECORATOR_QUERY)
-                .expect("Failed to compile RabbitMQ decorator query")
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                RABBIT_DECORATOR_QUERY,
+            )
+            .expect("Failed to compile RabbitMQ decorator query")
         })
     }
 
@@ -226,8 +230,11 @@ impl RabbitMqEdgesExtractor {
     fn amqp_publish_query_ts() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), AMQP_PUBLISH_QUERY)
-                .expect("Failed to compile AMQP publish query (TS)")
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                AMQP_PUBLISH_QUERY,
+            )
+            .expect("Failed to compile AMQP publish query (TS)")
         })
     }
 }

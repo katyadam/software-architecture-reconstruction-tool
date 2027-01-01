@@ -24,9 +24,13 @@ mod tests {
     fn parse(code: &str, file_name: &str) -> tree_sitter::Tree {
         let mut parser = Parser::new();
         if file_name.ends_with(".ts") || file_name.ends_with(".tsx") {
-            parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()).unwrap();
+            parser
+                .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+                .unwrap();
         } else {
-            parser.set_language(&tree_sitter_javascript::LANGUAGE.into()).unwrap();
+            parser
+                .set_language(&tree_sitter_javascript::LANGUAGE.into())
+                .unwrap();
         }
         parser.parse(code, None).unwrap()
     }
