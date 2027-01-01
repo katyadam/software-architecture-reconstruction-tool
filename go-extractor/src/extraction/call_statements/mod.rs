@@ -3,6 +3,8 @@
 
 mod appended_values;
 mod branches;
+mod changed_tables;
+mod loops;
 mod paths;
 
 use std::collections::{HashMap, HashSet};
@@ -16,7 +18,7 @@ use tree_sitter::Node;
 
 use super::project_types::bindings::router_holder;
 use super::{
-    block_scopes::{assigned_pairs, declared, is_scope, takes_its_name},
+    block_scopes::{assigned_pairs, declared, is_scope, passed_texts, takes_its_name},
     shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{is_literal_node, source_bindings},
 };
@@ -36,6 +38,7 @@ pub(super) fn collect_call_statements(
     let mut calls = Calls {
         code,
         callable,
+        assignments,
         function_span: Some(span(function)),
         values: Values::new(source_bindings(assignments, &Scope::Global)),
         assigning: assigning(function, code),
@@ -48,7 +51,11 @@ pub(super) fn collect_call_statements(
     while let Some(step) = pending.pop() {
         match step {
             Step::Visit(node) => calls.visit(node, &mut pending),
-            Step::Assign(node, pairs) => calls.assign(node, pairs),
+            Step::Assign(node, pairs) => {
+                calls.forget_changed(node, &pairs);
+                calls.assign(node, pairs);
+                calls.declare(node);
+            }
             Step::Call(node) => calls.call(node),
             Step::Send(node) => calls.send(node),
             Step::Leave(node) => calls.leave(node),
@@ -87,6 +94,7 @@ enum Step<'t> {
 struct Calls<'a> {
     code: &'a str,
     callable: &'a Callable,
+    assignments: &'a HashMap<AssignmentKey, Assignment>,
     function_span: Option<SourceSpan>,
     values: Values,
     /// The statements whose branches assign variables.
@@ -110,6 +118,10 @@ impl<'a> Calls<'a> {
         }
         match node.kind() {
             "parameter_declaration" if takes_its_name(node, self.code) => {}
+            "parameter_declaration" => match passed_texts(node, self.code) {
+                passed if passed.is_empty() => self.declare(node),
+                passed => self.assign(node, passed),
+            },
             "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec" => {
                 let pairs = assigned_pairs(node, self.code);
                 pending.push(Step::Assign(node, pairs.clone()));
@@ -180,7 +192,6 @@ impl<'a> Calls<'a> {
                 }
             }
         }
-        self.declare(node);
     }
 
     /// Binds the names that `node` declares without a value to themselves, which hides others.
@@ -195,22 +206,6 @@ impl<'a> Calls<'a> {
                 if is_text {
                     path.declare(unset(name), String::new());
                 }
-            }
-        }
-    }
-
-    fn range(&mut self, node: Node) {
-        let part = |name| node.child_by_field_name(name);
-        if let (Some(iterable), Some(binding)) = (part("right"), part("left"))
-            && let Some(variable) = binding
-                .named_children(&mut binding.walk())
-                .filter(|child| child.kind() == "identifier")
-                .last()
-        {
-            let name = node_text(variable, self.code);
-            for path in self.values.paths_mut() {
-                let value = evaluate_expression_node(iterable, self.code, &path.scope);
-                path.scope.insert(name.to_string(), value);
             }
         }
     }
@@ -236,11 +231,12 @@ impl<'a> Calls<'a> {
             return;
         };
         let arguments = node.child_by_field_name("arguments");
+        let name = node_text(function, self.code);
         self.add(|calls, scope| ParsedCallStatement {
             raw_arguments: raw_arguments(arguments, calls.code),
             literal_arguments: literal_arguments(arguments, calls.code, scope),
             metadata: call_metadata(
-                node_text(function, calls.code),
+                name,
                 parse_arguments(arguments, calls.code, scope),
                 calls.callable,
             ),
@@ -248,6 +244,7 @@ impl<'a> Calls<'a> {
             function_span: calls.function_span.clone(),
             assigned_to: router_holder(node, calls.code),
         });
+        self.forget_passed(name, arguments);
     }
 
     /// `channel <- message`, as a call of the function that returns the channel.

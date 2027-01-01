@@ -6,6 +6,11 @@ use statix::strings::unquote;
 
 /// Most paths of one place. The oldest go first, the latest has the values without branches.
 const MAX_PATHS: usize = 8;
+/// Most elements of a list that are followed, or pairs of nested lists; those of more are unknown.
+pub(super) const MAX_ELEMENTS: usize = 32;
+
+/// Names with the values that one element of a loop gives them, in source form.
+pub(super) type Element = Vec<(String, String)>;
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Path {
@@ -13,6 +18,8 @@ pub(super) struct Path {
     pub(super) scope: HashMap<String, String>,
     /// For each open block the values that names had before it declared them.
     hidden: Vec<Vec<(String, Option<String>)>>,
+    /// The element that each loop around has here, after the number of blocks around the loop.
+    elements: Vec<(usize, usize)>,
 }
 
 impl Path {
@@ -38,6 +45,7 @@ impl Path {
                 None => self.scope.remove(&name),
             };
         }
+        self.elements.retain(|(own, _)| *own <= depth);
     }
 }
 
@@ -80,7 +88,7 @@ impl Values {
     pub(super) fn new(scope: HashMap<String, String>) -> Self {
         let path = Path {
             scope,
-            hidden: Vec::new(),
+            ..Path::default()
         };
         let now = Paths {
             all: vec![path],
@@ -98,6 +106,27 @@ impl Values {
 
     pub(super) fn paths_mut(&mut self) -> &mut [Path] {
         &mut self.now.all
+    }
+
+    /// Goes on with one path for each of the `elements` that the loop here has in a path.
+    /// `false`: they are not known in all paths, or too many.
+    pub(super) fn split(&mut self, elements: impl Fn(&Path) -> Option<Vec<Element>>) -> bool {
+        let each: Option<Vec<_>> = self.now.all.iter().map(elements).collect();
+        let each = each.filter(|each| each.iter().map(Vec::len).sum::<usize>() <= MAX_ELEMENTS);
+        let Some(each) = each else {
+            return false;
+        };
+        for (path, elements) in std::mem::take(&mut self.now.all).into_iter().zip(each) {
+            for (at, element) in elements.into_iter().enumerate() {
+                let mut path = path.clone();
+                path.elements.push((path.hidden.len(), at));
+                for (name, value) in element {
+                    path.declare(name, value);
+                }
+                self.now.all.push(path);
+            }
+        }
+        true
     }
 
     /// Is this place in a loop, and `name` a variable from outside of it?
@@ -118,6 +147,9 @@ impl Values {
     pub(super) fn close(&mut self) {
         for path in &mut self.now.all {
             path.close(path.hidden.len().saturating_sub(1));
+        }
+        if self.now.all.len() > MAX_PATHS {
+            self.now.all = latest(std::mem::take(&mut self.now.all), MAX_ELEMENTS);
         }
     }
 
@@ -217,8 +249,22 @@ fn outside(paths: &[Path], depth: usize) -> Vec<Path> {
     paths
 }
 
+/// `merged_paths` for each element of the loops around.
+fn merged(paths: Vec<Path>) -> Vec<Path> {
+    let mut groups: Vec<Vec<Path>> = Vec::new();
+    for path in paths {
+        match groups.iter_mut().find(|g| g[0].elements == path.elements) {
+            Some(group) => group.push(path),
+            None => groups.push(vec![path]),
+        }
+    }
+    let max = MAX_PATHS.min(2 * MAX_ELEMENTS / groups.len().max(1));
+    let groups = groups.into_iter();
+    groups.flat_map(|group| merged_paths(group, max)).collect()
+}
+
 /// `paths`, each once. Those that differ only in values that do not count are one path.
-fn merged(mut paths: Vec<Path>) -> Vec<Path> {
+fn merged_paths(mut paths: Vec<Path>, max: usize) -> Vec<Path> {
     let different: BTreeSet<String> = {
         let of = |name: &String| paths.iter().map(|p| p.scope.get(name)).collect::<Vec<_>>();
         let names = paths.iter().flat_map(|path| path.scope.keys());
@@ -242,9 +288,14 @@ fn merged(mut paths: Vec<Path>) -> Vec<Path> {
             }
         }
     }
+    latest(paths, max)
+}
+
+/// The last `max` of `paths`, each once.
+fn latest(paths: Vec<Path>, max: usize) -> Vec<Path> {
     let mut found: Vec<Path> = Vec::new();
     for path in paths.into_iter().rev() {
-        if found.len() < MAX_PATHS && !found.contains(&path) {
+        if found.len() < max && !found.contains(&path) {
             found.push(path);
         }
     }

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use models::{Assignment, AssignmentKey, Scope, ir::project::TypedFileRecord};
 
-use super::package_constants::{OuterNames, Source, is_text, unknown_value};
+use super::package_constants::{OuterNames, Source, is_text, is_url_table, unknown_value};
 
 /// Package variables that code outside tests assigns or takes the address of.
 pub(super) fn find(files: &[TypedFileRecord], sources: &[Source]) -> HashSet<(PathBuf, String)> {
@@ -59,5 +59,7 @@ pub(super) fn forget(
 /// Another value, such as `&http.Client{}`, tells the type of the variable, which stays.
 fn is_url_or_text(assignment: &Assignment) -> bool {
     let schemes = ["http://", "https://"];
-    is_text(assignment) || schemes.iter().any(|s| assignment.value.starts_with(s))
+    is_text(assignment)
+        || is_url_table(&assignment.value)
+        || schemes.iter().any(|s| assignment.value.starts_with(s))
 }

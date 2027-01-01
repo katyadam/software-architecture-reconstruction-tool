@@ -66,6 +66,27 @@ pub(super) fn takes_its_name(parameter: Node, code: &str) -> bool {
             .any(|(name, _)| is_argument(*name))
 }
 
+/// The texts that `go func(url string) { .. }(u)` gives the names of `parameter`, if any.
+pub(super) fn passed_texts<'t>(parameter: Node<'t>, code: &str) -> Vec<(String, Node<'t>)> {
+    let datatype = parameter.child_by_field_name("type");
+    let list = parameter
+        .parent()
+        .filter(|_| datatype.is_some_and(|d| node_text(d, code) == "string"));
+    let call = list.and_then(|list| list.parent()?.parent());
+    let arguments = call.and_then(|call| call.child_by_field_name("arguments"));
+    let names = list
+        .map_or(Vec::new(), operands)
+        .into_iter()
+        .flat_map(declared)
+        .map(|(name, _)| name);
+    let passed = names.zip(arguments.map_or(Vec::new(), operands));
+    let is_own = |name: &Node| name.parent() == Some(parameter);
+    let passed = passed.filter(|(name, _)| is_own(name));
+    passed
+        .map(|(name, argument)| (node_text(name, code).to_string(), argument))
+        .collect()
+}
+
 /// Whether `node` has variables of its own.
 pub(super) fn is_scope(node: Node) -> bool {
     let kind = node.kind();

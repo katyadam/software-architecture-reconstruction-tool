@@ -76,6 +76,10 @@ pub(super) fn evaluate_expression_node(
             source_text()
         }
         "call_expression" => evaluate_special_call(node, code, scope).unwrap_or_else(source_text),
+        "index_expression" => scope
+            .get(node_text(node, code))
+            .map(|value| resolve_bound_value(node_text(node, code), value, scope))
+            .unwrap_or_else(source_text),
         "selector_expression" => {
             selector_value(node_text(node, code), scope).unwrap_or_else(source_text)
         }
@@ -140,7 +144,8 @@ pub(super) fn format_http_method(method: &HttpMethod) -> &'static str {
 pub(super) fn infer_http_method_from_name(name: &str) -> HttpMethod {
     HANDLER_METHOD_HINTS
         .iter()
-        .find_map(|(method, hints)| contains_any(name, hints).then_some(*method))
+        .find(|(_, hints)| hints.iter().any(|hint| name.contains(hint)))
+        .map(|(method, _)| *method)
         .unwrap_or(HttpMethod::GET)
 }
 
@@ -202,10 +207,6 @@ pub(super) fn package_path(file_path: &str) -> String {
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())
         .unwrap_or_default()
-}
-
-fn contains_any(value: &str, hints: &[&str]) -> bool {
-    hints.iter().any(|hint| value.contains(hint))
 }
 
 /// Starts the scope key of a name of an imported package; no Go name starts with it.

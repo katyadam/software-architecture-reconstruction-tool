@@ -18,7 +18,7 @@ use super::{
     module_imports::Packages,
     package_routers,
     shared::{PACKAGE_MEMBER, node_text, package_member, walk_named},
-    source_form::references_binding,
+    source_form::{literal_spans, references_binding},
     struct_types::PACKAGE_VARIABLES,
 };
 
@@ -216,6 +216,26 @@ pub(super) fn is_text(assignment: &Assignment) -> bool {
         || is_number(value)
         || (value.contains([':', '/']) && !value.contains(expression) && !has_member(value))
         || (!value.is_empty() && value.chars().all(setting))
+        || is_url_table(value) && !has_name(value)
+}
+
+/// Is `value` a list or map with a url or path in it?
+pub(super) fn is_url_table(value: &str) -> bool {
+    let is_url = |text: &str| text.contains("://") || text[1..].starts_with('/');
+    (value.starts_with('[') || value.starts_with("map["))
+        && literal_spans(value)
+            .into_iter()
+            .any(|span| is_url(&value[span]))
+}
+
+/// Has the list or map `value` a name in its elements?
+fn has_name(value: &str) -> bool {
+    let mut rest = value.to_string();
+    for span in literal_spans(value).into_iter().rev() {
+        rest.replace_range(span, "");
+    }
+    rest.split_once('{')
+        .is_none_or(|(_, elements)| elements.contains(char::is_alphabetic))
 }
 
 /// `http://settings.Host`: the reading file may have another `Host`.

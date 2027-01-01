@@ -90,11 +90,28 @@ fn collect_assigned_names(root: Node, code: &str, types: &mut DeclaredTypes) {
             }
             types.assigned.insert(name);
         }
+        let tables = tables_set_in(node, code)
+            .into_iter()
+            .filter(|name| !own.contains(name));
+        types.reset.extend(tables.map(str::to_string));
         if !blocks.is_empty() {
             let names = declared(node).into_iter();
             own.extend(names.map(|(name, _)| node_text(name, code)));
         }
     });
+}
+
+/// `urls` of `urls[0] = url`
+pub(super) fn tables_set_in<'c>(node: Node, code: &'c str) -> Vec<&'c str> {
+    let left = node
+        .child_by_field_name("left")
+        .filter(|_| node.kind() == "assignment_statement");
+    let items = left
+        .map_or(Vec::new(), operands)
+        .into_iter()
+        .filter(|n| n.kind() == "index_expression");
+    let tables = items.filter_map(|item| item.child_by_field_name("operand"));
+    tables.map(|table| node_text(table, code)).collect()
 }
 
 /// Targets of an assignment, and what `&name` gives away to be assigned.
