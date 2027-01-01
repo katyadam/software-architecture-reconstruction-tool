@@ -150,7 +150,7 @@ fn list_mark(list: Node, source: &str) -> String {
     format!("$ {}", name.unwrap_or_default())
 }
 
-fn descendants(node: Node) -> Vec<Node> {
+pub(super) fn descendants(node: Node) -> Vec<Node> {
     let (mut cursor, mut nodes, mut is_new) = (node.walk(), vec![], true);
     loop {
         nodes.extend(is_new.then(|| cursor.node()));

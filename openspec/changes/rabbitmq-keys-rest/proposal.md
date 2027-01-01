@@ -12,14 +12,15 @@
 
 ## Placement
 
-- `python-extractor/src/extraction/restcalls/evaluation/handler_tables.rs`: which functions a call through a table runs. Next to the binding of other helper calls.
-- `python-extractor/src/extraction/entities/attributes.rs`: marks dictionaries whose items code changes.
+- `statix/src/python/table_calls.rs`: which functions a call through a table runs, read from the syntax tree.
+- `statix/src/python/loop_values.rs`: `assigned`, the only value of a variable, now knows that `T[key]` and `T.get(key)` change nothing when read.
 - `statix/src/or_value.rs`: the values of several calls, next to those of `a if c else b`.
+- `python-extractor/src/extraction/restcalls/evaluation/overrides.rs`: such a call is a known one, for `await`.
 - Nothing in `extractor-runtime`.
 
 ## Impact
 
-- `cli` and `agentic`, for Python. All destinations and urls that go through the helper binding can gain values.
-- Not solved: tables in an attribute, a local variable or a parameter; lambdas; the default of `.get(key, default)`; a table that only a function with it as an argument changes, or that is changed under the alias of an import.
+- `cli` and `agentic`, for Python. Urls that such a call returns can gain values, and loops over a list of which code also reads one element.
+- Not solved: a table from another file, or one that another file changes; one in an attribute; lambdas; the default of `.get(key, default)`; calls in the module itself, outside of a function.
 - Not solved of #410: keys that are known in part (`"stock." + s`), keys of a Go map in a field, consumers and exchanges in Java loops.
 - Jev input can change: some Python messages have a known key now.

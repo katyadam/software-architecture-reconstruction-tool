@@ -6,7 +6,9 @@ See the proposal.
 
 ## Decisions
 
-- The binder of helper calls already finds functions by name, import and module, binds their arguments and lets the evaluator run them. A table gives it several functions in place of one. No second way to follow returned values.
-- `calls/indirect.rs` follows functions that are passed on, and lists, in one syntax tree. It does not know other files or returned values, so it is not used.
-- `$if` keeps an unknown value beside the known ones, and then a field stays unresolved. Of a table each entry counts alone, so its calls have an own name, `$entry`, that leaves unknown values out.
-- The table is read from the source of its assignment: keys do not matter, so enum keys work too.
+- `assigned` already finds the only value of a variable for loops over lists, in the right function, and gives none if code can change it. Tables use it for the variable and for the dictionary. No second look-up of names.
+- The parser writes the call of each entry, `$entry(placed(m), low(m))`. The binder and the evaluator then treat these like any other call of a helper.
+- `$if` keeps an unknown value beside the known ones, and then a field stays unresolved. Of a table each entry counts alone, so `$entry` leaves unknown values out.
+- A destination is read by its text, without the tree around it. So a call in an argument, `basic_publish(x, handler(m), b)`, is bound by its text before the statement, as the parts of loop elements are.
+- A call of a table in the arguments of another one is unknown: it would be there once for each entry, at each level.
+- Tables in other files need the look-up of imports, which the parser does not have. A first version did this by names, with 196 lines, and mixed methods, classes and modules of one name.

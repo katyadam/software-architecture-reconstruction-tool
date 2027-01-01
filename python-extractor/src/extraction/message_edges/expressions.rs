@@ -118,7 +118,7 @@ fn is_text_method(call: Node, code: &str) -> bool {
 
 /// The tree of an expression, in parentheses: they allow line breaks, as in the call it comes
 /// from.
-pub(crate) fn parse(expression: &str) -> Option<(String, Tree)> {
+pub(super) fn parse(expression: &str) -> Option<(String, Tree)> {
     let code = format!("({expression})");
     let mut parser = Parser::new();
     parser.set_language(&statix::python::ts_language()).ok()?;

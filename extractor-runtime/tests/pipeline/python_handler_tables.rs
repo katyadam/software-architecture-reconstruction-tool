@@ -7,10 +7,9 @@ const PLACED: &str =
 const TABLE: &str = "HANDLERS = {'a': placed}\n\n";
 const RUN: &str = "def run(channel, key, m):\n    handler = HANDLERS.get(key)\n    channel.basic_publish('events', handler(m), b'')\n";
 
-/// The keys that `files` send to the exchange `events`, the first one `svc/main.py`.
-fn keys(main: &str, others: &[(&str, &str)]) -> Vec<String> {
-    let files = [&[("svc/main.py", main)], others].concat();
-    let edges = edges(&files, &[]).into_iter();
+/// The keys that `main` sends.
+fn keys(main: &str) -> Vec<String> {
+    let edges = edges(&[("svc/main.py", main)], &[]).into_iter();
     let known = edges.filter(|edge| edge.unresolved.is_empty());
     let mut keys: Vec<_> = known.filter_map(|edge| edge.routing_key).collect();
     keys.sort();
@@ -19,7 +18,7 @@ fn keys(main: &str, others: &[(&str, &str)]) -> Vec<String> {
 }
 
 fn check(main: &str, expected: &[&str]) {
-    assert_eq!(keys(main, &[]), expected, "{main}");
+    assert_eq!(keys(main), expected, "{main}");
 }
 
 #[test]
@@ -64,6 +63,9 @@ fn changed_tables_are_unknown() {
         "del HANDLERS['a']\n",
         "HANDLERS = {}\n",
         "OTHER = HANDLERS\n",
+        "del HANDLERS['a'], HANDLERS['b']\n",
+        "HANDLERS |= more\n",
+        "OTHER = HANDLERS = {'a': other}\n",
         "def add(k, f):\n    HANDLERS[k] = f\n\n",
         "def reset():\n    global HANDLERS\n    HANDLERS = {}\n\n",
     ] {
@@ -88,18 +90,37 @@ fn other_variables_are_no_table() {
 }
 
 #[test]
-fn imported_tables() {
-    let main = format!("from handlers import HANDLERS\n\n{RUN}");
-    let table = format!("{PLACED}{TABLE}");
-    let handlers = ("svc/handlers.py", table.as_str());
-    let other =
-        "def low(m):\n    return 'stock.low'\n\nHANDLERS = {'a': low}\nHANDLERS['b'] = low\n";
-    assert_eq!(
-        keys(&main, &[handlers, ("svc/other.py", other)]),
-        ["order.placed"]
+fn each_function_has_its_table() {
+    let low = "def low(m):\n    return 'stock.low'\n\n";
+    let class = |name: &str, table: &str| {
+        let run = RUN
+            .replace("HANDLERS", table)
+            .replace("channel, key", "self, channel, key");
+        format!(
+            "class {name}:\n    {}\n\n",
+            run.trim().replace('\n', "\n    ")
+        )
+    };
+    let tables = "HANDLERS = {'a': placed}\nLOW = {'b': low}\n\n";
+    let two = class("A", "HANDLERS") + &class("B", "LOW");
+    check(
+        &format!("{PLACED}{low}{tables}{two}"),
+        &["order.placed", "stock.low"],
     );
-    let change = "import handlers\n\nhandlers.HANDLERS['a'] = None\n";
-    assert!(keys(&main, &[handlers, ("svc/change.py", change)]).is_empty());
+    let attribute = "class Stock:\n    HANDLERS = {'b': low}\n\n";
+    check(
+        &format!("{PLACED}{low}{TABLE}{RUN}{attribute}"),
+        &["order.placed"],
+    );
+    let inner = "def make(HANDLERS):\n    def run(channel, key, m):\n        channel.basic_publish('events', HANDLERS[key](m), b'')\n    return run\n";
+    check(&format!("{PLACED}{TABLE}{inner}"), &[]);
+}
+
+/// A read of one element changes no list.
+#[test]
+fn lists_that_are_read() {
+    let code = "KEYS = ['a', 'b']\n\ndef run(channel, m):\n    first = KEYS[0]\n    for key in KEYS:\n        channel.basic_publish('events', key, m)\n";
+    check(code, &["a", "b"]);
 }
 
 /// Tables whose functions call the entries again end, and soon.
@@ -129,5 +150,11 @@ fn recursive_tables_end() {
         chain.collect::<String>(),
         RUN.replace("HANDLERS", "T0")
     );
-    let _ends = edges(&[("svc/main.py", &code)], &[]);
+    check(&code, &["order.placed"]);
+
+    // Calls in the arguments of others.
+    let nested = "HANDLERS['a'](".repeat(30) + "m" + &")".repeat(30);
+    let table = "HANDLERS = {'a': placed, 'b': placed, 'c': placed}\n\n";
+    let run = RUN.replace("handler(m)", &nested);
+    assert!(keys(&format!("{PLACED}{table}{run}")).is_empty());
 }

@@ -109,12 +109,18 @@ pub(super) fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
 // ponytail: `fill(NAMES)` and `other = NAMES` are not seen; they can add values.
 fn is_changed(scope: Node, own: &str, source: &str) -> bool {
     let is_name = |node: &Node| &source[node.byte_range()] == own;
-    let is_view = |node: &Node| matches!(&source[node.byte_range()], "items" | "values" | "keys");
+    let is_view = |node: &Node| {
+        matches!(
+            &source[node.byte_range()],
+            "items" | "values" | "keys" | "get"
+        )
+    };
     let mut pending = vec![(scope, false)];
     while let Some((node, is_hidden)) = pending.pop() {
         let mut operands = named_operands(node);
         let changes = match node.kind() {
             "attribute" if operands.last().is_some_and(is_view) => false,
+            "subscript" if is_read(node) => false,
             "attribute" | "subscript" => !is_hidden && operands.first().is_some_and(is_name),
             "global_statement" | "nonlocal_statement" => operands.iter().any(is_name),
             _ => false,
@@ -128,6 +134,14 @@ fn is_changed(scope: Node, own: &str, source: &str) -> bool {
         pending.extend(operands.into_iter().map(|operand| (operand, is_hidden)));
     }
     false
+}
+
+/// Is the element `node` called, passed on or given to a variable?
+fn is_read(node: Node) -> bool {
+    node.parent().is_some_and(|around| {
+        let is = |field| around.child_by_field_name(field) == Some(node);
+        around.kind() == "argument_list" || is("function") || is("right")
+    })
 }
 
 /// How often the function or module `scope` binds `own`.

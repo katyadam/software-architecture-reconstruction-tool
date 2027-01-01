@@ -5,7 +5,6 @@ pub mod filled_objects;
 mod foreign_calls;
 mod generated_constructors;
 mod given_fields;
-mod handler_tables;
 pub mod helper_calls;
 mod helpers;
 mod loop_elements;

@@ -7,6 +7,7 @@ mod loop_values;
 pub mod matcher;
 pub mod own_class;
 pub mod parser;
+mod table_calls;
 mod text_methods;
 
 /// Tree-sitter node kinds that carry an identifier in the Python grammar.

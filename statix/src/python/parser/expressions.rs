@@ -10,7 +10,7 @@ use crate::python::loop_elements::{element_mark, settle};
 use crate::{
     error::ParseError,
     or_value::OR_CALL,
-    python::{env_lookup::env_lookup, ts_language},
+    python::{env_lookup::env_lookup, table_calls::entry_calls, ts_language},
     text_calls::TEXT_CALL,
     util::{named_operands, node_field_text, node_text, node_text_without_comments},
 };
@@ -197,11 +197,13 @@ fn parse_call(node: Node, source: &str) -> Result<Expr, ParseError> {
     }
 
     let name = node_text(function_node, source)?;
-    Ok(Expr::Call {
+    let args = parse_arguments(args_node, source)?;
+    let of_table = entry_calls(function_node, &args, source);
+    Ok(of_table.unwrap_or(Expr::Call {
         name,
         receiver: None,
-        args: parse_arguments(args_node, source)?,
-    })
+        args,
+    }))
 }
 
 fn parse_arguments(node: Node, source: &str) -> Result<Vec<Expr>, ParseError> {
