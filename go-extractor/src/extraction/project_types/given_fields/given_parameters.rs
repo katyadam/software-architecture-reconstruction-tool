@@ -282,6 +282,47 @@ mod tests {
     }
 
     #[test]
+    fn base_at_the_start_of_a_format() {
+        let code = r#"func load(u string, id int) { http.Get(fmt.Sprintf("%s/items/%d", u, id)) }"#;
+        let two = r#"load("http://b:1", 7); load("http://c:1", 8)"#;
+        assert_eq!(
+            called(code, two),
+            ["http://b:1/items/7", "http://c:1/items/8"]
+        );
+        let open = r#"load("http://b:1", 7); load(os.Args[1], 8)"#;
+        let found = called(code, open);
+        assert_eq!(
+            (found.len(), &*found[0]),
+            (2, "http://b:1/items/7"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn name_of_the_function_for_something_else() {
+        let load = r#"load("http://b:1"); "#;
+        for other in [r#"println("load failed")"#, "s.load = 1", "/* load */"] {
+            assert_eq!(
+                called(LOAD, &format!("{load}{other}")),
+                ["http://b:1"],
+                "{other}"
+            );
+        }
+        for value in [
+            "f := load; f(x)",
+            "use(load)",
+            "h := hooks{run: load}",
+            "go run(1, load)",
+        ] {
+            assert_eq!(
+                called(LOAD, &format!("{load}{value}")),
+                ["http://b:1", "u"],
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
     fn parameters_that_change() {
         for (body, expected) in [
             (r#"u += "/items"; http.Get(u)"#, "http://b:1/items"),
