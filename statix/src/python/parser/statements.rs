@@ -18,6 +18,7 @@ use crate::{
     python::exits::is_exit,
     python::loop_elements::settle,
     python::loop_values::comprehension_targets,
+    python::table_calls::entry_arguments,
     util::{named_operands, site},
 };
 
@@ -35,6 +36,7 @@ pub(crate) fn parse_block(
 
     for child in node.named_children(&mut cursor) {
         let start = stmts.len();
+        stmts.extend(entry_arguments(child, source, scope_vars));
         enter_statement(child, source, scope_vars, &mut stmts);
         parse_statement(child, source, scope_vars, &mut stmts)?;
         each_value(&mut stmts[start..], &mut |_, v| settle(v, scope_vars));

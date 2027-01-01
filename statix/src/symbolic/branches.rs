@@ -242,6 +242,8 @@ fn missing(key: &str, env: &str) -> EvalError {
 pub fn has_effect(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
         _ if is_for_calls(stmt) => false,
+        // A call that is bound by its text is no variable.
+        Stmt::Declaration { name, .. } if name.ends_with(')') => false,
         Stmt::If {
             condition,
             then_branch,
