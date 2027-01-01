@@ -13,7 +13,7 @@ use super::{FileSnapshot, Invocation, ambiguous_names::is_ambiguous, is_method, 
 use crate::extraction::{
     call_statements::{MARK, collect_call_statements},
     ir::build_callable,
-    open_texts::{filled, open, without_marks},
+    open_texts::{OPEN, filled, open, without_marks},
     package_constants::unknown_value,
     parse_go_tree,
     shared::{operands, package_path},
@@ -92,7 +92,7 @@ pub(super) fn finished(mut edge: MessageEdge) -> MessageEdge {
 
 /// Is a part of the key of `edge` what a caller passes, or could pass?
 pub(super) fn has_parameter(edge: &MessageEdge) -> bool {
-    known_part(edge).is_some_and(|key| key.contains(MARK))
+    known_part(edge).is_some_and(|key| key.matches(MARK).count() > 2 * key.matches(OPEN).count())
 }
 
 pub(super) fn known_part(edge: &MessageEdge) -> Option<&str> {

@@ -14,7 +14,7 @@ use super::{
 };
 
 /// Behind the first mark of a part that is not the name of a parameter.
-const OPEN: char = '\u{3}';
+pub(super) const OPEN: char = '\u{3}';
 
 /// Is a text in `scope` also one if only a part of it is known? The name `OPEN_PART` in it says so.
 pub(super) fn has_open_parts(scope: &HashMap<String, String>) -> bool {
