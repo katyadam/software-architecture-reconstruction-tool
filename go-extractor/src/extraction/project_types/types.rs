@@ -15,6 +15,19 @@ use crate::extraction::{
 pub(in crate::extraction) struct Struct {
     pub(in crate::extraction) dir: String,
     pub(in crate::extraction) name: String,
+    /// Of a library, and no interface: a pointer, a literal or what a function gives.
+    pub(super) is_concrete: bool,
+}
+
+impl Struct {
+    pub(super) fn in_package(dir: String, name: String) -> Self {
+        let is_concrete = false;
+        Self {
+            dir,
+            name,
+            is_concrete,
+        }
+    }
 }
 
 impl<'a> Project<'a> {
@@ -31,20 +44,23 @@ impl<'a> Project<'a> {
         datatype: &str,
         file: &Source,
     ) -> Option<Struct> {
+        let is_pointer = datatype.starts_with('*');
         let datatype = datatype.trim_start_matches(['*', '&']);
-        let (dir, name) = match datatype.split_once('.') {
-            Some((alias, name)) => {
-                let dir = self.imported_dir(alias, file.record);
-                (dir.or(file.module_of(alias).map(str::to_string))?, name)
-            }
-            None => (file.dir(), datatype),
+        let Some((alias, name)) = datatype.split_once('.') else {
+            return Some(Struct::in_package(file.dir(), datatype.to_string()));
         };
-        let name = name.to_string();
-        Some(Struct { dir, name })
+        if let Some(dir) = self.imported_dir(alias, file.record) {
+            return Some(Struct::in_package(dir, name.to_string()));
+        }
+        Some(Struct {
+            dir: file.module_of(alias)?.to_string(),
+            name: name.to_string(),
+            is_concrete: is_pointer,
+        })
     }
 
     /// Index of the file that declares a struct.
-    fn declaration(&self, wanted: &Struct) -> Option<usize> {
+    pub(super) fn declaration(&self, wanted: &Struct) -> Option<usize> {
         let mut files = self.files_in(&wanted.dir).iter().copied();
         files.find(|at| {
             let types = &self.records[*at].declared_types.constants;
@@ -72,7 +88,9 @@ impl<'a> Project<'a> {
                 let inner = operands(value.node).first().copied()?;
                 self.type_within(value.at(inner), budget)
             }
-            "composite_literal" => self.named_type(value.field("type")?.text(), file),
+            "composite_literal" => {
+                self.named_type(&format!("*{}", value.field("type")?.text()), file)
+            }
             "call_expression" => self.returned_type(value, budget),
             "identifier" => match binding(value.node, &file.code) {
                 Binding::Parameter { datatype, .. }
@@ -133,7 +151,7 @@ impl<'a> Project<'a> {
         let (operand, name) = (callee.field("operand")?, callee.field("field")?.text());
         if self.is_import(operand) {
             // `resty.New()`: not the type, but it tells the package.
-            return self.named_type(&format!("{}()", callee.text()), callee.file);
+            return self.named_type(&format!("*{}()", callee.text()), callee.file);
         }
         let types = self.with_embedded(self.type_within(operand, budget)?);
         if let Some((at, method)) = types.iter().find_map(|t| self.method(t, name)) {
@@ -340,10 +358,7 @@ impl<'a> Project<'a> {
             types
                 .filter(|(name, _)| *name != PACKAGE_VARIABLES)
                 .flat_map(move |(name, fields)| {
-                    let own = Struct {
-                        dir: dir.clone(),
-                        name: name.clone(),
-                    };
+                    let own = Struct::in_package(dir.clone(), name.clone());
                     fields.iter().filter_map(move |(field, datatype)| {
                         let is_holder = datatype.ends_with(&holder.name)
                             && self.named_type(datatype, self.source(at)?).as_ref() == Some(holder);
