@@ -1,9 +1,11 @@
+mod appended_statements;
 mod block_scopes;
 mod call_statements;
 mod changed_variables;
 mod client_receivers;
 mod endpoint_frameworks;
 mod endpoints;
+mod evaluated_variables;
 mod evaluator;
 mod files;
 mod grpc_definitions;
@@ -223,6 +225,7 @@ pub fn resolve_project_message_edges(files: &mut [TypedFileRecord]) {
     message_edge_project::resolve_message_edges(files);
     // The step before finds messages of its own.
     uncalled_functions::drop_sends(files, &dead);
+    evaluated_variables::forget(files);
 }
 
 /// The Go walks use smaller frames than Java and Python: in a debug build they

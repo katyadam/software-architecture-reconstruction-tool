@@ -1,6 +1,7 @@
 //! The calls of a function body in source order, with evaluated arguments. A call has one entry
 //! for each value that its arguments can have there.
 
+mod appended_values;
 mod branches;
 mod paths;
 
@@ -10,19 +11,17 @@ use models::{
     Argument, Assignment, AssignmentKey, CallStatement, Callable, Namespace, ParsedCallStatement,
     Scope, source_code::SourceSpan,
 };
-use statix::{
-    strings::{normalize_whitespace, unquote},
-    util::node_text_without_comments,
-};
+use statix::{strings::normalize_whitespace, util::node_text_without_comments};
 use tree_sitter::Node;
 
 use super::project_types::bindings::router_holder;
 use super::{
     block_scopes::{assigned_pairs, declared, is_scope, takes_its_name},
-    ir::references_binding,
     shared::{evaluate_expression_node, first_operand, node_text, operands},
-    source_form::{assigned_value, is_literal_node, source_bindings},
+    source_form::{is_literal_node, source_bindings},
 };
+pub(super) use appended_values::operator;
+use appended_values::{unset, value_after};
 use branches::{assigning, branches, is_loop, leave};
 use paths::{Path, To, Values};
 
@@ -53,7 +52,7 @@ pub(super) fn collect_call_statements(
             Step::Call(node) => calls.call(node),
             Step::Send(node) => calls.send(node),
             Step::Leave(node) => calls.leave(node),
-            Step::Fork(node) => calls.values.fork(node.id()),
+            Step::Fork(node) => calls.values.fork(node.id(), is_loop(node)),
             Step::BeginBranch => calls.values.begin_branch(),
             Step::EndBranch(to) => calls.values.end_branch(to),
             Step::Again(body) => calls.again(body, &mut pending),
@@ -170,18 +169,14 @@ impl<'a> Calls<'a> {
 
     fn assign(&mut self, node: Node, pairs: Vec<(String, Node)>) {
         for (name, value) in pairs {
-            // Do not turn assignments such as `r.Body = wrap(r.Body)` into
-            // recursive scope bindings. `:=` makes another variable.
             let is_new = node.kind() != "assignment_statement";
-            let is_own = references_binding(value, self.code, &name);
+            let is_repeated = !is_new && self.values.is_from_outside_loop(&name);
             for path in self.values.paths_mut() {
-                let resolved = assigned_value(value, self.code, &path.scope);
-                if is_own && !(is_new && unquote(&resolved).is_some()) {
-                    continue;
-                }
-                match is_new {
-                    true => path.declare(name.clone(), resolved),
-                    false => drop(path.scope.insert(name.clone(), resolved)),
+                let place = (name.as_str(), self.code);
+                match value_after(path, (node, value), place, is_repeated) {
+                    Some(value) if is_new => path.declare(name.clone(), value),
+                    Some(value) => drop(path.scope.insert(name.clone(), value)),
+                    None => {}
                 }
             }
         }
@@ -190,10 +185,16 @@ impl<'a> Calls<'a> {
 
     /// Binds the names that `node` declares without a value to themselves, which hides others.
     fn declare(&mut self, node: Node) {
+        let datatype = node.child_by_field_name("type");
+        let is_text = node.kind() == "var_spec"
+            && datatype.is_some_and(|datatype| node_text(datatype, self.code) == "string");
         for (name, _) in declared(node).into_iter().filter(|(_, v)| v.is_none()) {
             let name = node_text(name, self.code);
             for path in self.values.paths_mut() {
                 path.declare(name.to_string(), name.to_string());
+                if is_text {
+                    path.declare(unset(name), String::new());
+                }
             }
         }
     }

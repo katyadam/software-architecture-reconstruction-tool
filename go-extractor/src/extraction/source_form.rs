@@ -214,3 +214,17 @@ pub(super) fn literal_spans(raw: &str) -> Vec<Range<usize>> {
     }
     spans
 }
+
+/// Whether `value` mentions `name` as an identifier or selector, as in
+/// `r.Body = wrap(r.Body)`. Text inside string literals never counts, so
+/// `api := router.Group("/api")` is not self-referential.
+pub(super) fn references_binding(value: Node, code: &str, name: &str) -> bool {
+    if matches!(value.kind(), "identifier" | "selector_expression")
+        && node_text(value, code) == name
+    {
+        return true;
+    }
+    value
+        .named_children(&mut value.walk())
+        .any(|child| references_binding(child, code, name))
+}

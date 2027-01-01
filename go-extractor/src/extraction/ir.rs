@@ -9,14 +9,17 @@ use statix::strings::{hash_text, normalize_whitespace, strip_quotes};
 use tree_sitter::Node;
 
 use super::{
-    call_statements::collect_call_statements,
+    appended_statements,
+    call_statements::{collect_call_statements, operator},
     initializers,
     package_constants::{OuterNames, hidden_names, own_texts, unknown_value},
     shared::{
         evaluate_expression_node, first_operand, is_addition, node_text, operands,
         simple_callable_name, walk_named,
     },
-    source_form::{is_literal_node, merged_source_bindings, source_bindings, source_form},
+    source_form::{
+        is_literal_node, merged_source_bindings, references_binding, source_bindings, source_form,
+    },
     struct_types::all_assigned_names,
 };
 
@@ -173,7 +176,10 @@ fn parse_statements(node: Node, code: &str) -> Vec<Stmt> {
             "statement_list" => statements.extend(parse_statements(child, code)),
             "short_var_declaration" | "assignment_statement" => {
                 for (name, value) in assignment_pairs(child, code) {
-                    let value = parse_expression(value, code);
+                    let mut value = parse_expression(value, code);
+                    if operator(child, code) == "+=" {
+                        value = appended_statements::joined(&statements, &name, value);
+                    }
                     if child.kind() == "short_var_declaration" {
                         statements.push(Stmt::Declaration {
                             name,
@@ -486,6 +492,11 @@ fn evaluate_assignment(
     }
 }
 
+fn keeps_value(node: Node, value: Node, code: &str, name: &str) -> bool {
+    let is_field = name.contains('.');
+    references_binding(value, code, name) || is_field && operator(node, code) != "="
+}
+
 pub(super) fn collect_local_assignments(
     body: Node,
     code: &str,
@@ -498,11 +509,13 @@ pub(super) fn collect_local_assignments(
         "short_var_declaration" | "assignment_statement" => {
             let pairs = assignment_pairs(node, code);
             for (name, value_node) in pairs {
-                let assignment =
-                    evaluate_assignment(name.clone(), Some(value_node), code, &scope_values);
+                let assignment = match operator(node, code) {
+                    "=" => evaluate_assignment(name.clone(), Some(value_node), code, &scope_values),
+                    _ => unknown_value(&scope, &name).1,
+                };
                 // Preserve the previous binding when the assignment references
                 // itself, e.g. `r.Body = wrap(r.Body)`.
-                if references_binding(value_node, code, &name) {
+                if keeps_value(node, value_node, code, &name) {
                     continue;
                 }
                 assignments.insert(
@@ -512,10 +525,8 @@ pub(super) fn collect_local_assignments(
                     },
                     assignment.clone(),
                 );
-                scope_values.insert(
-                    name.clone(),
-                    source_form(&assignment.value, assignment.literal),
-                );
+                let text = source_form(&assignment.value, assignment.literal);
+                scope_values.insert(name.clone(), text);
                 collect_composite_field_assignments(
                     &name,
                     value_node,
@@ -736,23 +747,6 @@ fn collect_map_literal_entries(
 
 fn selector_root(selector: &str) -> Option<&str> {
     selector.split_once('.').map(|(root, _)| root)
-}
-
-/// Checks whether an expression refers to the assignment target as a complete Go token.
-/// A substring check incorrectly treats `c := grpc.Dial(...)` as self-referential because
-/// the one-letter variable occurs within `grpc`.
-/// Whether `value` mentions `name` as an identifier or selector, as in
-/// `r.Body = wrap(r.Body)`. Text inside string literals never counts, so
-/// `api := router.Group("/api")` is not self-referential.
-pub(super) fn references_binding(value: Node, code: &str, name: &str) -> bool {
-    if matches!(value.kind(), "identifier" | "selector_expression")
-        && node_text(value, code) == name
-    {
-        return true;
-    }
-    value
-        .named_children(&mut value.walk())
-        .any(|child| references_binding(child, code, name))
 }
 
 #[cfg(test)]

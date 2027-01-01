@@ -24,6 +24,12 @@ impl Path {
         }
     }
 
+    /// Did a block declare `name` since `depth` were open?
+    pub(super) fn is_new_since(&self, depth: usize, name: &str) -> bool {
+        let mut names = self.hidden.iter().skip(depth).flatten();
+        names.any(|(own, _)| own == name)
+    }
+
     /// Ends blocks until `depth` are open.
     fn close(&mut self, depth: usize) {
         for (name, value) in self.hidden.drain(depth..).rev().flat_map(rev) {
@@ -42,6 +48,7 @@ fn rev<T>(items: Vec<T>) -> impl Iterator<Item = T> {
 /// A statement with branches.
 struct Fork {
     node: usize,
+    is_loop: bool,
     /// The number of blocks around it.
     depth: usize,
     before: Paths,
@@ -93,6 +100,15 @@ impl Values {
         &mut self.now.all
     }
 
+    /// Is this place in a loop, and `name` a variable from outside of it?
+    pub(super) fn is_from_outside_loop(&self, name: &str) -> bool {
+        let fork = self.forks.iter().rfind(|fork| fork.is_loop);
+        fork.zip(self.now.all.first()).is_some_and(|(fork, now)| {
+            // The block of the statement itself has the variable of `range`.
+            !now.is_new_since(fork.depth.saturating_sub(1), name)
+        })
+    }
+
     pub(super) fn open(&mut self) {
         for path in &mut self.now.all {
             path.hidden.push(Vec::new());
@@ -105,9 +121,10 @@ impl Values {
         }
     }
 
-    pub(super) fn fork(&mut self, node: usize) {
+    pub(super) fn fork(&mut self, node: usize, is_loop: bool) {
         self.forks.push(Fork {
             node,
+            is_loop,
             depth: self.now.all.first().map_or(0, |path| path.hidden.len()),
             before: self.now.clone(),
             done: Vec::new(),
@@ -218,7 +235,9 @@ fn merged(mut paths: Vec<Path>) -> Vec<Path> {
         let is_default = reads_env(&latest);
         for path in &mut paths {
             let value = path.scope.get(name);
-            if is_default || !value.is_some_and(|value| is_text(value)) {
+            if !value.is_some_and(|v| is_start(v, &latest) || is_start(&latest, v))
+                && (is_default || !value.is_some_and(|value| is_text(value)))
+            {
                 path.scope.insert(name.clone(), latest.clone());
             }
         }
@@ -231,6 +250,13 @@ fn merged(mut paths: Vec<Path>) -> Vec<Path> {
     }
     found.reverse();
     found
+}
+
+/// Is `text` made of `start` by an append, as `url/items` of `url`? Not `user.URL` of `u`.
+fn is_start(start: &str, text: &str) -> bool {
+    let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.');
+    let rest = text.strip_prefix(start).filter(|_| !start.is_empty());
+    rest.is_some_and(|rest| !rest.starts_with(is_name))
 }
 
 /// A known text that is not empty, or a URL with unknown parts.
