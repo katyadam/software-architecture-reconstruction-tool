@@ -75,10 +75,10 @@ pub(crate) fn evaluate_message_edges(
     let with_edges = with_edges.filter(|f| !f.raw_message_edges.is_empty());
     join_sites(with_edges.flat_map(|file| {
         let mut opened = files.open(file);
-        let edges = file.raw_message_edges.iter().map(|raw| {
-            let found = opened.with_values(raw).into_iter();
+        let edges = file.raw_message_edges.iter().map(|edge| {
+            let found = opened.with_values(edge).into_iter();
             let found = found.map(|(edge, origins)| {
-                let edge = evaluate_single_edge((&edge, raw), file, &opened.env, &files);
+                let edge = evaluate_single_edge(&edge, file, &opened.env, &resolver);
                 (edge, origins)
             });
             Element::alone(&file.file_path, found.collect())
@@ -118,6 +118,13 @@ pub(super) fn resolve_fields(
             guess: resolved.guess,
             known_part: None,
         });
+        // What is known in part is so, whatever the names in its source stand for.
+        let part = edge.unresolved(field).filter(|u| u.known_part.is_some());
+        let mark = part.map_or(mark.clone(), |part| {
+            let known_part = part.known_part.clone();
+            mark.or(Some(part.clone()))
+                .map(|mark| UnresolvedField { known_part, ..mark })
+        });
         *out.field_mut(field) = Some(resolved.text);
         out.mark(field, mark);
     }
@@ -129,15 +136,13 @@ pub(super) fn resolve_fields(
 }
 
 /// Resolves an edge's fields and derives its final destination from its role and transport data.
-/// `raw`: the edge before its names got values.
 fn evaluate_single_edge(
-    (edge, raw): (&MessageEdge, &MessageEdge),
+    edge: &MessageEdge,
     file: &TypedFileRecord,
     env: &Env,
-    files: &MessageFiles<'_, '_>,
+    resolver: &Resolver<'_>,
 ) -> MessageEdge {
-    let mut resolved = resolve_fields(edge, file, env, files.resolver);
-    files.mark_known_part(&mut resolved, raw, (file, env));
+    let resolved = resolve_fields(edge, file, env, resolver);
     let destination = final_destination(edge, &resolved);
     let destination_kind = match edge.role {
         MessageRole::Producer

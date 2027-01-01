@@ -229,7 +229,11 @@ impl CodeElement {
                 &e.function_hash,
                 format!("{:?} {}", e.http_method, e.uri),
             ),
-            Self::Message(m) => ("message", &m.function_hash, m.destination.clone()),
+            Self::Message(m) => {
+                let parts = m.unresolved.iter().filter_map(|u| u.known_part.as_deref());
+                let raw = parts.fold(m.destination.clone(), |raw, part| raw + "#" + part);
+                ("message", &m.function_hash, raw)
+            }
             Self::Route(r) => ("route", &String::new(), route_raw(r)),
         };
         let Location { file, span } = self.location();

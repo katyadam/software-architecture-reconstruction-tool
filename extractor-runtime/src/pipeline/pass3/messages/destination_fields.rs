@@ -59,7 +59,10 @@ pub(super) fn fields_of(edge: &MessageEdge) -> impl Iterator<Item = &str> {
 pub(super) fn is_read(parameter: &str, edge: &MessageEdge, file: &TypedFileRecord) -> bool {
     let is_field = |field| {
         field == parameter
-            || mentions(field, parameter) && (is_call(field) || is_composed(field, edge, file))
+            || mentions(field, parameter)
+                && (is_call(field)
+                    || is_composed(field, edge, file)
+                    || edge.exchange.is_none() && is_made_key(field, edge))
     };
     fields_of(edge).any(is_field)
 }

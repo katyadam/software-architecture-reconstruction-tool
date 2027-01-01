@@ -12,10 +12,8 @@ use crate::pipeline::pass3::{
     environment::{file_env::Env, pass_module::MODULE_CALLABLE_NAME},
     language_backend::evaluation_for,
     messages::{
-        destination_fields::fields_of,
-        edges::env_lookup_in,
-        files::MessageFiles,
-        open_keys::{has_made_key, has_open_part},
+        destination_fields::fields_of, edges::env_lookup_in, files::MessageFiles,
+        open_keys::has_made_key,
     },
     values::definitions::{MAX_STEPS, declaration, definition, is_local},
 };
@@ -211,10 +209,6 @@ pub(super) fn to_default_exchange(
     let is_default = edge.exchange.as_deref().and_then(unquote) == Some("");
     if was_expression && is_default && edge.queue.is_none() {
         edge.exchange = None;
-        if has_open_part(edge) {
-            // A queue has no patterns.
-            edge.routing_key = raw.routing_key.clone();
-        }
         edge.queue = edge.routing_key.clone();
     }
 }

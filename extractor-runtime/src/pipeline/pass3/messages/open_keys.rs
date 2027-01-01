@@ -4,21 +4,14 @@ use std::collections::BTreeSet;
 
 use models::{
     CommunicationProtocol, DestinationField, MessageDestinationKind, MessageEdge, MessageRole,
-    OPEN_PART, UnresolvedField,
-    ir::{ast::Expr, project::TypedFileRecord},
+    OPEN_PART, UnresolvedField, ir::ast::Expr,
 };
 use statix::{
     strings::{joined_text, split_concat},
     symbolic::{has_text, leaves},
 };
 
-use crate::pipeline::pass3::{
-    environment::file_env::Env,
-    messages::{
-        destination_fields::fields_of, edges::resolve_fields, files::MessageFiles,
-        local_values::is_call,
-    },
-};
+use crate::pipeline::pass3::messages::{destination_fields::fields_of, local_values::is_call};
 
 /// Most texts that one `+` can have.
 const MAX_TEXTS: usize = 256;
@@ -48,33 +41,20 @@ pub(super) fn has_open_part(edge: &MessageEdge) -> bool {
     fields_of(edge).any(|text| text.contains(OPEN_PART))
 }
 
-impl MessageFiles<'_, '_> {
-    /// Gives a routing key that is known in part its text in the source back, that of `raw`, and
-    /// marks it with what is known.
-    pub fn mark_known_part(
-        &self,
-        edge: &mut MessageEdge,
-        raw: &MessageEdge,
-        (file, env): (&TypedFileRecord, &Env),
-    ) {
-        let Some(known_part) = edge.routing_key.take_if(|key| key.contains(OPEN_PART)) else {
-            return;
-        };
-        let mut source = raw.clone();
-        self.close(&mut source, (file, env));
-        let source = resolve_fields(&source, file, env, self.resolver);
-        let field = DestinationField::RoutingKey;
-        let mark = source.unresolved(field);
-        let mark = UnresolvedField {
-            field,
-            definition: mark.and_then(|mark| mark.definition.clone()),
-            // A name in the source can have a value by chance.
-            guess: mark.is_none_or(|mark| mark.guess),
-            known_part: Some(known_part).filter(|text| has_known_word(text)),
-        };
-        edge.mark(field, Some(mark));
-        edge.routing_key = source.routing_key;
-    }
+/// Gives a routing key that is known in part its `source` back, and marks it with what is known.
+pub(super) fn mark_known_part(edge: &mut MessageEdge, source: &Option<String>) {
+    let Some(key) = edge.routing_key.take_if(|key| key.contains(OPEN_PART)) else {
+        return;
+    };
+    edge.routing_key = source.clone();
+    let mark = UnresolvedField {
+        field: DestinationField::RoutingKey,
+        definition: None,
+        // If a name in the source has a value.
+        guess: true,
+        known_part: Some(key.trim_matches('"').to_string()).filter(|key| has_known_word(key)),
+    };
+    edge.mark(DestinationField::RoutingKey, Some(mark));
 }
 
 /// The texts that `value` can have, if something is known of one of them.
@@ -86,7 +66,7 @@ pub(super) fn texts_known_in_part(value: &Expr) -> Vec<String> {
     });
     let is_known = |text: &String| !text.contains(OPEN_PART) || has_known_word(text);
     let is_any = texts.iter().any(is_known);
-    is_any.then_some(texts).unwrap_or_default()
+    texts.into_iter().filter(|_| is_any).collect()
 }
 
 /// Dots alone tell nothing.

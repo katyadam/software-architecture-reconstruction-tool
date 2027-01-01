@@ -14,3 +14,7 @@ See the proposal.
 - If exchange and key both have several values, which belong together is not known. Then a key that is known in part is dropped, so that it does not hide the exchange.
 - What a caller passes replaces the open part of a publish method only on the same exchange: another exchange can come from a default that no known call uses.
 - The matcher fills a table of pattern words and key words. The recursion before it was exponential in the number of `#`.
+- An unknown alternative beside a known one keeps its message, without a `known_part`, as on the base.
+- A name in the source that is also one of a constant says nothing about the whole key. `known_part` counts before such a guess.
+- An object whose field the key reads can tell the whole key, so it is asked before a caller's known part counts.
+- `SHARD + 1` and `%02d` change the text of a number. Such a part is open; before, `String.format` in a local variable gave a wrong known text.

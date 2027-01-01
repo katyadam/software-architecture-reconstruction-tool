@@ -59,7 +59,11 @@ fn pieces(format: &str, args: &[Expr]) -> Option<Vec<Expr>> {
                     rest = rest.get(1..)?;
                 }
                 pieces.push(Expr::Literal(std::mem::take(&mut text)));
-                pieces.push(last?.clone());
+                // A width or a conversion such as `%X` changes the text.
+                let is_plain = matches!(conversion, 's' | 'd')
+                    && matches!(flags.rsplit('$').next(), Some("" | "<"));
+                let value = last?.clone();
+                pieces.push(if is_plain { value } else { Expr::Empty });
             }
         }
     }
@@ -96,9 +100,9 @@ mod tests {
                 Some("http://a/{x}/b/{y}"),
             ),
             ("/%2$s/%1$s", vec!["x", "y"], Some("/{y}/{x}")),
-            ("/%05d?q=100%%", vec!["x"], Some("/{x}?q=100%")),
+            ("/%05d?q=100%%", vec!["x"], Some("/Empty?q=100%")),
             ("/%s/%<s/%s", vec!["x", "y"], Some("/{x}/{x}/{y}")),
-            ("/daily/%tF", vec!["x"], Some("/daily/{x}")),
+            ("/daily/%tF", vec!["x"], Some("/daily/Empty")),
             ("/plain", vec![], Some("/plain")),
             ("/%s/%s", vec!["x"], None),
             ("/100%", vec![], None),

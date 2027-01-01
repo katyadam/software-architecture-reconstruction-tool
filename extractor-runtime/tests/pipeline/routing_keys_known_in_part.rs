@@ -125,3 +125,34 @@ fn only_the_evaluated_texts_count() {
         "key = 'order.placed' if s else load()\n    channel.basic_publish('events', key, b'')";
     assert_eq!(python(beside), ["?", "?", "order.placed"]);
 }
+
+#[test]
+fn objects_tell_the_rest() {
+    let code = |level| {
+        format!(
+            "import pika\n\n\ndef publish(channel, key):\n    channel.basic_publish('events', key, b'')\n\n\nclass S:\n    def __init__(self, level):\n        self.level = level\n\n    def run(self, channel):\n        publish(channel, 'stock.' + self.level)\n\n\ndef start(channel, x):\n    S({level}).run(channel)\n"
+        )
+    };
+    assert_eq!(keys("svc/main.py", &code("'low'")).0, ["stock.low"]);
+    assert_eq!(keys("svc/main.py", &code("x")).0, ["stock.{?}"]);
+}
+
+#[test]
+fn numbers_that_change_in_the_text_are_open() {
+    for (key, expected) in [
+        ("\"a.\" + (SHARD + 1)", "a.{?}"),
+        ("String.format(\"a.%02d\", SHARD)", "a.{?}"),
+        ("String.format(\"a.%d.%s\", SHARD, s)", "a.2.{?}"),
+        // An index does not move the place of the next `%s`.
+        ("String.format(\"a.%1$d.%s\", SHARD, s)", "a.2.2"),
+        ("SHARD + \".\" + SHARD", "2.2"),
+        ("\"\" + SHARD + SHARD", "22"),
+    ] {
+        let code = format!(
+            "package p; import com.rabbitmq.client.Channel; class S {{ Channel ch;
+            static final int SHARD = 2;
+            void run(String s) {{ ch.basicPublish(\"events\", {key}, null, null); }} }}"
+        );
+        assert_eq!(keys("svc/S.java", &code).0, [expected], "{key}");
+    }
+}

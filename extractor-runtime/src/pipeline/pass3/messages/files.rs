@@ -28,7 +28,7 @@ use crate::pipeline::pass3::{
         local_values::{
             Bound, has_locals, is_call, reads_locals, reads_objects, with_local_values,
         },
-        open_keys::{has_made_key, has_open_part, is_made_key},
+        open_keys::{has_made_key, has_open_part, is_made_key, mark_known_part},
     },
     values::{evaluations::Evaluations, object_origins::origins_of},
 };
@@ -140,9 +140,12 @@ impl MessageFile<'_, '_> {
                 add(&mut edges, edge, vec![origin]);
             }
         }
+        let mut source = edge.item.clone();
+        self.files.close(&mut source, (self.file, &self.env));
         for (found, _) in &mut edges {
-            to_default_exchange(found, edge, self.file);
+            mark_known_part(found, &source.routing_key);
             self.files.close(found, (self.file, &self.env));
+            to_default_exchange(found, edge, self.file);
         }
         edges
     }

@@ -22,7 +22,7 @@ use crate::{
             expressions::{is_bound_once, is_composed},
             files::{MessageFile, Sent},
             local_values::is_call,
-            open_keys::is_made_key,
+            open_keys::{has_open_part, is_made_key},
         },
         values::definitions::declares,
     },
@@ -145,7 +145,9 @@ impl MessageFile<'_, '_> {
         }
         let alone = self.with_object(&passed, &Object::new(), around);
         let alone = self.known_among(alone, call);
-        if !alone.is_empty() {
+        // An object can tell the rest.
+        let is_open = alone.iter().any(|(edge, _)| has_open_part(edge));
+        if !alone.is_empty() && !is_open {
             return alone;
         }
         let evaluations = self.files.evaluations;
@@ -158,7 +160,7 @@ impl MessageFile<'_, '_> {
                 found.extend(made_by.map(|files| (edge.clone(), files)));
             }
         }
-        found
+        if found.is_empty() { alone } else { found }
     }
 
     /// Those of `edges`, made of arguments of `call`, whose values are all known, resolved.
