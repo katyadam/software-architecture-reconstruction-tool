@@ -60,14 +60,34 @@ impl GrpcEdgesExtractor {
     pub fn extract(&self, code: &str, tree: &Tree, file_name: &str) -> Vec<MessageEdge> {
         let is_ts = file_name.ends_with(".ts") || file_name.ends_with(".tsx");
         let (add_svc_q, use_q, new_client_q) = if is_ts {
-            (Self::mali_add_service_query_ts(), Self::mali_use_query_ts(), Self::grpc_new_client_query_ts())
+            (
+                Self::mali_add_service_query_ts(),
+                Self::mali_use_query_ts(),
+                Self::grpc_new_client_query_ts(),
+            )
         } else {
-            (Self::mali_add_service_query(), Self::mali_use_query(), Self::grpc_new_client_query())
+            (
+                Self::mali_add_service_query(),
+                Self::mali_use_query(),
+                Self::grpc_new_client_query(),
+            )
         };
         let mut edges = Vec::new();
-        edges.extend(self.extract_service_edges(code, tree, file_name, add_svc_q, MessageRole::Consumer));
+        edges.extend(self.extract_service_edges(
+            code,
+            tree,
+            file_name,
+            add_svc_q,
+            MessageRole::Consumer,
+        ));
         edges.extend(self.extract_mali_use(code, tree, file_name, use_q));
-        edges.extend(self.extract_service_edges(code, tree, file_name, new_client_q, MessageRole::Producer));
+        edges.extend(self.extract_service_edges(
+            code,
+            tree,
+            file_name,
+            new_client_q,
+            MessageRole::Producer,
+        ));
         edges
     }
 
@@ -104,13 +124,26 @@ impl GrpcEdgesExtractor {
                 .map(|n| statix::strings::hash_text(&code[n.start_byte()..n.end_byte()]))
                 .unwrap_or_default();
 
-            edges.push(grpc_edge(role.clone(), service_name, None, String::new(), hash, file_name));
+            edges.push(grpc_edge(
+                role.clone(),
+                service_name,
+                None,
+                String::new(),
+                hash,
+                file_name,
+            ));
         }
 
         edges
     }
 
-    fn extract_mali_use(&self, code: &str, tree: &Tree, file_name: &str, query: &'static Query) -> Vec<MessageEdge> {
+    fn extract_mali_use(
+        &self,
+        code: &str,
+        tree: &Tree,
+        file_name: &str,
+        query: &'static Query,
+    ) -> Vec<MessageEdge> {
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, tree.root_node(), code.as_bytes());
         let mut edges = Vec::new();
@@ -165,16 +198,22 @@ impl GrpcEdgesExtractor {
     fn mali_add_service_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_javascript::LANGUAGE.into(), MALI_ADD_SERVICE_QUERY)
-                .expect("Failed to compile Mali addService query")
+            Query::new(
+                &tree_sitter_javascript::LANGUAGE.into(),
+                MALI_ADD_SERVICE_QUERY,
+            )
+            .expect("Failed to compile Mali addService query")
         })
     }
 
     fn mali_add_service_query_ts() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), MALI_ADD_SERVICE_QUERY)
-                .expect("Failed to compile Mali addService query (TS)")
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                MALI_ADD_SERVICE_QUERY,
+            )
+            .expect("Failed to compile Mali addService query (TS)")
         })
     }
 
@@ -189,24 +228,33 @@ impl GrpcEdgesExtractor {
     fn mali_use_query_ts() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), MALI_USE_QUERY)
-                .expect("Failed to compile Mali use query (TS)")
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                MALI_USE_QUERY,
+            )
+            .expect("Failed to compile Mali use query (TS)")
         })
     }
 
     fn grpc_new_client_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_javascript::LANGUAGE.into(), GRPC_NEW_CLIENT_QUERY)
-                .expect("Failed to compile gRPC new client query")
+            Query::new(
+                &tree_sitter_javascript::LANGUAGE.into(),
+                GRPC_NEW_CLIENT_QUERY,
+            )
+            .expect("Failed to compile gRPC new client query")
         })
     }
 
     fn grpc_new_client_query_ts() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), GRPC_NEW_CLIENT_QUERY)
-                .expect("Failed to compile gRPC new client query (TS)")
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                GRPC_NEW_CLIENT_QUERY,
+            )
+            .expect("Failed to compile gRPC new client query (TS)")
         })
     }
 }

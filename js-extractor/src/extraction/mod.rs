@@ -35,9 +35,9 @@ pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, Extr
             .map_err(|_| ExtractionError::Process("Error loading JavaScript grammar".into()))?;
     }
 
-    let tree = parser
-        .parse(code, None)
-        .ok_or_else(|| ExtractionError::Process("Error parsing JavaScript/TypeScript source".into()))?;
+    let tree = parser.parse(code, None).ok_or_else(|| {
+        ExtractionError::Process("Error parsing JavaScript/TypeScript source".into())
+    })?;
 
     let mut calls = None;
     let mut message_edges = None;
