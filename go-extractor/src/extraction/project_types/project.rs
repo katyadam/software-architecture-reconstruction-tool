@@ -16,6 +16,7 @@ use crate::extraction::{
     module_imports::Packages,
     parse_go_tree,
     shared::{node_text, operands, package_path, walk_named},
+    uncalled_functions::Dead,
 };
 
 pub(in crate::extraction) struct Source<'a> {
@@ -86,6 +87,7 @@ pub(in crate::extraction) struct Project<'a> {
     pub(super) given: RefCell<HashMap<Read<'a>, BTreeSet<Texts>>>,
     /// Function, by node -> its calls.
     calls: RefCell<HashMap<usize, Vec<Place<'a>>>>,
+    pub(in crate::extraction) dead: Dead,
     /// Function, by node -> its calls with marked parameters.
     pub(super) marked: RefCell<HashMap<usize, Marked<'a>>>,
     /// File -> its calls, by the name of what they call.
@@ -113,6 +115,7 @@ impl<'a> Project<'a> {
             field_texts: RefCell::default(),
             given: RefCell::default(),
             calls: RefCell::default(),
+            dead: Dead::new(),
             marked: RefCell::default(),
             named: RefCell::default(),
         }
@@ -245,6 +248,10 @@ impl<'a> Project<'a> {
         let (calls, values): (Vec<_>, Vec<_>) = words.partition(|word| word.ends_with('('));
         // One is the declaration.
         let has_more = calls.len() > self.calls_around(place).len() + 1;
+        // Code that does not import the package can call a method by an interface.
+        let types = self.records.iter().map(|file| &file.declared_types);
+        let mut members = types.flat_map(|types| types.members.values().flatten());
+        let has_more = has_more || members.any(|member| member.split('(').next() == Some(name));
         Some(!values.is_empty() || function.field("receiver").is_some() && has_more)
     }
 

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Go requests with the arguments of callers
-In Go code a request whose url or HTTP method reads a `string` parameter of its function or method SHALL count once for each call of it in the same package, with what that call passes. The package and the type of the receiver SHALL decide which function a call runs, not the name alone. The arguments of one call SHALL be used together. An argument that is itself a parameter SHALL get the values of the callers of that function, through at most four functions. Calls in test files SHALL NOT count.
+In Go code a request whose url or HTTP method reads a `string` parameter of its function or method SHALL count once for each call of it in the same package, with what that call passes. The package and the type of the receiver SHALL decide which function a call runs, not the name alone. The arguments of one call SHALL be used together. An argument that is itself a parameter SHALL get the values of the callers of that function, through at most four functions. Calls in test files, and in functions that no code can call, SHALL NOT count.
 
 #### Scenario: Two callers
 - **WHEN** `func get(base, path string) { http.Get(base + path) }` is called with `get("http://beta:8080", "/items")` and `get("http://gamma:8080", "/order")`
@@ -14,6 +14,10 @@ In Go code a request whose url or HTTP method reads a `string` parameter of its 
 #### Scenario: Loop over urls
 - **WHEN** `for _, u := range []string{"http://beta:8080/items", "http://gamma:8080/order"} { go check(u) }` calls `func check(u string) { http.Get(u) }`
 - **THEN** each url is one target
+
+#### Scenario: Dead caller
+- **WHEN** an unexported function that nothing names calls `load("http://gamma:8080/order")`
+- **THEN** `gamma` is not linked
 
 #### Scenario: Changed parameter
 - **WHEN** the function runs `u += "/items"` before `http.Get(u)`

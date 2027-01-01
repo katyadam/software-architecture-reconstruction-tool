@@ -5,7 +5,7 @@
 - `go-extractor/src/extraction/project_types/given_fields/given_parameters.rs`: the callers of a request and what they pass.
 - `call_statements/mod.rs`: marks around the names of parameters, on demand.
 - `project_types/project.rs`: calls of a file by name, so that many callers stay fast.
-- `go-extractor/src/language_rules.rs`: no calls for the shared lookup, since extraction has followed them.
+- `extractor-runtime/src/pipeline/pass3/callers/passed_values.rs`: the cheap question, whether a parameter matters, comes before the search for callers.
 
 ## Decisions
 
@@ -14,4 +14,6 @@
 - The arguments of one call are filled in together, from one path of its function, so base and path never come from two calls.
 - `LanguageRules::passed_arguments` is not used: after extraction a Go target is text without borders, where `c.url + path` is `c.urlpath` and the path `/items` looks like a variable.
 - Calls from other packages are left out: several programs can share a package, each with its own values.
+- An argument with a field of the caller in its host is unknown if the field is: its name must not be read as a field of the called type.
+- Calls in functions that no code can call do not count.
 - A recursive call that passes its parameter on adds nothing.

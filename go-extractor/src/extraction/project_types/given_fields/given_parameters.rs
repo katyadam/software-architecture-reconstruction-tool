@@ -2,6 +2,7 @@
 //! call of its function that passes known texts, also through functions that pass them on.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::rc::Rc;
 
 use models::ParsedCallStatement;
@@ -53,15 +54,15 @@ impl<'a> Project<'a> {
                 return Some((found, true));
             }
             for callers in calls {
-                let given = self.given_by(&request, outermost, *callers.last()?);
-                let given = given.unwrap_or(vec![None]);
-                is_open |= given.contains(&None);
-                let around = callers.iter().chain([&function]);
-                let mut around: Vec<_> = around.map(|c| enclosing_declaration(c.node)).collect();
-                let caller = around.remove(callers.len() - 1);
+                let (caller, others) = callers.split_last()?;
+                let around = enclosing_declaration(caller.node)?;
+                let given = self.given_by(&request, outermost, *caller);
+                is_open |= given.as_ref().is_none_or(|given| given.contains(&None));
+                let mut others = others.iter().chain([&function]);
                 // A recursive call passes on what the function gets itself.
-                let is_new = |r: &_| !is_marked(r) || !around.contains(&caller);
-                let given = given.into_iter().flatten().filter(is_new);
+                let is_recursive = others.any(|o| enclosing_declaration(o.node) == Some(around));
+                let given = given.into_iter().flatten().flatten();
+                let given = given.filter(|request| !is_recursive || !is_marked(request));
                 pending.extend(given.map(|request| (request, callers.clone())));
             }
         }
@@ -96,34 +97,41 @@ impl<'a> Project<'a> {
         inner: Place<'a>,
         call: Place<'a>,
     ) -> Option<Vec<Option<ParsedCallStatement>>> {
-        // ponytail: another program can share a package, with its own values. Follow calls from
-        // other packages once the programs of a package are known.
+        // ponytail: programs that share a package pass their own values, so only calls inside it.
         if inner.file.dir() != call.file.dir() {
             return None;
         }
+        let name = call.at(enclosing_declaration(call.node)?).field("name");
+        let dead = self.dead.get(Path::new(&call.file.dir()));
+        if name.is_some_and(|name| dead.is_some_and(|dead| dead.contains(name.text()))) {
+            return Some(Vec::new());
+        }
         let parameters = enclosing_declaration(inner.node)?.child_by_field_name("parameters")?;
-        let (start, end) = (call.node.start_byte() as u32, call.node.end_byte() as u32);
+        let span = (call.node.start_byte() as u32, call.node.end_byte() as u32);
         let around = self.marked_calls(call)?;
-        let calls = around.0.iter().filter(|c| at(c) == (start, end));
+        let calls = around.0.iter().filter(|c| at(c) == span);
         let calls = calls.flat_map(|c| self.for_each_way(&around.1, c));
         let given = calls.map(|given| {
             filled(request, |name| {
                 let (index, _) = named(parameters, name, &inner.file.code)?;
                 let value = &given.metadata.arguments.get(index)?.value;
                 let is_known = given.literal_arguments.get(index)? | is_url_part(value);
-                let text = || self.text(*call.arguments().get(index)?, &[]).ok();
-                let text = if is_known { value } else { &text()? };
-                let known = || Some(known_text(name, &text.replace('"', ""))?.1);
-                text.is_empty().then(String::new).or_else(known)
+                // An unknown field of the caller says nothing about those of this function.
+                let host = value.split("://").last()?.split('/').next()?;
+                let is_field = around.1.iter().any(|field| host.contains(field.text()));
+                let known = known_text(name, &value.replace('"', ""));
+                known.filter(|_| is_known && !is_field).map(|known| known.1)
             })
         });
-        Some(given.collect())
+        let mut given: Vec<_> = given.collect();
+        given.dedup();
+        // Nothing if calls in this place are not collected.
+        (!given.is_empty()).then_some(given)
     }
 }
 
 fn is_marked(call: &ParsedCallStatement) -> bool {
-    let mut arguments = call.metadata.arguments.iter();
-    arguments.any(|argument| argument.value.contains(MARK))
+    (call.metadata.arguments.iter()).any(|argument| argument.value.contains(MARK))
 }
 
 /// `call` with what `given` tells for the marked names. An unknown one stays as a name, but there is
@@ -140,18 +148,19 @@ fn filled(
         let mut text = String::new();
         for (index, part) in argument.value.split(MARK).enumerate() {
             let (_, host) = text.split_once("://").unwrap_or(("", &text));
-            let (known, is_name) = match index % 2 {
-                0 => (None, index > 0 && part.starts_with(char::is_alphanumeric)),
-                _ => (given(part), true),
-            };
+            let known = (index % 2 == 1).then(|| given(part)).flatten();
+            let is_name = index > 0 && part.starts_with(|c: char| c.is_alphanumeric() || c == '_');
             if at == url && known.is_none() && is_name && !host.contains('/') {
                 return None;
             }
-            if part.starts_with('/') {
-                // `strings.TrimRight` saw the mark only.
+            let part = known.as_deref().unwrap_or(part);
+            // Code that trims `/`, or adds it or a scheme if there is none, saw the mark only.
+            if text.ends_with("://") && part.contains("://") {
+                text.clear();
+            } else if part.starts_with('/') {
                 text.truncate(text.trim_end_matches('/').len());
             }
-            text += known.as_deref().unwrap_or(part);
+            text += part;
         }
         argument.value = text;
     }
@@ -160,12 +169,11 @@ fn filled(
 
 /// Is `value`, which is not only made of literals, a part of a request?
 fn is_url_part(value: &str) -> bool {
-    let starts = ["/", "http://", "https://"];
     let setting = value.split(['/', ':']).next().unwrap_or_default();
     let in_setting = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
-    starts.iter().any(|start| value.starts_with(start))
-        || !setting.is_empty() && setting.chars().all(in_setting)
-        || parse_http_method_value(value).is_some()
+    // Also nothing, before the first slash.
+    let is_setting = setting.chars().all(in_setting);
+    is_setting || value.contains("://") || parse_http_method_value(value).is_some()
 }
 
 #[cfg(test)]
@@ -242,7 +250,7 @@ mod tests {
         let id = "func get(u, id string) { http.Get(u + \"/items/\" + id) }\n";
         assert_eq!(called(id, path), ["http://b:1/items/id"]);
         let empty = r#"get("http://b:1", "")"#;
-        assert_eq!(called(PAIR, empty), ["http://b:1"]);
+        assert_eq!(called(PAIR, empty), ["basepath"]);
         let lookup = r#"get("http://b:1", "/items/" + vars(r)["id"])"#;
         assert_eq!(called(PAIR, lookup), ["http://b:1/items/vars(r)[id]"]);
         let other = "func get(u string, r *http.Request) { http.Get(u + r.URL.Path) }";
@@ -251,6 +259,11 @@ mod tests {
         assert_eq!(
             called(trimmed, r#"load("http://b:1/")"#),
             ["http://b:1/items"]
+        );
+        let proxy = r#"func load(u string) { http.Get("http://c:1/to?url=" + u) }"#;
+        assert_eq!(
+            called(proxy, r#"load("http://b:1")"#),
+            ["http://c:1/to?url=http://b:1"]
         );
         let kind = "func get(u, kind string) { http.Post(u, kind, nil) }";
         assert_eq!(called(kind, path), ["http://b:1"]);

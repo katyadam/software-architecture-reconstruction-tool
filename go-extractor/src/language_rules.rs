@@ -5,10 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::extraction::{module_imports, vendored_modules};
 
-use models::Callable;
-use models::ir::language_rules::{
-    CallIn, FindCalls, ImportEdge, LanguageRules, ProjectFiles, same_dir,
-};
+use models::ir::language_rules::{ImportEdge, LanguageRules, ProjectFiles, same_dir};
 use models::ir::project::TypedFileRecord;
 
 /// Callable names are stored bare: the neutral simple name fits.
@@ -18,11 +15,6 @@ impl LanguageRules for GoRules {
     /// `resolve_package_constants` has given each file all constants it reads.
     fn reads_project_constants(&self) -> bool {
         false
-    }
-
-    /// Extraction itself gives requests and messages what the callers of a function pass.
-    fn callers<'a>(&self, _files: &'a [TypedFileRecord]) -> Option<Box<dyn FindCalls<'a> + 'a>> {
-        Some(Box::new(GoRules))
     }
 
     /// A file sees its own package, the subject's directory, without imports.
@@ -56,11 +48,5 @@ impl LanguageRules for GoRules {
         read: &dyn Fn(&Path) -> Option<String>,
     ) -> Vec<PathBuf> {
         vendored_modules::third_party(paths, read)
-    }
-}
-
-impl<'a> FindCalls<'a> for GoRules {
-    fn calls_of(&self, _callee: &Callable) -> Vec<CallIn<'a>> {
-        Vec::new()
     }
 }

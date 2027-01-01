@@ -201,11 +201,8 @@ impl<'a> Calls<'a> {
         for (name, _) in declared(node).into_iter().filter(|(_, v)| v.is_none()) {
             let name = node_text(name, self.code);
             for path in self.values.paths_mut() {
-                let value = match is_marked {
-                    true => format!("\"{MARK}{name}{MARK}\""),
-                    false => name.to_string(),
-                };
-                path.declare(name.to_string(), value);
+                let marked = is_marked.then(|| format!("\"{MARK}{name}{MARK}\""));
+                path.declare(name.to_string(), marked.unwrap_or(name.to_string()));
                 if is_text {
                     path.declare(unset(name), String::new());
                 }
