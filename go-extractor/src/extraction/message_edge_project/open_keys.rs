@@ -52,13 +52,10 @@ pub(super) fn with_given_keys(
 ) -> Vec<MessageEdge> {
     let path = &callable.metadata.file_path;
     let is_qualified = is_method(callable) || package_path(path) != package_path(&file.file_path);
-    let is_other = |source| is_ambiguous(&edges, callable, source, files);
-    if !edges.iter().any(has_parameter)
-        || call.function_name.contains('.') != is_qualified
-        || snapshot_for(files, path).is_none_or(is_other)
-    {
-        return edges;
-    }
+    let can_be_other = |source| is_ambiguous(&edges, callable, source, files);
+    let is_other = edges.iter().any(has_parameter)
+        && (call.function_name.contains('.') != is_qualified
+            || is_qualified && snapshot_for(files, path).is_none_or(can_be_other));
     let names = callable.metadata.parameters.iter().map(|p| &p.name);
     let index = |name: &str| names.clone().position(|own| own == name);
     let given = edges.into_iter().flat_map(|edge| {
@@ -66,7 +63,10 @@ pub(super) fn with_given_keys(
             return vec![edge];
         };
         let given = |way: &[String]| filled(key, |name| way.get(index(name)?).cloned());
-        let ways = open_arguments(file, call);
+        let ways = match is_other {
+            true => vec![&[][..]],
+            false => open_arguments(file, call),
+        };
         for_each_key(&edge, ways.into_iter().map(given).collect())
     });
     given.collect()
@@ -143,8 +143,7 @@ fn open_arguments<'a>(file: &'a FileSnapshot, call: &CallStatement) -> Vec<&'a [
         texts(&call.arguments).eq(way.iter().map(|part| without_marks(part)))
     };
     let fits = |(argument, part): (&Argument, &String)| {
-        literal_content(&argument.value) == part
-            || part.contains(MARK) && unquote(&argument.value).is_none()
+        literal_content(&argument.value) == part || part.contains(MARK)
     };
     let entries = || (file.calls.iter()).filter(|other| other.source_span == call.source_span);
     let ways = ways.get(&call.source_span).into_iter().flatten();
