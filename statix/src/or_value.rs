@@ -38,12 +38,15 @@ impl SymbolicEvaluator<'_> {
         }
     }
 
-    /// The known values of `calls`: each entry counts, and an unknown one adds nothing.
+    /// The known texts of `calls`: each entry counts, and an unknown one adds nothing. With a flag
+    /// nothing is known, as it would decide on a branch.
     pub(crate) fn visit_entries(&mut self, calls: &[Expr]) -> Expr {
         let values = calls.iter().filter_map(|call| self.visit_expr(call).ok());
         let all = one_of(values.map(|(_, value)| value).collect()).unwrap_or_default();
         let known = leaves(&all).into_iter().filter(|value| has_text(value));
-        one_of(known.cloned().collect()).unwrap_or_default()
+        let known = Some(Vec::from_iter(known.cloned()));
+        let known = known.filter(|known| !known.iter().any(is_flag));
+        known.and_then(one_of).unwrap_or_default()
     }
 
     /// The values of the first side that are true, and those of the next one if there are others.

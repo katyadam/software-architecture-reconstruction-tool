@@ -35,12 +35,18 @@ fn each_entry_counts() {
         direct.clone(),
         direct.replace("HANDLERS[key](m)", "HANDLERS.get(key)(m)"),
         base.replace(TABLE, typed),
+        base.replace(
+            "'events', handler(m), b''",
+            "exchange='events', routing_key=handler(m)",
+        ),
         asynchronous,
     ] {
         check(&main, &["order.placed"]);
     }
     let two = "def low(m):\n    return 'stock.low'\n\nHANDLERS = {'a': placed, 'b': low}\n\n";
-    check(&base.replace(TABLE, two), &["order.placed", "stock.low"]);
+    let two = base.replace(TABLE, two);
+    check(&two, &["order.placed", "stock.low"]);
+    check(&two.replace("(key)", "('a')"), &["order.placed"]);
 }
 
 #[test]
@@ -116,11 +122,34 @@ fn each_function_has_its_table() {
     check(&format!("{PLACED}{TABLE}{inner}"), &[]);
 }
 
-/// A read of one element changes no list.
+/// What the call of an entry gives stays with that call.
 #[test]
-fn lists_that_are_read() {
-    let code = "KEYS = ['a', 'b']\n\ndef run(channel, m):\n    first = KEYS[0]\n    for key in KEYS:\n        channel.basic_publish('events', key, m)\n";
-    check(code, &["a", "b"]);
+fn other_code_keeps_its_values() {
+    let run = RUN.replace("'events'", "'other'");
+    let inner =
+        "    def inner(handler, m):\n        channel.basic_publish('events', handler(m), b'')\n";
+    let code = format!("{PLACED}{TABLE}{run}{inner}");
+    let sent = edges(&[("svc/main.py", &code)], &[]);
+    let mut events = sent
+        .iter()
+        .filter(|e| e.exchange.as_deref() == Some("events"));
+    assert!(events.all(|edge| !edge.unresolved.is_empty()));
+
+    let result = "def a(m):\n    return True\n\ndef b(m):\n    return None\n\nHANDLERS = {'a': a, 'b': b}\n\n";
+    let branch = "def run(channel, key, m):\n    if HANDLERS[key](m):\n        k = 'x'\n    else:\n        k = 'y'\n    channel.basic_publish('events', k, b'')\n";
+    check(&format!("{result}{branch}"), &["x", "y"]);
+
+    let caught = "def run(channel, key, m):\n    k = m['k']\n    try:\n        k = 'x'\n    except Exception:\n        print(HANDLERS[key](m))\n    channel.basic_publish('events', k, b'')\n";
+    check(&format!("{PLACED}{TABLE}{caught}"), &["x"]);
+}
+
+/// An entry that calls the table, and a table that is too large to run each time.
+#[test]
+fn odd_tables_are_unknown() {
+    let own = "HANDLERS = {'a': HANDLERS['a'](1)}\n\n";
+    check(&format!("{PLACED}{own}{RUN}"), &[]);
+    let entries: String = (0..65).map(|i| format!("'{i}': placed, ")).collect();
+    check(&format!("{PLACED}HANDLERS = {{{entries}}}\n\n{RUN}"), &[]);
 }
 
 /// Tables whose functions call the entries again end, and soon.

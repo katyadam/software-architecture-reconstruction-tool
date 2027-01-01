@@ -106,7 +106,7 @@ fn rows<'t>(node: Node, right: Node<'t>, source: &str) -> Option<Vec<Vec<Node<'t
 }
 
 /// The value at the literal `key` of a dictionary: the last one counts, and `**more` can have it.
-fn entry<'t>(dictionary: Node<'t>, key: &str, source: &str) -> Option<Node<'t>> {
+pub(super) fn entry<'t>(dictionary: Node<'t>, key: &str, source: &str) -> Option<Node<'t>> {
     for entry in named_operands(dictionary).into_iter().rev() {
         let own = entry.child_by_field_name("key")?;
         if unquote(&source[own.byte_range()])? == unquote(key)? {

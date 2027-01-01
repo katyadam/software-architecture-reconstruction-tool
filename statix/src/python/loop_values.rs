@@ -78,6 +78,11 @@ pub(super) fn is_text(element: &Node) -> bool {
 /// The only value that the innermost function that binds the variable `name`, or else the module,
 /// gives it. `None` if code there can change it.
 pub(super) fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
+    only_value(name, false, source)
+}
+
+/// [`assigned`]. `of_functions`: does reading one element, which is a function, change nothing?
+pub(super) fn only_value<'t>(name: Node<'t>, of_functions: bool, source: &str) -> Option<Node<'t>> {
     let is_name = |node: Node| source[node.byte_range()] == source[name.byte_range()];
     let own = node_text(name, source).ok()?;
     let around = std::iter::successors(name.parent(), Node::parent);
@@ -86,7 +91,7 @@ pub(super) fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
         let body = scope.child_by_field_name("body").unwrap_or(scope);
         match bindings(scope, &own, source) {
             0 => continue,
-            1 if !is_changed(body, &own, source) => {}
+            1 if !is_changed(body, &own, of_functions, source) => {}
             _ => return None,
         }
         let mut pending = vec![body];
@@ -107,20 +112,15 @@ pub(super) fn assigned<'t>(name: Node<'t>, source: &str) -> Option<Node<'t>> {
 /// Does code in `scope` use a method or an element of the variable, as `NAMES.append(x)` does, or
 /// set it from another function?
 // ponytail: `fill(NAMES)` and `other = NAMES` are not seen; they can add values.
-fn is_changed(scope: Node, own: &str, source: &str) -> bool {
+fn is_changed(scope: Node, own: &str, of_functions: bool, source: &str) -> bool {
     let is_name = |node: &Node| &source[node.byte_range()] == own;
-    let is_view = |node: &Node| {
-        matches!(
-            &source[node.byte_range()],
-            "items" | "values" | "keys" | "get"
-        )
-    };
+    let is_view = |node: &Node| matches!(&source[node.byte_range()], "items" | "values" | "keys");
     let mut pending = vec![(scope, false)];
     while let Some((node, is_hidden)) = pending.pop() {
         let mut operands = named_operands(node);
         let changes = match node.kind() {
             "attribute" if operands.last().is_some_and(is_view) => false,
-            "subscript" if is_read(node) => false,
+            "attribute" | "subscript" if of_functions && is_read(node, source) => false,
             "attribute" | "subscript" => !is_hidden && operands.first().is_some_and(is_name),
             "global_statement" | "nonlocal_statement" => operands.iter().any(is_name),
             _ => false,
@@ -136,8 +136,11 @@ fn is_changed(scope: Node, own: &str, source: &str) -> bool {
     false
 }
 
-/// Is the element `node` called, passed on or given to a variable?
-fn is_read(node: Node) -> bool {
+/// Is `node` a method `get`, or an element that is called, passed on or given to a variable?
+fn is_read(node: Node, source: &str) -> bool {
+    if node.kind() == "attribute" {
+        return source[node.byte_range()].ends_with(".get");
+    }
     node.parent().is_some_and(|around| {
         let is = |field| around.child_by_field_name(field) == Some(node);
         around.kind() == "argument_list" || is("function") || is("right")
