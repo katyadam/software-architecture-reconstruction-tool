@@ -34,8 +34,11 @@ impl DecoratorEndpointExtractor {
     fn query() -> &'static Query {
         static QUERY: OnceLock<Query> = OnceLock::new();
         QUERY.get_or_init(|| {
-            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), DECORATOR_QUERY)
-                .expect("Failed to compile decorator query")
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                DECORATOR_QUERY,
+            )
+            .expect("Failed to compile decorator query")
         })
     }
 
@@ -119,12 +122,10 @@ impl DecoratorEndpointExtractor {
             // method_definition within class_body (not children of method_definition).
             // Walk to next named sibling to find the decorated method.
             let method_def = match dnode.parent() {
-                Some(p) if p.kind() == "class_body" => {
-                    match dnode.next_named_sibling() {
-                        Some(s) if s.kind() == "method_definition" => s,
-                        _ => continue,
-                    }
-                }
+                Some(p) if p.kind() == "class_body" => match dnode.next_named_sibling() {
+                    Some(s) if s.kind() == "method_definition" => s,
+                    _ => continue,
+                },
                 Some(p) if p.kind() == "method_definition" => p,
                 _ => continue,
             };
@@ -177,8 +178,7 @@ fn find_class_prefix(method_def: &Node<'_>, class_map: &ClassMap) -> String {
     // Exported case: export_statement is the container
     if let Some(export_stmt) = class_decl.parent() {
         if export_stmt.kind() == "export_statement" {
-            if let Some(prefix) =
-                class_map.get(&(export_stmt.start_byte(), export_stmt.end_byte()))
+            if let Some(prefix) = class_map.get(&(export_stmt.start_byte(), export_stmt.end_byte()))
             {
                 return prefix.clone();
             }

@@ -71,9 +71,13 @@ mod tests {
     fn parse(code: &str, file_name: &str) -> tree_sitter::Tree {
         let mut parser = Parser::new();
         if file_name.ends_with(".ts") || file_name.ends_with(".tsx") {
-            parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()).unwrap();
+            parser
+                .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+                .unwrap();
         } else {
-            parser.set_language(&tree_sitter_javascript::LANGUAGE.into()).unwrap();
+            parser
+                .set_language(&tree_sitter_javascript::LANGUAGE.into())
+                .unwrap();
         }
         parser.parse(code, None).unwrap()
     }
@@ -88,18 +92,27 @@ mod tests {
     #[test]
     fn normalize_param_segments() {
         assert_eq!(normalize_js_route("/:id"), "/{id}");
-        assert_eq!(normalize_js_route("/users/:id/posts/:pid"), "/users/{id}/posts/{pid}");
+        assert_eq!(
+            normalize_js_route("/users/:id/posts/:pid"),
+            "/users/{id}/posts/{pid}"
+        );
         assert_eq!(normalize_js_route("/"), "/");
         assert_eq!(normalize_js_route(""), "/");
     }
 
     #[test]
     fn join_prefix_cases() {
-        assert_eq!(join_prefix("/api/v1/booking", "create"), "/api/v1/booking/create");
+        assert_eq!(
+            join_prefix("/api/v1/booking", "create"),
+            "/api/v1/booking/create"
+        );
         assert_eq!(join_prefix("", ""), "/");
         assert_eq!(join_prefix("health", ""), "/health");
         assert_eq!(join_prefix("", "users"), "/users");
-        assert_eq!(join_prefix("/api/v1/booking/", "/create"), "/api/v1/booking/create");
+        assert_eq!(
+            join_prefix("/api/v1/booking/", "/create"),
+            "/api/v1/booking/create"
+        );
     }
 
     // ── Express / Koa-router ───────────────────────────────────────────────
@@ -115,7 +128,10 @@ router.put('/:id', jwt, articleController.update);
 router.delete('/:id', jwt, articleController.delete);
 "#;
         let eps = extract(code, "test.js");
-        let uris: Vec<_> = eps.iter().map(|e| (e.http_method, e.uri.as_str())).collect();
+        let uris: Vec<_> = eps
+            .iter()
+            .map(|e| (e.http_method, e.uri.as_str()))
+            .collect();
         assert!(uris.contains(&(HttpMethod::GET, "/")));
         assert!(uris.contains(&(HttpMethod::POST, "/")));
         assert!(uris.contains(&(HttpMethod::GET, "/{id}")));
@@ -151,9 +167,20 @@ export class AppController {
 }
 "#;
         let eps = extract(code, "test.ts");
-        let uris: Vec<_> = eps.iter().map(|e| (e.http_method, e.uri.as_str())).collect();
-        assert!(uris.contains(&(HttpMethod::GET, "/")), "GET / not found, got: {:?}", uris);
-        assert!(uris.contains(&(HttpMethod::POST, "/")), "POST / not found, got: {:?}", uris);
+        let uris: Vec<_> = eps
+            .iter()
+            .map(|e| (e.http_method, e.uri.as_str()))
+            .collect();
+        assert!(
+            uris.contains(&(HttpMethod::GET, "/")),
+            "GET / not found, got: {:?}",
+            uris
+        );
+        assert!(
+            uris.contains(&(HttpMethod::POST, "/")),
+            "POST / not found, got: {:?}",
+            uris
+        );
     }
 
     #[test]
@@ -183,9 +210,20 @@ export class UserController {
 }
 "#;
         let eps = extract(code, "test.ts");
-        let uris: Vec<_> = eps.iter().map(|e| (e.http_method, e.uri.as_str())).collect();
-        assert!(uris.contains(&(HttpMethod::GET, "/users/get")), "got: {:?}", uris);
-        assert!(uris.contains(&(HttpMethod::DELETE, "/users/{id}")), "got: {:?}", uris);
+        let uris: Vec<_> = eps
+            .iter()
+            .map(|e| (e.http_method, e.uri.as_str()))
+            .collect();
+        assert!(
+            uris.contains(&(HttpMethod::GET, "/users/get")),
+            "got: {:?}",
+            uris
+        );
+        assert!(
+            uris.contains(&(HttpMethod::DELETE, "/users/{id}")),
+            "got: {:?}",
+            uris
+        );
     }
 
     // ── tsoa decorators ────────────────────────────────────────────────────
@@ -202,7 +240,12 @@ export class CreateBookingController extends Controller {
 }
 "#;
         let eps = extract(code, "test.ts");
-        assert_eq!(eps.len(), 1, "expected 1 endpoint, got: {:?}", eps.iter().map(|e| &e.uri).collect::<Vec<_>>());
+        assert_eq!(
+            eps.len(),
+            1,
+            "expected 1 endpoint, got: {:?}",
+            eps.iter().map(|e| &e.uri).collect::<Vec<_>>()
+        );
         assert_eq!(eps[0].http_method, HttpMethod::POST);
         assert_eq!(eps[0].uri, "/api/v1/booking/create");
     }
@@ -241,4 +284,3 @@ export default {
         assert_eq!(eps[0].uri, "/subscriptions/{id}");
     }
 }
-

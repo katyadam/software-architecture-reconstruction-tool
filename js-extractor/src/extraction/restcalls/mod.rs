@@ -1,8 +1,8 @@
 // Extracted at Pass 1 (syntactic) rather than Pass 2: the JS call_statements
 // extractor does not populate Argument.value, so URLs are unavailable at Pass 2.
 
-use std::sync::OnceLock;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
 use models::{Argument, HttpMethod, RestCall};
 use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
@@ -30,8 +30,11 @@ const FETCH_CALL_QUERY: &str = r#"
 fn http_method_call_query_js() -> &'static Query {
     static Q: OnceLock<Query> = OnceLock::new();
     Q.get_or_init(|| {
-        Query::new(&tree_sitter_javascript::LANGUAGE.into(), HTTP_METHOD_CALL_QUERY)
-            .expect("Failed to compile JS HTTP method call query")
+        Query::new(
+            &tree_sitter_javascript::LANGUAGE.into(),
+            HTTP_METHOD_CALL_QUERY,
+        )
+        .expect("Failed to compile JS HTTP method call query")
     })
 }
 
@@ -123,7 +126,8 @@ fn build_restcall(method_str: &str, url_text: &str, file_name: &str) -> Option<R
     let target_uri = clean_js_url(url_text);
     // String literals without `/` or `http` are not URLs — they are non-HTTP method calls
     // that happen to share a verb name (e.g. `cache.get("key")`, `map.delete("x")`).
-    let is_literal = url_text.starts_with('"') || url_text.starts_with('\'') || url_text.starts_with('`');
+    let is_literal =
+        url_text.starts_with('"') || url_text.starts_with('\'') || url_text.starts_with('`');
     if is_literal && !target_uri.contains('/') && !target_uri.starts_with("http") {
         return None;
     }
@@ -142,7 +146,8 @@ fn build_restcall(method_str: &str, url_text: &str, file_name: &str) -> Option<R
 }
 
 fn clean_js_url(raw: &str) -> String {
-    raw.trim_matches(|c| c == '"' || c == '\'' || c == '`').to_string()
+    raw.trim_matches(|c| c == '"' || c == '\'' || c == '`')
+        .to_string()
 }
 
 #[cfg(test)]

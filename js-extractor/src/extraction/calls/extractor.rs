@@ -11,8 +11,11 @@ impl Extractor<CallStatement> for CallStatementsExtractor {
     fn query(&self) -> &'static Query {
         static QUERY: OnceLock<Query> = OnceLock::new();
         QUERY.get_or_init(|| {
-            Query::new(&tree_sitter_javascript::LANGUAGE.into(), CALL_STATEMENTS_QUERY)
-                .expect("Failed to compile JavaScript Call Statements Query")
+            Query::new(
+                &tree_sitter_javascript::LANGUAGE.into(),
+                CALL_STATEMENTS_QUERY,
+            )
+            .expect("Failed to compile JavaScript Call Statements Query")
         })
     }
 
