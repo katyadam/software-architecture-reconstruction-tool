@@ -50,11 +50,7 @@ pub(super) fn collect_call_statements(
     while let Some(step) = pending.pop() {
         match step {
             Step::Visit(node) => calls.visit(node, &mut pending),
-            Step::Assign(node, pairs) => {
-                calls.forget_changed(node, &pairs);
-                calls.assign(node, pairs);
-                calls.declare(node);
-            }
+            Step::Assign(node, pairs) => calls.assign(node, pairs),
             Step::Call(node) => calls.call(node),
             Step::Send(node) => calls.send(node),
             Step::Leave(node) => calls.leave(node),
@@ -134,10 +130,7 @@ impl<'a> Calls<'a> {
                 pending.push(Step::Send(node));
                 visit_children(node, pending);
             }
-            "range_clause" => {
-                self.declare(node);
-                self.range(node);
-            }
+            "range_clause" => self.range(node),
             "return_statement"
             | "break_statement"
             | "continue_statement"
@@ -187,6 +180,7 @@ impl<'a> Calls<'a> {
                 }
             }
         }
+        self.declare(node);
     }
 
     /// Binds the names that `node` declares without a value to themselves, which hides others.
@@ -238,7 +232,6 @@ impl<'a> Calls<'a> {
             function_span: calls.function_span.clone(),
             assigned_to: router_holder(node, calls.code),
         });
-        self.forget_passed(function, arguments);
     }
 
     /// `channel <- message`, as a call of the function that returns the channel.

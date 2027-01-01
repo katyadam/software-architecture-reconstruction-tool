@@ -13,5 +13,5 @@
 ## Impact
 
 - `go-extractor`, for both tools.
-- Not solved: elements by index (`urls[i]`), lists of structs, `go func(url string) { .. }(u)` where the parameter has another name than the argument, elements passed to another function (`go check(u)`).
+- Not solved: elements by index (`urls[i]`), lists of structs, `go func(url string) { .. }(u)` where the parameter has another name than the argument, elements passed to another function (`go check(u)`), lists of an imported package.
 - Jev input can change: some Go requests have a known target now.

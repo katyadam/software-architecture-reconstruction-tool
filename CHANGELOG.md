@@ -147,6 +147,7 @@
 - Go: an HTTP client was found only by the name of its variable, so `c.http.Get(url)` or `c.Get(url)` with an embedded `*http.Client` had no edge; now its type counts, also for resty, `go-retryablehttp` and interfaces, and `Head`, `PostForm`, `Put`, `Patch`, `Delete` and `Options` are calls; a request made with an import alias of `net/http` no longer counts twice
 - Go: a base url in a field, `http.Get(c.url + "/items")`, had no value, so every service with the path was linked, or none if the whole url was the field; now it has the values that constructors, literals and assignments give it (#408 in part)
 - Go: values of local variables in urls: `url += "/items"` and `url = url + "/items"` lost the host or the path; a variable `items` replaced the word in the path `/items`
+- Go: a loop over a list of urls, `for _, u := range urls { http.Get(u) }`, gave no request, or with a list of bases one to every service with the path; now each known text of a list or map, in the loop, in a variable or in the package, gives one request, up to 32
 - An address of the own machine in an env file, `URL=http://localhost:8082` in `app.env`, no longer hides the value that the compose file sets
 - `agentic`: a path segment with a hole matches only text that has its known start and end: `/order-items-{a}` no longer links `/order` (#320)
 

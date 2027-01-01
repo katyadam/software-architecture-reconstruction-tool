@@ -1,5 +1,5 @@
-//! Lists and maps with known texts: in a loop each element gives the variables their values, on a
-//! path of its own. Code that changes the elements makes them unknown.
+//! Loops over lists and maps with known texts: each element gives the variables of the loop their
+//! values, on a path of its own.
 
 use std::{collections::HashMap, iter::successors};
 
@@ -7,13 +7,15 @@ use models::Scope;
 use tree_sitter::Node;
 
 use super::Calls;
-use super::paths::{Element, MAX_ELEMENTS};
+use super::paths::{Element, MAX_ELEMENTS, Path};
 use crate::extraction::{
-    package_constants::{is_table, is_url_table},
+    block_scopes::declared,
+    package_constants::{is_table, is_url_table, names_in},
     parse_go_tree,
-    shared::{evaluate_expression_node, first_operand, node_text, operands},
-    source_form::{assigned_value, bound_source, references_binding, source_bindings},
-    struct_types::tables_set_in,
+    project_types::bindings::enclosing_declaration,
+    shared::{evaluate_expression_node, first_operand, node_text, operands, walk_named},
+    source_form::{assigned_value, bound_source, source_bindings},
+    struct_types::all_assigned_names,
 };
 
 /// Functions, and packages of them, that leave the elements of a list as they are or sort them.
@@ -31,57 +33,70 @@ impl Calls<'_> {
         let (name, Some(variable)) = (node_text(list, code), variables.last()) else {
             return;
         };
-        for path in self.values.paths_mut() {
-            let value = evaluate_expression_node(list, code, &path.scope);
-            path.scope.insert(variable.to_string(), value);
-        }
-        self.values.split(|path| {
+        let known = |path: &Path| {
             let table = bound_source(name, &path.scope);
-            if list.kind() != "identifier" || path.is_new_since(0, name) {
+            if list.kind() == "composite_literal" {
+                return elements(&table, &variables, &path.scope);
+            }
+            let copies = path.scope.values().filter(|value| **value == table);
+            if !is_table(&table) || copies.count() != 1 || !is_unchanged(list, &table, code) {
+                return None;
+            }
+            if path.is_new_since(0, name) {
                 return elements(&table, &variables, &path.scope);
             }
             // Names in a list of the package are those of the package.
             let scope = || source_bindings(assignments, &Scope::Global);
             is_url_table(&table).then(|| elements(&table, &variables, &scope()))?
-        });
-    }
-
-    /// `urls[0] = url` and `urls = other(urls)`; an append keeps the elements before it.
-    pub(super) fn forget_changed(&mut self, statement: Node, pairs: &[(String, Node)]) {
-        let code = self.code;
-        let is_other = |(name, value): &&(String, Node)| {
-            let is_append = node_text(*value, code).starts_with("append(");
-            !is_append && references_binding(*value, code, name)
         };
-        let changed = pairs.iter().filter(is_other).map(|(name, _)| name.as_str());
-        for name in changed.chain(tables_set_in(statement, code)) {
-            self.forget_table(name);
-        }
+        let each = self.values.paths().iter().map(known).collect();
+        self.declare(clause);
         for path in self.values.paths_mut() {
-            pairs
-                .iter()
-                .for_each(|(name, _)| path.forget_tables_with(name));
+            let value = evaluate_expression_node(list, code, &path.scope);
+            path.scope.insert(variable.to_string(), value);
         }
+        self.values.split(each);
     }
+}
 
-    /// `fill(urls)`, `fill(&urls)`, `fill(urls...)` and `fill(urls[1:])`
-    pub(super) fn forget_passed(&mut self, function: Node, arguments: Option<Node>) {
-        let start = node_text(function, self.code).split('.').next();
-        let arguments = arguments.filter(|_| start.is_some_and(|start| !READERS.contains(&start)));
-        let arguments = arguments.map_or(Vec::new(), operands).into_iter();
-        for argument in arguments.filter(|argument| argument.kind() != "index_expression") {
-            let text = node_text(argument, self.code).trim_matches(['&', '.']);
-            self.forget_table(text.split('[').next().unwrap_or(text));
-        }
-    }
+/// Does the function around the variable `list` leave the elements of `table` as they are?
+fn is_unchanged(list: Node, table: &str, code: &str) -> bool {
+    let Some(function) = enclosing_declaration(list).filter(|_| list.kind() == "identifier") else {
+        return false;
+    };
+    let (mut is_same, mut is_behind, mut others) = (true, false, Vec::new());
+    walk_named(function, &mut |node| {
+        let is_list = node.kind() == "identifier" && node_text(node, code) == node_text(list, code);
+        is_same &= !is_list || is_read(node, code) == Some(true);
+        is_behind |= is_list;
+        // Another variable behind the list can have the name of one in it.
+        let new = declared(node).into_iter().filter(|_| is_behind);
+        others.extend(new.map(|(name, _)| node_text(name, code).to_string()));
+    });
+    others.extend(all_assigned_names(function, code));
+    is_same && !names_in(table).any(|name| others.iter().any(|other| other == name))
+}
 
-    fn forget_table(&mut self, name: &str) {
-        for path in self.values.paths_mut() {
-            if path.scope.get(name).is_some_and(|value| is_table(value)) {
-                path.scope.insert(name.to_string(), name.to_string());
-            }
+/// Does the list `name` get a new value here, or only give one? Not `fill(urls)`, `urls[0] = url`,
+/// `copy := urls` or `_, urls = load()`.
+fn is_read<'t>(name: Node<'t>, code: &str) -> Option<bool> {
+    let user = name.parent()?;
+    let (around, left) = (user.parent()?, |n: Node<'t>| n.child_by_field_name("left"));
+    Some(match user.kind() {
+        "range_clause" | "var_spec" | "parameter_declaration" => true,
+        "argument_list" => {
+            let function = node_text(around.child_by_field_name("function")?, code);
+            READERS.contains(&function.split('.').next()?)
         }
-    }
+        "index_expression" => {
+            around.kind() != "unary_expression" && left(around.parent()?) != Some(around)
+        }
+        "expression_list" if left(around) == Some(user) => {
+            operands(around.child_by_field_name("right")?).len() == operands(user).len()
+        }
+        "expression_list" => around.kind() == "return_statement",
+        _ => false,
+    })
 }
 
 /// The elements of `table`, the source of a list or map, for `variables`; `None` if they are too
@@ -94,7 +109,8 @@ fn elements(
     is_table(table).then_some(())?;
     let code = format!("package p\nvar x = {table}");
     let tree = parse_go_tree(&code).ok()?;
-    let mut nodes = successors(Some(tree.root_node()), |node| operands(*node).pop());
+    let root = Some(tree.root_node()).filter(|root| !root.has_error());
+    let mut nodes = successors(root, |node| operands(*node).pop());
     let literal = nodes.find(|node| node.kind() == "composite_literal")?;
     let items = operands(literal.child_by_field_name("body")?);
     if items.is_empty() || items.len() > MAX_ELEMENTS {
@@ -105,16 +121,14 @@ fn elements(
         let part = |name| item.child_by_field_name(name);
         let value = text(part("value").unwrap_or(item))?;
         let key = part("key").filter(|_| table.starts_with("map["));
-        let key = key.and_then(text);
-        let key = key.map(|key| (variables[0].to_string(), key));
+        let key = key.and_then(text).map(|k| (variables[0].to_string(), k));
         let value = variables.get(1).map(|name| (name.to_string(), value));
         Some(key.into_iter().chain(value).collect())
     };
     let found: Vec<Element> = items.into_iter().map(element).collect::<Option<_>>()?;
     let mut values = found.iter().flatten().map(|(_, value)| value);
-    values
-        .any(|value| value.starts_with(['"', '`']))
-        .then_some(found)
+    let is_known = |value: &String| value.starts_with(['"', '`']) || value.contains("://");
+    values.any(is_known).then_some(found)
 }
 
 #[cfg(test)]
@@ -181,16 +195,22 @@ mod tests {
 
     #[test]
     fn a_changed_list_is_unknown() {
+        let is_raw = |target: &str| target.starts_with("[]string{") || target == "l/c";
         for change in [
             "l[0] = id",
             "l = l[1:]",
             "l = filter(l)",
+            "_, l = load()",
+            "l = append(l[:0], l[1:]...)",
+            "if ok { l[0] = id }",
+            "if ok { fill(l) }",
+            "m := l; m[0] = id",
             "fill(l)",
             "fill(&l)",
             "fill(l...)",
             "fill(l[:1])",
         ] {
-            assert_eq!(each(&format!("{LIST}; {change}"), "l"), "l/c", "{change}");
+            assert!(is_raw(&each(&format!("{LIST}; {change}"), "l")), "{change}");
         }
         for same in ["l = append(l, id)", "fmt.Println(l, len(l))", "check(l[0])"] {
             assert_eq!(each(&format!("{LIST}; {same}"), "l"), "/a/c /b/c", "{same}");
@@ -198,7 +218,16 @@ mod tests {
         // `b` is another one in the loop.
         let base = "b := \"/a\"; l := []string{b + \"/x\"}";
         assert_eq!(each(base, "l"), "/a/x/c");
-        assert_eq!(each(&format!("{base}; b = \"/z\""), "l"), "l/c");
+        for change in ["b = \"/z\"", "b, c := \"/z\", 1", "if ok { b = \"/z\" }"] {
+            assert!(is_raw(&each(&format!("{base}; {change}"), "l")), "{change}");
+        }
+        let field = "c.b = \"/a\"; l := []string{c.b + \"/x\"}; c.b = \"/z\"";
+        assert_ne!(each(field, "l"), "/z/x/c");
+        // The variable of the loop is another one.
+        let own = "u := \"/z\"; for _, u := range []string{u + \"/a\"} { http.Get(u) }";
+        assert_eq!(with("", own), "/z/a");
+        let parts = "[]string{\"http://a/\" + id, \"http://b/\" + id}";
+        assert_eq!(each("", parts), "http://a/id/c http://b/id/c");
     }
 
     #[test]

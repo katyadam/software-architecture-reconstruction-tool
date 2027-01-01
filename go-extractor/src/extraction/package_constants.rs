@@ -230,11 +230,12 @@ pub(super) fn is_url_table(value: &str) -> bool {
     is_table(value) && texts.any(|text| text.contains("://") || text.starts_with('/'))
 }
 
-/// The names in the elements of the list or map `value`.
+/// The names, also `cfg.Base`, in the elements of the list or map `value`.
 pub(super) fn names_in(value: &str) -> impl Iterator<Item = &str> {
     let elements = value.split_once(['{', '}']).map_or("", |(_, rest)| rest);
     let between = elements.split(['"', '`']).step_by(2);
-    let words = between.flat_map(|text| text.split(|c: char| !c.is_alphanumeric() && c != '_'));
+    let words =
+        between.flat_map(|text| text.split(|c: char| !c.is_alphanumeric() && !"_.".contains(c)));
     words.filter(|word| word.contains(char::is_alphabetic))
 }
 
@@ -266,11 +267,11 @@ fn outer_names(
     for (alias, dir) in &source.imports {
         let of_dir = packages
             .iter()
-            .filter(|((d, package, test), _)| d == dir && *package != MAIN && !test);
-        for (name, value) in of_dir.flat_map(|(_, declared)| declared) {
-            if !name.starts_with(char::is_uppercase) {
-                continue;
-            }
+            .filter(|((d, package, test), _)| d == dir && *package != MAIN && !test)
+            .flat_map(|(_, declared)| declared);
+        for (name, value) in of_dir.filter(|(name, _)| name.starts_with(char::is_uppercase)) {
+            // A list would replace its name in other texts.
+            let value = &value.clone().filter(|a| !is_table(&a.value));
             match alias {
                 Some(alias) => {
                     let name = format!("{alias}.{name}");

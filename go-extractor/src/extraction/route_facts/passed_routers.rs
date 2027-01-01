@@ -86,7 +86,10 @@ fn is_one_value(name: &String, file: &TypedFileRecord, closures: &[ClosureRouter
     let all = file.call_statements.iter();
     let uses = all.filter(|c| c.raw_arguments.contains(name) || c.metadata.function_name == *name);
     let root = name.split('.').next().unwrap_or(name);
-    own_values(closures, root).is_empty() || uses.count() < 2
+    // A call in a loop has one entry for each element.
+    let mut places: Vec<_> = uses.map(crate::extraction::at).collect();
+    places.dedup();
+    own_values(closures, root).is_empty() || places.len() < 2
 }
 
 /// The values that closures give to a variable `name` of their own.

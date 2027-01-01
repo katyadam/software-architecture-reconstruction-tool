@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use statix::strings::unquote;
 
-use crate::extraction::package_constants::{is_table, names_in};
+use crate::extraction::package_constants::is_table;
 
 /// Most paths of one place. The oldest go first, the latest has the values without branches.
 const MAX_PATHS: usize = 8;
@@ -37,18 +37,6 @@ impl Path {
     pub(super) fn is_new_since(&self, depth: usize, name: &str) -> bool {
         let mut names = self.hidden.iter().skip(depth).flatten();
         names.any(|(own, _)| own == name)
-    }
-
-    /// Makes local lists with `name` in an element unknown: it has another value now.
-    pub(super) fn forget_tables_with(&mut self, name: &str) {
-        for (table, _) in self.hidden.iter().flatten() {
-            if let Some(value) = self.scope.get_mut(table)
-                && is_table(value)
-                && names_in(value).any(|own| own == name)
-            {
-                value.clone_from(table);
-            }
-        }
     }
 
     /// Ends blocks until `depth` are open.
@@ -122,10 +110,9 @@ impl Values {
         &mut self.now.all
     }
 
-    /// Goes on with one path for each of the `elements` that the loop here has in a path, if they
-    /// are known and not too many.
-    pub(super) fn split(&mut self, elements: impl Fn(&Path) -> Option<Vec<Element>>) {
-        let each: Vec<_> = self.now.all.iter().map(elements).collect();
+    /// Goes on with one path for each element that the loop here has in a path, `each` in their
+    /// order, if they are known and not too many.
+    pub(super) fn split(&mut self, each: Vec<Option<Vec<Element>>>) {
         let pairs = self.now.all.iter().zip(&each);
         let pairs = pairs.flat_map(|(path, e)| e.iter().flatten().map(|e| (&path.elements, e)));
         if pairs.collect::<HashSet<_>>().len() > MAX_ELEMENTS {
@@ -163,9 +150,8 @@ impl Values {
     }
 
     pub(super) fn close(&mut self) {
-        let is_loop =
-            |p: &Path| matches!(p.elements.last(), Some((at, _)) if *at == p.hidden.len());
-        let is_end_of_loop = self.now.all.iter().any(is_loop);
+        let is_body = |p: &Path| p.elements.iter().any(|(at, _)| *at == p.hidden.len());
+        let is_end_of_loop = self.now.all.iter().any(is_body);
         for path in &mut self.now.all {
             path.close(path.hidden.len().saturating_sub(1));
         }
@@ -209,8 +195,8 @@ impl Values {
         for path in &mut fork.next {
             // The next run does not go on with a changed element.
             let own = path.elements.iter().filter(|(at, _)| *at == fork.depth);
-            path.scope
-                .extend(own.flat_map(|(_, element)| element.clone()));
+            let values = own.flat_map(|(_, element)| element.clone());
+            path.scope.extend(values);
         }
         // The values from before are the latest here: unknown ones of the run do not count.
         let first = fork.before.all.iter().cloned();

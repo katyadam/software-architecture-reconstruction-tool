@@ -90,24 +90,19 @@ fn collect_assigned_names(root: Node, code: &str, types: &mut DeclaredTypes) {
             }
             types.assigned.insert(name);
         }
-        let mut tables = tables_set_in(node, code);
-        tables.retain(|name| !own.contains(name));
-        types.reset.extend(tables.into_iter().map(str::to_string));
+        // `urls[0] = url`
+        let change = Some(node).filter(|node| node.kind() == "assignment_statement");
+        let left = change.and_then(|node| node.child_by_field_name("left"));
+        let items = left.map_or(Vec::new(), operands).into_iter();
+        let items = items.filter(|n| n.kind() == "index_expression");
+        let tables = items.filter_map(|n| Some(node_text(n.child_by_field_name("operand")?, code)));
+        let outer = tables.filter(|name| !own.contains(name));
+        types.reset.extend(outer.map(str::to_string));
         if !blocks.is_empty() {
             let names = declared(node).into_iter();
             own.extend(names.map(|(name, _)| node_text(name, code)));
         }
     });
-}
-
-/// `urls` of `urls[0] = url`
-pub(super) fn tables_set_in<'c>(node: Node, code: &'c str) -> Vec<&'c str> {
-    let is_assignment = node.kind() == "assignment_statement";
-    let left = node.child_by_field_name("left").filter(|_| is_assignment);
-    let items = left.map_or(Vec::new(), operands).into_iter();
-    let items = items.filter(|target| target.kind() == "index_expression");
-    let table = |item: Node| Some(node_text(item.child_by_field_name("operand")?, code));
-    items.filter_map(table).collect()
 }
 
 /// Targets of an assignment, and what `&name` gives away to be assigned.
