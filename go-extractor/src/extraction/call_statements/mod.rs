@@ -17,7 +17,7 @@ use tree_sitter::Node;
 
 use super::project_types::bindings::router_holder;
 use super::{
-    block_scopes::{assigned_pairs, declared, is_scope, passed_texts, takes_its_name},
+    block_scopes::{assigned_pairs, declared, is_scope, takes_its_name},
     shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{is_literal_node, source_bindings},
 };
@@ -191,10 +191,6 @@ impl<'a> Calls<'a> {
 
     /// Binds the names that `node` declares without a value to themselves, which hides others.
     fn declare(&mut self, node: Node) {
-        let passed = passed_texts(node, self.code);
-        if !passed.is_empty() {
-            return self.assign(node, passed);
-        }
         let datatype = node.child_by_field_name("type");
         let is_text = node.kind() == "var_spec"
             && datatype.is_some_and(|datatype| node_text(datatype, self.code) == "string");

@@ -1,8 +1,10 @@
 //! The values that names can have at one place of a function: one path for each way there (#270).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use statix::strings::unquote;
+
+use crate::extraction::package_constants::{is_table, names_in};
 
 /// Most paths of one place. The oldest go first, the latest has the values without branches.
 const MAX_PATHS: usize = 8;
@@ -35,6 +37,18 @@ impl Path {
     pub(super) fn is_new_since(&self, depth: usize, name: &str) -> bool {
         let mut names = self.hidden.iter().skip(depth).flatten();
         names.any(|(own, _)| own == name)
+    }
+
+    /// Makes local lists with `name` in an element unknown: it has another value now.
+    pub(super) fn forget_tables_with(&mut self, name: &str) {
+        for (table, _) in self.hidden.iter().flatten() {
+            if let Some(value) = self.scope.get_mut(table)
+                && is_table(value)
+                && names_in(value).any(|own| own == name)
+            {
+                value.clone_from(table);
+            }
+        }
     }
 
     /// Ends blocks until `depth` are open.
@@ -108,25 +122,29 @@ impl Values {
         &mut self.now.all
     }
 
-    /// Goes on with one path for each of the `elements` that the loop here has in a path.
-    /// `false`: they are not known in all paths, or too many.
-    pub(super) fn split(&mut self, elements: impl Fn(&Path) -> Option<Vec<Element>>) -> bool {
-        let each: Option<Vec<_>> = self.now.all.iter().map(elements).collect();
-        let is_few = |each: &Vec<Vec<_>>| each.iter().map(Vec::len).sum::<usize>() <= MAX_ELEMENTS;
-        let Some(each) = each.filter(is_few) else {
-            return false;
-        };
+    /// Goes on with one path for each of the `elements` that the loop here has in a path, if they
+    /// are known and not too many.
+    pub(super) fn split(&mut self, elements: impl Fn(&Path) -> Option<Vec<Element>>) {
+        let each: Vec<_> = self.now.all.iter().map(elements).collect();
+        let pairs = self.now.all.iter().zip(&each);
+        let pairs = pairs.flat_map(|(path, e)| e.iter().flatten().map(|e| (&path.elements, e)));
+        if pairs.collect::<HashSet<_>>().len() > MAX_ELEMENTS {
+            return;
+        }
+        let mut all = Vec::new();
         for (path, elements) in std::mem::take(&mut self.now.all).into_iter().zip(each) {
+            let Some(elements) = elements else {
+                all.push(path);
+                continue;
+            };
             for element in elements {
                 let mut path = path.clone();
-                path.elements.push((path.hidden.len(), element.clone()));
-                for (name, value) in element {
-                    path.declare(name, value);
-                }
-                self.now.all.push(path);
+                path.scope.extend(element.iter().cloned());
+                path.elements.push((path.hidden.len(), element));
+                all.push(path);
             }
         }
-        true
+        self.now.all = by_element(all, latest);
     }
 
     /// Is this place in a loop, and `name` a variable from outside of it?
@@ -145,11 +163,14 @@ impl Values {
     }
 
     pub(super) fn close(&mut self) {
+        let is_loop =
+            |p: &Path| matches!(p.elements.last(), Some((at, _)) if *at == p.hidden.len());
+        let is_end_of_loop = self.now.all.iter().any(is_loop);
         for path in &mut self.now.all {
             path.close(path.hidden.len().saturating_sub(1));
         }
-        if self.now.all.len() > MAX_PATHS {
-            self.now.all = latest(std::mem::take(&mut self.now.all), MAX_ELEMENTS);
+        if is_end_of_loop {
+            self.now.all = latest(std::mem::take(&mut self.now.all), 2 * MAX_ELEMENTS);
         }
     }
 
@@ -193,7 +214,7 @@ impl Values {
         }
         // The values from before are the latest here: unknown ones of the run do not count.
         let first = fork.before.all.iter().cloned();
-        let all = merged(fork.next.iter().cloned().chain(first).collect());
+        let all = by_element(fork.next.iter().cloned().chain(first).collect(), merged);
         let is_changed = all != fork.before.all;
         if is_changed {
             self.now = Paths {
@@ -220,7 +241,7 @@ impl Values {
                 ..fork.before
             },
             false => Paths {
-                all: merged(all),
+                all: by_element(all, merged),
                 is_dead: false,
             },
         };
@@ -255,8 +276,8 @@ fn outside(paths: &[Path], depth: usize) -> Vec<Path> {
     paths
 }
 
-/// `merged_paths` for each element of the loops around.
-fn merged(paths: Vec<Path>) -> Vec<Path> {
+/// The paths that `choose` takes from those of each element, which get the most of them there.
+fn by_element(paths: Vec<Path>, choose: fn(Vec<Path>, usize) -> Vec<Path>) -> Vec<Path> {
     let mut groups: Vec<Vec<Path>> = Vec::new();
     for path in paths {
         match groups.iter_mut().find(|g| g[0].elements == path.elements) {
@@ -266,11 +287,11 @@ fn merged(paths: Vec<Path>) -> Vec<Path> {
     }
     let max = MAX_PATHS.min(2 * MAX_ELEMENTS / groups.len().max(1));
     let groups = groups.into_iter();
-    groups.flat_map(|group| merged_paths(group, max)).collect()
+    groups.flat_map(|group| choose(group, max)).collect()
 }
 
 /// `paths`, each once. Those that differ only in values that do not count are one path.
-fn merged_paths(mut paths: Vec<Path>, max: usize) -> Vec<Path> {
+fn merged(mut paths: Vec<Path>, max: usize) -> Vec<Path> {
     let different: BTreeSet<String> = {
         let of = |name: &String| paths.iter().map(|p| p.scope.get(name)).collect::<Vec<_>>();
         let names = paths.iter().flat_map(|path| path.scope.keys());
@@ -316,10 +337,10 @@ fn is_start(start: &str, text: &str) -> bool {
     rest.is_some_and(|rest| !rest.starts_with(is_name))
 }
 
-/// A known text that is not empty, or a URL with unknown parts.
+/// A known text that is not empty, a URL with unknown parts, or a list.
 fn is_text(value: &str) -> bool {
     let is_url = ["http://", "https://"].iter().any(|s| value.starts_with(s));
-    is_url || unquote(value).is_some_and(|text| !text.is_empty())
+    is_url || is_table(value) || unquote(value).is_some_and(|text| !text.is_empty())
 }
 
 /// Does `value` start with a variable of the environment? `os.Getenv("X")` has the value `X`.

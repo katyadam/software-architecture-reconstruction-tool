@@ -28,22 +28,22 @@ impl Calls<'_> {
             return;
         };
         let variables: Vec<_> = operands(left).iter().map(|n| node_text(*n, code)).collect();
-        let name = node_text(list, code);
-        let is_split = self.values.split(|path| {
+        let (name, Some(variable)) = (node_text(list, code), variables.last()) else {
+            return;
+        };
+        for path in self.values.paths_mut() {
+            let value = evaluate_expression_node(list, code, &path.scope);
+            path.scope.insert(variable.to_string(), value);
+        }
+        self.values.split(|path| {
             let table = bound_source(name, &path.scope);
             if list.kind() != "identifier" || path.is_new_since(0, name) {
-                return elements(&table, name, &variables, &path.scope);
+                return elements(&table, &variables, &path.scope);
             }
             // Names in a list of the package are those of the package.
             let scope = || source_bindings(assignments, &Scope::Global);
-            is_url_table(&table).then(|| elements(&table, name, &variables, &scope()))?
+            is_url_table(&table).then(|| elements(&table, &variables, &scope()))?
         });
-        if let Some(variable) = variables.last().filter(|_| !is_split) {
-            for path in self.values.paths_mut() {
-                let value = evaluate_expression_node(list, code, &path.scope);
-                path.scope.insert(variable.to_string(), value);
-            }
-        }
     }
 
     /// `urls[0] = url` and `urls = other(urls)`; an append keeps the elements before it.
@@ -57,15 +57,20 @@ impl Calls<'_> {
         for name in changed.chain(tables_set_in(statement, code)) {
             self.forget_table(name);
         }
+        for path in self.values.paths_mut() {
+            pairs
+                .iter()
+                .for_each(|(name, _)| path.forget_tables_with(name));
+        }
     }
 
-    /// `fill(urls)`, `fill(&urls)` and `fill(urls[1:])`
+    /// `fill(urls)`, `fill(&urls)`, `fill(urls...)` and `fill(urls[1:])`
     pub(super) fn forget_passed(&mut self, function: Node, arguments: Option<Node>) {
         let start = node_text(function, self.code).split('.').next();
         let arguments = arguments.filter(|_| start.is_some_and(|start| !READERS.contains(&start)));
         let arguments = arguments.map_or(Vec::new(), operands).into_iter();
         for argument in arguments.filter(|argument| argument.kind() != "index_expression") {
-            let text = node_text(argument, self.code).trim_start_matches('&');
+            let text = node_text(argument, self.code).trim_matches(['&', '.']);
             self.forget_table(text.split('[').next().unwrap_or(text));
         }
     }
@@ -73,19 +78,16 @@ impl Calls<'_> {
     fn forget_table(&mut self, name: &str) {
         for path in self.values.paths_mut() {
             if path.scope.get(name).is_some_and(|value| is_table(value)) {
-                let item = format!("{name}[");
-                path.scope.retain(|name, _| !name.starts_with(&item));
                 path.scope.insert(name.to_string(), name.to_string());
             }
         }
     }
 }
 
-/// The elements of `table`, the source of the list or map `name`; `None` if they are too many or
-/// none has a text.
+/// The elements of `table`, the source of a list or map, for `variables`; `None` if they are too
+/// many or none has a text.
 fn elements(
     table: &str,
-    name: &str,
     variables: &[&str],
     scope: &HashMap<String, String>,
 ) -> Option<Vec<Element>> {
@@ -104,11 +106,9 @@ fn elements(
         let value = text(part("value").unwrap_or(item))?;
         let key = part("key").filter(|_| table.starts_with("map["));
         let key = key.and_then(text);
-        let first = variables.first()?;
-        let mut element = vec![(format!("{name}[{first}]"), value.clone())];
-        element.extend(key.map(|key| (first.to_string(), key)));
-        element.extend(variables.get(1).map(|name| (name.to_string(), value)));
-        Some(element)
+        let key = key.map(|key| (variables[0].to_string(), key));
+        let value = variables.get(1).map(|name| (name.to_string(), value));
+        Some(key.into_iter().chain(value).collect())
     };
     let found: Vec<Element> = items.into_iter().map(element).collect::<Option<_>>()?;
     let mut values = found.iter().flatten().map(|(_, value)| value);
@@ -154,9 +154,6 @@ mod tests {
         assert_eq!(each("", "map[string]string{\"k\": \"/a\"}"), "/a/c");
         let keys = "for k := range map[string]int{\"/a\": 1} { http.Get(k) }";
         assert_eq!(with("", keys), "/a");
-        let index =
-            format!("{LIST}; for i := range l {{ u := l[i]; http.Get(u); http.Get(l[i]) }}");
-        assert_eq!(with("", &index), "/a /a /b /b");
         // The variable ends with the loop.
         let behind = "u := \"/z\"; for _, u := range []string{\"/a\"} { g(u) }; http.Get(u)";
         assert_eq!(with("", behind), "/z");
@@ -190,6 +187,7 @@ mod tests {
             "l = filter(l)",
             "fill(l)",
             "fill(&l)",
+            "fill(l...)",
             "fill(l[:1])",
         ] {
             assert_eq!(each(&format!("{LIST}; {change}"), "l"), "l/c", "{change}");
@@ -197,15 +195,16 @@ mod tests {
         for same in ["l = append(l, id)", "fmt.Println(l, len(l))", "check(l[0])"] {
             assert_eq!(each(&format!("{LIST}; {same}"), "l"), "/a/c /b/c", "{same}");
         }
-        let run = format!("{LIST}; for i := range l {{ l[i] = id; http.Get(l[i]) }}");
-        assert_eq!(with("", &run), "l[i]");
+        // `b` is another one in the loop.
+        let base = "b := \"/a\"; l := []string{b + \"/x\"}";
+        assert_eq!(each(base, "l"), "/a/x/c");
+        assert_eq!(each(&format!("{base}; b = \"/z\""), "l"), "l/c");
     }
 
     #[test]
     fn functions_in_a_loop() {
         for call in [
             "func(u string) { http.Get(u) }(u)",
-            "func(n int, t string) { http.Get(t) }(1, u)",
             "func() { http.Get(u) }()",
         ] {
             let run = format!("{LIST}; for _, u := range l {{ go {call} }}");
@@ -242,7 +241,39 @@ mod tests {
         };
         assert_eq!(run("if id == u { x = \"b\"; continue }; http.Get(u)"), 32);
         assert_eq!(run("http.Get(u); if id == u { x = \"b\"; break }"), 32);
+        assert_eq!(
+            run("p := \"/a\"; if ok { p = \"/b\" }; http.Get(u + p)"),
+            64
+        );
         let behind = "x := \"/z\"; for _, u := range []string{\"/a\", \"/b\"} { if id == u { x = u } }; http.Get(x)";
         assert_eq!(with("", behind), "/a /b /z");
+    }
+
+    #[test]
+    fn paths_before_the_loop_do_not_count() {
+        let six = |start: &str| {
+            let urls: Vec<_> = (0..6).map(|i| format!("\"/{start}{i}\"")).collect();
+            format!(
+                "for _, u := range []string{{{}}} {{ http.Get(u) }}",
+                urls.join(", ")
+            )
+        };
+        let two = with("", &format!("{}; {}", six("a"), six("b")));
+        assert_eq!(two.split(' ').count(), 12, "{two}");
+        let ifs = "a, b, c := \"1\", \"1\", \"1\"; if x { a = \"2\" }; if y { b = \"2\" }; if z { c = \"2\" }";
+        let behind = with("", &format!("{ifs}; {}", six("a")));
+        assert_eq!(behind.split(' ').count(), 6, "{behind}");
+        // Each list can be the one of the loop.
+        let other = format!("{LIST}; if id != \"\" {{ l = []string{{\"/z\"}} }}");
+        assert_eq!(each(&other, "l"), "/a/c /b/c /z/c");
+        let unknown = format!("{LIST}; if id != \"\" {{ l = load() }}");
+        assert_eq!(each(&unknown, "l"), "/a/c /b/c load()/c");
+    }
+
+    #[test]
+    fn a_variable_from_outside_keeps_its_element() {
+        let run = "u := \"/z\"; for _, u = range []string{\"/a\", \"/b\"} { if id == u { break } }; http.Get(u)";
+        // The list is not empty: `/z` does not get there.
+        assert_eq!(with("", run), "/a /b");
     }
 }

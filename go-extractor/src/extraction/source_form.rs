@@ -82,9 +82,6 @@ pub(super) fn is_literal_node(node: Node, code: &str, scope: &HashMap<String, St
             let is_literal = || value().is_some_and(|value| unquote(value.trim()).is_some());
             declared_queue(text, scope).map_or_else(is_literal, |(_, literal)| literal)
         }
-        "index_expression" => {
-            matches!(scope.get(node_text(node, code)), Some(v) if unquote(v).is_some())
-        }
         "parenthesized_expression" => all_literal(node),
         "binary_expression" => is_addition(node, code) && all_literal(node),
         // Evaluated by `evaluate_expression_node`.

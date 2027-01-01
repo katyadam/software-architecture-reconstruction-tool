@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Go loops over a list or map of texts
-In Go code a `range` loop over a list or map literal with a text in it SHALL give the calls in its body one value for each element: for the value variable, for the key of a map, and for `urls[i]` with the key variable `i`. The literal can stand in the loop, in a local variable, or, with a url or path in it, in a variable of the package; in another file it SHALL hold texts only. An element without a known value SHALL be as unknown as the same expression outside of a loop. Branches, `break` and `continue` in the body SHALL NOT drop an element.
+In Go code a `range` loop over a list or map literal with a text in it SHALL give the calls in its body one value for each element: for the value variable and for the key of a map. The literal can stand in the loop, in a local variable, or, with a url or path in it, in a variable of the package; in another file it SHALL hold texts only. An element without a known value SHALL be as unknown as the same expression outside of a loop. Branches, `break` and `continue` in the body SHALL NOT drop an element.
 
 #### Scenario: List of urls
 - **WHEN** a function runs `for _, u := range []string{"http://beta:8080/items", "http://gamma:8080/order"} { http.Get(u) }`
@@ -27,7 +27,7 @@ A loop SHALL follow at most 32 elements, or pairs of elements in nested loops. W
 - **THEN** the extraction ends within 15 seconds
 
 ### Requirement: Changed Go lists are unknown
-The elements of a list SHALL be unknown behind an assignment to one of them, an assignment of an expression that reads the list and is no `append`, and a call that gets the list, unless it is of `len`, `cap`, `append`, `fmt`, `log`, `sort` or `strings`. A list of the package SHALL be unknown if code of the package assigns it or an element, or takes its address. An `append` SHALL keep the known elements.
+The elements of a list SHALL be unknown behind an assignment to one of them, an assignment of an expression that reads the list and is no `append`, and a call that gets the list, unless it is one of `len`, `cap`, `append`, `fmt`, `log`, `sort` or `strings`. A list of the package SHALL be unknown if code of the package assigns it or an element, or takes its address. A local list SHALL also be unknown behind an assignment to a variable that one of its elements reads. An `append` SHALL keep the known elements. If a branch gives the variable another list, the elements of both SHALL count.
 
 #### Scenario: Replaced element
 - **WHEN** `urls[1] = id` stands before the loop over `urls`
@@ -37,9 +37,10 @@ The elements of a list SHALL be unknown behind an assignment to one of them, an 
 - **WHEN** `urls = append(urls, id)` stands before the loop
 - **THEN** the known elements are linked
 
-### Requirement: Arguments of Go function literals
-A parameter of type `string` of a function literal that is called where it stands SHALL have the value of its argument.
+#### Scenario: Other base
+- **WHEN** `base := "http://gamma:8080"; urls := []string{base + "/order"}; base = "http://beta:8080"` stands before the loop
+- **THEN** `beta` is not linked
 
-#### Scenario: Goroutine in a loop
-- **WHEN** the body of the loop is `go func(target string) { http.Get(target) }(u)`
+#### Scenario: Goroutine
+- **WHEN** the body of the loop is `go func(u string) { http.Get(u) }(u)` or `go func() { http.Get(u) }()`
 - **THEN** each element is linked

@@ -216,7 +216,7 @@ pub(super) fn is_text(assignment: &Assignment) -> bool {
         || is_number(value)
         || (value.contains([':', '/']) && !value.contains(expression) && !has_member(value))
         || (!value.is_empty() && value.chars().all(setting))
-        || is_url_table(value) && !has_name(value)
+        || is_url_table(value) && names_in(value).next().is_none()
 }
 
 /// Is `value`, in source form, a list or a map?
@@ -230,11 +230,12 @@ pub(super) fn is_url_table(value: &str) -> bool {
     is_table(value) && texts.any(|text| text.contains("://") || text.starts_with('/'))
 }
 
-/// Has the list or map `value` a name in its elements?
-fn has_name(value: &str) -> bool {
+/// The names in the elements of the list or map `value`.
+pub(super) fn names_in(value: &str) -> impl Iterator<Item = &str> {
     let elements = value.split_once(['{', '}']).map_or("", |(_, rest)| rest);
-    let mut between = elements.split(['"', '`']).step_by(2);
-    between.any(|text| text.contains(char::is_alphabetic))
+    let between = elements.split(['"', '`']).step_by(2);
+    let words = between.flat_map(|text| text.split(|c: char| !c.is_alphanumeric() && c != '_'));
+    words.filter(|word| word.contains(char::is_alphabetic))
 }
 
 /// `http://settings.Host`: the reading file may have another `Host`.

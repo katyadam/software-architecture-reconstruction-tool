@@ -8,11 +8,10 @@
 
 - Each known element of a list or map of texts gives the variables of the loop its values, on a path of its own: one request for each element. The list can stand in the loop, in a variable, in a variable of the package or in another file of it.
 - A list whose elements can change before the loop stays unknown.
-- `go func(url string) { .. }(u)` gives the parameter the text of its argument.
 - No new matching rule.
 
 ## Impact
 
 - `go-extractor`, for both tools.
-- Not solved: lists of structs, `i < len(urls)`, a list passed to another function of the code (`go check(u)`).
+- Not solved: elements by index (`urls[i]`), lists of structs, `go func(url string) { .. }(u)` where the parameter has another name than the argument, elements passed to another function (`go check(u)`).
 - Jev input can change: some Go requests have a known target now.
