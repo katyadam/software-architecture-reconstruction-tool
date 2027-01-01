@@ -18,8 +18,8 @@ pub(super) struct Path {
     pub(super) scope: HashMap<String, String>,
     /// For each open block the values that names had before it declared them.
     hidden: Vec<Vec<(String, Option<String>)>>,
-    /// The element that each loop around has here, after the number of blocks around the loop.
-    elements: Vec<(usize, usize)>,
+    /// The element that each loop around has here, after the number of blocks around its body.
+    elements: Vec<(usize, Element)>,
 }
 
 impl Path {
@@ -112,14 +112,14 @@ impl Values {
     /// `false`: they are not known in all paths, or too many.
     pub(super) fn split(&mut self, elements: impl Fn(&Path) -> Option<Vec<Element>>) -> bool {
         let each: Option<Vec<_>> = self.now.all.iter().map(elements).collect();
-        let each = each.filter(|each| each.iter().map(Vec::len).sum::<usize>() <= MAX_ELEMENTS);
-        let Some(each) = each else {
+        let is_few = |each: &Vec<Vec<_>>| each.iter().map(Vec::len).sum::<usize>() <= MAX_ELEMENTS;
+        let Some(each) = each.filter(is_few) else {
             return false;
         };
         for (path, elements) in std::mem::take(&mut self.now.all).into_iter().zip(each) {
-            for (at, element) in elements.into_iter().enumerate() {
+            for element in elements {
                 let mut path = path.clone();
-                path.elements.push((path.hidden.len(), at));
+                path.elements.push((path.hidden.len(), element.clone()));
                 for (name, value) in element {
                     path.declare(name, value);
                 }
@@ -185,6 +185,12 @@ impl Values {
         let Some(fork) = self.forks.last_mut().filter(|fork| !fork.next.is_empty()) else {
             return false;
         };
+        for path in &mut fork.next {
+            // The next run does not go on with a changed element.
+            let own = path.elements.iter().filter(|(at, _)| *at == fork.depth);
+            path.scope
+                .extend(own.flat_map(|(_, element)| element.clone()));
+        }
         // The values from before are the latest here: unknown ones of the run do not count.
         let first = fork.before.all.iter().cloned();
         let all = merged(fork.next.iter().cloned().chain(first).collect());

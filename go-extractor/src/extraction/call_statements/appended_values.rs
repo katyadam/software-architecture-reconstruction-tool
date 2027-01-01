@@ -199,7 +199,10 @@ mod tests {
     fn numbers_and_other_names_are_no_text() {
         assert_eq!(after("url := 8000; n := 1; url = url + n"), "url");
         let list = "for _, u := range []string{\"/a\", \"/b\"} { u += \"/c\"; http.Get(u) }";
-        assert_eq!(targets(&[&format!("func f() {{ {list} }}")]), ["u/c"]);
+        assert_eq!(
+            targets(&[&format!("func f() {{ {list} }}")]),
+            ["/b/c", "/a/c"]
+        );
         assert_eq!(
             after("url := id; if id == \"\" { url = idle.URL }"),
             "idle.URL"
@@ -228,6 +231,6 @@ mod tests {
         let function = format!("func f() {{ b := \"/a\"; url := b; for range id {{ {run} }} }}");
         assert_eq!(targets(&[&function]), ["/a/b/c"]);
         let map = "for _, u := range map[string]string{\"a\": \"/a\"} { u += \"/c\"; http.Get(u) }";
-        assert_eq!(targets(&[&format!("func f() {{ {map} }}")]), ["u/c"]);
+        assert_eq!(targets(&[&format!("func f() {{ {map} }}")]), ["/a/c"]);
     }
 }

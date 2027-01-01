@@ -78,8 +78,7 @@ pub(super) fn evaluate_expression_node(
         "call_expression" => evaluate_special_call(node, code, scope).unwrap_or_else(source_text),
         "index_expression" => scope
             .get(node_text(node, code))
-            .map(|value| resolve_bound_value(node_text(node, code), value, scope))
-            .unwrap_or_else(source_text),
+            .map_or_else(source_text, |value| evaluate_expression_text(value, scope)),
         "selector_expression" => {
             selector_value(node_text(node, code), scope).unwrap_or_else(source_text)
         }

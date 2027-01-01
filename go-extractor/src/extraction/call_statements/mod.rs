@@ -3,9 +3,8 @@
 
 mod appended_values;
 mod branches;
-mod changed_tables;
-mod loops;
 mod paths;
+mod tables;
 
 use std::collections::{HashMap, HashSet};
 
@@ -118,10 +117,6 @@ impl<'a> Calls<'a> {
         }
         match node.kind() {
             "parameter_declaration" if takes_its_name(node, self.code) => {}
-            "parameter_declaration" => match passed_texts(node, self.code) {
-                passed if passed.is_empty() => self.declare(node),
-                passed => self.assign(node, passed),
-            },
             "short_var_declaration" | "assignment_statement" | "var_spec" | "const_spec" => {
                 let pairs = assigned_pairs(node, self.code);
                 pending.push(Step::Assign(node, pairs.clone()));
@@ -196,6 +191,10 @@ impl<'a> Calls<'a> {
 
     /// Binds the names that `node` declares without a value to themselves, which hides others.
     fn declare(&mut self, node: Node) {
+        let passed = passed_texts(node, self.code);
+        if !passed.is_empty() {
+            return self.assign(node, passed);
+        }
         let datatype = node.child_by_field_name("type");
         let is_text = node.kind() == "var_spec"
             && datatype.is_some_and(|datatype| node_text(datatype, self.code) == "string");
@@ -231,12 +230,11 @@ impl<'a> Calls<'a> {
             return;
         };
         let arguments = node.child_by_field_name("arguments");
-        let name = node_text(function, self.code);
         self.add(|calls, scope| ParsedCallStatement {
             raw_arguments: raw_arguments(arguments, calls.code),
             literal_arguments: literal_arguments(arguments, calls.code, scope),
             metadata: call_metadata(
-                name,
+                node_text(function, calls.code),
                 parse_arguments(arguments, calls.code, scope),
                 calls.callable,
             ),
@@ -244,7 +242,7 @@ impl<'a> Calls<'a> {
             function_span: calls.function_span.clone(),
             assigned_to: router_holder(node, calls.code),
         });
-        self.forget_passed(name, arguments);
+        self.forget_passed(function, arguments);
     }
 
     /// `channel <- message`, as a call of the function that returns the channel.
