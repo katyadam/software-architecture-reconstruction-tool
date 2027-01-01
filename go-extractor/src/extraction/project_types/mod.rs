@@ -4,4 +4,5 @@ pub(super) mod bindings;
 mod callees;
 mod given_fields;
 pub(super) mod project;
+mod struct_fields;
 pub(super) mod types;
