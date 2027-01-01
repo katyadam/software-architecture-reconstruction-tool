@@ -162,6 +162,7 @@ fn unknown(
                 field: *field,
                 definition,
                 guess: false,
+                known_part: None,
             }),
         );
     }

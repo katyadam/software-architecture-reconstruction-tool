@@ -47,6 +47,7 @@ fn unknown(mut edge: MessageEdge, field: DestinationField) -> MessageEdge {
             field,
             definition: None,
             guess: false,
+            known_part: None,
         }),
     );
     edge
@@ -115,6 +116,55 @@ fn exchange_type_decides_what_the_key_means() {
             "{kind:?} {sent:?} {bound:?}"
         );
     }
+}
+
+#[test]
+fn known_part_of_a_key_decides() {
+    let links = |kind, known_part: &str, bound: &str| {
+        let mut sent = unknown(send(SHOP, "key"), DestinationField::RoutingKey);
+        sent.unresolved[0].known_part = Some(known_part.into());
+        let bound = bind("beta", "q", bound, SHOP);
+        !targets(vec![sent, bound, consume("beta", "q"), declare(kind)]).is_empty()
+    };
+    for (known_part, matching, others) in [
+        (
+            "stock.{?}",
+            "stock.* stock.# stock.*.* *.* # stock.*.#",
+            "order.* stock stock.low *.low stock.low.* stock.*.low",
+        ),
+        (
+            "{?}.low",
+            "*.low #.low *.*.low *.*",
+            "*.high a.low low * #.a.#",
+        ),
+        (
+            "a.{?}.c",
+            "a.*.c a.#.c a.*.*.c a.#",
+            "a.* b.*.c a.*.d a.b.c",
+        ),
+        ("a.{?}.b.{?}", "a.*.b.* a.# #.b.#", "a.*.c.* a.b.*"),
+        ("stock-{?}", "* *.* #", "stock-a stock.* stock-a.#"),
+        ("stock{?}", "*", "stock.* stock.#"),
+    ] {
+        for (bounds, want) in [(matching, true), (others, false)] {
+            for bound in bounds.split(' ') {
+                let got = links(ExchangeType::Topic, known_part, bound);
+                assert_eq!(got, want, "{known_part} {bound}");
+            }
+        }
+    }
+    assert!(links(ExchangeType::Fanout, "stock.{?}", "a"));
+    assert!(!links(ExchangeType::Direct, "stock.{?}", "stock.{?}"));
+    assert!(!links(ExchangeType::Direct, "stock.{?}", "stock.*"));
+    assert!(!links(ExchangeType::Headers, "stock.{?}", "#"));
+}
+
+#[test]
+fn many_wildcards_end() {
+    let pattern = ["#", "a", "*"].repeat(60);
+    let key = ["a", "{?}"].repeat(200);
+    assert!(words_match(&pattern, &key));
+    assert!(!words_match(&[pattern, vec!["b"]].concat(), &key));
 }
 
 #[test]

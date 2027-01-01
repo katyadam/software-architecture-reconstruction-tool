@@ -28,6 +28,7 @@ use crate::pipeline::pass3::{
         local_values::{
             Bound, has_locals, is_call, reads_locals, reads_objects, with_local_values,
         },
+        open_keys::{has_open_part, is_made_key},
     },
     values::{evaluations::Evaluations, object_origins::origins_of},
 };
@@ -68,8 +69,9 @@ impl<'e, 'a> MessageFiles<'e, 'a> {
             let objects = objects.get(&edge.function_hash);
             objects.is_some_and(|objects| reads_objects(edge, objects))
         };
-        let evaluates =
-            reads_locals(file) || edges.any(|e| reads(e) || self.reads_expressions(e, file));
+        let makes_key = |edge: &MessageEdge| fields_of(edge).any(|raw| is_made_key(raw, edge));
+        let evaluates = reads_locals(file)
+            || edges.any(|e| reads(e) || makes_key(e) || self.reads_expressions(e, file));
         MessageFile {
             objects,
             ..self.open_with(file, evaluates)
@@ -214,7 +216,12 @@ impl MessageFile<'_, '_> {
         }
         // The name of a parameter is no destination if a caller tells its value.
         if !called.is_empty() {
-            edges.retain(|sent| !is_open(&sent.0, self.file) && !called.contains(sent));
+            edges.retain(|sent| {
+                // Nor is what it is a part of, on the same exchange.
+                let tells = |called: &Sent| called.0.exchange == sent.0.exchange;
+                let is_told = has_open_part(&sent.0) && called.iter().any(tells);
+                !is_told && !is_open(&sent.0, self.file) && !called.contains(sent)
+            });
         }
         edges.extend(called);
         edges
@@ -250,10 +257,15 @@ impl MessageFile<'_, '_> {
         };
         let (files, own) = (self.files, self.file);
         let function = (edge.function_name.as_str(), edge.function_hash.as_str());
-        let sources = fields_of(edge).filter(|raw| is_call(raw) || is_composed(raw, edge, own));
-        let expressions = sources
-            .filter_map(|raw| Some((raw.to_string(), files.bind(raw, function, own, evaluation)?)))
-            .collect();
+        let sources = fields_of(edge).filter_map(|raw| {
+            let bound = match is_composed(raw, edge, own) {
+                false if is_made_key(raw, edge) => files.made_key(raw, edge, own, evaluation),
+                false if !is_call(raw) => None,
+                _ => files.bind(raw, function, own, evaluation),
+            };
+            Some((raw.to_string(), bound?))
+        });
+        let expressions = sources.collect();
         let constants = files.constants(edge, (own, &self.env), evaluation);
         Bound {
             expressions,

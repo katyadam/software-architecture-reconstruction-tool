@@ -86,7 +86,13 @@ pub struct UnresolvedField {
     /// The field holds the value of a constant whose name is only similar.
     #[serde(default)]
     pub guess: bool,
+    /// What is known of a routing key, with `OPEN_PART` for the rest: `"stock." + s` is `stock.{?}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_part: Option<String>,
 }
+
+/// Stands in a `known_part` for one or more words, or a part of one.
+pub const OPEN_PART: &str = "{?}";
 
 impl MessageDestinationKind {
     /// The fields that address a destination of this kind.
@@ -188,6 +194,7 @@ mod tests {
             field,
             definition: definition.map(str::to_string),
             guess,
+            known_part: None,
         };
         edge.mark(field, Some(mark(None, false)));
         let json = serde_json::to_value(&edge).unwrap();

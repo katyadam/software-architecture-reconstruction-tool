@@ -22,6 +22,7 @@ use crate::{
             expressions::{is_bound_once, is_composed},
             files::{MessageFile, Sent},
             local_values::is_call,
+            open_keys::is_made_key,
         },
         values::definitions::declares,
     },
@@ -134,6 +135,7 @@ impl MessageFile<'_, '_> {
             unquote(source).is_some()
                 || source.chars().all(in_name)
                 || is_call(source)
+                || is_made_key(source, &passed)
                 || is_composed(source, &passed, self.file)
                 || env_lookup_in(source, self.file).is_some()
                 || is_constant(source)

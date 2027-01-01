@@ -112,6 +112,7 @@ fn message_addresses() {
             field: DestinationField::Topic,
             definition: definition.map(str::to_string),
             guess: false,
+            known_part: None,
         });
         addr(edge)
     };

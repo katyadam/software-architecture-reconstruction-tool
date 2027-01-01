@@ -16,8 +16,14 @@ use statix::{
 };
 
 use crate::pipeline::pass3::{
-    callables::FileEvaluation, captured::is_captured, environment::file_env::Env,
-    messages::expressions::is_composed, values::definitions::is_local,
+    callables::FileEvaluation,
+    captured::is_captured,
+    environment::file_env::Env,
+    messages::{
+        expressions::is_composed,
+        open_keys::{can_be_open, texts_known_in_part},
+    },
+    values::definitions::is_local,
 };
 
 /// What the fields of an edge need besides the variables of its function.
@@ -30,8 +36,11 @@ pub(super) struct Bound {
 }
 
 impl Bound {
-    fn has(&self, constant: &str) -> bool {
-        self.constants.iter().any(|(name, _)| name == constant)
+    /// Is `source` such a constant, or an expression that is no call?
+    fn has(&self, source: &str) -> bool {
+        let others = self.expressions.iter().filter(|(text, _)| !is_call(text));
+        let mut known = self.constants.iter().chain(others);
+        known.any(|(text, _)| text == source)
     }
 
     /// `names`, those at the call, with the values of all this. A constant that the
@@ -171,17 +180,27 @@ pub(super) fn with_local_values(
     }
     let names = at_call.unwrap_or_else(|| known_names(edge, (variant, object), file, evaluation));
     let names = bound.with_values(names, evaluation);
-    let values_of = |name: &str, fields: &[DestinationField]| {
-        let value = names.get(name);
-        let mut values = value.map_or(vec![], |(_, value)| known_values(value, fields));
-        values.retain(|v| is_value(name, v));
-        values
+    let all = |in_part: bool| -> Vec<_> {
+        let known = variables.iter().filter_map(|(name, fields)| {
+            let (_, value) = names.get(*name)?;
+            let mut values = match in_part && can_be_open(edge, fields) {
+                true => texts_known_in_part(value),
+                false => known_values(value, fields),
+            };
+            values.retain(|v| is_value(name, v));
+            (!values.is_empty()).then(|| (values, fields.clone()))
+        });
+        known.collect()
     };
-    let known = variables
-        .into_iter()
-        .map(|(name, fields)| (values_of(name, &fields), fields))
-        .filter(|(values, _)| !values.is_empty());
-    combined(unchanged, known.collect())
+    // Then a key that is known in part must not hide the values of the exchange.
+    let known = Some(all(true)).filter(|known| !has_several(known));
+    combined(unchanged, known.unwrap_or_else(|| all(false)))
+}
+
+/// Can more than one of `variables` have several values?
+fn has_several(variables: &[(Vec<String>, Vec<DestinationField>)]) -> bool {
+    let several = variables.iter().filter(|(values, _)| values.len() > 1);
+    several.count() > 1
 }
 
 /// `edges` once for each of the values of `variables`, which stand in those fields.
@@ -190,8 +209,7 @@ fn combined(
     mut variables: Vec<(Vec<String>, Vec<DestinationField>)>,
 ) -> Vec<MessageEdge> {
     // Which values of two variables belong together is not known.
-    let several = variables.iter().filter(|(values, _)| values.len() > 1);
-    if several.count() > 1 {
+    if has_several(&variables) {
         variables.retain(|(values, _)| values.len() == 1);
     }
     for (values, fields) in variables {

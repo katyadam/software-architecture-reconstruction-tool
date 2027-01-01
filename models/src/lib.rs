@@ -35,7 +35,7 @@ pub use calls::{Argument, CallStatement, ParsedCallStatement};
 pub use common::HttpMethod;
 pub use communication::{
     CommunicationProtocol, DestinationField, ExchangeType, MessageDestinationKind, MessageEdge,
-    MessageRole, UnresolvedField,
+    MessageRole, OPEN_PART, UnresolvedField,
 };
 pub use config_route::{ConfigRoute, RouteTarget, TargetHint};
 pub use configuration::ConfigurationData;

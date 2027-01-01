@@ -30,6 +30,7 @@ pub(super) fn bind(files: &mut [TypedFileRecord], read: impl Fn(&Path) -> Option
                     field,
                     definition: Some(definition),
                     guess: false,
+                    known_part: None,
                 };
                 edge.mark(field, Some(mark));
             }

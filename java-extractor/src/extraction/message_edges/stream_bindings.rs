@@ -92,6 +92,7 @@ pub fn bridge(edge: &mut MessageEdge) {
             field: topic,
             definition: None,
             guess: false,
+            known_part: None,
         };
         edge.mark(topic, Some(mark));
     } else if is_open || !binding.contains(':') {

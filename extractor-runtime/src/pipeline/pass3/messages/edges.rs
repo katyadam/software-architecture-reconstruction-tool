@@ -75,10 +75,10 @@ pub(crate) fn evaluate_message_edges(
     let with_edges = with_edges.filter(|f| !f.raw_message_edges.is_empty());
     join_sites(with_edges.flat_map(|file| {
         let mut opened = files.open(file);
-        let edges = file.raw_message_edges.iter().map(|edge| {
-            let found = opened.with_values(edge).into_iter();
+        let edges = file.raw_message_edges.iter().map(|raw| {
+            let found = opened.with_values(raw).into_iter();
             let found = found.map(|(edge, origins)| {
-                let edge = evaluate_single_edge(&edge, file, &opened.env, &resolver);
+                let edge = evaluate_single_edge((&edge, raw), file, &opened.env, &files);
                 (edge, origins)
             });
             Element::alone(&file.file_path, found.collect())
@@ -116,6 +116,7 @@ pub(super) fn resolve_fields(
                 .and_then(|u| u.definition.clone())
                 .or_else(|| definition(&name, edge, file, resolver.project_ir)),
             guess: resolved.guess,
+            known_part: None,
         });
         *out.field_mut(field) = Some(resolved.text);
         out.mark(field, mark);
@@ -128,13 +129,15 @@ pub(super) fn resolve_fields(
 }
 
 /// Resolves an edge's fields and derives its final destination from its role and transport data.
+/// `raw`: the edge before its names got values.
 fn evaluate_single_edge(
-    edge: &MessageEdge,
+    (edge, raw): (&MessageEdge, &MessageEdge),
     file: &TypedFileRecord,
     env: &Env,
-    resolver: &Resolver<'_>,
+    files: &MessageFiles<'_, '_>,
 ) -> MessageEdge {
-    let resolved = resolve_fields(edge, file, env, resolver);
+    let mut resolved = resolve_fields(edge, file, env, files.resolver);
+    files.mark_known_part(&mut resolved, raw, (file, env));
     let destination = final_destination(edge, &resolved);
     let destination_kind = match edge.role {
         MessageRole::Producer
