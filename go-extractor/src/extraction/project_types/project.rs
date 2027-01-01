@@ -9,13 +9,14 @@ use models::{Callable, Namespace, Scope};
 use tree_sitter::{Node, Tree};
 
 use super::bindings::{Binding, binding, enclosing_declaration, names, spec};
-use super::given_fields::{Read, Texts};
+use super::given_fields::{Read, Texts, given_parameters::Marked};
 use super::types::Struct;
 use crate::extraction::{
     imports::package_name,
     module_imports::Packages,
     parse_go_tree,
     shared::{node_text, operands, package_path, walk_named},
+    uncalled_functions::Dead,
 };
 
 pub(in crate::extraction) struct Source<'a> {
@@ -86,6 +87,23 @@ pub(in crate::extraction) struct Project<'a> {
     pub(super) given: RefCell<HashMap<Read<'a>, BTreeSet<Texts>>>,
     /// Function, by node -> its calls.
     calls: RefCell<HashMap<usize, Vec<Place<'a>>>>,
+    pub(in crate::extraction) dead: Dead,
+    /// Function, by node -> its calls with marked parameters.
+    pub(super) marked: RefCell<HashMap<usize, Marked<'a>>>,
+    /// File -> where each name stands in it.
+    named: RefCell<HashMap<usize, HashMap<&'a str, Vec<Place<'a>>>>>,
+}
+
+/// `c.load` for the name `load` in it, else the name itself.
+fn with_operand(name: Node) -> Node {
+    let is_field = |parent: &Node| parent.child_by_field_name("field") == Some(name);
+    name.parent().filter(is_field).unwrap_or(name)
+}
+
+fn call_of(name: Place) -> Option<Place> {
+    let callee = with_operand(name.node);
+    let call = callee.parent().filter(|n| n.kind() == "call_expression")?;
+    (call.child_by_field_name("function") == Some(callee)).then(|| name.at(call))
 }
 
 impl<'a> Project<'a> {
@@ -109,6 +127,9 @@ impl<'a> Project<'a> {
             field_texts: RefCell::default(),
             given: RefCell::default(),
             calls: RefCell::default(),
+            dead: Dead::new(),
+            marked: RefCell::default(),
+            named: RefCell::default(),
         }
     }
 
@@ -197,41 +218,68 @@ impl<'a> Project<'a> {
     }
 
     fn find_calls(&'a self, function: Place<'a>, name: &str) -> Vec<Place<'a>> {
-        let mut calls = Vec::new();
-        for at in self.files_seeing(&function.file.dir()) {
-            let Some(file) = self.source(at).filter(|file| file.code.contains(name)) else {
-                continue;
-            };
-            walk_named(file.tree.root_node(), &mut |node| {
-                let call = Place { node, file };
-                let callee = call
-                    .field("function")
-                    .filter(|_| node.kind() == "call_expression");
-                if callee.is_some_and(|c| c.field("field").unwrap_or(c).text() == name)
-                    && self.is_call_of(call, function)
-                {
-                    calls.push(call);
-                }
-            });
-        }
-        calls
+        let dir = function.file.dir();
+        let files = self.files_seeing(&dir);
+        let uses = files.filter_map(|at| self.uses(at, name)).flatten();
+        let calls = uses.filter_map(call_of);
+        calls.filter(|c| self.is_call_of(*c, function)).collect()
     }
 
-    /// Whether the function around `place` can run in a way that `calls_around` does not find. Text
-    /// is enough: a use too many only leaves a value unknown.
+    /// Where `name` stands in the code of a file, other than in texts and comments.
+    fn uses(&'a self, at: usize, name: &str) -> Option<Vec<Place<'a>>> {
+        let file = self.source(at).filter(|file| file.code.contains(name))?;
+        let mut named = self.named.borrow_mut();
+        let named = named.entry(at).or_insert_with(|| {
+            let mut found = HashMap::new();
+            walk_named(file.tree.root_node(), &mut |node| {
+                if matches!(node.kind(), "identifier" | "field_identifier") {
+                    let places: &mut Vec<_> = found.entry(node_text(node, &file.code)).or_default();
+                    places.push(Place { node, file });
+                }
+            });
+            found
+        });
+        named.get(name).cloned()
+    }
+
+    /// Whether the function around `place` can run in a way that `calls_around` does not find. A
+    /// use too many only leaves a value unknown.
     pub(super) fn has_other_uses(&'a self, place: Place<'a>) -> Option<bool> {
         let function = place.at(enclosing_declaration(place.node)?);
-        let (name, dir) = (function.field("name")?.text(), place.file.dir());
-        let files = self.files_seeing(&dir).filter_map(|at| self.source(at));
-        let lines = files.flat_map(|file| file.code.lines());
-        let lines = lines.filter(|line| !line.trim_start().starts_with("//"));
-        let is_end = |c: char| !c.is_alphanumeric() && c != '_';
-        let words = lines.flat_map(|line| line.split_inclusive(is_end));
-        let words = words.filter(|word| word.trim_end_matches(is_end) == name);
-        let (calls, values): (Vec<_>, Vec<_>) = words.partition(|word| word.ends_with('('));
-        // One is the declaration.
-        let has_more = calls.len() > self.calls_around(place).len() + 1;
-        Some(!values.is_empty() || function.field("receiver").is_some() && has_more)
+        let (own, dir) = (function.field("name")?, place.file.dir());
+        let name = own.text();
+        let files = self.files_seeing(&dir);
+        let uses = files.filter_map(|at| self.uses(at, name)).flatten();
+        let is_known = |u: &_| call_of(*u).is_some_and(|c| self.is_call_of(c, function));
+        let mut others = uses.filter(|u| u.node != own.node && !is_known(u));
+        let is_method = function.field("receiver").is_some();
+        // Code that does not import the package can call a method by an interface.
+        let types = self.records.iter().map(|file| &file.declared_types);
+        let mut members = types.flat_map(|types| types.members.values().flatten());
+        let has_member = members.any(|member| member.split('(').next() == Some(name));
+        let has_value = others.any(|u| self.is_value(u, is_method, &dir));
+        if has_value || !is_method || has_member || !name.starts_with(char::is_uppercase) {
+            return Some(has_value || is_method && has_member);
+        }
+        // A field of another type gives the method without an import, too.
+        let is_run = |at: &usize| !self.records[*at].file_path.ends_with("_test.go");
+        let files = (0..self.records.len()).filter(is_run);
+        let calls = files.filter_map(|at| self.uses(at, name)).flatten();
+        Some(calls.filter(is_known).count() > self.calls_around(place).len())
+    }
+
+    /// Can `name` stand for the method, or the function of the package in `dir`?
+    fn is_value(&self, name: Place<'a>, is_method: bool, dir: &str) -> bool {
+        let operand = name.at(with_operand(name.node)).field("operand");
+        let (first, file) = (operand.unwrap_or(name), name.file);
+        // A package can have another name than its directory.
+        let is_own = match file.module_of(first.text()).filter(|_| operand.is_some()) {
+            Some(_) => self.imported_dir(first.text(), file.record).as_deref() == Some(dir),
+            None => operand.is_some() || file.dir() == dir,
+        };
+        let is_outer = matches!(binding(first.node, &file.code), Binding::Outer);
+        let is_function = is_own && is_outer && first.node.kind() == "identifier";
+        is_method && operand.is_some() || !is_method && is_function
     }
 
     fn is_call_of(&'a self, call: Place<'a>, function: Place<'a>) -> bool {

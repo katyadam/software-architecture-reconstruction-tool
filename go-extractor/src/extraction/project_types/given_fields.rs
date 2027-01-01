@@ -1,6 +1,8 @@
 //! The base url of a request in a field: `c.base` of `http.Get(c.base + "/items")`. The request
 //! counts once for each text that literals, assignments and constructors give the field.
 
+pub(super) mod given_parameters;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use models::{Import, ParsedCallStatement, interaction_kind::is_reflexive, placeholders::OPEN};
@@ -51,6 +53,7 @@ impl<'a> Project<'a> {
             Some((enclosing_declaration(node)?, file))
         };
         let (mut calls, mut fields) = (Vec::new(), HashMap::new());
+        let mut stays = HashMap::new();
         for call in &record.call_statements {
             let Some((function, source)) = place_of(call) else {
                 calls.push(call.clone());
@@ -58,7 +61,16 @@ impl<'a> Project<'a> {
             };
             let fields = fields.entry(function.id());
             let fields = fields.or_insert_with(|| selectors(function, source));
-            calls.extend(self.for_each_way(fields, call));
+            let is_open = *stays.entry(at(call)).or_insert_with(|| {
+                let (node, file) = (function, source);
+                let given = self.with_given_parameters(Place { node, file }, fields, call);
+                let (given, is_open) = given.unwrap_or((Vec::new(), true));
+                calls.extend(given);
+                is_open
+            });
+            if is_open {
+                calls.extend(self.for_each_way(fields, call));
+            }
         }
         (!fields.is_empty()).then_some(calls)
     }

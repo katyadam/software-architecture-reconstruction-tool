@@ -16,6 +16,7 @@ use super::project_types::{
     types::Struct,
 };
 use super::shared::{node_text, walk_named};
+use super::uncalled_functions::dead;
 
 /// The HTTP method of a function that sends a request to its first argument.
 pub(super) fn verb(name: &str) -> Option<HttpMethod> {
@@ -63,7 +64,8 @@ pub(super) fn resolve(files: &mut [TypedFileRecord], sources: &[Source]) {
         let text = texts.get(path).map(|text| text.to_string());
         text.or_else(|| std::fs::read_to_string(path).ok())
     };
-    let project = Project::new(&records, &paths, &read);
+    let mut project = Project::new(&records, &paths, &read);
+    project.dead = dead(files);
     let find = |at| {
         let calls = project.client_calls(at).unwrap_or_default();
         (project.with_given_fields(at, &calls), calls)

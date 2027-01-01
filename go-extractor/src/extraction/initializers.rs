@@ -51,7 +51,8 @@ pub(super) fn collect(
         assignments.extend(hidden.map(|name| unknown_value(&scope, &name)));
         collect_local_assignments(spec, code, &callable.metadata.signature, assignments);
         let before = call_statements.len();
-        collect_call_statements(spec, code, &callable.metadata, assignments, call_statements);
+        let of = (spec, false);
+        collect_call_statements(of, code, &callable.metadata, assignments, call_statements);
         if call_statements.len() > before {
             callables.push(callable);
         }

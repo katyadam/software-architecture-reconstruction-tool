@@ -13,7 +13,7 @@ use super::shared::{node_text, walk_named};
 /// Function -> the unexported names in it.
 type Uses = HashMap<String, HashSet<String>>;
 /// Package directory -> the names of its dead functions.
-type Dead = HashMap<PathBuf, HashSet<String>>;
+pub(super) type Dead = HashMap<PathBuf, HashSet<String>>;
 /// Key for the code that can run: what is no function, or one that others can call.
 const RUN: &str = "";
 /// Key for the names in directives. They can stand for a function of another package.
