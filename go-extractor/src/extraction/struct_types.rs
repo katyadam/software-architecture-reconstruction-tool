@@ -135,8 +135,10 @@ fn members(body: Node, code: &str) -> Vec<String> {
     let is_field =
         |m: &Node| m.kind() == "field_declaration" && m.child_by_field_name("name").is_some();
     let members = members.filter(|member| !is_field(member));
-    let members = members.map(|m| m.child_by_field_name("type").unwrap_or(m));
-    members.map(|m| node_text(m, code).to_string()).collect()
+    // `*redis.Client`: the star stands before the type.
+    let ends = members.map(|m| (m, m.child_by_field_name("type").unwrap_or(m).end_byte()));
+    ends.map(|(m, end)| code[m.start_byte()..end].to_string())
+        .collect()
 }
 
 fn fields(body: Node, code: &str) -> BTreeMap<String, String> {

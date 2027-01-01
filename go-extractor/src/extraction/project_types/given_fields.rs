@@ -115,7 +115,7 @@ impl<'a> Project<'a> {
     fn made(&'a self, (datatype, fields): &Read<'a>) -> BTreeSet<Texts> {
         let mut makers = Vec::<(Place, Option<&str>, BTreeMap<&str, Place>)>::new();
         for (name, field) in fields {
-            let mut holders = self.with_embedded(datatype.clone()).into_iter();
+            let mut holders = self.with_embedded(datatype.clone(), field).into_iter();
             let holder = holders.find(|holder| self.field(holder, field).is_some());
             let values = holder.and_then(|holder| self.field_values(&holder, field));
             for value in values.unwrap_or_default() {

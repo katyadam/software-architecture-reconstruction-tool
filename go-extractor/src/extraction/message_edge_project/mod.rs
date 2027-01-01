@@ -8,6 +8,7 @@ use models::{
     CallStatement, MessageEdge, MessageRole, ParsedCallable,
     assignments::{Assignment, AssignmentKey},
     ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord},
+    source_code::SourceSpan,
 };
 
 mod ambiguous_names;
@@ -25,11 +26,18 @@ mod struct_fields;
 mod topic_parameters;
 mod values;
 mod wrapped_literals;
+mod wrappers;
 
 use ambiguous_names::is_ambiguous;
 use grpc_stubs::{GeneratedCalls, RESOLVED};
+use wrappers::{called, wrappers};
 
-use super::{shared::package_path, source_form::source_call, without_arguments};
+use super::{
+    project_types::{project::Project, types::Struct},
+    shared::package_path,
+    source_form::source_call,
+    without_arguments,
+};
 use imported_packages::ImportedPackages;
 
 /// Replaces Go message edges with concrete variants derived from project call
@@ -150,12 +158,23 @@ fn snapshots(
 ) -> Vec<FileSnapshot> {
     let go = || files.iter().filter(|file| file.language == Language::Go);
     let project = ProjectFiles::new(go().map(|file| file.file_path.as_str()));
-    let packages = ImportedPackages::new(&go().collect::<Vec<_>>(), &project, read);
+    let records: Vec<_> = go().collect();
+    let packages = ImportedPackages::new(&records, &project, &read);
+    let types = Project::new(&records, &project, &read);
+    let wrappers = wrappers(&records);
     let all = files.iter().enumerate();
-    all.filter(|(_, file)| file.language == Language::Go)
-        .map(|(at, file)| FileSnapshot {
-            imported: packages.of(file),
-            ..FileSnapshot::new(file, remote.get(&at))
+    let go = all.filter(|(_, file)| file.language == Language::Go);
+    go.enumerate()
+        .map(|(own, (at, file))| {
+            let mut snapshot = FileSnapshot::new(file, remote.get(&at));
+            snapshot.imported = packages.of(file);
+            let calls = snapshot.calls.iter();
+            let calls = calls.filter(|call| wrappers.contains(called(&call.function_name)));
+            // A call has an entry for each of its values.
+            let spans: HashSet<_> = calls.map(|call| call.source_span.clone()).collect();
+            let declaring = |span: SourceSpan| Some((span.clone(), types.owner(own, &span)?));
+            snapshot.declaring = spans.into_iter().filter_map(declaring).collect();
+            snapshot
         })
         .collect()
 }
@@ -168,6 +187,8 @@ pub(super) struct FileSnapshot {
     /// Arguments are in source form.
     pub(super) calls: Vec<CallStatement>,
     pub(super) assignments: HashMap<AssignmentKey, Assignment>,
+    /// By place of a call, what declares the function it runs, if that is sure.
+    declaring: HashMap<SourceSpan, Struct>,
     /// Names of the functions that only dead code of the file calls.
     dropped: HashSet<String>,
     open_calls: OnceCell<open_keys::OpenCalls>,
@@ -194,6 +215,7 @@ impl FileSnapshot {
                 .map(|(_, call)| source_call(call))
                 .collect(),
             assignments: file.assignments.clone(),
+            declaring: HashMap::new(),
             dropped: file.declared_types.dropped_calls.clone(),
             open_calls: OnceCell::new(),
         }
@@ -220,16 +242,20 @@ pub(super) fn matching_calls<'a>(
     target_file: &FileSnapshot,
     files: &'a [FileSnapshot],
 ) -> Vec<Invocation<'a>> {
-    let calls = files
-        .iter()
-        .filter(|file| package_matches(file, target_file))
-        .flat_map(|file| file.calls.iter().map(move |call| Invocation { call, file }))
-        .filter(|invocation| {
-            invocation.call.function_name.rsplit('.').next()
-                == Some(callable.metadata.name.as_str())
-                && invocation.call.arguments.len() == callable.metadata.parameters.len()
-        })
-        .collect::<Vec<_>>();
+    let own = Struct::of(callable);
+    let is_named = |Invocation { call, .. }: &Invocation| {
+        called(&call.function_name) == callable.metadata.name
+            && call.arguments.len() == callable.metadata.parameters.len()
+    };
+    let can_run = |Invocation { call, file }: &Invocation| {
+        let declaring = file.declaring.get(&call.source_span);
+        declaring.is_none_or(|declaring| *declaring == own)
+    };
+    let calls_in =
+        |file: &'a FileSnapshot| file.calls.iter().map(move |call| Invocation { call, file });
+    let is_near = |file: &&FileSnapshot| package_matches(file, target_file);
+    let calls = files.iter().filter(is_near).flat_map(calls_in);
+    let calls: Vec<_> = calls.filter(is_named).collect();
     // The real callers are known: another call of the name is none.
     let is_dropped = |file: &FileSnapshot| {
         file.dropped.contains(&callable.metadata.name) && package_matches(file, target_file)
@@ -239,7 +265,7 @@ pub(super) fn matching_calls<'a>(
         || edge.destination.starts_with(RESOLVED)
         || !is_method(callable)
     {
-        return calls;
+        return calls.into_iter().filter(can_run).collect();
     }
     let matching_definitions = files
         .iter()
@@ -249,16 +275,8 @@ pub(super) fn matching_calls<'a>(
     if matching_definitions != 1 {
         return Vec::new();
     }
-
-    files
-        .iter()
-        .flat_map(|file| file.calls.iter().map(move |call| Invocation { call, file }))
-        .filter(|invocation| {
-            invocation.call.function_name.rsplit('.').next()
-                == Some(callable.metadata.name.as_str())
-                && invocation.call.arguments.len() == callable.metadata.parameters.len()
-        })
-        .collect()
+    let calls = files.iter().flat_map(calls_in).filter(is_named);
+    calls.filter(can_run).collect()
 }
 
 /// Checks whether a caller belongs to or imports the callable's package.
