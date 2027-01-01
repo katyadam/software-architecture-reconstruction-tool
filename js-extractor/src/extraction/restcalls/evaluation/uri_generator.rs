@@ -16,17 +16,15 @@ type ResolvedPart = Vec<String>;
 /// produce 6 URIs.
 pub fn generate_target_uris(template: &str, analysis_result: &AnalysisResult) -> Vec<String> {
     let parts = get_resolved_parts(template, analysis_result);
-    parts
-        .into_iter()
-        .fold(vec!["".to_string()], |acc, parts| {
-            let mut next = Vec::new();
-            for base in &acc {
-                for part in &parts {
-                    next.push(format!("{}{}", base, part));
-                }
+    parts.into_iter().fold(vec!["".to_string()], |acc, parts| {
+        let mut next = Vec::new();
+        for base in &acc {
+            for part in &parts {
+                next.push(format!("{}{}", base, part));
             }
-            next
-        })
+        }
+        next
+    })
 }
 
 fn get_resolved_parts(template: &str, analysis_result: &AnalysisResult) -> Vec<ResolvedPart> {
@@ -48,7 +46,10 @@ fn get_resolved_parts(template: &str, analysis_result: &AnalysisResult) -> Vec<R
 
 /// Splits a template literal (backticks already stripped) on `${expr}` boundaries
 /// and resolves each interpolated expression.
-fn get_template_literal_parts(content: &str, analysis_result: &AnalysisResult) -> Vec<ResolvedPart> {
+fn get_template_literal_parts(
+    content: &str,
+    analysis_result: &AnalysisResult,
+) -> Vec<ResolvedPart> {
     let mut parts = Vec::new();
     let mut literal_buf = String::new();
     let mut chars = content.chars().peekable();
@@ -206,10 +207,7 @@ mod tests {
 
     #[test]
     fn concat_three_parts() {
-        let uris = generate_target_uris(
-            "'/api/users/' + userId + '/orders'",
-            &empty(),
-        );
+        let uris = generate_target_uris("'/api/users/' + userId + '/orders'", &empty());
         assert_eq!(uris, vec!["/api/users/userId/orders"]);
     }
 }

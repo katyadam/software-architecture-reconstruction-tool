@@ -73,7 +73,12 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
 // against the symbolic analysis result; unknown expressions fall back to expr text.
 struct JsNoopMatcher;
 impl CallableMatcher for JsNoopMatcher {
-    fn find_closest_callable(&self, _: &dyn CallableLookup, _: &str, _: &[VarType]) -> Option<String> {
+    fn find_closest_callable(
+        &self,
+        _: &dyn CallableLookup,
+        _: &str,
+        _: &[VarType],
+    ) -> Option<String> {
         None
     }
     fn clone_box(&self) -> Box<dyn CallableMatcher> {
