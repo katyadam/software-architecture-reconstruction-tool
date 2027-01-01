@@ -8,6 +8,7 @@
 
 ## Decisions
 
-- The answer is a third one, "not sure", for everything that Go code can hide: interfaces, fields with a function, items of lists, aliases, generic types.
-- A library type is sure only as a pointer, a literal or the result of a library function. An import that ends like a package of the project can mean that one if no `go.mod` tells it.
+- A call is dropped only if the type is certain. Everything that Go code can hide is "not certain" and counts as before: interfaces, fields with a function, items of lists, aliases, generic types, and what files of a package declare differently, as with build tags.
+- A library type is certain only as a pointer, a literal or the result of a library function. `lo.Must(b)` can give a `b` of the project, so each argument must be a literal or certain itself. An import that ends like a package of the project can mean that one.
 - If all calls near the function are dropped, no callers are searched in the rest of the project: that would be a guess the base did not make.
+- What a name stands for needed a walk through the whole function for each call. A search in its text now skips the walk if nothing sets the name.

@@ -12,4 +12,5 @@
 ## Impact
 
 - `cli` and `agentic`: fewer false message links from Go services. No new ones.
-- Not solved: a library type that is no pointer (`redis.UniversalClient`, `redis.Client`) can be an interface for which a type of the project stands, so it still counts. Kafka topics have their own search for callers (`topic_parameters.rs`), which already asks for the type.
+- Not solved, as before: a library type that is no pointer (`redis.UniversalClient`, `redis.Client`) can be an interface for which a type of the project stands. A library in `vendor`, and one that has the name of a package of the project, count too.
+- Kafka topics have their own search for callers (`topic_parameters.rs`), which already asks for the type.

@@ -1,10 +1,12 @@
 //! What a call runs: the type whose method it is, or the package of a function.
 
-use models::{Namespace, ParsedCallable, source_code::SourceSpan};
+use std::path::Path;
+
+use models::{Namespace, ParsedCallable, ir::project::TypedFileRecord, source_code::SourceSpan};
 
 use super::project::{Place, Project};
 use super::types::Struct;
-use crate::extraction::shared::package_path;
+use crate::extraction::{imports::default_alias, shared::package_path};
 
 impl Struct {
     /// What declares `callable`; a function has the empty name.
@@ -40,34 +42,54 @@ impl<'a> Project<'a> {
             let found = self.named_type(&format!("*{}", callee.text()), file)?;
             return self.is_library(&found).then_some(found);
         }
+        self.has_variants.set(false);
         let types = self.with_embedded(self.any_type_of(operand)?);
         for holder in &types {
+            let declaration = self.declaration(holder);
+            if self.has_variants.get() || self.has_alias(holder, name) {
+                return None;
+            }
             if self.method(holder, name).is_some() {
                 return Some(holder.clone());
             }
+            let fields = |at: usize| &self.records[at].declared_types.constants[&holder.name];
             let mut members = self.members(holder).into_iter();
-            let has_field = |at: usize| {
-                let types = &self.records[at].declared_types.constants;
-                types[&holder.name].contains_key(name)
-            };
             if members.any(|(_, member)| member.split('(').next() == Some(name))
-                || self.declaration(holder).is_some_and(has_field)
+                || declaration.is_some_and(|at| fields(at).contains_key(name))
+                || declaration.is_none() && !self.is_library(holder)
             {
                 return None;
             }
         }
-        let is_known = |t: &Struct| self.declaration(t).is_some() || self.is_library(t);
-        types.iter().all(is_known).then(|| types.last().cloned())?
+        types.last().cloned()
+    }
+
+    /// Does the package of `holder` have a method `name` of no declared type? Its receiver can be
+    /// another name of `holder`: `type Bus = Broker`.
+    fn has_alias(&self, holder: &Struct, name: &str) -> bool {
+        let files = || {
+            self.files_in(&holder.dir)
+                .iter()
+                .map(|at| self.records[*at])
+        };
+        let methods = files().flat_map(|file| &file.callables);
+        let mut methods = methods.filter(|method| method.metadata.name == name);
+        methods.any(|method| match &method.metadata.namespace {
+            Namespace::Class(own) => {
+                !files().any(|file| file.declared_types.members.contains_key(own))
+            }
+            _ => false,
+        })
     }
 
     /// Is `found` a type of a library that no type of the project can stand for? An import that
     /// ends like a package of the project can mean that one.
     fn is_library(&self, found: &Struct) -> bool {
-        let last = |path: &str| path.rsplit('/').next().map(str::to_string);
-        let mut dirs = self
-            .records
-            .iter()
-            .map(|file| package_path(&file.file_path));
-        found.is_concrete && !dirs.any(|dir| last(&dir) == last(&found.dir))
+        let name = default_alias(&found.dir);
+        let is_named = |file: &&TypedFileRecord| {
+            Path::new(&package_path(&file.file_path)).ends_with(name)
+                || file.declared_types.package == name
+        };
+        found.is_concrete && !self.records.iter().any(is_named)
     }
 }

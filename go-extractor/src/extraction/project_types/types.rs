@@ -21,11 +21,10 @@ pub(in crate::extraction) struct Struct {
 
 impl Struct {
     pub(super) fn in_package(dir: String, name: String) -> Self {
-        let is_concrete = false;
         Self {
             dir,
             name,
-            is_concrete,
+            is_concrete: false,
         }
     }
 }
@@ -33,7 +32,16 @@ impl Struct {
 impl<'a> Project<'a> {
     /// Whether `name` stands for an imported package where it is used.
     pub(in crate::extraction) fn is_import(&self, name: Place) -> bool {
+        // `import _ "x/broker"` leaves the name to a variable of the package.
+        let is_variable = |at: &usize| {
+            let variables = self.records[*at]
+                .declared_types
+                .constants
+                .get(PACKAGE_VARIABLES);
+            variables.is_some_and(|names| names.contains_key(name.text()))
+        };
         name.node.kind() == "identifier"
+            && !self.files_in(&name.file.dir()).iter().any(is_variable)
             && name.file.module_of(name.text()).is_some()
             && matches!(binding(name.node, &name.file.code), Binding::Outer)
     }
@@ -61,11 +69,14 @@ impl<'a> Project<'a> {
 
     /// Index of the file that declares a struct.
     pub(super) fn declaration(&self, wanted: &Struct) -> Option<usize> {
-        let mut files = self.files_in(&wanted.dir).iter().copied();
-        files.find(|at| {
+        let files = self.files_in(&wanted.dir).iter().copied();
+        let mut files = files.filter(|at| {
             let types = &self.records[*at].declared_types.constants;
             wanted.name != PACKAGE_VARIABLES && types.contains_key(&wanted.name)
-        })
+        });
+        let found = files.next();
+        self.note_variants(files.next().is_some());
+        found
     }
 
     /// The struct that `value` is, or points to.
@@ -150,8 +161,16 @@ impl<'a> Project<'a> {
     fn result_of_method(&'a self, callee: Place<'a>, budget: usize) -> Option<Struct> {
         let (operand, name) = (callee.field("operand")?, callee.field("field")?.text());
         if self.is_import(operand) {
-            // `resty.New()`: not the type, but it tells the package.
-            return self.named_type(&format!("*{}()", callee.text()), callee.file);
+            // `resty.New()`: not the type, but it tells the package. `lo.Must(b)` can give a `b` of
+            // the project. Few steps, so that arguments of arguments do not multiply.
+            let is_known = |value: Place<'a>| match value.node.kind() {
+                "nil" | "int_literal" | "interpreted_string_literal" => true,
+                _ => (self.type_within(value, budget / 4)).is_some_and(|t| t.is_concrete),
+            };
+            let call = callee.at(callee.node.parent()?);
+            let is_sure = call.arguments().into_iter().all(is_known);
+            let star = if is_sure { "*" } else { "" };
+            return self.named_type(&format!("{star}{}()", callee.text()), callee.file);
         }
         let types = self.with_embedded(self.type_within(operand, budget)?);
         if let Some((at, method)) = types.iter().find_map(|t| self.method(t, name)) {

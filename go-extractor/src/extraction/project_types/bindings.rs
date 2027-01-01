@@ -113,6 +113,9 @@ pub(in crate::extraction) fn names(declaration: Node<'_>) -> Vec<Node<'_>> {
 
 /// `name` as a variable that `scope` itself declares before `user`.
 fn local<'a>(scope: Node<'a>, user: Node, name: &str, code: &str) -> Option<Binding<'a>> {
+    if !can_set(node_text(scope, code), name) {
+        return None;
+    }
     let mut declared = false;
     let mut values = Vec::new();
     let mut datatype = None;
@@ -192,6 +195,19 @@ fn item<'a>(clause: Node<'a>, scope: Node<'a>, name: &str, code: &str) -> Bindin
     table.map_or(UNKNOWN, |table| Binding::Item(table, is_key))
 }
 
+/// Whether `text` can declare or assign `name`. Only saves the walk through it.
+fn can_set(text: &str, name: &str) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let can_be_set = |(at, _): (usize, &str)| {
+        let rest = &text[at + name.len()..];
+        let line = || rest.lines().next().unwrap_or_default();
+        !rest.starts_with(['.', '(', ')'])
+            && !(rest.starts_with(is_word) || text[..at].ends_with(is_word))
+            && (line().contains('=') || line().trim_end() == ",")
+    };
+    text.contains("var") || text.contains("const") || text.match_indices(name).any(can_be_set)
+}
+
 /// The values that the assignments in `scope` give to `target`, `None` for an unknown one.
 pub(in crate::extraction) fn assigned_in<'a>(
     scope: Node<'a>,
@@ -199,6 +215,9 @@ pub(in crate::extraction) fn assigned_in<'a>(
     code: &str,
 ) -> Vec<Option<Node<'a>>> {
     let mut values = Vec::new();
+    if !can_set(node_text(scope, code), target) {
+        return values;
+    }
     walk_named(scope, &mut |node| {
         // With `:=` a loop or a `select` case declares another variable.
         let is_reused = || node.children(&mut node.walk()).any(|c| c.kind() == "=");
