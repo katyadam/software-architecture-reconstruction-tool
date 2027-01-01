@@ -80,13 +80,49 @@ impl KafkaEdgesExtractor {
         let mut edges = Vec::new();
         if is_ts {
             edges.extend(self.extract_decorator_consumers(code, tree, file_name));
-            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::emit_query_ts(), MessageRole::Producer));
-            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_producer_query_ts(), MessageRole::Producer));
-            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_consumer_query_ts(), MessageRole::Consumer));
+            edges.extend(self.extract_kafkajs_edges(
+                code,
+                tree,
+                file_name,
+                Self::emit_query_ts(),
+                MessageRole::Producer,
+            ));
+            edges.extend(self.extract_kafkajs_edges(
+                code,
+                tree,
+                file_name,
+                Self::kafkajs_producer_query_ts(),
+                MessageRole::Producer,
+            ));
+            edges.extend(self.extract_kafkajs_edges(
+                code,
+                tree,
+                file_name,
+                Self::kafkajs_consumer_query_ts(),
+                MessageRole::Consumer,
+            ));
         } else {
-            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::emit_query(), MessageRole::Producer));
-            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_producer_query(), MessageRole::Producer));
-            edges.extend(self.extract_kafkajs_edges(code, tree, file_name, Self::kafkajs_consumer_query(), MessageRole::Consumer));
+            edges.extend(self.extract_kafkajs_edges(
+                code,
+                tree,
+                file_name,
+                Self::emit_query(),
+                MessageRole::Producer,
+            ));
+            edges.extend(self.extract_kafkajs_edges(
+                code,
+                tree,
+                file_name,
+                Self::kafkajs_producer_query(),
+                MessageRole::Producer,
+            ));
+            edges.extend(self.extract_kafkajs_edges(
+                code,
+                tree,
+                file_name,
+                Self::kafkajs_consumer_query(),
+                MessageRole::Consumer,
+            ));
         }
         edges
     }
@@ -129,12 +165,10 @@ impl KafkaEdgesExtractor {
             // In tree-sitter-typescript-next, method decorators are siblings of
             // method_definition within class_body, not children of method_definition.
             let method_def = match dnode.parent() {
-                Some(p) if p.kind() == "class_body" => {
-                    match dnode.next_named_sibling() {
-                        Some(s) if s.kind() == "method_definition" => s,
-                        _ => continue,
-                    }
-                }
+                Some(p) if p.kind() == "class_body" => match dnode.next_named_sibling() {
+                    Some(s) if s.kind() == "method_definition" => s,
+                    _ => continue,
+                },
                 Some(p) if p.kind() == "method_definition" => p,
                 _ => continue,
             };
@@ -186,7 +220,13 @@ impl KafkaEdgesExtractor {
                 .map(|n| statix::strings::hash_text(&code[n.start_byte()..n.end_byte()]))
                 .unwrap_or_default();
 
-            edges.push(kafka_edge(role.clone(), topic, String::new(), hash, file_name));
+            edges.push(kafka_edge(
+                role.clone(),
+                topic,
+                String::new(),
+                hash,
+                file_name,
+            ));
         }
 
         edges
@@ -201,8 +241,11 @@ impl KafkaEdgesExtractor {
     fn decorator_query() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), KAFKA_DECORATOR_QUERY)
-                .expect("Failed to compile Kafka decorator query")
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                KAFKA_DECORATOR_QUERY,
+            )
+            .expect("Failed to compile Kafka decorator query")
         })
     }
 
@@ -217,8 +260,11 @@ impl KafkaEdgesExtractor {
     fn emit_query_ts() -> &'static Query {
         static Q: OnceLock<Query> = OnceLock::new();
         Q.get_or_init(|| {
-            Query::new(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), KAFKA_EMIT_QUERY)
-                .expect("Failed to compile Kafka emit query (TS)")
+            Query::new(
+                &tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                KAFKA_EMIT_QUERY,
+            )
+            .expect("Failed to compile Kafka emit query (TS)")
         })
     }
 
