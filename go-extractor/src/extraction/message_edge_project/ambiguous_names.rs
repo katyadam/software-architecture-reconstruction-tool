@@ -2,12 +2,12 @@
 
 use std::collections::HashSet;
 
-use models::{CommunicationProtocol, MessageEdge, Namespace, ParsedCallable};
+use models::{CommunicationProtocol, MessageEdge, ParsedCallable};
 
-use super::{FileSnapshot, package_matches};
+use super::{FileSnapshot, open_keys::has_parameter, package_matches};
 use crate::extraction::shared::package_path;
 
-/// Can a call of `callable`, a method of `source` with `edges`, mean another method of the name? If
+/// Can a call of `callable` of `source` with `edges` mean another one of the name? If
 /// the callers give the exchange or key of a RabbitMQ message or binding, only the methods that
 /// their packages see, also through others, count: each service can have its own `publish`.
 pub(super) fn is_ambiguous(
@@ -16,9 +16,6 @@ pub(super) fn is_ambiguous(
     source: &FileSnapshot,
     files: &[FileSnapshot],
 ) -> bool {
-    if !matches!(callable.metadata.namespace, Namespace::Class(_)) {
-        return false;
-    }
     let is_other = |file: &FileSnapshot, other: &ParsedCallable| {
         let (own, other) = (&callable.metadata, &other.metadata);
         other.name == own.name && (file.file_path != source.file_path || other.hash != own.hash)
@@ -31,7 +28,9 @@ pub(super) fn is_ambiguous(
     };
     let is_passed = edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::RabbitMq
-            && (is_parameter(&edge.exchange) || is_parameter(&edge.routing_key))
+            && (has_parameter(edge)
+                || is_parameter(&edge.exchange)
+                || is_parameter(&edge.routing_key))
     });
     if !is_passed || others.peek().is_none() {
         return others.peek().is_some();

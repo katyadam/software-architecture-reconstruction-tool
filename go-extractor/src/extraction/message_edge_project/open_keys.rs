@@ -9,14 +9,14 @@ use models::{
 };
 use statix::strings::unquote;
 
-use super::{FileSnapshot, Invocation};
+use super::{FileSnapshot, Invocation, ambiguous_names::is_ambiguous, is_method, snapshot_for};
 use crate::extraction::{
     call_statements::{MARK, collect_call_statements},
     ir::build_callable,
     open_texts::{filled, open, without_marks},
     package_constants::unknown_value,
     parse_go_tree,
-    shared::operands,
+    shared::{operands, package_path},
     source_form::literal_content,
 };
 
@@ -33,8 +33,7 @@ pub(super) fn with_open_keys(edge: &MessageEdge, file: &FileSnapshot) -> Vec<Mes
         && edge.exchange.is_some()
         && edge.unresolved(KEY).is_none()
         && key.is_some_and(|key| unquote(key).is_none());
-    let calls = file.calls.iter();
-    let calls = calls.filter(|call| is_computed && sends(call, edge));
+    let calls = (file.calls.iter()).filter(|call| is_computed && sends(call, edge));
     let keys = calls.flat_map(|call| {
         let at = 1 + call.function_name.ends_with("WithContext") as usize;
         let ways = open_arguments(file, call).into_iter();
@@ -43,21 +42,32 @@ pub(super) fn with_open_keys(edge: &MessageEdge, file: &FileSnapshot) -> Vec<Mes
     for_each_key(edge, keys.collect())
 }
 
-/// `edges` of `callable` with what the call passes for the parameters in their routing keys.
+/// `edges` of `callable` with what the call passes for the parameters in their routing keys, unless
+/// it can be a call of another function.
 pub(super) fn with_given_keys(
     edges: Vec<MessageEdge>,
     callable: &ParsedCallable,
     Invocation { call, file }: &Invocation<'_>,
+    files: &[FileSnapshot],
 ) -> Vec<MessageEdge> {
+    let path = &callable.metadata.file_path;
+    let is_qualified = is_method(callable) || package_path(path) != package_path(&file.file_path);
+    let is_other = |source| is_ambiguous(&edges, callable, source, files);
+    if !edges.iter().any(has_parameter)
+        || call.function_name.contains('.') != is_qualified
+        || snapshot_for(files, path).is_none_or(is_other)
+    {
+        return edges;
+    }
     let names = callable.metadata.parameters.iter().map(|p| &p.name);
-    let given = edges.iter().flat_map(|edge| {
-        let Some(key) = known_part(edge).filter(|key| key.contains(MARK)) else {
-            return vec![edge.clone()];
+    let index = |name: &str| names.clone().position(|own| own == name);
+    let given = edges.into_iter().flat_map(|edge| {
+        let Some(key) = known_part(&edge) else {
+            return vec![edge];
         };
-        let index = |name: &str| names.clone().position(|own| own == name);
         let given = |way: &[String]| filled(key, |name| way.get(index(name)?).cloned());
-        let ways = open_arguments(file, call).into_iter();
-        for_each_key(edge, ways.map(given).collect())
+        let ways = open_arguments(file, call);
+        for_each_key(&edge, ways.into_iter().map(given).collect())
     });
     given.collect()
 }
@@ -78,6 +88,11 @@ pub(super) fn finished(mut edge: MessageEdge) -> MessageEdge {
     edge.routing_key = Some(format!("\"{key}\""));
     edge.queue = edge.routing_key.clone();
     edge
+}
+
+/// Is a part of the key of `edge` what a caller passes, or could pass?
+pub(super) fn has_parameter(edge: &MessageEdge) -> bool {
+    known_part(edge).is_some_and(|key| key.contains(MARK))
 }
 
 pub(super) fn known_part(edge: &MessageEdge) -> Option<&str> {
@@ -109,32 +124,31 @@ fn marked(edge: &MessageEdge, known_part: String) -> MessageEdge {
 /// Is `edge` the message of `call`?
 fn sends(call: &CallStatement, edge: &MessageEdge) -> bool {
     let method = call.function_name.rsplit('.').next();
-    let text = |argument: &Argument| literal_content(&argument.value).to_string();
-    let (own, sent) = (call.arguments.iter(), edge.call_arguments.iter());
     method.is_some_and(|method| method.starts_with("Publish"))
         && call.enclosing_function_hash.as_ref() == Some(&edge.function_hash)
-        && own.map(text).eq(sent.map(text))
+        && texts(&call.arguments).eq(texts(&edge.call_arguments))
+}
+
+fn texts(arguments: &[Argument]) -> impl Iterator<Item = &str> {
+    arguments
+        .iter()
+        .map(|argument| literal_content(&argument.value))
 }
 
 /// The arguments of `call` in `file` with open parts, for each way to get there with its texts; one
 /// without arguments if there is none. Ways that no entry of the call stands for count for each.
 fn open_arguments<'a>(file: &'a FileSnapshot, call: &CallStatement) -> Vec<&'a [String]> {
     let ways = (file.open_calls).get_or_init(|| open_calls(file).unwrap_or_default());
-    let text = |argument: &Argument| literal_content(&argument.value).to_string();
     let is = |call: &CallStatement, way: &[String]| {
-        let parts = way.iter().map(|part| without_marks(part));
-        call.arguments.iter().map(text).eq(parts)
+        texts(&call.arguments).eq(way.iter().map(|part| without_marks(part)))
     };
     let fits = |(argument, part): (&Argument, &String)| {
-        text(argument) == *part || part.contains(MARK) && unquote(&argument.value).is_none()
+        literal_content(&argument.value) == part
+            || part.contains(MARK) && unquote(&argument.value).is_none()
     };
     let entries = || (file.calls.iter()).filter(|other| other.source_span == call.source_span);
-    let ways = ways
-        .get(&call.source_span)
-        .into_iter()
-        .flatten()
-        .map(Vec::as_slice);
-    let own = ways.filter(|way| {
+    let ways = ways.get(&call.source_span).into_iter().flatten();
+    let own = ways.map(Vec::as_slice).filter(|way| {
         let is_open = || !entries().any(|other| is(other, way));
         is(call, way) || call.arguments.iter().zip(*way).all(fits) && is_open()
     });
@@ -156,12 +170,9 @@ fn open_calls(file: &FileSnapshot) -> Option<OpenCalls> {
     let mut ways = OpenCalls::new();
     for call in calls {
         let arguments = call.metadata.arguments.iter().zip(&call.literal_arguments);
-        let way = arguments.map(|(own, is_text)| {
-            if *is_text {
-                own.value.clone()
-            } else {
-                open(&own.value)
-            }
+        let way = arguments.map(|(own, is_text)| match is_text {
+            true => own.value.clone(),
+            false => open(&own.value),
         });
         ways.entry(call.call_span).or_default().push(way.collect());
     }

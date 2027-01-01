@@ -52,9 +52,13 @@ pub(super) fn filled(text: &str, given: impl Fn(&str) -> Option<String>) -> Stri
 pub(super) fn formatted(format: &str, args: &[String]) -> String {
     let directives = format.replace("%%", "");
     let is_flag = |c: char| c.is_ascii_digit() || "+-#. ".contains(c);
+    let is_known = |d: &str| {
+        d.trim_start_matches(is_flag)
+            .starts_with(['s', 'd', 'v', 'q'])
+    };
     let mut verbs = directives.split('%').skip(1);
-    let mut others = verbs.clone().map(|d| d.trim_start_matches(is_flag));
-    if format.contains(MARK) || !others.all(|verb| verb.starts_with(['s', 'd', 'v', 'q'])) {
+    let is_spread = args.iter().any(|arg| arg.ends_with("...\u{2}"));
+    if is_spread || format.contains(MARK) || !verbs.clone().all(is_known) {
         return open(&apply_sprintf(format, args));
     }
     let is_plain = verbs.all(|verb| verb.starts_with(['s', 'd', 'v']));
@@ -82,5 +86,7 @@ mod tests {
             let found = filled(&formatted(format, &args), |_| None);
             assert_eq!(found, text, "{format}");
         }
+        let spread = formatted("stock.%s.a%s", &[open("names...")]);
+        assert_eq!(filled(&spread, |_| None), "{?}");
     }
 }

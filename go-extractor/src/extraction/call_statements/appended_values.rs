@@ -48,7 +48,7 @@ pub(super) fn value_after(
         "+=" => appended(&known(old.to_string()), &known(given)),
         "=" if extends(value, code, name) && !is_guarded(old, &given) => given,
         // The code can have changed what is known.
-        "=" => return is_open.then(|| name.to_string()),
+        "=" => return is_open.then(|| changed(name)),
         _ => return Some(name.to_string()),
     };
     if !is_repeated || is_reset(node, name, code) {
@@ -87,6 +87,11 @@ fn is_reset(node: Node, name: &str, code: &str) -> bool {
             statements
                 .any(|statement| statement.end_byte() <= inner.start_byte() && sets(statement))
         })
+}
+
+/// The source of a value of which nothing is known. Not `name`, which stands for no value yet.
+pub(super) fn changed(name: &str) -> String {
+    format!("{name}()")
 }
 
 /// Stands in a scope if `name` was declared without a value, `var url string`: an append starts it.
