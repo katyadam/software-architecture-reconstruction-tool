@@ -1,35 +1,55 @@
 //! Exchanges that a `Channel` declares and the queues that it binds to them.
 
+use std::slice;
+
 use models::{
     CallStatement, ExchangeType, MessageDestinationKind, MessageEdge, MessageRole,
     ParsedCallStatement, ir::project::Sited,
 };
 use tree_sitter::Tree;
 
-use super::identification::{edge, method_name};
+use super::{
+    identification::{RabbitMqIdentificationStrategy, edge, method_name},
+    in_loops::{consumers, for_each_element},
+};
 use crate::extraction::{loops::declared_values::Declared, message_edges::clean_java_value};
 
-/// For one call: the lists of nested loops multiply.
-const MAX_BINDINGS: usize = 256;
-
-/// Adds the exchanges and bindings that `calls` declare to `edges`, those of the same file, and
-/// gives the queues in both the names that they are declared with.
-pub(in crate::extraction::message_edges) fn complete(
-    edges: &mut Vec<Sited<MessageEdge>>,
+/// The edges of `calls`, those of one file, with the exchanges and bindings that they declare. Queues
+/// in both have the names that they are declared with.
+pub(in crate::extraction::message_edges) fn identify(
     calls: &[ParsedCallStatement],
     tree: &Tree,
     code: &str,
     file_path: &str,
-) {
+) -> Vec<Sited<MessageEdge>> {
     let declared = Declared::new(tree, code);
-    for call in calls {
-        let found = match method_name(&call.metadata.function_name).as_str() {
-            "exchangeDeclare" => Vec::from_iter(exchange(&call.metadata, file_path)),
-            "queueBind" => bindings(call, &declared, file_path),
-            _ => continue,
+    let loops = |call: &ParsedCallStatement| declared.loops_around(&call.call_span);
+    let topology = calls.iter().filter_map(|call| {
+        let edge = match method_name(&call.metadata.function_name).as_str() {
+            "exchangeDeclare" => exchange(call, &declared, file_path),
+            "queueBind" => binding(&call.metadata, file_path),
+            _ => None,
         };
-        edges.extend(found.into_iter().map(|edge| Sited::at(call, edge)));
+        Some(for_each_element(Sited::at(call, edge?), &loops(call)))
+    });
+    let topology = Vec::from_iter(topology.flatten());
+    let consumers = consumers(&topology, calls, &declared);
+    let strategy = RabbitMqIdentificationStrategy::new();
+    let mut edges = Vec::new();
+    for call in calls {
+        for edge in strategy.identify_from_calls(slice::from_ref(call), file_path) {
+            match edge.role {
+                MessageRole::Consumer => edges.extend(consumers(edge, &loops(call))),
+                _ => edges.push(edge),
+            }
+        }
     }
+    edges.extend(topology);
+    name_queues(&mut edges, &declared, file_path);
+    edges
+}
+
+fn name_queues(edges: &mut [Sited<MessageEdge>], declared: &Declared, file_path: &str) {
     for Sited { item: edge, .. } in edges {
         if matches!(edge.role, MessageRole::Binding | MessageRole::Consumer)
             && let Some(variable) = edge.queue.as_deref()
@@ -46,8 +66,11 @@ pub(in crate::extraction::message_edges) fn complete(
 }
 
 /// The exchange that `call` declares, if its type is known.
-fn exchange(call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
-    let kind = call.arguments.get(1)?.value.trim();
+fn exchange(at: &ParsedCallStatement, declared: &Declared, file_path: &str) -> Option<MessageEdge> {
+    let call = &at.metadata;
+    let written = call.arguments.get(1)?.value.trim();
+    let kind = declared.constant(written, &at.call_span);
+    let kind = kind.unwrap_or(written);
     let kind = match kind.trim_end_matches(".getType()") {
         "\"direct\"" | "BuiltinExchangeType.DIRECT" => ExchangeType::Direct,
         "\"fanout\"" | "BuiltinExchangeType.FANOUT" => ExchangeType::Fanout,
@@ -60,28 +83,13 @@ fn exchange(call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
     Some(of_exchange(role, fields, call, file_path))
 }
 
-/// The bindings of a `queueBind(queue, exchange, key)`: one for each element of the lists that the
-/// loops around it run over. Without the list, the name of its element stays, as an unknown value.
-fn bindings(call: &ParsedCallStatement, declared: &Declared, file_path: &str) -> Vec<MessageEdge> {
-    let [queue, exchange, key, ..] = &call.metadata.arguments[..] else {
-        return vec![];
+/// The binding of a `queueBind(queue, exchange, key)`.
+fn binding(call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
+    let [queue, exchange, key, ..] = &call.arguments[..] else {
+        return None;
     };
-    let mut found = vec![[queue, exchange, key].map(|a| a.value.trim())];
-    for (name, elements) in declared.loops_around(&call.call_span) {
-        let is_read = found.iter().flatten().any(|argument| *argument == name);
-        if is_read && found.len() * elements.len() <= MAX_BINDINGS {
-            let with = |element| {
-                let fields = found.iter();
-                fields.map(move |fields| fields.map(|f| if f == name { element } else { f }))
-            };
-            found = elements.into_iter().flat_map(with).collect();
-        }
-    }
-    let edge = |fields: [&str; 3]| {
-        let fields = fields.map(Some);
-        of_exchange(MessageRole::Binding, fields, &call.metadata, file_path)
-    };
-    found.into_iter().map(edge).collect()
+    let fields = [queue, exchange, key].map(|argument| Some(argument.value.trim()));
+    Some(of_exchange(MessageRole::Binding, fields, call, file_path))
 }
 
 fn of_exchange(
@@ -169,6 +177,8 @@ mod tests {
             "String[] KEYS;".to_string(),
             format!("{list} void set() {{ KEYS[0] = \"b\"; }}"),
             format!("{list} void set() {{ KEYS = load(); }}"),
+            "List<String> KEYS = Arrays.asList(\"a\"); void set() { KEYS.set(0, \"b\"); }"
+                .to_string(),
             format!("{list} void set(String[] KEYS) {{ }}"),
             format!("{list} void set(String... KEYS) {{ }}"),
             format!("{list} class M {{ @Value(\"x\") String[] KEYS; }}"),

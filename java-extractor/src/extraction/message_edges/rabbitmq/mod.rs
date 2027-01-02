@@ -3,6 +3,7 @@
 mod declared_queues;
 pub(crate) mod events;
 mod identification;
+mod in_loops;
 mod listener_queues;
 pub(crate) mod payloads;
 pub(super) mod topology;
