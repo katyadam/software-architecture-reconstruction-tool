@@ -13,7 +13,7 @@ pub fn dispatch_syntactic(
     let path = std::path::Path::new(file_path);
     let ext = path.extension().and_then(|e| e.to_str());
     // An error, not Ok(None): callers report errors (CLI prints, service logs), so the skip is visible.
-    if matches!(ext, Some("java" | "py" | "go")) && text.len() > MAX_SOURCE_BYTES {
+    if matches!(ext, Some("java" | "py" | "go" | "js")) && text.len() > MAX_SOURCE_BYTES {
         return Err(ExtractionError::Process(format!(
             "{} bytes exceeds the {MAX_SOURCE_BYTES}-byte extraction limit",
             text.len()
@@ -29,6 +29,12 @@ pub fn dispatch_syntactic(
                 return Ok(None);
             }
             go_extractor::extraction::extract_syntactic(text, file_path).map(Some)
+        }
+        Some("js") => {
+            if !js_extractor::extraction::should_extract_file(path) {
+                return Ok(None);
+            }
+            js_extractor::extraction::extract_syntactic(text, file_path).map(Some)
         }
         Some("yml") | Some("yaml") | Some("properties") => Ok(
             java_extractor::extraction::config::extract_syntactic(text, file_path),

@@ -1,0 +1,48 @@
+use std::{collections::HashMap, path::Path};
+
+use models::{
+    api::ExtractionError,
+    ir::{language::Language, syntax::FileRecord},
+};
+use tree_sitter::Parser;
+
+use crate::extraction::{calls::extractor::CallStatementsExtractor, extractor::Extractor};
+
+pub mod calls;
+pub mod extractor;
+pub mod queries;
+
+pub fn should_extract_file(path: &Path) -> bool {
+    let p = path.to_string_lossy();
+    !p.contains("/test/") && !p.contains("\\test\\")
+}
+
+pub fn extract_syntactic(code: &str, file_name: &str) -> Result<FileRecord, ExtractionError> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_javascript::LANGUAGE.into())
+        .map_err(|_| ExtractionError::Process("Error loading JavaScript grammar".into()))?;
+
+    let tree = parser
+        .parse(code, None)
+        .ok_or_else(|| ExtractionError::Process("Error parsing JavaScript source".into()))?;
+
+    let mut calls = None;
+
+    rayon::scope(|s| {
+        s.spawn(|_| calls = Some(CallStatementsExtractor.extract(code, &tree, file_name)));
+    });
+
+    Ok(FileRecord {
+        file_path: file_name.to_string(),
+        language: Language::JavaScript,
+        imports: vec![],
+        entities: vec![],
+        endpoints: vec![],
+        callables: vec![],
+        call_statements: calls.unwrap_or_default(),
+        assignments: HashMap::new(),
+        enums: vec![],
+        raw_message_edges: vec![],
+    })
+}

@@ -1,0 +1,13 @@
+[package]
+name = "js-extractor"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+models = { workspace = true }
+statix = { workspace = true }
+tree-sitter = { workspace = true }
+tree-sitter-javascript = { workspace = true }
+once_cell = { workspace = true }
+log = { workspace = true }
+rayon = { workspace = true }
