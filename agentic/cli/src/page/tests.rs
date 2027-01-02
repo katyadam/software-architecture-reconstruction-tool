@@ -144,14 +144,40 @@ fn a_call_of_the_module_has_its_line() {
 }
 
 #[test]
-fn a_go_call_has_the_code_of_its_function() {
+fn a_go_call_has_its_line() {
     let order = "package main\n\nimport \"net/http\"\n\nfunc load() error {\n\t\
          _, err := http.Get(\"http://stock:80/items\")\n\treturn err\n}\n\nfunc main() { load() }\n";
     let (_, data, _) = page_of(&[("order/main.go", order), ("stock/app.py", STOCK)]);
     let place = &data["dependencies"][0]["links"][0]["initiator"]["place"];
     assert_eq!(
         (&place["line"], &place["is_call"]),
-        (&5.into(), &false.into())
+        (&6.into(), &true.into())
     );
-    assert_eq!(place["code"]["lines"].as_array().map(Vec::len), Some(4));
+}
+
+#[test]
+fn grpc_methods_passed_as_values_have_their_lines() {
+    let order = "package main\n\nimport pb \"shop/pb\"\n\nfunc routes(c pb.StockClient) {\n\t\
+         handle(c.Reserve)\n\thandle(c.Release)\n}\n";
+    let main = "package main\n\nimport pb \"shop/pb\"\n\n\
+         func main() { routes(pb.NewStockClient(conn)) }\n";
+    let stock = "import stock_pb2_grpc\n\n\ndef serve(server):\n    \
+         stock_pb2_grpc.add_StockServicer_to_server(Stock(), server)\n";
+    let files = [
+        ("order/routes.go", order),
+        ("order/main.go", main),
+        ("stock/app.py", stock),
+    ];
+    let (_, data, _) = page_of(&files);
+    let links = data["dependencies"][0]["links"].as_array().expect("links");
+    let mut found: Vec<_> = links
+        .iter()
+        .map(|link| {
+            let from = &link["initiator"];
+            (from["place"]["line"].as_u64(), from["file"].as_str())
+        })
+        .collect();
+    found.sort();
+    let file = Some("order/routes.go");
+    assert_eq!(found, [(Some(6), file), (Some(7), file)]);
 }

@@ -7,7 +7,7 @@ use std::fs;
 
 use agentic_models::CodeElement;
 use models::ir::project::{ProjectIR, TypedFileRecord};
-use models::{HttpMethod, MessageEdge, ParsedCallStatement, RestCall};
+use models::{CommunicationProtocol, HttpMethod, MessageEdge, ParsedCallStatement, RestCall};
 use serde::Serialize;
 
 const BEFORE: usize = 2;
@@ -132,6 +132,8 @@ fn fits_call(raw: &RestCall, call: &RestCall) -> bool {
 fn fits_edge(raw: &MessageEdge, edge: &MessageEdge) -> bool {
     raw.role == edge.role
         && raw.protocol == edge.protocol
+        // Other destinations get their values later.
+        && (raw.protocol != CommunicationProtocol::Grpc || raw.destination == edge.destination)
         && raw.call_arguments == edge.call_arguments
 }
 
