@@ -12,10 +12,12 @@ pub(crate) trait IdentificationBackend: Sync {
 struct JavaBackend;
 struct PythonBackend;
 struct GoBackend;
+struct JsBackend;
 
 static JAVA: JavaBackend = JavaBackend;
 static PYTHON: PythonBackend = PythonBackend;
 static GO: GoBackend = GoBackend;
+static JS: JsBackend = JsBackend;
 
 /// Returns the identification backend for one source language.
 pub(crate) fn strategy(language: &Language) -> &'static dyn IdentificationBackend {
@@ -23,6 +25,7 @@ pub(crate) fn strategy(language: &Language) -> &'static dyn IdentificationBacken
         Language::Java => &JAVA,
         Language::Python => &PYTHON,
         Language::Go => &GO,
+        Language::JavaScript => &JS,
     }
 }
 
@@ -46,4 +49,8 @@ impl IdentificationBackend for GoBackend {
     fn resolve_project_edges(&self, files: &mut [TypedFileRecord]) {
         go_extractor::extraction::resolve_project_message_edges(files);
     }
+}
+
+impl IdentificationBackend for JsBackend {
+    fn identify(&self, _file: &mut TypedFileRecord) {}
 }

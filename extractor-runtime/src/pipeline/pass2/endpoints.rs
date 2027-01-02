@@ -7,7 +7,7 @@ pub fn resolve_endpoint_handlers(files: &mut [TypedFileRecord]) {
                 go_extractor::extraction::resolve_package_endpoint_handlers(files);
                 break;
             }
-            Language::Java | Language::Python => {}
+            Language::Java | Language::Python | Language::JavaScript => {}
         }
     }
 }
@@ -42,6 +42,7 @@ fn strategy(language: &Language) -> &'static dyn EndpointPostProcessor {
         Language::Java => &NOOP,
         Language::Python => &PYTHON,
         Language::Go => &NOOP,
+        Language::JavaScript => &NOOP,
     }
 }
 

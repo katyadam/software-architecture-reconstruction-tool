@@ -68,5 +68,6 @@ pub(crate) fn evaluation_for(language: Language) -> &'static dyn LanguageSpecifi
         Language::Java => &JAVA_EVALUATOR,
         Language::Python => &PYTHON_EVALUATOR,
         Language::Go => &GO_EVALUATOR,
+        Language::JavaScript => unreachable!("JavaScript has no server-side REST endpoints"),
     }
 }
