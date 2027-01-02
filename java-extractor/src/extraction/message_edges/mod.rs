@@ -56,12 +56,12 @@ pub(crate) fn identify(
         tree, code, file_name,
     )));
     edges.extend(eventuate_tram::identify(tree, code, file_name));
-    edges.extend(unplaced(grpc::identify_message_edges(
-        &plain_calls,
+    edges.extend(grpc::identify_message_edges(
+        calls,
         assignments,
         (code, tree),
         file_name,
-    )));
+    ));
     edges.into_iter().flat_map(choices::each_side).collect()
 }
 

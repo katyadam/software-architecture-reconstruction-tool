@@ -1,4 +1,5 @@
 use super::*;
+use crate::source_code::SourceSpan;
 
 /// Toy naming: `make<S>(ch)` builds a stub, `<S>Stub` is its type,
 /// `serve<S>` registers a server, `opt` is an option, `later` a wrapper.
@@ -67,10 +68,24 @@ fn assign(scope: Scope, name: &str, ty: &str, value: &str) -> (AssignmentKey, As
     (key, a)
 }
 
+/// `call`, 7 bytes after the start of its function.
+fn parsed(call: &CallStatement) -> ParsedCallStatement {
+    ParsedCallStatement {
+        metadata: call.clone(),
+        call_span: SourceSpan::new(17, 20),
+        function_span: Some(SourceSpan::new(10, 30)),
+        raw_arguments: vec![],
+        literal_arguments: vec![],
+        assigned_to: None,
+    }
+}
+
 fn destinations(calls: &[CallStatement], assigns: Vec<(AssignmentKey, Assignment)>) -> Vec<String> {
     let map: HashMap<_, _> = assigns.into_iter().collect();
-    edges(&Toy, calls, &map, "f.x")
+    let calls: Vec<_> = calls.iter().map(parsed).collect();
+    edges(&Toy, &calls, &map, "f.x")
         .into_iter()
+        .inspect(|e| assert_eq!(e.offset, Some(7)))
         .map(|e| format!("{:?} {}", e.role, e.destination))
         .collect()
 }
@@ -177,7 +192,10 @@ fn member_binding_keeps_to_its_class() {
 
 #[test]
 fn finish_drops_test_servers_and_duplicates() {
-    let server = |path: &str| call_edge(MessageRole::Consumer, "S".into(), &call("x", "f"), path);
+    let server = |path: &str| {
+        let edge = call_edge(MessageRole::Consumer, "S".into(), &call("x", "f"), path);
+        edge.into()
+    };
     let kept = finish(vec![
         server("a/Main.java"),
         server("a/Main.java"),

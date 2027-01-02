@@ -7,7 +7,10 @@ use std::sync::OnceLock;
 
 use models::grpc_stubs::service_names::simple_name;
 use models::grpc_stubs::{self, GrpcStubRules, split_member, strip_call};
-use models::{Assignment, AssignmentKey, CallStatement, MessageEdge, MessageRole};
+use models::ir::project::Sited;
+use models::{
+    Assignment, AssignmentKey, CallStatement, MessageEdge, MessageRole, ParsedCallStatement,
+};
 use regex::Regex;
 use tree_sitter::Tree;
 
@@ -157,36 +160,41 @@ impl GrpcStubRules for JavaGrpcRules {
 
 /// gRPC producers and consumers of one Java file.
 pub fn identify_message_edges(
-    calls: &[CallStatement],
+    calls: &[ParsedCallStatement],
     assignments: &HashMap<AssignmentKey, Assignment>,
     (code, tree): (&str, &Tree),
     file_path: &str,
-) -> Vec<MessageEdge> {
+) -> Vec<Sited<MessageEdge>> {
     if code.contains(GENERATED) {
         return vec![];
     }
     let rules = JavaGrpcRules::new(code, tree);
-    let mut edges = grpc_interfaces::servers(tree, code, file_path);
+    let servers = grpc_interfaces::servers(tree, code, file_path);
+    let mut edges: Vec<_> = servers.into_iter().map(Sited::from).collect();
     if rules.grpc_classes.is_empty() && rules.injected.is_empty() {
         return grpc_stubs::finish(edges);
     }
     let calls = [calls, &referenced_calls(calls)].concat();
     edges.extend(grpc_stubs::edges(&rules, &calls, assignments, file_path));
-    edges.extend(server_edges(&rules, code, file_path));
+    let servers = server_edges(&rules, code, file_path);
+    edges.extend(servers.into_iter().map(Sited::from));
     grpc_stubs::finish(edges)
 }
 
 /// The call `stub.find()` for each argument `stub::find`, in the place of the call that gets it.
-fn referenced_calls(calls: &[CallStatement]) -> Vec<CallStatement> {
-    let of_call = |call: &CallStatement| {
-        let methods = call.arguments.iter().filter_map(|argument| {
+fn referenced_calls(calls: &[ParsedCallStatement]) -> Vec<ParsedCallStatement> {
+    let of_call = |call: &ParsedCallStatement| {
+        let methods = call.metadata.arguments.iter().filter_map(|argument| {
             let (receiver, method) = argument.value.rsplit_once("::")?;
             let is_name = method.chars().all(|c| c.is_alphanumeric() || c == '_');
             is_name.then(|| format!("{receiver}.{method}()"))
         });
-        let calls = methods.map(|function_name| CallStatement {
-            function_name,
-            arguments: vec![],
+        let calls = methods.map(|function_name| ParsedCallStatement {
+            metadata: CallStatement {
+                function_name,
+                arguments: vec![],
+                ..call.metadata.clone()
+            },
             ..call.clone()
         });
         calls.collect::<Vec<_>>()

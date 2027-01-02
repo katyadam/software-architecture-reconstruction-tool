@@ -8,14 +8,14 @@ use models::ir::{
     ast::{Expr, Stmt},
     language::Language,
     language_rules::ProjectFiles,
-    project::TypedFileRecord,
+    project::{Sited, TypedFileRecord},
 };
 use models::{
     Assignment, AssignmentKey, MessageEdge, Namespace, ParsedCallStatement, ParsedCallable,
 };
 
 use crate::extraction::{
-    at, distinct_edges, message_edge_strategies::identify_message_edges, module_imports::Packages,
+    distinct_edges, message_edge_strategies::identify_message_edges, module_imports::Packages,
     source_form::literal_spans,
 };
 
@@ -56,10 +56,7 @@ pub(super) fn unwrap(
     for (at, texts) in &mut changed {
         let file = &mut files[*at];
         texts.swap(file);
-        file.raw_message_edges = edges(file, &texts.calls)
-            .into_iter()
-            .map(Into::into)
-            .collect();
+        file.raw_message_edges = edges(file, &texts.calls);
     }
     changed
 }
@@ -175,16 +172,16 @@ impl Wrappers<'_> {
 }
 
 /// Message edges of `file`, each with its call arguments as in `originals`.
-fn edges(file: &TypedFileRecord, originals: &[ParsedCallStatement]) -> Vec<MessageEdge> {
+fn edges(file: &TypedFileRecord, originals: &[ParsedCallStatement]) -> Vec<Sited<MessageEdge>> {
     let calls = file.call_statements.iter().zip(originals);
     distinct_edges(calls.flat_map(|(call, original)| {
         let edges = identify_message_edges(file, call).into_iter();
-        edges.map(|edge| {
+        edges.map(move |edge| {
             let edge = MessageEdge {
                 call_arguments: original.metadata.arguments.clone(),
                 ..edge
             };
-            (at(call), edge)
+            (call, edge)
         })
     }))
 }

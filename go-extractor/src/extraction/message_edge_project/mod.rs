@@ -5,9 +5,13 @@ use std::{
 };
 
 use models::{
-    CallStatement, MessageEdge, MessageRole, ParsedCallable,
+    CallStatement, CommunicationProtocol, MessageEdge, MessageRole, ParsedCallable,
     assignments::{Assignment, AssignmentKey},
-    ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord},
+    ir::{
+        language::Language,
+        language_rules::ProjectFiles,
+        project::{Sited, TypedFileRecord},
+    },
     source_code::SourceSpan,
 };
 
@@ -63,6 +67,22 @@ pub(super) fn resolve_message_edges(files: &mut [TypedFileRecord]) {
     definitions::bind(files, read);
     wrapped_literals::restore(files, originals);
     grpc_provenance::drop_unproven_producers(files);
+    name_own_files(files);
+}
+
+/// An edge names the file of its caller, whose service sends it. A caller in the same package
+/// belongs to the same service: then the edge names the file of its function. Kafka edges belong
+/// to the caller. Runs last: until then the file tells what the names in the fields mean.
+fn name_own_files(files: &mut [TypedFileRecord]) {
+    for file in files.iter_mut().filter(|f| f.language == Language::Go) {
+        let package = package_path(&file.file_path);
+        for edge in &mut file.raw_message_edges {
+            let is_own = package_path(&edge.file_path) == package;
+            if is_own && edge.protocol != CommunicationProtocol::Kafka {
+                edge.file_path = file.file_path.clone();
+            }
+        }
+    }
 }
 
 fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
@@ -73,46 +93,49 @@ fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
         let Some(source) = snapshot_for(snapshots, &file.file_path) else {
             continue;
         };
-        file.raw_message_edges = file
-            .raw_message_edges
-            .iter()
-            .flat_map(|edge| loop_keys::with_keys(edge, source))
-            .flat_map(|edge| {
-                let Some(callable) = source
-                    .callables
-                    .iter()
-                    .find(|callable| callable.metadata.hash == edge.function_hash)
-                else {
-                    return vec![edge];
-                };
-                let known_values = values::known_values_for_source(snapshots, &source.file_path);
-                let declared = resolution::resolve_declared_edge(
-                    &edge,
-                    callable,
-                    source,
-                    snapshots,
-                    &known_values,
-                );
-                if (edge.role != MessageRole::Producer && callable.metadata.name.starts_with("New"))
-                    || is_ambiguous(&declared, callable, source, snapshots)
-                {
-                    return declared;
-                }
-                let resolved = resolve_calls(
-                    &edge,
-                    &declared,
-                    (callable, source),
-                    snapshots,
-                    &known_values,
-                );
-                if resolved.is_empty() {
-                    declared
-                } else {
-                    resolved
-                }
-            })
-            .map(|edge| open_keys::finished(edge).into())
-            .collect();
+        let variants = |edge: MessageEdge| {
+            let Some(callable) = source
+                .callables
+                .iter()
+                .find(|callable| callable.metadata.hash == edge.function_hash)
+            else {
+                return vec![edge];
+            };
+            let known_values = values::known_values_for_source(snapshots, &source.file_path);
+            let declared = resolution::resolve_declared_edge(
+                &edge,
+                callable,
+                source,
+                snapshots,
+                &known_values,
+            );
+            if (edge.role != MessageRole::Producer && callable.metadata.name.starts_with("New"))
+                || is_ambiguous(&declared, callable, source, snapshots)
+            {
+                return declared;
+            }
+            let resolved = resolve_calls(
+                &edge,
+                &declared,
+                (callable, source),
+                snapshots,
+                &known_values,
+            );
+            if resolved.is_empty() {
+                declared
+            } else {
+                resolved
+            }
+        };
+        let edges = file.raw_message_edges.iter().flat_map(|edge| {
+            let found = loop_keys::with_keys(edge, source).into_iter();
+            let at_call = |item| Sited {
+                item: open_keys::finished(item),
+                offset: edge.offset,
+            };
+            found.flat_map(&variants).map(at_call).collect::<Vec<_>>()
+        });
+        file.raw_message_edges = edges.collect();
     }
 }
 

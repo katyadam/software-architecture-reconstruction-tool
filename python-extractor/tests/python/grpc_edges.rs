@@ -1,5 +1,6 @@
 use models::ir::project::TypedFileRecord;
 use models::{CommunicationProtocol, MessageRole};
+use python_extractor::extraction::message_edges::grpc::resolve;
 use python_extractor::extraction::parse::{extract_syntactic, identify};
 
 /// `Role destination` of every gRPC edge in `code`.
@@ -127,4 +128,28 @@ def fake_server(server):
     users_pb2_grpc.add_UsersServicer_to_server(FakeUsers(), server)
 "#;
     assert!(grpc_edges_at(code, "svc/tests/test_users.py").is_empty());
+}
+
+#[test]
+fn grpc_calls_keep_their_place() {
+    let code = r#"
+import orders_pb2_grpc
+def place(ch, req):
+    stub = orders_pb2_grpc.OrdersStub(ch)
+    check(req)
+    return stub.Place(req)
+"#;
+    let record = extract_syntactic(code, "svc/o.py").expect("Python extraction should succeed");
+    let mut files = [TypedFileRecord::from(record)];
+    identify(&mut files[0]);
+    let is_at_call = |file: &TypedFileRecord| {
+        let edge = &file.raw_message_edges[0];
+        let offset = edge.offset.expect("place of the call") as usize;
+        let function = &code[code.find("def place").expect("function in source")..];
+        assert_eq!(&function[offset..], "stub.Place(req)\n");
+    };
+    is_at_call(&files[0]);
+    // Also when the edges get the proto names of their services.
+    resolve(&mut files);
+    is_at_call(&files[0]);
 }

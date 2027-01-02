@@ -8,10 +8,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::assignments::{Assignment, AssignmentKey, Scope};
-use crate::ir::language::Language;
+use crate::ir::{language::Language, project::Sited};
 use crate::{
     Argument, CallStatement, CommunicationProtocol, MessageDestinationKind, MessageEdge,
-    MessageRole,
+    MessageRole, ParsedCallStatement,
 };
 
 /// Generated-code naming of one language. Every method gets one expression
@@ -44,22 +44,25 @@ pub trait GrpcStubRules {
 /// Producers for stub calls and consumers for server registrations in `calls`.
 pub fn edges(
     rules: &dyn GrpcStubRules,
-    calls: &[CallStatement],
+    calls: &[ParsedCallStatement],
     assignments: &HashMap<AssignmentKey, Assignment>,
     file_path: &str,
-) -> Vec<MessageEdge> {
+) -> Vec<Sited<MessageEdge>> {
     let bindings = Bindings::new(rules, assignments, calls);
     let found = calls
         .iter()
-        .filter(|c| !c.is_decorator)
-        .flat_map(|call| call_edges(rules, &bindings, call, file_path))
+        .filter(|c| !c.metadata.is_decorator)
+        .flat_map(|call| {
+            let edges = call_edges(rules, &bindings, &call.metadata, file_path);
+            edges.into_iter().map(|edge| Sited::at(call, edge))
+        })
         .collect();
     finish(found)
 }
 
 /// Drops servers in test files (fakes, not deployed services) and keeps one
 /// consumer per (file, service), so a server found twice links once.
-pub fn finish(edges: Vec<MessageEdge>) -> Vec<MessageEdge> {
+pub fn finish(edges: Vec<Sited<MessageEdge>>) -> Vec<Sited<MessageEdge>> {
     let mut seen = BTreeSet::new();
     edges
         .into_iter()
@@ -143,7 +146,7 @@ impl Bindings {
     fn new(
         rules: &dyn GrpcStubRules,
         assignments: &HashMap<AssignmentKey, Assignment>,
-        calls: &[CallStatement],
+        calls: &[ParsedCallStatement],
     ) -> Self {
         let classes = function_classes(calls);
         let mut by_name: HashMap<(Kind, String), Vec<Binding>> = HashMap::new();
@@ -212,9 +215,9 @@ impl Bindings {
 }
 
 /// The class of each function in `calls`; `None` when two classes share a name.
-fn function_classes(calls: &[CallStatement]) -> HashMap<String, Option<String>> {
+fn function_classes(calls: &[ParsedCallStatement]) -> HashMap<String, Option<String>> {
     let mut classes: HashMap<String, Option<String>> = HashMap::new();
-    for c in calls {
+    for c in calls.iter().map(|call| &call.metadata) {
         let (Some(f), Some(class)) = (&c.enclosing_function_name, &c.enclosing_class_name) else {
             continue;
         };

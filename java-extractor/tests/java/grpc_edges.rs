@@ -218,3 +218,39 @@ class Teller {
         ["Producer Bank/deposit", "Producer Bank/withdraw"]
     );
 }
+
+#[test]
+fn grpc_calls_keep_their_place() {
+    let code = r#"
+import com.acme.proto.UserServiceGrpc;
+class Gateway {
+    private UserServiceGrpc.UserServiceBlockingStub users;
+    void login(Req req) {
+        check(req);
+        users.withDeadlineAfter(5, SECONDS).login(req);
+        retry(users::verify);
+    }
+}
+class Users extends UserServiceGrpc.UserServiceImplBase {}
+"#;
+    let record = extract_syntactic(code, "gw/src/main/java/Gateway.java").unwrap();
+    let start = code.find("void login").unwrap();
+    let edges = record.raw_message_edges.iter();
+    let mut places: Vec<_> = edges
+        .map(|e| {
+            let line = |offset| code[start + offset as usize..].lines().next();
+            (e.destination.as_str(), e.offset.and_then(line))
+        })
+        .collect();
+    places.sort();
+    let login = "users.withDeadlineAfter(5, SECONDS).login(req);";
+    assert_eq!(
+        places,
+        [
+            // A server is no call.
+            ("UserService", None),
+            ("UserService/login", Some(login)),
+            ("UserService/verify", Some("retry(users::verify);")),
+        ]
+    );
+}

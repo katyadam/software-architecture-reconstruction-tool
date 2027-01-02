@@ -210,11 +210,7 @@ pub fn identify(file: &mut TypedFileRecord) {
         edges.into_iter().map(|edge| Sited::at(call, edge))
     }));
 
-    message_edges.extend(
-        grpc::identify_message_edges(file)
-            .into_iter()
-            .map(Sited::from),
-    );
+    message_edges.extend(grpc::identify_message_edges(file));
 
     file.raw_restcalls.extend(restcalls);
     file.raw_message_edges = message_edges;
