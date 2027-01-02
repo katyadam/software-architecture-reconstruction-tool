@@ -151,7 +151,7 @@ impl<'a> Project<'a> {
     }
 
     /// The expression that gives the variable or parameter `name` its value.
-    pub(super) fn value_of_name(
+    pub(in crate::extraction) fn value_of_name(
         &'a self,
         name: Place<'a>,
         callers: &[Place<'a>],
