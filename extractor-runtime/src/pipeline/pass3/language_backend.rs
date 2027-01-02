@@ -2,11 +2,16 @@ use std::collections::HashMap;
 
 use go_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as go_generate_target_uris;
 use java_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as java_generate_target_uris;
+use js_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as js_generate_target_uris;
 use models::ir::language::Language;
 use python_extractor::extraction::restcalls::evaluation::uri_generator::generate_target_uris as python_generate_target_uris;
 use statix::{
-    go::matcher::GoCallableMatcher, java::matcher::JavaCallableMatcher, matcher::CallableMatcher,
-    python::matcher::PythonCallableMatcher, symbolic::AnalysisResult,
+    callables::CallableLookup,
+    go::matcher::GoCallableMatcher,
+    java::matcher::JavaCallableMatcher,
+    matcher::CallableMatcher,
+    python::matcher::PythonCallableMatcher,
+    symbolic::{AnalysisResult, VarType},
 };
 
 /// Language-specific behaviour needed during Pass 3 REST-call evaluation.
@@ -63,10 +68,34 @@ static GO_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
     uri_generator: go_generate_target_uris,
 };
 
+// JS restcalls are resolved at Pass 1 (tree-sitter level), so no callable matching
+// is needed. Template literals with ${expr} are expanded by js_generate_target_uris
+// against the symbolic analysis result; unknown expressions fall back to expr text.
+struct JsNoopMatcher;
+impl CallableMatcher for JsNoopMatcher {
+    fn find_closest_callable(
+        &self,
+        _: &dyn CallableLookup,
+        _: &str,
+        _: &[VarType],
+    ) -> Option<String> {
+        None
+    }
+    fn clone_box(&self) -> Box<dyn CallableMatcher> {
+        Box::new(JsNoopMatcher)
+    }
+}
+
+static JS_EVALUATOR: EvaluatorStrategy = EvaluatorStrategy {
+    matcher_factory: || Box::new(JsNoopMatcher),
+    uri_generator: |template, analysis, _enums| js_generate_target_uris(template, analysis),
+};
+
 pub(crate) fn evaluation_for(language: Language) -> &'static dyn LanguageSpecificEvaluator {
     match language {
         Language::Java => &JAVA_EVALUATOR,
         Language::Python => &PYTHON_EVALUATOR,
         Language::Go => &GO_EVALUATOR,
+        Language::JavaScript => &JS_EVALUATOR,
     }
 }

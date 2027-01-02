@@ -10,6 +10,7 @@ clients = { workspace = true }
 python-extractor = { workspace = true }
 java-extractor = { workspace = true }
 go-extractor = { workspace = true }
+js-extractor = { workspace = true }
 
 actix-web = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
@@ -38,6 +39,7 @@ tree-sitter = { workspace = true }
 tree-sitter-java = { workspace = true }
 tree-sitter-go = { workspace = true }
 tree-sitter-python = { workspace = true }
+tree-sitter-javascript = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3.22.0"

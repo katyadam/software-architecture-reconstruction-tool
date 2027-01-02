@@ -106,7 +106,16 @@ fn evaluate_single_restcall(
     language: Language,
 ) -> Vec<RestCall> {
     if restcall.function_name.is_empty() {
-        return vec![restcall.clone()];
+        // No enclosing callable to analyze; resolve against file-level constants only.
+        let analysis = statix::symbolic::AnalysisResult {
+            return_value: Expr::Empty,
+            final_env: file_env.clone(),
+        };
+        return evaluator
+            .generate_uris(&restcall.target_uri, &analysis, merged_enums)
+            .into_iter()
+            .map(|uri| restcall.clone_from_target_uri(&uri))
+            .collect();
     }
 
     // Prefer hash-keyed lookup to avoid mangled-name collisions between anonymous

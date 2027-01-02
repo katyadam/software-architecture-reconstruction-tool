@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::{
     Assignment, AssignmentKey, CallStatement, Endpoint, Entity, Import, MessageEdge,
-    ParsedCallable, enums::EnumDefinition, ir::language::Language,
+    ParsedCallable, RestCall, enums::EnumDefinition, ir::language::Language,
 };
 
 /// Pass 1 output: one per source file.
@@ -27,6 +27,9 @@ pub struct FileRecord {
     // Java message extraction currently includes annotation- and interface-based
     // candidates that require the source tree and therefore remain Pass 1 data.
     pub raw_message_edges: Vec<MessageEdge>,
+    // JS restcall extraction requires the source tree (call_statements lack argument data)
+    // and therefore remains Pass 1 data. Other languages populate raw_restcalls at Pass 2.
+    pub raw_restcalls: Vec<RestCall>,
 }
 
 pub struct SyntacticIR {
