@@ -30,6 +30,7 @@ mod java_initializers;
 mod java_known_lists;
 mod java_nested_blocks;
 mod java_objects;
+mod java_rabbitmq_loops;
 mod java_restcalls;
 mod java_routes;
 mod java_service_lookup;

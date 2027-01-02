@@ -13,10 +13,13 @@ use models::{
 use statix::util::named_operands;
 use tree_sitter::{Node, Tree};
 
-use super::{declared_values::Declared, url_starts::Requests};
+use super::{
+    declared_values::{Declared, body_for_each, changed_list, variable},
+    url_starts::Requests,
+};
 use crate::extraction::{
     endpoints::declaring_type::type_path,
-    fields::{bound_name, descendants, field_text},
+    fields::{descendants, field_text},
 };
 
 /// Longest list whose elements are read.
@@ -40,6 +43,7 @@ pub(in crate::extraction) fn pass(
     let changed = nodes
         .iter()
         .filter_map(|node| changed_list(*node, code))
+        .map(|list| declared.text(list).trim_start_matches("this."))
         .collect();
     let known = nodes.into_iter().filter_map(|node| {
         let (run, texts) = run_for_each(node, &declared, types, &changed)?;
@@ -58,16 +62,6 @@ pub(in crate::extraction) fn pass(
     }
 }
 
-/// `list` of `list.set(0, x)`: only that changes a list with a fixed number of elements.
-// ponytail: a method that gets the list can change it; that needs a look at what it does.
-fn changed_list<'c>(node: Node, code: &'c str) -> Option<&'c str> {
-    let arguments = named_operands(node.child_by_field_name("arguments")?);
-    // Not `text.replaceAll("a", "b")`.
-    let change = (field_text(node, "name", code), arguments.len());
-    matches!(change, ("set", 2) | ("replaceAll", 1))
-        .then(|| field_text(node, "object", code).trim_start_matches("this."))
-}
-
 /// The loop or lambda that `node` runs for each element of a list, with their texts. `None` if they
 /// are not sure: other code can set the list, or the file does not tell one, which the others would
 /// hide. Nor if one is no URL: two variables with several values each would mix or hide them.
@@ -78,14 +72,7 @@ fn run_for_each<'t>(
     changed: &HashSet<&str>,
 ) -> Option<(Node<'t>, Vec<String>)> {
     let code = declared.code;
-    let (list, run) = match node.kind() {
-        "enhanced_for_statement" => (node.child_by_field_name("value")?, node),
-        "method_invocation" if field_text(node, "name", code) == "forEach" => {
-            let arguments = named_operands(node.child_by_field_name("arguments")?);
-            (node.child_by_field_name("object")?, *arguments.first()?)
-        }
-        _ => return None,
-    };
+    let (list, run) = body_for_each(node, code)?;
     let (written, elements) = declared.elements(list)?;
     let is_changed = changed.contains(declared.text(list).trim_start_matches("this."));
     if is_changed || elements.len() > MAX_ELEMENTS || !is_sure(written, list, code, types) {
@@ -141,17 +128,6 @@ fn is_sure(value: Node, read: Node, code: &str, types: &DeclaredTypes) -> bool {
         types.assigned.contains(&path) || types.exposed.contains(&path)
     });
     is_seen && !is_set
-}
-
-/// The name of the variable of a loop, or of a lambda with one.
-fn variable(run: Node) -> Option<Node> {
-    match run.child_by_field_name("parameters") {
-        Some(names) if names.kind() != "identifier" => match named_operands(names)[..] {
-            [parameter] => bound_name(parameter),
-            _ => None,
-        },
-        name => bound_name(name.unwrap_or(run)),
-    }
 }
 
 /// Gives the variables in `known` their values where `statements` declare them: behind the marker
