@@ -51,52 +51,33 @@ fn replaced(edge: &Sited<MessageEdge>, name: &str, element: &str) -> Sited<Messa
     edge
 }
 
-/// What a file says about the queues that it binds, to tell if the variable of a loop is one.
-pub(super) struct BoundQueues<'d> {
-    declared: &'d Declared<'d>,
-    bound: HashSet<String>,
-    /// Variables that the file gives to other methods.
-    passed: HashSet<&'d str>,
-}
-
-impl<'d> BoundQueues<'d> {
-    pub fn new(
-        topology: &[Sited<MessageEdge>],
-        calls: &'d [ParsedCallStatement],
-        declared: &'d Declared<'d>,
-    ) -> Self {
-        let others = calls.iter().map(|call| &call.metadata);
-        let others = others.filter(|c| !WITH_QUEUE.contains(&&*method_name(&c.function_name)));
-        let passed = others.flat_map(|call| &call.arguments);
-        let bound = topology.iter().filter_map(|edge| edge.queue.as_deref());
-        Self {
-            declared,
-            bound: bound.map(|queue| value(declared, queue)).collect(),
-            passed: passed.map(|argument| argument.value.trim()).collect(),
-        }
-    }
-
-    /// `consumer` for each element. It also stays as it is, unless the file binds all its queues and
-    /// only these: other code can bind a queue by the name of the variable.
-    pub fn consumers(
-        &self,
-        consumer: Sited<MessageEdge>,
-        loops: &[&Loop],
-    ) -> Vec<Sited<MessageEdge>> {
+/// Gives a consumer for each element of the loops around it. The consumer also stays as it is, unless the
+/// file with `calls` and `topology` binds all its queues and only these: other code can bind a queue by
+/// the name of the variable.
+pub(super) fn consumers<'d, 't>(
+    topology: &[Sited<MessageEdge>],
+    calls: &'d [ParsedCallStatement],
+    declared: &'d Declared<'t>,
+) -> impl Fn(Sited<MessageEdge>, &[&Loop]) -> Vec<Sited<MessageEdge>> + use<'d, 't> {
+    // The source text of the queue, or of the constant with that name.
+    let value = |edge: &Sited<MessageEdge>| {
+        let queue = edge.queue.as_deref().unwrap_or_default();
+        let constant = declared.values(queue).filter(|values| values.len() == 1);
+        clean_java_value(constant.map_or(queue, |values| declared.text(values[0])))
+    };
+    let bound: HashSet<_> = topology.iter().map(value).collect();
+    let others = calls.iter().map(|call| &call.metadata);
+    let others = others.filter(|c| !WITH_QUEUE.contains(&&*method_name(&c.function_name)));
+    let passed = others.flat_map(|call| &call.arguments);
+    let passed: HashSet<_> = passed.map(|argument| argument.value.trim()).collect();
+    move |consumer, loops| {
         let mut found = for_each_element(consumer.clone(), loops);
-        let text = |e: &Sited<MessageEdge>| e.queue.clone().unwrap_or_default();
-        let name = text(&consumer);
-        let is_told = |e| self.bound.contains(&value(self.declared, &text(e)));
-        let is_other = self.bound.contains(&name) || self.passed.contains(name.as_str());
+        let name = consumer.queue.as_deref().unwrap_or_default();
+        let is_other = bound.contains(name) || passed.contains(name);
         let is_replaced = found.iter().all(|e| e.queue != consumer.queue);
-        if is_replaced && (is_other || !found.iter().all(is_told)) {
+        if is_replaced && (is_other || !found.iter().all(|e| bound.contains(&value(e)))) {
             found.push(consumer);
         }
         found
     }
-}
-
-/// The source text of `queue`, or of the constant with that name.
-fn value(declared: &Declared, queue: &str) -> String {
-    clean_java_value(declared.value_text(queue).unwrap_or(queue))
 }

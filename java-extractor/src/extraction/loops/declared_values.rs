@@ -10,7 +10,7 @@ use statix::util::named_operands;
 use tree_sitter::{Node, Tree};
 
 use crate::extraction::fields::{
-    assigned_target, bound_name, descendants, field_text, has_annotation,
+    assigned_target, bound_name, descendants, field_text, has_annotation, has_modifier,
 };
 
 /// By name of the variable, `None` if not all its values are known.
@@ -117,12 +117,12 @@ impl<'t> Declared<'t> {
         let (object, name) = text.rsplit_once('.').unwrap_or(("", text));
         let scopes = declared.get(name)?.iter().filter_map(|declarator| {
             let scope = declarator.parent()?.parent()?;
-            let is_named = match object {
-                "" | "this" => true,
+            let range = scope.byte_range();
+            let is_seen = match object {
+                "" | "this" => range.contains(&read.start_byte()),
                 _ => field_text(scope.parent()?, "name", self.code) == object,
             };
-            let range = scope.byte_range();
-            (is_named && range.contains(&read.start_byte())).then_some((range.len(), *declarator))
+            is_seen.then_some((range.len(), *declarator))
         });
         scopes
             .min_by_key(|(size, _)| *size)
@@ -140,10 +140,15 @@ impl<'t> Declared<'t> {
         elements.into_iter().map(|e| self.text(e)).collect()
     }
 
-    /// The source text of the only value of the variable `name`, if it has one.
-    pub fn value_text(&self, name: &str) -> Option<&'t str> {
-        let values = self.values(name)?;
-        (values.len() == 1).then(|| self.text(values[0]))
+    /// The source text of the constant or local variable `name` that the call at `span` sees.
+    pub fn constant(&self, name: &str, span: &SourceSpan) -> Option<&'t str> {
+        let [value] = self.values(name)? else {
+            return None;
+        };
+        let declared = value.parent()?.parent()?;
+        let is_fixed = declared.kind() != "field_declaration" || has_modifier(declared, "final");
+        let scope = declared.parent()?.byte_range();
+        (is_fixed && scope.contains(&(span.start_byte as usize))).then(|| self.text(*value))
     }
 
     /// The elements of `list`, and where they are written. It is an array, a call that makes a list, or

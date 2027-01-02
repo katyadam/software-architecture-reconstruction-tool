@@ -10,7 +10,7 @@ use tree_sitter::Tree;
 
 use super::{
     identification::{RabbitMqIdentificationStrategy, edge, method_name},
-    in_loops::{BoundQueues, for_each_element},
+    in_loops::{consumers, for_each_element},
 };
 use crate::extraction::{loops::declared_values::Declared, message_edges::clean_java_value};
 
@@ -26,20 +26,20 @@ pub(in crate::extraction::message_edges) fn identify(
     let loops = |call: &ParsedCallStatement| declared.loops_around(&call.call_span);
     let topology = calls.iter().filter_map(|call| {
         let edge = match method_name(&call.metadata.function_name).as_str() {
-            "exchangeDeclare" => exchange(&call.metadata, &declared, file_path),
+            "exchangeDeclare" => exchange(call, &declared, file_path),
             "queueBind" => binding(&call.metadata, file_path),
             _ => None,
         };
         Some(for_each_element(Sited::at(call, edge?), &loops(call)))
     });
     let topology = Vec::from_iter(topology.flatten());
-    let bound = BoundQueues::new(&topology, calls, &declared);
+    let consumers = consumers(&topology, calls, &declared);
     let strategy = RabbitMqIdentificationStrategy::new();
     let mut edges = Vec::new();
     for call in calls {
         for edge in strategy.identify_from_calls(slice::from_ref(call), file_path) {
             match edge.role {
-                MessageRole::Consumer => edges.extend(bound.consumers(edge, &loops(call))),
+                MessageRole::Consumer => edges.extend(consumers(edge, &loops(call))),
                 _ => edges.push(edge),
             }
         }
@@ -66,9 +66,11 @@ fn name_queues(edges: &mut [Sited<MessageEdge>], declared: &Declared, file_path:
 }
 
 /// The exchange that `call` declares, if its type is known.
-fn exchange(call: &CallStatement, declared: &Declared, file_path: &str) -> Option<MessageEdge> {
+fn exchange(at: &ParsedCallStatement, declared: &Declared, file_path: &str) -> Option<MessageEdge> {
+    let call = &at.metadata;
     let written = call.arguments.get(1)?.value.trim();
-    let kind = declared.value_text(written).unwrap_or(written);
+    let kind = declared.constant(written, &at.call_span);
+    let kind = kind.unwrap_or(written);
     let kind = match kind.trim_end_matches(".getType()") {
         "\"direct\"" | "BuiltinExchangeType.DIRECT" => ExchangeType::Direct,
         "\"fanout\"" | "BuiltinExchangeType.FANOUT" => ExchangeType::Fanout,

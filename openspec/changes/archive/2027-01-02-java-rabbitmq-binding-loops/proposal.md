@@ -8,7 +8,7 @@
 
 - Exchanges, bindings and consumers of the Java client in a loop count once for each element of the list, for `for` and `forEach` with a lambda.
 - New lists: `Arrays.asList(ARRAY)` and `List.of(ARRAY)` with an array constant.
-- The type of an exchange can be a constant of the file.
+- The type of an exchange can be a final field or a local variable of the file.
 - A list that `set` or `replaceAll` changes, or a loop that assigns its variable, gives no values any more.
 - No new matching rule in any tool.
 

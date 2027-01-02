@@ -40,6 +40,14 @@ fn a_consumer_for_each_queue() {
     assert_eq!(edges(&members, &format!("{bind} {READ}")), want);
 }
 
+#[test]
+fn an_exchange_type_that_can_be_another_one_is_unknown() {
+    let declare = r#"ch.exchangeDeclare("x", KIND);"#;
+    assert!(edges(r#"String KIND = "direct";"#, declare).is_empty());
+    let other = r#"static class Other { static final String KIND = "direct"; }"#;
+    assert!(edges(other, declare).is_empty());
+}
+
 /// Other code can bind the queue by the name of the variable.
 #[test]
 fn a_consumer_keeps_its_variable_if_other_code_can_bind_it() {
@@ -60,8 +68,8 @@ fn a_consumer_keeps_its_variable_if_other_code_can_bind_it() {
 #[test]
 fn an_exchange_for_each_element_with_a_type_from_a_constant() {
     for kind in [
-        r#"String KIND = "direct";"#,
-        "BuiltinExchangeType KIND = BuiltinExchangeType.DIRECT;",
+        r#"final String KIND = "direct";"#,
+        "static final BuiltinExchangeType KIND = BuiltinExchangeType.DIRECT;",
     ] {
         let declare = r#"for (String x : List.of("a", "b")) { ch.exchangeDeclare(x, KIND); }"#;
         let want = ["a", "b"].map(|x| format!("ExchangeDeclaration(Direct) {x} - -"));
@@ -86,6 +94,14 @@ fn a_changed_list_or_variable_gives_no_element() {
     ] {
         assert_eq!(keys(&format!("{list} {change}"), bind), ["k"], "{change}");
     }
+    let beside = "} class M { void f() { L.KEYS.set(0, \"c\"); }";
+    assert_eq!(
+        keys(
+            &format!("{list} void go(Channel ch) {{ {bind} }} {beside}"),
+            ""
+        ),
+        ["k"]
+    );
     let other = "class In { Store KEYS; void f() { KEYS.set(0, \"c\"); } }";
     assert_eq!(keys(&format!("{list} {other}"), bind), ["a", "b"]);
     let found = keys(
