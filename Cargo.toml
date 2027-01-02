@@ -6,6 +6,7 @@ members = ["cli",
     "extractor-runtime",
     "go-extractor",
     "java-extractor",
+    "js-extractor",
     "manager",
     "models",
     "python-extractor",
@@ -22,6 +23,7 @@ clients = { path = "clients" }
 java-extractor = { path = "java-extractor" }
 python-extractor = { path = "python-extractor" }
 go-extractor = { path = "go-extractor" }
+js-extractor = { path = "js-extractor" }
 extractor-runtime = { path = "extractor-runtime" }
 synthesizer = { path = "synthesizer" }
 env-scraper = { path = "env-scraper" }
@@ -56,6 +58,8 @@ tree-sitter = "0.26.7"
 tree-sitter-java = "0.23.5"
 tree-sitter-go = "0.25.0"
 tree-sitter-python = "0.25.0"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-typescript = { package = "tree-sitter-typescript-next", version = "0.25.7" }
 
 # API documentation
 utoipa = { version = "5.4.0", features = ["macros", "actix_extras", "uuid"] }

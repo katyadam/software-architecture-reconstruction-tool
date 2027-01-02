@@ -30,5 +30,6 @@ pub fn mangle_callable_name(name: &str, language: Language) -> String {
         Language::Java => java_convert_full_header_to_mangled_name(name),
         Language::Python => python_convert_full_header_to_mangled_name(name),
         Language::Go => go_convert_full_header_to_mangled_name(name),
+        Language::JavaScript => name.to_string(),
     }
 }
