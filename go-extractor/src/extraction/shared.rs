@@ -11,7 +11,11 @@ use statix::{
 };
 use tree_sitter::Node;
 
-use super::{rabbitmq::selector_value, source_form::split_argument_text};
+use super::{
+    open_texts::{formatted, has_open_parts, part},
+    rabbitmq::selector_value,
+    source_form::split_argument_text,
+};
 
 const ROUTE_METHOD_PREFIXES: &[(&str, HttpMethod)] = &[
     ("Get", HttpMethod::GET),
@@ -70,7 +74,7 @@ pub(super) fn evaluate_expression_node(
         "binary_expression" => {
             let children = operands(node);
             if children.len() == 2 && is_addition(node, code) {
-                let side = |at: usize| evaluate_expression_node(children[at], code, scope);
+                let side = |at: usize| part(children[at], code, scope);
                 return joined_text(&side(0), &side(1));
             }
             source_text()
@@ -435,15 +439,16 @@ fn evaluate_special_call(
             Some(base.trim_end_matches(&suffix).to_string())
         }
         "Sprintf" => {
-            let format = arguments
-                .first()
-                .map(|arg| evaluate_expression_node(*arg, code, scope))?;
+            let format = arguments.first().map(|arg| part(*arg, code, scope))?;
             let args = arguments
                 .iter()
                 .skip(1)
-                .map(|arg| evaluate_expression_node(*arg, code, scope))
+                .map(|arg| part(*arg, code, scope))
                 .collect::<Vec<_>>();
-            Some(apply_sprintf(&format, &args))
+            Some(match has_open_parts(scope) {
+                true => formatted(&format, &args),
+                false => apply_sprintf(&format, &args),
+            })
         }
         _ => None,
     }

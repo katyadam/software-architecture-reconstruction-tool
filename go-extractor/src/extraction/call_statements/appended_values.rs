@@ -8,6 +8,7 @@ use tree_sitter::Node;
 use super::paths::Path;
 use crate::extraction::{
     block_scopes::assigned_pairs,
+    open_texts::{has_open_parts, open},
     shared::{is_addition, node_text, operands},
     source_form::{assigned_value, literal_content, references_binding, source_form},
 };
@@ -33,15 +34,21 @@ pub(super) fn value_after(
         _ if old.starts_with('[') || old.starts_with("map[") => name,
         _ => old,
     };
+    let is_open = has_open_parts(&path.scope);
+    let known = |value: String| match is_open && !value.is_empty() && unquote(&value).is_none() {
+        true => source_form(&open(&value), true),
+        false => value,
+    };
     let text = match operator {
         _ if (operator != "=" || value.kind() == "binary_expression")
             && [old, &given].into_iter().any(is_number) =>
         {
             return Some(name.to_string());
         }
-        "+=" => appended(old, &given),
+        "+=" => appended(&known(old.to_string()), &known(given)),
         "=" if extends(value, code, name) && !is_guarded(old, &given) => given,
-        "=" => return None,
+        // The code can have changed what is known.
+        "=" => return is_open.then(|| changed(name)),
         _ => return Some(name.to_string()),
     };
     if !is_repeated || is_reset(node, name, code) {
@@ -50,7 +57,7 @@ pub(super) fn value_after(
     let (old, text) = (literal_content(old), literal_content(&text));
     match text.starts_with(old) {
         _ if old.ends_with(UNKNOWN_END) => None,
-        true => Some(format!("{text}{UNKNOWN_END}")),
+        true => Some(source_form(&format!("{text}{UNKNOWN_END}"), is_open)),
         false => Some(name.to_string()),
     }
 }
@@ -80,6 +87,25 @@ fn is_reset(node: Node, name: &str, code: &str) -> bool {
             statements
                 .any(|statement| statement.end_byte() <= inner.start_byte() && sets(statement))
         })
+}
+
+/// The source of a value of which nothing is known. Not `name`, which stands for no value yet.
+fn changed(name: &str) -> String {
+    format!("{name}()")
+}
+
+/// What was known in part of `names` can have changed, as by `rewrite(&key)`.
+pub(super) fn forget(paths: &mut [Path], names: impl IntoIterator<Item = String>) {
+    for name in names {
+        let open = paths.iter_mut().filter(|p| has_open_parts(&p.scope));
+        for path in open {
+            path.scope.insert(name.clone(), changed(&name));
+            // `cfg.Prefix` of `cfg`
+            let is_of = |key: &str| key.strip_prefix(&name).is_some_and(|k| k.starts_with('.'));
+            let fields = path.scope.iter_mut().filter(|(key, _)| is_of(key));
+            fields.for_each(|(key, value)| *value = changed(key));
+        }
+    }
 }
 
 /// Stands in a scope if `name` was declared without a value, `var url string`: an append starts it.

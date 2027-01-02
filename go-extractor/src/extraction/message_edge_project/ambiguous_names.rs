@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use models::{CommunicationProtocol, MessageEdge, Namespace, ParsedCallable};
 
-use super::{FileSnapshot, package_matches};
+use super::{FileSnapshot, open_keys::has_parameter, package_matches};
 use crate::extraction::shared::package_path;
 
 /// Can a call of `callable`, a method of `source` with `edges`, mean another method of the name? If
@@ -31,7 +31,9 @@ pub(super) fn is_ambiguous(
     };
     let is_passed = edges.iter().any(|edge| {
         edge.protocol == CommunicationProtocol::RabbitMq
-            && (is_parameter(&edge.exchange) || is_parameter(&edge.routing_key))
+            && (has_parameter(edge)
+                || is_parameter(&edge.exchange)
+                || is_parameter(&edge.routing_key))
     });
     if !is_passed || others.peek().is_none() {
         return others.peek().is_some();

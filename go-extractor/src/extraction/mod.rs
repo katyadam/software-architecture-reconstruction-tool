@@ -21,6 +21,7 @@ mod message_edge_project;
 mod message_edge_strategies;
 mod message_edges;
 pub(crate) mod module_imports;
+mod open_texts;
 mod package_constants;
 mod package_resolution;
 mod package_routers;

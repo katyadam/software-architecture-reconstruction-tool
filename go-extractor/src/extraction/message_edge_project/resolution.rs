@@ -7,7 +7,7 @@ use models::{
 
 use super::{
     FileSnapshot, Invocation, grpc_stubs::RESOLVED, list_items::resolve_by_item, matching_calls,
-    snapshot_for, values::values_for,
+    open_keys, snapshot_for, values::values_for,
 };
 use crate::extraction::{
     grpc_message_edges::client_service_name,
@@ -27,16 +27,11 @@ pub(super) fn resolve_invocation(
     visited: &mut HashSet<String>,
 ) -> Vec<MessageEdge> {
     let resolved = resolve_edge(edge, callable, &invocation, files, known_values);
+    let resolved = open_keys::with_given_keys(resolved, callable, &invocation);
     if depth >= MAX_RESOLUTION_DEPTH {
         return resolved;
     }
-    let Some(parent) = invocation.file.callables.iter().find(|candidate| {
-        invocation.call.enclosing_function_hash.as_ref() == Some(&candidate.metadata.hash)
-            || invocation.call.enclosing_function_name.as_deref()
-                == Some(candidate.metadata.name.as_str())
-            || invocation.call.enclosing_function_name.as_deref()
-                == Some(candidate.metadata.signature.as_str())
-    }) else {
+    let Some(parent) = enclosing_callable(&invocation) else {
         return resolved;
     };
     let visit_key = format!("{}:{}", invocation.file.file_path, parent.metadata.hash);
@@ -72,6 +67,16 @@ pub(super) fn resolve_invocation(
     } else {
         propagated
     }
+}
+
+fn enclosing_callable<'a>(invocation: &Invocation<'a>) -> Option<&'a ParsedCallable> {
+    invocation.file.callables.iter().find(|candidate| {
+        invocation.call.enclosing_function_hash.as_ref() == Some(&candidate.metadata.hash)
+            || invocation.call.enclosing_function_name.as_deref()
+                == Some(candidate.metadata.name.as_str())
+            || invocation.call.enclosing_function_name.as_deref()
+                == Some(candidate.metadata.signature.as_str())
+    })
 }
 
 /// Resolves all parameter-backed transport fields for one concrete invocation.
@@ -271,9 +276,14 @@ fn cartesian_edges(
                         topic: topic.clone(),
                         ..edge.clone()
                     };
+                    // One message is enough for a key that is known in part.
+                    let is_first = *routing_key == routing_keys[0];
+                    let is_kept = is_first && open_keys::known_part(edge).is_some();
                     // A mark belongs to the text it was made for.
                     for field in DestinationField::ALL {
-                        if variant.field(field) != edge.field(field) {
+                        if variant.field(field) != edge.field(field)
+                            && !(is_kept && field == DestinationField::RoutingKey)
+                        {
                             variant.mark(field, None);
                         }
                     }

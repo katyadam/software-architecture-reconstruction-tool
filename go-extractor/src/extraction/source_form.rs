@@ -9,10 +9,11 @@ use statix::strings::{literal_source, unquote};
 use tree_sitter::Node;
 
 use super::{
+    open_texts::has_open_parts,
     rabbitmq::{declared_queue, queue_declaration},
     shared::{
         MAX_EXPANSION_DEPTH, evaluate_expression_node, evaluate_expression_text, is_addition,
-        node_text, operands, parse_index_expression, resolve_scope_value,
+        node_text, operands, package_member, parse_index_expression, resolve_scope_value,
     },
 };
 
@@ -67,28 +68,33 @@ pub(super) fn literal_content(source: &str) -> &str {
     unquote(source).unwrap_or(source)
 }
 
-/// Whether `node` evaluates to string literals only, given source-form bindings.
+/// Whether `node` evaluates to string literals only, given source-form bindings. With open parts
+/// each sum or format is a text.
 pub(super) fn is_literal_node(node: Node, code: &str, scope: &HashMap<String, String>) -> bool {
     let all_literal = |node: Node| {
         operands(node)
             .into_iter()
             .all(|child| is_literal_node(child, code, scope))
     };
+    let is_text = |node| has_open_parts(scope) || all_literal(node);
     match node.kind() {
         "interpreted_string_literal" | "raw_string_literal" => true,
         "identifier" | "selector_expression" => {
             let text = node_text(node, code);
-            let value = || resolve_scope_value(text, scope);
+            // Not the value of another name with the same end.
+            let is_own = || scope.contains_key(text) || scope.contains_key(&package_member(text));
+            let value =
+                || resolve_scope_value(text, scope).filter(|_| !has_open_parts(scope) || is_own());
             let is_literal = || value().is_some_and(|value| unquote(value.trim()).is_some());
             declared_queue(text, scope).map_or_else(is_literal, |(_, literal)| literal)
         }
         "parenthesized_expression" => all_literal(node),
-        "binary_expression" => is_addition(node, code) && all_literal(node),
+        "binary_expression" => is_addition(node, code) && is_text(node),
         // Evaluated by `evaluate_expression_node`.
         "call_expression" => {
             let part = |name| node.child_by_field_name(name);
             part("function").is_some_and(|function| node_text(function, code) == "fmt.Sprintf")
-                && part("arguments").is_some_and(all_literal)
+                && part("arguments").is_some_and(is_text)
         }
         _ => false,
     }

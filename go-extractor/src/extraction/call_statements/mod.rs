@@ -20,9 +20,10 @@ use super::{
     block_scopes::{assigned_pairs, declared, is_scope, takes_its_name},
     shared::{evaluate_expression_node, first_operand, node_text, operands},
     source_form::{is_literal_node, source_bindings},
+    struct_types::assigned_names,
 };
 pub(super) use appended_values::operator;
-use appended_values::{unset, value_after};
+use appended_values::{forget, unset, value_after};
 use branches::{assigning, branches, is_loop, leave};
 use paths::{Path, To, Values};
 
@@ -147,6 +148,9 @@ impl<'a> Calls<'a> {
                 visit_children(node, pending);
             }
             _ => {
+                if matches!(node.kind(), "unary_expression" | "receive_statement") {
+                    forget(self.values.paths_mut(), assigned_names(node, self.code));
+                }
                 self.declare(node);
                 if is_topic_writer(node, self.code) {
                     self.writer(node);
@@ -176,6 +180,13 @@ impl<'a> Calls<'a> {
     }
 
     fn assign(&mut self, node: Node, pairs: Vec<(String, Node)>) {
+        // `_, key = split(key)`: what was known of `key` can have changed.
+        let side = |name| node.child_by_field_name(name).map(operands);
+        let left = side("left").filter(|_| node.kind() == "assignment_statement");
+        let given = side("right").unwrap_or_default().len();
+        let others = left.into_iter().flatten().skip(given);
+        let others = others.map(|name| node_text(name, self.code).to_string());
+        forget(self.values.paths_mut(), others);
         for (name, value) in pairs {
             let is_new = node.kind() != "assignment_statement";
             let is_repeated = !is_new && self.values.is_from_outside_loop(&name);
