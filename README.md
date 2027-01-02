@@ -53,6 +53,21 @@ cargo run -p cli --release -- \
   -o ./output-directory
 ```
 
+### Viewing the Service Graph
+
+`agentic-cli` takes the same options. Next to its JSON files it writes `graph.html`, an interactive page of the service dependency graph:
+
+```bash
+cargo run -p agentic-cli --release -- \
+  -p ./path/to/target-project \
+  -c ./configuration.json \
+  -o ./output-directory
+```
+
+Open `output-directory/graph.html` in a browser. It is one file and needs no network. Select a service to see its callers, or a dependency to see the calls and the evidence behind it; calls without a match are listed too. The page holds excerpts of the analysed source, so share it only with people who may read that source.
+
+![Service graph with the evidence of one dependency](docs/images/graph-page.jpg)
+
 ### Example: Benchmarking "Train-Ticket"
 
 To run the benchmark, the target project must be a **sibling directory** to SAR tool.
