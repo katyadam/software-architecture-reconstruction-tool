@@ -60,6 +60,14 @@ impl<'a> Project<'a> {
             "selector_expression" if self.is_import(part("operand")?) => {
                 (self.imported_variable(value)?, Vec::new())
             }
+            // A caller that is the field itself has the value of the field behind it.
+            "selector_expression" => {
+                let found = callers.iter().position(|caller| caller.node == value.node);
+                match found.map(|at| &callers[at + 1..]) {
+                    Some([value, callers @ ..]) => (*value, callers.to_vec()),
+                    _ => return Err(Unknown::Field(value)),
+                }
+            }
             _ => return Err(Unknown::Value),
         };
         let name = value.field("field").unwrap_or(value).text();

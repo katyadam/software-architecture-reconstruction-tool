@@ -19,6 +19,7 @@ mod grpc_provenance;
 mod grpc_stubs;
 mod imported_packages;
 mod list_items;
+mod loop_keys;
 mod method_values;
 mod open_keys;
 mod resolution;
@@ -75,7 +76,7 @@ fn resolve_variants(files: &mut [TypedFileRecord], snapshots: &[FileSnapshot]) {
         file.raw_message_edges = file
             .raw_message_edges
             .iter()
-            .flat_map(|edge| open_keys::with_open_keys(edge, source))
+            .flat_map(|edge| loop_keys::with_keys(edge, source))
             .flat_map(|edge| {
                 let Some(callable) = source
                     .callables
@@ -174,6 +175,7 @@ fn snapshots(
             let spans: HashSet<_> = calls.map(|call| call.source_span.clone()).collect();
             let declaring = |span: SourceSpan| Some((span.clone(), types.owner(own, &span)?));
             snapshot.declaring = spans.into_iter().filter_map(declaring).collect();
+            snapshot.loops = types.loops(own);
             snapshot
         })
         .collect()
@@ -189,6 +191,7 @@ pub(super) struct FileSnapshot {
     pub(super) assignments: HashMap<AssignmentKey, Assignment>,
     /// By place of a call, what declares the function it runs, if that is sure.
     declaring: HashMap<SourceSpan, Struct>,
+    loops: loop_keys::Loops,
     /// Names of the functions that only dead code of the file calls.
     dropped: HashSet<String>,
     open_calls: OnceCell<open_keys::OpenCalls>,
@@ -216,6 +219,7 @@ impl FileSnapshot {
                 .collect(),
             assignments: file.assignments.clone(),
             declaring: HashMap::new(),
+            loops: HashMap::new(),
             dropped: file.declared_types.dropped_calls.clone(),
             open_calls: OnceCell::new(),
         }

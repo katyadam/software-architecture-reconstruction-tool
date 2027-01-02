@@ -20,6 +20,8 @@ pub(in crate::extraction) enum Unknown<'a> {
     Caller,
     /// One of the entries of this table.
     Entry(Place<'a>),
+    /// A table that this field of a struct keeps.
+    Field(Place<'a>),
     /// A table that a parameter of the outermost function stands for.
     Table,
     Value,

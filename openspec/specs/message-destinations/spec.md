@@ -470,6 +470,7 @@ In Go the mark of an unresolved routing key SHALL have a `known_part` if the mes
 #### Scenario: List of arguments
 - **WHEN** the key is `fmt.Sprintf("stock.%s.a%s", parts...)`
 - **THEN** the mark has no `known_part`
+
 ### Requirement: Callers of a Go function that sends
 In Go a call SHALL NOT count as a caller of a function or method that sends or reads messages, or of one that calls it, if it surely runs another one: a method of another type, also an embedded one, or a function of another package. The type of the receiver SHALL be certain for that: exactly one other type of the project, or a pointer to a library type, a literal of one or the result of a library function that gets no value of the project or of an unknown type. Otherwise the call SHALL count by its name and number of arguments, also for an interface, a type that files declare differently, or a method whose receiver is an alias.
 
@@ -488,3 +489,26 @@ In Go a call SHALL NOT count as a caller of a function or method that sends or r
 #### Scenario: Function of another package
 - **WHEN** `Send(ctx, c, key, body)` sends a message and a file calls `other.Send(ctx, c, "stock.low", nil)` of an imported package
 - **THEN** no message has the key `stock.low`
+
+### Requirement: RabbitMQ bindings in loops over fields in Go
+In Go a call of `QueueBind` in a loop over a table that a struct field keeps SHALL give one binding for each entry whose key is known, if the table can be followed to a literal through methods, constructors, struct literals, parameters, variables and package variables. A constant prefix of the key SHALL be part of it. Queue, exchange and key of one struct SHALL stay together. If a struct or caller is not known, the binding SHALL stay as it was beside the known ones. If code can change the table, if a condition or a library function comes before the binding in the loop, or if it is not known which queue belongs to which keys, the binding SHALL only stay as it was. Loops over other tables SHALL be as before. The names of handlers SHALL never matter.
+
+#### Scenario: Map in a field
+- **WHEN** `consume(handlers)` keeps the map in `b.handlers`, a loop `for key := range b.handlers` binds the queue with `key`, and a caller passes a map with the keys `order.placed` and `stock.*`
+- **THEN** there is a binding for `order.placed` and one for `stock.*`
+
+#### Scenario: Two structs
+- **WHEN** one struct has the queue `q1` and a map with the key `a`, and another one `q2` and a map with the key `b`
+- **THEN** `q1` is bound with `a` only and `q2` with `b` only
+
+#### Scenario: Unknown map
+- **WHEN** the map is the result of `load()`
+- **THEN** the binding is the same as without this rule
+
+#### Scenario: Changed map
+- **WHEN** `delete(handlers, "a")` or `b.handlers["b"] = h` runs on the map
+- **THEN** the binding is the same as without this rule
+
+#### Scenario: Skipped entry
+- **WHEN** the loop has `if skip { continue }` before the binding
+- **THEN** the binding is the same as without this rule
