@@ -1,7 +1,8 @@
 //! The names of the queues and exchanges in bindings, which other methods declare.
 
 use models::{
-    DestinationField, MessageEdge, MessageRole,
+    DestinationField, MessageEdge,
+    MessageRole::{ExchangeDeclaration, QueueDeclaration},
     ir::project::{Sited, TypedFileRecord},
     placeholders::OPEN,
 };
@@ -42,7 +43,7 @@ fn named(
 }
 
 /// The name of the queue or exchange, by `field`, that `source` gives in the method of `reader`: that of
-/// a bean method of the file, or of the bean that a parameter gets. Other variables are unknown.
+/// a bean method of the class, called without arguments, or of the bean that a parameter gets.
 fn name(
     source: &str,
     field: DestinationField,
@@ -50,16 +51,19 @@ fn name(
     files: &[TypedFileRecord],
 ) -> Option<String> {
     let (edge, file) = reader;
-    let mut methods = file.callables.iter().map(|method| &method.metadata);
-    if let Some((called, _)) = source.split_once('(').filter(|_| source.ends_with(')')) {
+    let methods = file.callables.iter().map(|method| &method.metadata);
+    let method = methods.clone().find(|m| m.hash == edge.function_hash)?;
+    if let Some(call) = source.strip_suffix(')') {
+        let called = call.trim_end().strip_suffix('(')?.trim_end();
         let called = format!(" {}(", called.trim_start_matches("this."));
-        let beans = &file.declared_types.client_beans;
-        let is_bean = |hash| beans.iter().any(|bean| bean.method.as_ref() == Some(hash));
-        let mut methods = methods.filter(|m| m.name.contains(&called) && is_bean(&m.hash));
-        let method = methods.next().filter(|_| methods.next().is_none())?;
-        return name_from((file, &method.hash), field, reader);
+        let mut called = methods.filter(|m| {
+            m.namespace == method.namespace && m.parameters.is_empty() && m.name.contains(&called)
+        });
+        let called = called.next().filter(|_| called.next().is_none())?;
+        let mut beans = file.declared_types.client_beans.iter();
+        let bean = beans.find_map(|b| b.method.as_deref().filter(|hash| *hash == called.hash));
+        return name_from((file, bean?), field, reader);
     }
-    let method = methods.find(|method| method.hash == edge.function_hash)?;
     let parameter = method.parameters.iter().find(|p| p.name == source)?;
     let asked = file.declared_types.qualifiers.get(&method.hash);
     let asked = asked.and_then(|names| names.get(source));
@@ -75,10 +79,9 @@ fn name_from(
     field: DestinationField,
     (edge, reader): Reader,
 ) -> Option<String> {
-    use MessageRole::{Binding, Consumer, Producer};
     let edges = file.raw_message_edges.iter();
     let edges = edges.filter(|e| e.function_hash == hash);
-    let mut made = edges.filter(|e| !matches!(e.role, Binding | Consumer | Producer));
+    let mut made = edges.filter(|e| matches!(e.role, QueueDeclaration | ExchangeDeclaration(_)));
     let object = made.next().filter(|_| made.next().is_none())?;
     let name = object.field(field).filter(|name| !name.is_empty())?;
     // A variable of one method, or the constant of one class, is another one elsewhere.

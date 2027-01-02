@@ -38,18 +38,19 @@ fn is_client(datatype: &str) -> bool {
     datatype == "RestTemplate" || CLIENTS.contains(&datatype.trim_end_matches(".Builder"))
 }
 
-/// A queue or exchange of Spring AMQP, with or without its package.
-fn is_amqp(datatype: &str) -> bool {
-    let name = last_part(datatype);
-    let kinds = "Queue AnonymousQueue Exchange CustomExchange DirectExchange FanoutExchange HeadersExchange TopicExchange";
-    kinds.split(' ').any(|kind| kind == name)
+/// The queues and exchanges of Spring AMQP.
+const AMQP: &str = "Queue AnonymousQueue CustomExchange DirectExchange FanoutExchange HeadersExchange TopicExchange Exchange AbstractExchange Declarable";
+
+/// Is `datatype`, with or without its package, one of `kinds`?
+fn is_of(kinds: &str, datatype: &str) -> bool {
+    kinds.split(' ').any(|kind| kind == last_part(datatype))
 }
 
 /// Records the beans of a file, and what its parameters and fields ask of theirs.
 pub fn record(nodes: &[Node], code: &str, types: &mut DeclaredTypes) {
     for node in nodes {
         let class = field_text(*node, "type", code);
-        let is_bean = is_client(class) || is_amqp(class);
+        let is_bean = is_client(class) || is_of(AMQP, class);
         let Some(modifiers) = is_bean.then(|| modifiers(*node)).flatten() else {
             continue;
         };
@@ -64,7 +65,7 @@ pub fn record(nodes: &[Node], code: &str, types: &mut DeclaredTypes) {
                 class: class.to_string(),
                 names: names.chain(asked).collect(),
                 method: returned(*node)
-                    .filter(|value| is_client(class) || is_made(*value, *node, code))
+                    .filter(|value| is_client(class) || made(&code[value.byte_range()]).is_some())
                     .map(|_| get_hashed_node_value(*node, code)),
                 users: BTreeSet::new(),
             });
@@ -87,15 +88,6 @@ fn qualifier(annotation: &str) -> Option<String> {
     let is_one_of = |names: &[&str]| names.iter().any(|name| is_named(annotation, name));
     let name = first_string_literal(annotation).filter(|_| is_one_of(NAMING));
     (!is_one_of(NO_QUALIFIERS)).then(|| name.unwrap_or(annotation).to_string())
-}
-
-/// Is `value`, which `method` returns, the queue or exchange that it makes, or the variable with it?
-fn is_made(value: Node, method: Node, code: &str) -> bool {
-    let name = &code[value.byte_range()];
-    let mut variables = descendants(method).into_iter();
-    let variable = variables
-        .find(|n| n.kind() == "variable_declarator" && field_text(*n, "name", code) == name);
-    made(variable.map_or(name, |v| field_text(v, "value", code))).is_some()
 }
 
 /// The value that `method` returns, if there is one `return`. Not counted: what a lambda or class in it
@@ -159,7 +151,7 @@ impl<'a> Finder<'a, '_> {
 
 impl<'a> Objects<'a> {
     /// The only bean that a variable `name` of `datatype` can get in the module of `reader`.
-    /// It can be of a subclass: `TopicExchange` for `Exchange`.
+    /// It can be of a subclass, like `TopicExchange`, and the one of that name can have a wider type.
     pub fn bean(
         files: &'a [TypedFileRecord],
         (reader, datatype): (&TypedFileRecord, &str),
@@ -170,7 +162,9 @@ impl<'a> Objects<'a> {
         let files = files.iter();
         let beans = files.flat_map(|f| f.declared_types.client_beans.iter().map(move |b| (f, b)));
         let beans = beans.filter(|(file, bean)| {
-            let is_of_type = bean.class.ends_with(datatype);
+            let is_wider = is_of("Exchange AbstractExchange Declarable", &bean.class);
+            let is_own = is_wider && is_of(AMQP, datatype) && bean.names.iter().any(|n| n == name);
+            let is_of_type = bean.class.ends_with(datatype) || is_own;
             is_of_type && bean.users.contains(module) && counts(file, reader)
         });
         let mut beans: Vec<_> = beans.collect();

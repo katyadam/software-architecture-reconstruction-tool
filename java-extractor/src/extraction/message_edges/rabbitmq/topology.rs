@@ -4,7 +4,8 @@ use std::slice;
 
 use models::{
     CallStatement, ExchangeType, MessageDestinationKind, MessageEdge, MessageRole,
-    ParsedCallStatement, ir::project::Sited,
+    ParsedCallStatement,
+    ir::{language::Language, project::Sited},
 };
 use tree_sitter::Tree;
 
@@ -29,6 +30,7 @@ pub(in crate::extraction::message_edges) fn identify(
         let edge = match method_name(&call.metadata.function_name).as_str() {
             "exchangeDeclare" => exchange(call, &declared, file_path),
             "queueBind" => binding(&call.metadata, file_path),
+            _ if Language::Java.is_test_path(file_path) => None,
             _ => spring::declarations::edge_of(call, &declared, file_path),
         };
         Some(for_each_element(Sited::at(call, edge?), &loops(call)))

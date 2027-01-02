@@ -106,10 +106,30 @@ fn no_binding_without_sure_names() {
             r#"@Bean Queue q() { return new Queue(""); }"#,
             "BindingBuilder.bind(q()).to(events())",
         ),
+        (
+            r#"@Bean Queue q() { return new Queue("a,b"); }"#,
+            "BindingBuilder.bind(q()).to(events())",
+        ),
+        // Not the method of the bean, or not its result.
+        (
+            "Queue orders(String n) { return new Queue(n); }",
+            r#"BindingBuilder.bind(orders("a")).to(events())"#,
+        ),
+        ("", "BindingBuilder.bind(orders().copy()).to(events())"),
+        ("", "MyBindingBuilder.bind(orders()).to(events())"),
     ] {
         let code = format!("{BEANS} {beans} {}", bean("", binding));
         assert!(bindings(&[&code]).is_empty(), "{beans} {binding}");
     }
+    let code = r#"@Bean Binding b(Queue q) { q = o(); return BindingBuilder.bind(q).to(events()).with("k"); }"#;
+    assert!(bindings(&[&format!("{BEANS} {code}")]).is_empty());
+    // The declared type of the bean is wider than that of the parameter.
+    let code = bean("TopicExchange e", "BindingBuilder.bind(orders()).to(e)");
+    let wider = r#"@Bean Exchange e() { return new TopicExchange("y"); }"#;
+    assert_eq!(
+        bindings(&[&format!("{BEANS} {wider} {code}")]),
+        ["Binding y - q"]
+    );
     // `q` gets the value that a caller passes.
     let helper =
         r#"Binding make(Queue q) { return BindingBuilder.bind(q).to(events()).with("k"); }"#;

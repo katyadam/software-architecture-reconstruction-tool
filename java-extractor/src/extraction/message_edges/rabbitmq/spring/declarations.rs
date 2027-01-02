@@ -6,8 +6,9 @@ use tree_sitter::Node;
 use super::OBJECT;
 use crate::{
     extraction::{
+        calls::targets::last_part,
         endpoints::annotations::is_named,
-        fields::{field_text, has_annotation},
+        fields::{assigned_target, descendants, field_text, has_annotation},
         loops::declared_values::Declared,
         message_edges::rabbitmq::topology::of_exchange,
         spring_values::method_around,
@@ -55,18 +56,23 @@ pub(crate) fn made(source: &str) -> Option<(Option<ExchangeType>, String)> {
     };
     let name = rest.split([',', ')']).next()?.trim();
     let is_named = !name.trim_matches('"').is_empty() && !name.contains('(');
-    is_named.then(|| (kind, name.to_string()))
+    (is_named && name.matches('"').count() % 2 == 0).then(|| (kind, name.to_string()))
 }
 
 /// Queue, exchange and key of `BindingBuilder.bind(queue).to(exchange).with(key)`, where `node` is the
 /// call of `bind`.
 fn binding<'t>(node: Node<'t>, code: &str) -> Option<[Option<String>; 3]> {
-    // Only the parameters of a bean method are beans.
+    // Only the parameters of a bean method are beans, until it assigns them.
     let method = method_around(node);
-    let is_bean = method.is_some_and(|m| has_annotation(m, code, |a| is_named(a, "@Bean")));
+    let is_bean = |m: Node, name: &str| {
+        let mut assigned = descendants(m).into_iter().filter_map(assigned_target);
+        has_annotation(m, code, |a| is_named(a, "@Bean"))
+            && !assigned.any(|to| code[to.byte_range()] == *name)
+    };
+    let is_known = |name: &str| name.ends_with(')') || method.is_some_and(|m| is_bean(m, name));
     let object = |source: String, is_exchange: bool| match made(&source) {
         Some((kind, name)) => (kind.is_some() == is_exchange).then_some(name),
-        None => (is_bean || source.ends_with(')')).then(|| format!("{OBJECT}{source}")),
+        None => is_known(&source).then(|| format!("{OBJECT}{source}")),
     };
     let argument = |call: Node, name| {
         let arguments = parse_call_arguments(call.child_by_field_name("arguments")?, code);
@@ -74,7 +80,7 @@ fn binding<'t>(node: Node<'t>, code: &str) -> Option<[Option<String>; 3]> {
         Some(arguments.into_iter().next().filter(|_| is_called)?.value)
     };
     let to = node.parent()?;
-    let is_builder = field_text(node, "object", code).ends_with("BindingBuilder");
+    let is_builder = last_part(field_text(node, "object", code)) == "BindingBuilder";
     let queue = object(argument(node, "bind").filter(|_| is_builder)?, false)?;
     let exchange = object(argument(to, "to")?, true)?;
     let key = to.parent().and_then(|call| argument(call, "with"));
