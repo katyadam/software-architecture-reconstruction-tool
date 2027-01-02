@@ -112,14 +112,6 @@ impl<'a> Project<'a> {
         calls
     }
 
-    /// The known texts of the fields for each way to make the struct, by a literal or in a function
-    /// that assigns them; empty if there are too many.
-    fn made(&'a self, read: &Read<'a>) -> BTreeSet<Texts> {
-        self.ways(self.makers(read), |_, value, inside| {
-            self.text(value, inside)
-        })
-    }
-
     /// The literals and functions that give values to the fields of a struct.
     pub(in crate::extraction) fn makers<'n>(
         &'a self,
@@ -149,18 +141,15 @@ impl<'a> Project<'a> {
         makers
     }
 
-    /// The known texts for each way to run `makers`; empty if there are too many.
-    pub(in crate::extraction) fn ways(
-        &'a self,
-        makers: Vec<Maker<'a, '_>>,
-        read: impl Fn(&str, Place<'a>, &[Place<'a>]) -> Result<String, Unknown<'a>>,
-    ) -> BTreeSet<Texts> {
+    /// The known texts of the fields for each way to make the struct, by a literal or in a function
+    /// that assigns them; empty if there are too many.
+    fn made(&'a self, read: &Read<'a>) -> BTreeSet<Texts> {
         let (mut found, mut dirs) = (BTreeSet::new(), BTreeSet::new());
-        for (maker, _, given) in makers {
+        for (maker, _, given) in self.makers(read) {
             let mut pending = vec![Vec::new()];
             while let Some(callers) = pending.pop() {
                 let outermost = *callers.last().unwrap_or(&maker);
-                let text = |(name, value): (&&str, &Place<'a>)| match read(name, *value, &callers) {
+                let text = |(name, value): (&&str, &Place<'a>)| match self.text(*value, &callers) {
                     Err(Unknown::Caller) => None,
                     text => Some(text.ok().and_then(|text| known_text(name, &text))),
                 };

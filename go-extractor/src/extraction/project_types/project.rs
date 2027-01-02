@@ -247,7 +247,7 @@ impl<'a> Project<'a> {
 
     /// Whether the function around `place` can run in a way that `calls_around` does not find. A
     /// use too many only leaves a value unknown.
-    pub(super) fn has_other_uses(&'a self, place: Place<'a>) -> Option<bool> {
+    pub(in crate::extraction) fn has_other_uses(&'a self, place: Place<'a>) -> Option<bool> {
         let function = place.at(enclosing_declaration(place.node)?);
         let (own, dir) = (function.field("name")?, place.file.dir());
         let name = own.text();

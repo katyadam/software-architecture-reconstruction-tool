@@ -8,198 +8,189 @@ use models::{MessageEdge, MessageRole, placeholders::OPEN};
 use super::{FileSnapshot, open_keys::with_open_keys};
 use crate::extraction::{
     at,
-    project_types::{
-        bindings::{Binding, binding, is_given_away},
-        project::{Place, Project},
-    },
-    reverse_proxies::values::Unknown,
-    shared::{operands, walk_named},
+    project_types::project::{Place, Project},
+    reverse_proxies::{MAX_WAYS, outermost, values::Unknown},
+    shared::operands,
     source_form::source_form,
 };
 
-/// Names of what a call of `QueueBind` reads: the table of the loop, and two arguments.
-const NAMES: [&str; 3] = ["table", "exchange", "queue"];
-/// Behind each key in the text of a table.
-const END: char = '\n';
-/// Most steps from a name to its table.
-const BUDGET: usize = 16;
+/// Queue, key and exchange of a binding, as far as they are known.
+type Bound = [Option<String>; 3];
+/// A way to run a loop.
+#[derive(Clone)]
+struct Way<'a> {
+    /// The call in the loop, or what makes the struct.
+    first: Place<'a>,
+    /// The values of the fields of the struct: `b.queue`.
+    given: BTreeMap<&'a str, Place<'a>>,
+    /// The field with the table, and its value.
+    table: Vec<Place<'a>>,
+    callers: Vec<Place<'a>>,
+}
 
-/// By function and arguments of a `QueueBind` in a loop, the texts for each way to run it.
-pub(super) type Loops = HashMap<(String, Vec<String>), Ways>;
-type Ways = BTreeSet<BTreeMap<String, String>>;
+impl<'a> Way<'a> {
+    fn new(first: Place<'a>) -> Self {
+        let (table, callers) = (Vec::new(), Vec::new());
+        let given = BTreeMap::new();
+        Self {
+            first,
+            given,
+            table,
+            callers,
+        }
+    }
 
-/// `edge` once for each key that a loop gives it, and as it is if there can be others.
+    /// Which calls lead to the loop, without the chosen entry.
+    fn calls(&self) -> Vec<usize> {
+        let calls = self
+            .callers
+            .iter()
+            .filter(|c| c.node.kind() == "call_expression");
+        calls.chain([&self.first]).map(|c| c.node.id()).collect()
+    }
+}
+/// By function and arguments of a `QueueBind`, what its loop binds. Without a key: something else.
+pub(super) type Loops = HashMap<(String, Vec<String>), BTreeSet<Bound>>;
+
+/// `edge` once for each entry of the table that its loop reads.
 pub(super) fn with_keys(edge: &MessageEdge, file: &FileSnapshot) -> Vec<MessageEdge> {
     let arguments = edge.call_arguments.iter().map(|a| a.value.clone());
     let place = (edge.function_hash.clone(), arguments.collect());
-    let Some(ways) = (file.loops.get(&place)).filter(|_| edge.role == MessageRole::Binding) else {
+    let Some(all) = (file.loops.get(&place)).filter(|_| edge.role == MessageRole::Binding) else {
         return with_open_keys(edge, file);
     };
-    let [table, exchange, queue] = NAMES;
-    let is_open = ways.is_empty() || !ways.iter().all(|way| way.contains_key(table));
-    let mut edges = Vec::from_iter(is_open.then(|| edge.clone()));
-    for way in ways {
-        let text = |name| way.get(name).map(|text| source_form(text, true));
-        let keys = way.get(table).map(|keys| keys.split_terminator(END));
-        edges.extend(keys.into_iter().flatten().map(|key| MessageEdge {
-            exchange: text(exchange).or(edge.exchange.clone()),
+    let text = |text: &Option<String>| text.as_ref().map(|text| source_form(text, true));
+    let bound = all.iter().flat_map(|[queue, key, exchange]| match key {
+        None => with_open_keys(edge, file),
+        key => vec![MessageEdge {
             queue: text(queue).or(edge.queue.clone()),
-            // None if code deletes some: a guess would be wrong.
-            routing_key: (!key.is_empty()).then(|| source_form(key, true)),
+            routing_key: text(key),
+            exchange: text(exchange).or(edge.exchange.clone()),
             ..edge.clone()
-        }));
-    }
-    edges
+        }],
+    });
+    bound.collect()
 }
 
 impl<'a> Project<'a> {
-    /// The calls of `QueueBind` in a file whose keys come from tables.
+    /// What the calls of `QueueBind` in loops of a file bind.
     pub(super) fn loops(&'a self, file: usize) -> Loops {
+        let mut loops = Loops::new();
         let calls = self.records[file].call_statements.iter();
-        let binds = calls.filter(|call| call.metadata.function_name.ends_with(".QueueBind"));
-        let found = binds.filter_map(|call| {
-            let (file, place) = (self.source(file)?, at(call));
-            let root = file.tree.root_node();
-            let node = root.descendant_for_byte_range(place.0 as usize, place.1 as usize)?;
-            let ways = self.loop_around(Place { node, file })?;
+        for call in calls.filter(|call| call.metadata.function_name.ends_with(".QueueBind")) {
+            let bound = self.source(file).and_then(|file| {
+                let (root, (start, end)) = (file.tree.root_node(), at(call));
+                let node = root.descendant_for_byte_range(start as usize, end as usize)?;
+                self.bound(Place { node, file })
+            });
             let arguments = call.metadata.arguments.iter().map(|a| a.value.clone());
-            let hash = call.metadata.enclosing_function_hash.clone()?;
-            Some(((hash, arguments.collect()), ways))
-        });
-        found.collect()
+            let hash = call.metadata.enclosing_function_hash.clone();
+            let place = (hash.unwrap_or_default(), arguments.collect());
+            let open = || BTreeSet::from([Bound::default()]);
+            loops
+                .entry(place)
+                .or_default()
+                .extend(bound.unwrap_or_else(open));
+        }
+        loops
     }
 
-    /// The texts of the table that gives a part of the key of `call`, and of its other arguments.
-    fn loop_around(&'a self, call: Place<'a>) -> Option<Ways> {
+    /// What `call` binds with each entry, caller and struct. `None` if that is not known at all.
+    fn bound(&'a self, call: Place<'a>) -> Option<BTreeSet<Bound>> {
         let arguments = call.arguments();
-        let &[queue, key, exchange, ..] = &arguments[..] else {
-            return None;
-        };
-        let table = table_of(key)?;
-        let all = NAMES.into_iter().zip([table, exchange, queue]);
-        let object = table.field("operand");
-        let datatype = object.and_then(|object| self.type_of(object));
-        let makers = match &datatype {
-            Some(datatype) => {
-                let object = object.map(Place::text);
-                let own = all.filter(|(_, of)| of.field("operand").map(Place::text) == object);
-                // A consumer of the same field stands for the queue of each struct.
-                let own = own.filter(|(_, of)| of.node != queue.node || !self.is_consumed(queue));
-                let fields = own.filter_map(|(name, of)| Some((name, of.field("field")?.text())));
-                let mut makers = self.makers(&(datatype.clone(), fields.collect()));
-                makers.retain(|(.., given)| given.contains_key(NAMES[0]));
-                // Which struct gets an entry that is set later is not known.
-                let set = self.changes(table)?.into_iter();
-                makers.extend(set.map(|at| (at, None, [(NAMES[0], at)].into())));
-                makers
-            }
-            None => vec![(call, None, all.collect())],
-        };
-        Some(self.ways(makers, |name, value, callers| {
-            // The calls of the function with the loop.
-            let own = if datatype.is_none() { callers } else { &[] };
-            let text = match name == NAMES[0] {
-                true => self.keys(value, callers, (key, &[own, &[table]].concat()), BUDGET),
-                false => self.text(value, callers),
+        let own: [Place; 3] = arguments.get(..3)?.try_into().ok()?;
+        // The consumer finds its binding by the name of the field.
+        let is_consumed = self.is_consumed(own[0]) == Some(true);
+        let (mut found, mut dirs, mut runs) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        let mut pending = vec![Way::new(call)];
+        let (mut is_loop, mut steps) = (false, 0..MAX_WAYS);
+        while let Some(way) = pending.pop() {
+            steps.next()?;
+            let texts = own.map(|of| self.text_in(&way, of));
+            let with = |callers| Way {
+                callers,
+                ..way.clone()
             };
-            text.and_then(|t| (!t.contains(OPEN)).then_some(t).ok_or(Unknown::Value))
-        }))
+            let end = outermost(way.first, &way.callers);
+            let is_called =
+                |text: &Result<_, _>| matches!(text, Err(Unknown::Caller | Unknown::Table));
+            if let Err(Unknown::Field(field)) = texts[1] {
+                pending.extend(self.structs(field, &own)?);
+            } else if let Err(Unknown::Entry(table)) = texts[1] {
+                is_loop = true;
+                let entries = operands(table.node)
+                    .into_iter()
+                    .map(|entry| table.at(entry));
+                pending.extend(entries.map(|e| with([&way.callers[..], &[e]].concat())));
+            } else if texts.iter().any(is_called) {
+                let more = self.with_callers(way.first, &way.callers);
+                let is_lost = more.is_empty() && !way.callers.is_empty();
+                if is_lost || self.has_other_uses(end) == Some(true) {
+                    found.insert(Bound::default());
+                }
+                pending.extend(more.into_iter().map(with));
+            } else {
+                let known = |text: Result<String, _>| text.ok().filter(|t| !t.contains(OPEN));
+                let [queue, key, exchange] = texts.map(known);
+                found.insert([queue.filter(|_| !is_consumed), key, exchange]);
+                dirs.insert(end.file.dir());
+                runs.insert(way.calls());
+            }
+        }
+        // Which queue belongs to which keys is not known.
+        let is_mixed = |[queue, key, exchange]: &Bound| {
+            key.is_some() && (exchange.is_none() || queue.is_none() && !is_consumed)
+        };
+        let is_unsure = runs.len() > 1 && found.iter().any(is_mixed);
+        // Two programs can share this code, each with its own values.
+        (is_loop && dirs.len() == 1 && !is_unsure).then_some(found)
     }
 
-    fn is_consumed(&self, queue: Place) -> bool {
+    fn text_in(&'a self, way: &Way<'a>, of: Place<'a>) -> Result<String, Unknown<'a>> {
+        match way.given.get(of.text()) {
+            Some(value) => self.text(*value, &way.callers),
+            None => self.text(of, &[&way.table[..], &way.callers].concat()),
+        }
+    }
+
+    /// What makes each struct with a `table`, and the values of its fields in `own`.
+    fn structs(&'a self, table: Place<'a>, own: &[Place<'a>; 3]) -> Option<Vec<Way<'a>>> {
+        let object = table.field("operand")?;
+        let fields = own.iter().chain([&table]).filter_map(|of| {
+            let is_own = of.field("operand")?.text() == object.text();
+            is_own.then_some((of.text(), of.field("field")?.text()))
+        });
+        let mut makers = self.makers(&(self.type_of(object)?, fields.collect()));
+        makers.retain(|(.., given)| given.contains_key(table.text()));
+        // A function that sets the field can replace the table of a struct that it makes.
+        let is_replaced = makers.iter().any(|(setter, object, _)| {
+            let range = setter.node.byte_range();
+            let replaces = |(maker, other, _): &&(Place, Option<&str>, _)| {
+                let (inner, is_same) = (maker.node.byte_range(), maker.node == setter.node);
+                let is_inside = range.start <= inner.start && inner.end <= range.end;
+                std::ptr::eq(maker.file, setter.file) && is_inside && (!is_same || other == object)
+            };
+            object.is_some() && makers.iter().filter(replaces).count() > 1
+        });
+        let ways = makers.into_iter().map(|(first, _, given)| Way {
+            table: vec![table, given[table.text()]],
+            given,
+            ..Way::new(first)
+        });
+        (!is_replaced).then(|| ways.collect())
+    }
+
+    /// Whether a method of the same type reads messages of `queue`, a field: `b.queue`.
+    fn is_consumed(&'a self, queue: Place<'a>) -> Option<bool> {
+        let class = Some(self.type_of(queue.field("operand")?)?.name);
         let files = self.files_in(&queue.file.dir()).iter();
         let mut calls = files.flat_map(|at| &self.records[*at].call_statements);
-        calls.any(|call| {
+        Some(calls.any(|call| {
             let is_consumer = call.metadata.function_name.contains(".Consume");
-            is_consumer && call.raw_arguments.iter().any(|a| a == queue.text())
-        })
+            let is_own = call.metadata.enclosing_class_name == class;
+            is_own && is_consumer && call.raw_arguments.iter().any(|a| a == queue.text())
+        }))
     }
-
-    /// The text of the key `of.0` for each entry of `table`, read with `of.1` and the entry.
-    fn keys(
-        &'a self,
-        table: Place<'a>,
-        callers: &[Place<'a>],
-        of: (Place<'a>, &[Place<'a>]),
-        budget: usize,
-    ) -> Result<String, Unknown<'a>> {
-        let budget = budget.checked_sub(1).ok_or(Unknown::Value)?;
-        let text = |entry| match self.text(of.0, &[of.1, &[entry], callers].concat()) {
-            Ok(text) if !text.contains(OPEN) => Ok(format!("{text}{END}")),
-            Err(Unknown::Caller) => Err(Unknown::Caller),
-            _ => Ok(String::new()),
-        };
-        match table.node.kind() {
-            "index_expression" => text(table),
-            "call_expression" if table.text().starts_with("make(") => Ok(String::new()),
-            "composite_literal" => {
-                let entries = operands(table.field("body").ok_or(Unknown::Value)?.node);
-                entries.into_iter().map(|e| text(table.at(e))).collect()
-            }
-            "identifier" if !is_given_away(table.node, &table.file.code) => {
-                let (next, inside) = self.value_of_name(table, callers, BUDGET)?;
-                let Some(set) = self.changes(table) else {
-                    return Ok(END.to_string());
-                };
-                let set: Result<String, _> = set.into_iter().map(text).collect();
-                Ok(self.keys(next, &inside, of, budget)? + &set?)
-            }
-            _ => Err(Unknown::Value),
-        }
-    }
-
-    /// The entries `table["key"]` that code sets; `None` if it deletes some.
-    fn changes(&'a self, table: Place<'a>) -> Option<Vec<Place<'a>>> {
-        let what = |of: Place<'a>| {
-            let holder = of.field("operand").and_then(|o| self.type_of(o));
-            let bound = holder.is_none().then(|| binding(of.node, &of.file.code));
-            (of.field("field").unwrap_or(of).text(), holder, bound)
-        };
-        let (own, start) = (what(table), table.node.start_byte());
-        // What comes after the use of a variable is no entry yet.
-        let is_outer = matches!(own.2, None | Some(Binding::Outer));
-        let is_table = |of: Place<'a>| {
-            let is_entry = is_outer || of.node.start_byte() < start;
-            is_entry && of.text().ends_with(own.0) && what(of) == own
-        };
-        let (mut set, mut is_changed) = (Vec::new(), false);
-        let dir = table.file.dir();
-        for file in self.files_seeing(&dir).filter_map(|at| self.source(at)) {
-            walk_named(file.tree.root_node(), &mut |node| {
-                let place = Place { node, file };
-                let callee = place.field("function").map(Place::text);
-                let list = node.parent().filter(|_| node.kind() == "index_expression");
-                let left = list.and_then(|list| list.parent()?.child_by_field_name("left"));
-                if left.is_some() && left == list && place.field("operand").is_some_and(is_table) {
-                    set.push(place);
-                } else if matches!(callee, Some("delete" | "clear")) {
-                    is_changed |= place.arguments().first().is_some_and(|of| is_table(*of));
-                }
-            });
-        }
-        (!is_changed).then_some(set)
-    }
-}
-
-/// The table of the loop that gives a part of `key`.
-fn table_of(key: Place<'_>) -> Option<Place<'_>> {
-    let (mut pending, mut steps) = (vec![key.node], 0..BUDGET);
-    while let Some(value) = pending.pop().filter(|_| steps.next().is_some()) {
-        let mut table = None;
-        walk_named(value, &mut |node| {
-            if node.kind() == "identifier" {
-                match binding(node, &key.file.code) {
-                    Binding::Item(of, _) => table = Some(of),
-                    Binding::Local { value, .. } => pending.extend(value),
-                    _ => {}
-                }
-            }
-        });
-        if let Some(table) = table {
-            return Some(key.at(table));
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -263,9 +254,9 @@ func listen(ch *amqp.Channel, q string, table map[string]handler) { for key := r
             format!("func main() {{ all := {MAP}; b := new(broker); b.consume(all) }}"),
             format!("var all = {MAP}\nfunc main() {{ b := &broker{{}}; b.consume(all) }}"),
             format!("func main() {{ b := &broker{{handlers: {MAP}}}; b.subscribe(nil) }}"),
-            format!("func New(all map[string]handler) *broker {{ return &broker{{handlers: all}} }}\nfunc main() {{ New({MAP}).subscribe(nil) }}"),
-            "func main() { all := make(map[string]handler); all[\"a\"] = f; all[\"b.#\"] = g; b := &broker{}; b.consume(all) }".to_string(),
-            "func (b *broker) on(key string, h handler) { b.handlers[key] = h }\nfunc main() { b := &broker{}; b.on(\"a\", f); b.on(\"b.#\", g) }".to_string(),
+            format!(
+                "func New(all map[string]handler) *broker {{ return &broker{{handlers: all}} }}\nfunc main() {{ New({MAP}).subscribe(nil) }}"
+            ),
         ] {
             assert_eq!(keys(&code), ["q a", "q b.#"], "{code}");
         }
@@ -281,11 +272,11 @@ func listen(ch *amqp.Channel, q string, table map[string]handler) { for key := r
         ] {
             assert_eq!(keys(code), ["q b.handlers"], "{code}");
         }
-        for change in ["delete(all, \"a\")", "clear(all)"] {
+        for change in ["delete(all, \"a\")", "clear(all)", "all[\"c\"] = f"] {
             let code = format!(
-                "func main() {{ all := map[string]handler{{\"a\": f}}; {change}; b := &broker{{}}; b.consume(all) }}"
+                "func main() {{\n\tall := {MAP}\n\t{change}\n\tb := &broker{{}}\n\tb.consume(all)\n}}"
             );
-            assert_eq!(keys(&code), ["q -"], "{change}");
+            assert_eq!(keys(&code), ["q b.handlers"], "{change}");
         }
     }
 
@@ -294,6 +285,16 @@ func listen(ch *amqp.Channel, q string, table map[string]handler) { for key := r
         let code = "func main() { listen(nil, \"q1\", map[string]handler{\"a\": f}); listen(nil, \"q2\", map[string]handler{\"b\": f}) }";
         let found = bound(code);
         assert_eq!(found, ["q b.handlers", "q1 v1.a", "q2 v1.b"]);
+        let items = "type bind struct { q, k string }\nfunc main() { for _, b := range []bind{{\"q1\", \"a\"}, {\"q2\", \"b\"}} { ch.QueueBind(b.q, b.k, \"x\", false, nil) } }";
+        assert_eq!(keys(items), ["q b.handlers", "q1 a", "q2 b"]);
+    }
+
+    #[test]
+    fn a_replaced_map() {
+        let code = format!(
+            "func main() {{ b := &broker{{handlers: {MAP}}}; b.handlers = map[string]handler{{\"c\": f}}; b.subscribe(nil) }}"
+        );
+        assert_eq!(keys(&code), ["q c"]);
     }
 
     #[test]
@@ -312,8 +313,8 @@ func listen(ch *amqp.Channel, q string, table map[string]handler) { for key := r
         let start = std::time::Instant::now();
         assert_eq!(keys(&format!("{first}{chain}{last}")), ["q b.handlers"]);
         // Too many to follow.
-        assert_eq!(keys(&calls(1000)), ["q b.handlers"]);
-        assert_eq!(keys(&calls(5)), ["q a", "q b.#"]);
+        assert_eq!(keys(&calls(2000)), ["q b.handlers"]);
+        assert_eq!(keys(&calls(100)), ["q a", "q b.#"]);
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 }

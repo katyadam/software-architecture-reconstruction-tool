@@ -20,6 +20,8 @@ pub(in crate::extraction) enum Unknown<'a> {
     Caller,
     /// One of the entries of this table.
     Entry(Place<'a>),
+    /// A table that this field of a struct keeps.
+    Field(Place<'a>),
     /// A table that a parameter of the outermost function stands for.
     Table,
     Value,
@@ -151,7 +153,7 @@ impl<'a> Project<'a> {
     }
 
     /// The expression that gives the variable or parameter `name` its value.
-    pub(in crate::extraction) fn value_of_name(
+    pub(super) fn value_of_name(
         &'a self,
         name: Place<'a>,
         callers: &[Place<'a>],

@@ -6,15 +6,13 @@
 
 ## What Changes
 
-- Such a loop gives one binding for each entry of the table. The table is a literal, a variable, a package variable, or `make` with `table["key"] = handler`. It comes through parameters, methods, constructors, struct literals and fields. Slices of keys, and of structs with a key field, count too.
-- The queue, the exchange and the keys of one way to run the loop stay together: two structs with their own maps each bind their own keys.
-- If code deletes entries of the table, no key is known, where a guess made a link before.
+- Such a loop gives one binding for each entry of the table. The table is a literal that comes through parameters, methods, constructors, struct literals, fields, variables and package variables. Slices of keys, and of structs with a key field, count too.
+- Queue, exchange and key of one entry, one call or one struct stay together: two structs with their own maps each bind their own keys.
 - No new matching rule in any tool.
 
 ## Impact
 
 - `cli` and `agentic`: new message links to queues that are bound in such loops.
-- As before, so still without keys: a map that a function returns, `maps.Keys`, a copy of the field in a variable (`all := b.handlers`) that is filled before, a map that another function fills or prunes as its parameter, interfaces and generic types, a field that an embedded struct declares, a struct that two programs make, more than 64 ways to run the loop.
-- An entry that is set later in a field, `b.handlers["a"] = h`, counts for each struct of that type, since it is not known which one gets it.
+- As before: a map that code fills with `m["key"] = handler`, also after `make`, or that it deletes entries of; a condition on the key in the loop; a map that a function returns; `maps.Keys`; a map that another function prunes as its parameter; interfaces and generic types; a field that an embedded struct declares; code that two programs share; more than 1024 steps for one loop, or more than four calls in a row.
 - Java is not part of this change.
 - Jev input can change: messages that link now are no open calls any more.

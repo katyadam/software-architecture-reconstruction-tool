@@ -20,17 +20,8 @@ pub(super) fn is_entry(caller: &Place) -> bool {
     matches!(caller.node.kind(), "keyed_element" | "literal_element")
 }
 
-fn part_of(entry: Place<'_>, is_key: bool) -> Result<Place<'_>, Unknown<'_>> {
-    let part = entry.field(if is_key { "key" } else { "value" });
-    let part = part.or((!is_key).then_some(entry));
-    let value = part.and_then(|part| Some(entry.at(first_operand(part.node)?)));
-    let index = entry.field("index").filter(|_| is_key);
-    index.or(value).ok_or(Unknown::Value)
-}
-
 impl<'a> Project<'a> {
-    /// The key or value of the entry of `table` that is among `callers`. Behind `table` itself
-    /// stand the chosen entry and its own callers.
+    /// The key or value of the entry of `table` that is among `callers`.
     pub(super) fn item(
         &'a self,
         table: Place<'a>,
@@ -38,10 +29,6 @@ impl<'a> Project<'a> {
         callers: &[Place<'a>],
         budget: usize,
     ) -> Value<'a> {
-        let found = callers.iter().position(|caller| caller.node == table.node);
-        if let Some([entry, inside @ ..]) = found.map(|at| &callers[at + 1..]) {
-            return Ok((part_of(*entry, is_key)?, inside.to_vec()));
-        }
         let (literal, inside) = self.literal(table, callers, budget)?;
         let body = literal.field("body").unwrap_or(literal);
         let is_chosen = |caller: &&Place| caller.node.parent() == Some(body.node);
@@ -53,7 +40,10 @@ impl<'a> Project<'a> {
             None if self.chooses(scope, &is_own, &mut vec![]) => return Err(Unknown::Value),
             None => return Err(Unknown::Entry(body)),
         };
-        Ok((part_of(*entry, is_key)?, inside))
+        let part = entry.field(if is_key { "key" } else { "value" });
+        let part = part.or((!is_key).then_some(*entry));
+        let value = part.and_then(|part| first_operand(part.node));
+        Ok((entry.at(value.ok_or(Unknown::Value)?), inside))
     }
 
     /// The list, map or struct literal that `value` stands for.
@@ -69,6 +59,14 @@ impl<'a> Project<'a> {
             },
             "selector_expression" if self.is_import(part("operand")?) => {
                 (self.imported_variable(value)?, Vec::new())
+            }
+            // A caller that is the field itself has the value of the field behind it.
+            "selector_expression" => {
+                let found = callers.iter().position(|caller| caller.node == value.node);
+                match found.map(|at| &callers[at + 1..]) {
+                    Some([value, callers @ ..]) => (*value, callers.to_vec()),
+                    _ => return Err(Unknown::Field(value)),
+                }
             }
             _ => return Err(Unknown::Value),
         };

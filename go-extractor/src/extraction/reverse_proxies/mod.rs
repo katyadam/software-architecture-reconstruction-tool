@@ -24,7 +24,7 @@ const HTTPUTIL: &str = "net/http/httputil";
 /// Most functions that pass a target on to each other.
 const MAX_CALLERS: usize = 4;
 /// Most combinations of callers and table entries that are tried for one target.
-const MAX_WAYS: usize = 1024;
+pub(super) const MAX_WAYS: usize = 1024;
 
 /// Routes of the reverse proxies in `files`. A target read from the environment stays
 /// `${NAME}`. The route lies in the file of the outermost caller that gives the target.
@@ -92,7 +92,7 @@ fn routes_of<'a>(creation: &Creation<'a>, project: &'a Project<'a>) -> Vec<Confi
                     let entries = operands(table.node).into_iter();
                     pending.extend(entries.map(|e| [&callers[..], &[table.at(e)]].concat()))
                 }
-                Err(Unknown::Value) => {}
+                Err(Unknown::Value | Unknown::Field(_)) => {}
             }
         }
     }
@@ -100,7 +100,7 @@ fn routes_of<'a>(creation: &Creation<'a>, project: &'a Project<'a>) -> Vec<Confi
 }
 
 /// The last call among `callers`, else `first`.
-fn outermost<'a>(first: Place<'a>, callers: &[Place<'a>]) -> Place<'a> {
+pub(super) fn outermost<'a>(first: Place<'a>, callers: &[Place<'a>]) -> Place<'a> {
     *callers.iter().rfind(|c| !is_entry(c)).unwrap_or(&first)
 }
 
