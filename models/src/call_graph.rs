@@ -8,6 +8,7 @@ pub enum Language {
     Java,
     Go,
     Python,
+    JavaScript,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
