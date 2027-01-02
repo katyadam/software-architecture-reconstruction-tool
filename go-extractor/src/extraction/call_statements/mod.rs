@@ -148,7 +148,7 @@ impl<'a> Calls<'a> {
                 visit_children(node, pending);
             }
             _ => {
-                if node.kind() == "unary_expression" {
+                if matches!(node.kind(), "unary_expression" | "receive_statement") {
                     forget(self.values.paths_mut(), assigned_names(node, self.code));
                 }
                 self.declare(node);

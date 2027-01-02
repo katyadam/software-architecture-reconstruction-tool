@@ -54,7 +54,10 @@ pub(super) fn with_given_keys(
         let Some(key) = known_part(&edge) else {
             return vec![edge];
         };
-        let given = |way: &[String]| filled(key, |name| way.get(index(name)?).cloned());
+        // What the first read knows as a whole stays.
+        let literal = |at: usize| unquote(&call.arguments.get(at)?.value).map(str::to_string);
+        let given = |way: &[String], at| literal(at).or_else(|| way.get(at).cloned());
+        let given = |way: &[String]| filled(key, |name| given(way, index(name)?));
         let ways = open_arguments(file, call);
         for_each_key(&edge, ways.into_iter().map(given).collect())
     });

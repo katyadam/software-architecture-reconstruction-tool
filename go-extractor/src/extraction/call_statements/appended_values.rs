@@ -98,7 +98,13 @@ fn changed(name: &str) -> String {
 pub(super) fn forget(paths: &mut [Path], names: impl IntoIterator<Item = String>) {
     for name in names {
         let open = paths.iter_mut().filter(|p| has_open_parts(&p.scope));
-        open.for_each(|path| drop(path.scope.insert(name.clone(), changed(&name))));
+        for path in open {
+            path.scope.insert(name.clone(), changed(&name));
+            // `cfg.Prefix` of `cfg`
+            let is_of = |key: &str| key.strip_prefix(&name).is_some_and(|k| k.starts_with('.'));
+            let fields = path.scope.iter_mut().filter(|(key, _)| is_of(key));
+            fields.for_each(|(key, value)| *value = changed(key));
+        }
     }
 }
 

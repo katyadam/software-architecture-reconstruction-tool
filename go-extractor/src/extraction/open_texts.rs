@@ -15,6 +15,8 @@ use super::{
 
 /// Behind the first mark of a part that is not the name of a parameter.
 pub(super) const OPEN: char = '\u{3}';
+/// A quote in the source of a part, which does not end the text.
+const QUOTE: &str = "\u{4}";
 
 /// Is a text in `scope` also one if only a part of it is known? The name `OPEN_PART` in it says so.
 pub(super) fn has_open_parts(scope: &HashMap<String, String>) -> bool {
@@ -30,11 +32,12 @@ pub(super) fn part(node: Node, code: &str, scope: &HashMap<String, String>) -> S
 
 /// `source` as a part without a known value.
 pub(super) fn open(source: &str) -> String {
-    format!("{MARK}{OPEN}{}{MARK}", without_marks(source))
+    let source = without_marks(source).replace('"', QUOTE);
+    format!("{MARK}{OPEN}{source}{MARK}")
 }
 
 pub(super) fn without_marks(text: &str) -> String {
-    text.replace([MARK, OPEN], "")
+    text.replace([MARK, OPEN], "").replace(QUOTE, "\"")
 }
 
 /// `text` with what `given` tells for the names of parameters, and `OPEN_PART` for what is open.

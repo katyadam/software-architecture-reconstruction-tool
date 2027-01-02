@@ -13,5 +13,5 @@
 ## Impact
 
 - `agentic`: new message links for topic exchanges, and no links any more that came from the name of a variable in a key. `cli`: only messages whose whole key is known now.
-- Not solved: a key or prefix from a field of the receiver (`b.prefix + s`), helper functions that return a key, `%[1]s`, `%*d` and verbs such as `%x`, a format with a computed part, `%d` with a constant number, a prefix from a variable of an imported package, a dot import, a change through a pointer (`rewrite(&key)`), functions in package variables, files that `extractor-runtime` has only in memory. A method of a library with the name and number of arguments of the publish method counts as a caller, as for a key that is passed as a whole.
+- Not solved: a key or prefix from a field of the receiver (`b.prefix + s`), helper functions that return a key, `%[1]s`, `%*d` and verbs such as `%x`, a format with a computed part, `%d` with a constant number, a prefix from a variable of an imported package, a change through a pointer (`rewrite(&key)`) before the key is sent directly, functions in package variables, files that `extractor-runtime` has only in memory. Which calls are callers is decided by `go-message-callers`.
 - Jev input can change: messages that link now are no open calls any more.

@@ -242,12 +242,25 @@ fn a_changed_variable_is_unknown_in_go() {
         "key, _ = cut(key)",
         "key = trim(key)",
         "rewrite(&key)",
+        "select { case key = <-updates: }",
     ] {
         let body = format!("key := stock + s; {change}; b.Publish(key, 1)");
         assert_eq!(go_with("_ = n", "key", &body), ["?"], "{change}");
         let passed = go_with(change, "stock + key", "b.Publish(\"low\", 1)");
         assert_eq!(passed, ["stock.{?}"], "{change}");
     }
+}
+
+#[test]
+fn a_known_text_stays_known_in_go() {
+    for change in ["key = trim(key)", "log(&key)"] {
+        let body = format!("key := \"low\"; {change}; b.Publish(key + \".a\", 1)");
+        assert_eq!(go_with("_ = n", "key", &body), ["low.a"], "{change}");
+    }
+    let quoted = "key := stock + labels[\"a\"]; b.Publish(key, 1)";
+    assert_eq!(go_with("_ = n", "key", quoted), ["stock.{?}"]);
+    let given = "e.kind = \"a.\"; load(&e); b.Publish(e.kind + s, 1)";
+    assert_eq!(go_with("_ = n", "key", given), ["?"]);
 }
 
 #[test]
