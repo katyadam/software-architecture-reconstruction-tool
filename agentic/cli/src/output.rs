@@ -1,4 +1,4 @@
-//! Writes the stage files under `match/` and their copies under `final/`.
+//! Writes the stage files under `match/` and their copies under `final/`, and the page.
 
 use std::fs;
 use std::path::Path;
@@ -21,6 +21,12 @@ pub fn write_all(out: &Path, matches: &Matches, metrics: &Metrics) -> Result<()>
     write(&stage, "unmatched.json", &matches.unmatched)?;
     write(&stage, "excluded.json", &matches.excluded)?;
     write(&stage, "metrics.json", metrics)
+}
+
+/// One HTML page to explore the graph in a browser.
+pub fn write_page(out: &Path, html: &str) -> Result<()> {
+    let path = out.join("graph.html");
+    fs::write(&path, html).with_context(|| format!("writing {}", path.display()))
 }
 
 fn write<T: Serialize>(dir: &Path, name: &str, data: &T) -> Result<()> {
