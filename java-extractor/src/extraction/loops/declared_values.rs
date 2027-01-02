@@ -78,12 +78,15 @@ impl<'t> Declared<'t> {
         &self.code[node.byte_range()]
     }
 
+    pub fn node_at(&self, span: &SourceSpan) -> Option<Node<'t>> {
+        let (start, end) = (span.start_byte as usize, span.end_byte as usize);
+        self.root.descendant_for_byte_range(start, end)
+    }
+
     /// The names of the elements in the loops around the call at `span`, with the source texts of
     /// these if they are known.
     pub fn loops_around(&self, span: &SourceSpan) -> Vec<&Loop<'t>> {
-        let (start, end) = (span.start_byte as usize, span.end_byte as usize);
-        let node = self.root.descendant_for_byte_range(start, end);
-        let around = std::iter::successors(node, Node::parent);
+        let around = std::iter::successors(self.node_at(span), Node::parent);
         let around = around.take_while(|n| n.kind() != "class_body");
         let loops = self.loops.get_or_init(|| self.all_loops());
         around.filter_map(|node| loops.get(&node.id())).collect()

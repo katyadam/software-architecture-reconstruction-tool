@@ -247,6 +247,7 @@ pub fn identify(files: &mut [TypedFileRecord]) {
     }
     drop_endpoints(files, &unserved);
     message_edges::rabbitmq::events::resolve(files);
+    message_edges::rabbitmq::spring::beans::resolve(files);
 }
 
 fn identify_in(file: &TypedFileRecord, index: &TypeIndex) -> Vec<Sited<RestCall>> {
