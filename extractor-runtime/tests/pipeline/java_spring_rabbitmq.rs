@@ -56,10 +56,6 @@ fn a_binding_of_beans() {
             "",
             r#"BindingBuilder.bind(new Queue("q")).to(new DirectExchange("x")).with("k")"#,
         ),
-        (
-            "Queue q",
-            r#"new Binding(q.getName(), DestinationType.QUEUE, "x", "k", null)"#,
-        ),
     ] {
         let bean = bean(parameters, binding);
         assert_eq!(bindings(&[&format!("{BEANS} {bean}")]), [BINDING], "{bean}");
@@ -97,10 +93,6 @@ fn no_binding_without_sure_names() {
         // The other way round: exchange to exchange, and a queue as exchange.
         ("", "BindingBuilder.bind(events()).to(events())"),
         ("", "BindingBuilder.bind(orders()).to(orders())"),
-        (
-            "",
-            r#"new Binding("y", DestinationType.EXCHANGE, "x", "k", null)"#,
-        ),
         // The name is a variable of the other method.
         (
             r#"@Bean Queue q() { String n = name(); return new Queue(n); }"#,
@@ -118,6 +110,16 @@ fn no_binding_without_sure_names() {
         let code = format!("{BEANS} {beans} {}", bean("", binding));
         assert!(bindings(&[&code]).is_empty(), "{beans} {binding}");
     }
+    // `q` gets the value that a caller passes.
+    let helper =
+        r#"Binding make(Queue q) { return BindingBuilder.bind(q).to(events()).with("k"); }"#;
+    assert!(bindings(&[&format!("{BEANS} {helper}")]).is_empty());
+    let other = r#"Queue dead = new Queue("q"); return make("o");"#;
+    let code = format!(
+        "@Bean Queue o() {{ {other} }} {}",
+        bean("", "BindingBuilder.bind(o()).to(new FanoutExchange(\"x\"))")
+    );
+    assert!(bindings(&[&code]).is_empty());
     // The constant of another class is not seen by this name.
     let beans = r#"static final String N = "q"; @Bean Queue q() { return new Queue(N); }"#;
     let binding = bean(

@@ -15,6 +15,7 @@ use tree_sitter::Node;
 
 use super::{Class, Finder, Names, Objects, arguments::text_of, index::counts};
 use crate::extraction::{
+    calls::targets::last_part,
     enclosing_lookup::get_hashed_node_value,
     endpoints::{
         annotations::{
@@ -25,6 +26,7 @@ use crate::extraction::{
         spring_data_rest::module::root,
     },
     fields::{HARMLESS, descendants, field_text, modifiers},
+    message_edges::rabbitmq::spring::declarations::made,
     spring_values::method_around,
 };
 
@@ -36,9 +38,11 @@ fn is_client(datatype: &str) -> bool {
     datatype == "RestTemplate" || CLIENTS.contains(&datatype.trim_end_matches(".Builder"))
 }
 
-/// With or without its package.
+/// A queue or exchange of Spring AMQP, with or without its package.
 fn is_amqp(datatype: &str) -> bool {
-    datatype.ends_with("Queue") || datatype.ends_with("Exchange")
+    let name = last_part(datatype);
+    let kinds = "Queue AnonymousQueue Exchange CustomExchange DirectExchange FanoutExchange HeadersExchange TopicExchange";
+    kinds.split(' ').any(|kind| kind == name)
 }
 
 /// Records the beans of a file, and what its parameters and fields ask of theirs.
@@ -59,7 +63,9 @@ pub fn record(nodes: &[Node], code: &str, types: &mut DeclaredTypes) {
             types.client_beans.push(ClientBean {
                 class: class.to_string(),
                 names: names.chain(asked).collect(),
-                method: returns_once(*node).then(|| get_hashed_node_value(*node, code)),
+                method: returned(*node)
+                    .filter(|value| is_client(class) || is_made(*value, *node, code))
+                    .map(|_| get_hashed_node_value(*node, code)),
                 users: BTreeSet::new(),
             });
         } else if is_variable && !written.is_empty() {
@@ -83,15 +89,25 @@ fn qualifier(annotation: &str) -> Option<String> {
     (!is_one_of(NO_QUALIFIERS)).then(|| name.unwrap_or(annotation).to_string())
 }
 
-/// Not counted: what a lambda or class in `method` returns.
-fn returns_once(method: Node) -> bool {
+/// Is `value`, which `method` returns, the queue or exchange that it makes, or the variable with it?
+fn is_made(value: Node, method: Node, code: &str) -> bool {
+    let name = &code[value.byte_range()];
+    let mut variables = descendants(method).into_iter();
+    let variable = variables
+        .find(|n| n.kind() == "variable_declarator" && field_text(*n, "name", code) == name);
+    made(variable.map_or(name, |v| field_text(v, "value", code))).is_some()
+}
+
+/// The value that `method` returns, if there is one `return`. Not counted: what a lambda or class in it
+/// returns.
+fn returned(method: Node) -> Option<Node> {
     let is_body = |n: &Node| matches!(n.kind(), "lambda_expression" | "method_declaration");
     let mut returns = descendants(method);
     returns.retain(|node| {
         let mut around = std::iter::successors(node.parent(), Node::parent);
         node.kind() == "return_statement" && around.find(is_body) == Some(method)
     });
-    returns.len() == 1
+    returns.pop().filter(|_| returns.is_empty())?.named_child(0)
 }
 
 /// The names that the annotation `bean` gives, else that of its `method`.
@@ -151,9 +167,8 @@ impl<'a> Objects<'a> {
         asked: &[String],
     ) -> Option<(&'a TypedFileRecord, &'a ClientBean)> {
         let module = root(&reader.file_path).trim_end_matches('/');
-        let beans = files
-            .iter()
-            .flat_map(|f| f.declared_types.client_beans.iter().map(move |b| (f, b)));
+        let files = files.iter();
+        let beans = files.flat_map(|f| f.declared_types.client_beans.iter().map(move |b| (f, b)));
         let beans = beans.filter(|(file, bean)| {
             let is_of_type = bean.class.ends_with(datatype);
             is_of_type && bean.users.contains(module) && counts(file, reader)

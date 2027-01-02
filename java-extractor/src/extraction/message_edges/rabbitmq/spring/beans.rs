@@ -7,7 +7,7 @@ use models::{
 };
 use statix::strings::unquote;
 
-use super::{OBJECT, declarations::made};
+use super::OBJECT;
 use crate::extraction::{calls::targets::last_part, objects::Objects};
 
 /// An edge and its file.
@@ -41,22 +41,21 @@ fn named(
     Some(named)
 }
 
-/// The name of the queue or exchange, by `field`, that `source` gives in the method of `reader`: one that
-/// it makes there, a method of the file or a parameter. Other variables are unknown.
+/// The name of the queue or exchange, by `field`, that `source` gives in the method of `reader`: that of
+/// a bean method of the file, or of the bean that a parameter gets. Other variables are unknown.
 fn name(
     source: &str,
     field: DestinationField,
     reader: Reader,
     files: &[TypedFileRecord],
 ) -> Option<String> {
-    if let Some((kind, name)) = made(source) {
-        return (kind.is_some() == (field == DestinationField::Exchange)).then_some(name);
-    }
     let (edge, file) = reader;
     let mut methods = file.callables.iter().map(|method| &method.metadata);
-    if let Some(called) = source.strip_suffix("()") {
+    if let Some((called, _)) = source.split_once('(').filter(|_| source.ends_with(')')) {
         let called = format!(" {}(", called.trim_start_matches("this."));
-        let mut methods = methods.filter(|method| method.name.contains(&called));
+        let beans = &file.declared_types.client_beans;
+        let is_bean = |hash| beans.iter().any(|bean| bean.method.as_ref() == Some(hash));
+        let mut methods = methods.filter(|m| m.name.contains(&called) && is_bean(&m.hash));
         let method = methods.next().filter(|_| methods.next().is_none())?;
         return name_from((file, &method.hash), field, reader);
     }
@@ -69,36 +68,29 @@ fn name(
     name_from((file, bean.method.as_deref()?), field, reader)
 }
 
-/// The name of the only object that the method with this hash makes, as the reader has to write it.
+/// The name of the only object that the method with this hash makes, if the code of the reader means
+/// the same by it.
 fn name_from(
     (file, hash): (&TypedFileRecord, &str),
     field: DestinationField,
     (edge, reader): Reader,
 ) -> Option<String> {
-    let made = file
-        .raw_message_edges
-        .iter()
-        .filter(|e| e.function_hash == hash);
-    let mut made = made.filter(|e| {
-        matches!(
-            e.role,
-            MessageRole::QueueDeclaration | MessageRole::ExchangeDeclaration(_)
-        )
-    });
-    let name = made
-        .next()
-        .filter(|_| made.next().is_none())?
-        .field(field)?;
-    if unquote(name).is_some() || name.starts_with(OPEN) {
-        return Some(name.to_string());
-    }
-    // A variable of one method is another one in the other.
-    let bound = [(file, hash), (reader, &edge.function_hash)];
-    let bound = bound.map(|(file, hash)| file.declared_types.bound.get(hash));
+    use MessageRole::{Binding, Consumer, Producer};
+    let edges = file.raw_message_edges.iter();
+    let edges = edges.filter(|e| e.function_hash == hash);
+    let mut made = edges.filter(|e| !matches!(e.role, Binding | Consumer | Producer));
+    let object = made.next().filter(|_| made.next().is_none())?;
+    let name = object.field(field).filter(|name| !name.is_empty())?;
+    // A variable of one method, or the constant of one class, is another one elsewhere.
+    let types = &file.declared_types;
+    let bound = [hash, &edge.function_hash].map(|hash| types.bound.get(hash));
+    let is_other = |word| {
+        let classes = types.constants.values();
+        bound.iter().flatten().any(|names| names.contains(word))
+            || classes.filter(|names| names.contains_key(word)).count() > 1
+    };
     let mut words = name.split(|c: char| !c.is_alphanumeric() && c != '_');
-    let is_bound = words.any(|word| bound.iter().flatten().any(|names| names.contains(word)));
-    // Another file reads `Names.QUEUE`, but not the constants of this one.
-    let is_seen = name.contains('.') && !name.contains(['"', '+']);
-    let is_seen = is_seen || file.file_path == reader.file_path;
-    (is_seen && !is_bound && !name.is_empty()).then(|| name.to_string())
+    let is_value = unquote(name).is_some() || name.starts_with(OPEN);
+    let is_seen = file.file_path == reader.file_path && !words.any(is_other);
+    (is_value || is_seen).then(|| name.to_string())
 }
