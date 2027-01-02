@@ -7,8 +7,7 @@ use models::{
 use tree_sitter::Parser;
 
 use crate::extraction::{
-    calls::extractor::CallStatementsExtractor,
-    extractor::Extractor,
+    calls::extractor::CallStatementsExtractor, extractor::Extractor,
     message_edges::MessageEdgesExtractor,
 };
 
