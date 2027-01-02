@@ -11,6 +11,7 @@ use tree_sitter::Tree;
 use super::{
     identification::{RabbitMqIdentificationStrategy, edge, method_name},
     in_loops::{consumers, for_each_element},
+    spring,
 };
 use crate::extraction::{loops::declared_values::Declared, message_edges::clean_java_value};
 
@@ -28,7 +29,7 @@ pub(in crate::extraction::message_edges) fn identify(
         let edge = match method_name(&call.metadata.function_name).as_str() {
             "exchangeDeclare" => exchange(call, &declared, file_path),
             "queueBind" => binding(&call.metadata, file_path),
-            _ => None,
+            _ => spring::declarations::edge_of(call, &declared, file_path),
         };
         Some(for_each_element(Sited::at(call, edge?), &loops(call)))
     });
@@ -92,7 +93,7 @@ fn binding(call: &CallStatement, file_path: &str) -> Option<MessageEdge> {
     Some(of_exchange(MessageRole::Binding, fields, call, file_path))
 }
 
-fn of_exchange(
+pub(super) fn of_exchange(
     role: MessageRole,
     fields: [Option<&str>; 3],
     call: &CallStatement,

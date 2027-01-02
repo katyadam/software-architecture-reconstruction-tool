@@ -1,4 +1,4 @@
-//! The Spring HTTP clients that `@Bean` methods make, and which of them a parameter or field gets.
+//! The Spring HTTP clients, queues and exchanges that `@Bean` methods make, and which of them a parameter or field gets.
 
 use std::collections::BTreeSet;
 
@@ -13,7 +13,7 @@ use models::{
 use statix::{java::client_bases::CLIENTS, objects::Env};
 use tree_sitter::Node;
 
-use super::{Class, Finder, Names, arguments::text_of, index::counts};
+use super::{Class, Finder, Names, Objects, arguments::text_of, index::counts};
 use crate::extraction::{
     enclosing_lookup::get_hashed_node_value,
     endpoints::{
@@ -36,11 +36,17 @@ fn is_client(datatype: &str) -> bool {
     datatype == "RestTemplate" || CLIENTS.contains(&datatype.trim_end_matches(".Builder"))
 }
 
+/// With or without its package.
+fn is_amqp(datatype: &str) -> bool {
+    datatype.ends_with("Queue") || datatype.ends_with("Exchange")
+}
+
 /// Records the beans of a file, and what its parameters and fields ask of theirs.
 pub fn record(nodes: &[Node], code: &str, types: &mut DeclaredTypes) {
     for node in nodes {
         let class = field_text(*node, "type", code);
-        let Some(modifiers) = is_client(class).then(|| modifiers(*node)).flatten() else {
+        let is_bean = is_client(class) || is_amqp(class);
+        let Some(modifiers) = is_bean.then(|| modifiers(*node)).flatten() else {
             continue;
         };
         let mut written = get_annotations_from_modifiers(modifiers, code);
@@ -126,25 +132,31 @@ impl<'a> Finder<'a, '_> {
         let clients = wanted.filter(|(_, datatype)| is_client(datatype));
         let texts = clients.filter_map(|(name, datatype)| {
             let asked = asked.and_then(|names| names.get(name));
-            let (file, bean) = self.bean((class, datatype), name, asked.map_or(&[], |a| a))?;
+            let (files, asked) = (self.objects.files, asked.map_or(&[][..], |a| a));
+            let (file, bean) = Objects::bean(files, (class.0, datatype), name, asked)?;
             let text = self.returned(file, bean.method.as_deref()?)?;
             Some((name.to_string(), text))
         });
         texts.collect()
     }
+}
 
-    /// The only bean that a variable `name` of `datatype` can get in the module of `class`.
-    fn bean(
-        &self,
-        (class, datatype): (Class<'a>, &str),
+impl<'a> Objects<'a> {
+    /// The only bean that a variable `name` of `datatype` can get in the module of `reader`.
+    /// It can be of a subclass: `TopicExchange` for `Exchange`.
+    pub fn bean(
+        files: &'a [TypedFileRecord],
+        (reader, datatype): (&TypedFileRecord, &str),
         name: &str,
         asked: &[String],
     ) -> Option<(&'a TypedFileRecord, &'a ClientBean)> {
-        let module = root(&class.0.file_path).trim_end_matches('/');
-        let files = self.objects.files.iter();
-        let beans = files.flat_map(|f| f.declared_types.client_beans.iter().map(move |b| (f, b)));
+        let module = root(&reader.file_path).trim_end_matches('/');
+        let beans = files
+            .iter()
+            .flat_map(|f| f.declared_types.client_beans.iter().map(move |b| (f, b)));
         let beans = beans.filter(|(file, bean)| {
-            bean.class == datatype && bean.users.contains(module) && counts(file, class.0)
+            let is_of_type = bean.class.ends_with(datatype);
+            is_of_type && bean.users.contains(module) && counts(file, reader)
         });
         let mut beans: Vec<_> = beans.collect();
         let is_primary = |bean: &ClientBean| bean.names.iter().any(|name| name == "@Primary");
@@ -156,7 +168,9 @@ impl<'a> Finder<'a, '_> {
         }
         beans.pop().filter(|_| beans.is_empty())
     }
+}
 
+impl<'a> Finder<'a, '_> {
     /// The text that the method `hash` returns at its end.
     fn returned(&self, file: &'a TypedFileRecord, hash: &str) -> Option<String> {
         let function = self.evaluate.function(file, hash)?;

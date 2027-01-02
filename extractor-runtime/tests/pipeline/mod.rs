@@ -34,6 +34,7 @@ mod java_rabbitmq_loops;
 mod java_restcalls;
 mod java_routes;
 mod java_service_lookup;
+mod java_spring_rabbitmq;
 mod java_text_values;
 mod java_url_expressions;
 mod java_url_operands;
