@@ -480,3 +480,47 @@ fn source_type_name(source_type: &str) -> String {
     let base = base.split('<').next().unwrap_or(base).trim();
     format!("{}{}", base.rsplit('.').next().unwrap_or(base), suffix)
 }
+
+/// Maps JS call-graph edges to resolved callable-signature pairs.
+///
+/// Each edge's `caller.declaring_type` and `callee.declaring_type` must already hold the
+/// fully-qualified SAPUI5 class name (as stored by `JsCallGraphProvider`). An edge is
+/// included only when both endpoints resolve uniquely; external library callees are silently
+/// dropped.
+pub fn resolve_js_edges(
+    outcome: &CallGraphOutcome,
+    callables: &[Callable],
+) -> (Vec<ResolvedCallEdge>, Vec<String>) {
+    let mut edges = vec![];
+    for edge in &outcome.edges {
+        let caller = resolve_js_callable(
+            &edge.caller.declaring_type,
+            &edge.caller.member_name,
+            callables,
+        );
+        let callee = resolve_js_callable(
+            &edge.callee.declaring_type,
+            &edge.callee.member_name,
+            callables,
+        );
+        if let (Some(source_id), Some(target_id)) = (caller, callee) {
+            edges.push(ResolvedCallEdge { source_id, target_id });
+        }
+    }
+    (edges, vec![])
+}
+
+fn resolve_js_callable(
+    declaring_type: &str,
+    method_name: &str,
+    callables: &[Callable],
+) -> Option<String> {
+    let matches: Vec<_> = callables
+        .iter()
+        .filter(|c| {
+            matches!(&c.namespace, Namespace::Class(name) if name == declaring_type)
+                && c.name == method_name
+        })
+        .collect();
+    (matches.len() == 1).then(|| matches[0].signature.clone())
+}
