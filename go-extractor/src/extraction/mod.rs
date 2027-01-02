@@ -44,10 +44,14 @@ use std::{
 };
 
 use models::{
-    MessageEdge, ParsedCallStatement,
+    CommunicationProtocol, MessageEdge, ParsedCallStatement,
     api::ExtractionError,
     assignments::{Assignment, AssignmentKey, Scope},
-    ir::{language::Language, project::TypedFileRecord, syntax::FileRecord},
+    ir::{
+        language::Language,
+        project::{Sited, TypedFileRecord},
+        syntax::FileRecord,
+    },
 };
 use tree_sitter::{Parser, Tree};
 
@@ -159,29 +163,39 @@ pub fn identify_with_package_context(
             let found = identify::identify_restcall(file, call, package)?;
             // Two values of its body are not two calls.
             let key = (at(call), found.http_method, found.target_uri.clone());
-            seen.insert(key).then_some(found)
+            seen.insert(key).then(|| Sited::at(call, found))
         })
-        .map(Into::into)
         .collect();
     let calls = file.call_statements.iter();
     file.raw_message_edges = distinct_edges(calls.flat_map(|call| {
         let edges = message_edge_strategies::identify_message_edges(file, call);
-        edges.into_iter().map(|edge| (at(call), edge))
-    }))
-    .into_iter()
-    .map(Into::into)
-    .collect();
+        edges.into_iter().map(move |edge| (call, edge))
+    }));
 }
 
 /// A fluent chain `b.AddProducer(..).AddConsumer(..)` yields its inner call
 /// twice: as a call itself and inside the outer call's chain. A call with several values of its
-/// message yields one edge. Each edge comes with the place of its call.
-fn distinct_edges(edges: impl Iterator<Item = (Place, MessageEdge)>) -> Vec<MessageEdge> {
+/// message yields one edge. Each edge comes with its call.
+fn distinct_edges<'c>(
+    edges: impl Iterator<Item = (&'c ParsedCallStatement, MessageEdge)>,
+) -> Vec<Sited<MessageEdge>> {
     let (mut seen, mut of_calls) = (HashSet::new(), HashSet::new());
-    let is_new = |(place, edge): &(Place, MessageEdge)| {
-        seen.insert(edge.clone()) && of_calls.insert((*place, without_arguments(edge)))
+    let is_new = |(call, edge): &(&ParsedCallStatement, MessageEdge)| {
+        seen.insert(edge.clone()) && of_calls.insert((at(call), without_arguments(edge)))
     };
-    edges.filter(is_new).map(|(_, edge)| edge).collect()
+    edges
+        .filter(is_new)
+        .map(|(call, edge)| sited(call, edge))
+        .collect()
+}
+
+/// Only gRPC edges get their place: with it, pass 3 reads the variables in the fields of an edge,
+/// which the project stage has resolved for Go.
+fn sited(call: &ParsedCallStatement, edge: MessageEdge) -> Sited<MessageEdge> {
+    match edge.protocol {
+        CommunicationProtocol::Grpc => Sited::at(call, edge),
+        _ => edge.into(),
+    }
 }
 
 fn without_arguments(edge: &MessageEdge) -> MessageEdge {

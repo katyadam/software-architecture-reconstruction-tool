@@ -2,7 +2,10 @@
 //! clients and `add_<S>Servicer_to_server` registrations.
 
 use models::grpc_stubs::{self, GrpcStubRules, strip_call};
-use models::ir::{language::Language, project::TypedFileRecord};
+use models::ir::{
+    language::Language,
+    project::{Sited, TypedFileRecord},
+};
 use models::{CommunicationProtocol, Import, MessageEdge};
 
 use super::grpc_modules::GrpcModules;
@@ -62,14 +65,14 @@ pub(super) fn generated_names(service: &str) -> [String; 2] {
 }
 
 /// gRPC producers and consumers of one file.
-pub fn identify_message_edges(file: &TypedFileRecord) -> Vec<MessageEdge> {
+pub fn identify_message_edges(file: &TypedFileRecord) -> Vec<Sited<MessageEdge>> {
     named_edges(file, &|_, _| None)
 }
 
 /// Gives the gRPC edges the proto names of their services.
 pub fn resolve(files: &mut [TypedFileRecord]) {
     let known = GrpcModules::new(files);
-    let edges: Vec<Vec<MessageEdge>> = files
+    let edges: Vec<Vec<Sited<MessageEdge>>> = files
         .iter()
         .map(|file| match file.language == Language::Python {
             true => named_edges(file, &|module, service| {
@@ -82,8 +85,7 @@ pub fn resolve(files: &mut [TypedFileRecord]) {
         if file.language == Language::Python {
             file.raw_message_edges
                 .retain(|edge| edge.protocol != CommunicationProtocol::Grpc);
-            file.raw_message_edges
-                .extend(edges.into_iter().map(Into::into));
+            file.raw_message_edges.extend(edges);
         }
     }
 }
@@ -91,17 +93,13 @@ pub fn resolve(files: &mut [TypedFileRecord]) {
 fn named_edges(
     file: &TypedFileRecord,
     full_name: &dyn Fn(Option<&str>, &str) -> Option<String>,
-) -> Vec<MessageEdge> {
+) -> Vec<Sited<MessageEdge>> {
     let rules = PythonGrpcRules {
         generated: file.imports.iter().any(imports_generated),
         full_name,
     };
-    let calls: Vec<_> = file
-        .call_statements
-        .iter()
-        .map(|c| c.metadata.clone())
-        .collect();
-    grpc_stubs::edges(&rules, &calls, &file.assignments, &file.file_path)
+    let calls = &file.call_statements;
+    grpc_stubs::edges(&rules, calls, &file.assignments, &file.file_path)
 }
 
 fn imports_generated(import: &Import) -> bool {

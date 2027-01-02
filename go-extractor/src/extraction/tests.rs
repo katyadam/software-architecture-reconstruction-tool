@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{extract_syntactic, identify, should_extract_file};
+use super::{extract_syntactic, identify, resolve_project_message_edges, should_extract_file};
 
 #[test]
 fn extracts_train_ticket_routes_and_exchange_calls() {
@@ -1307,5 +1307,94 @@ fn plus_in_a_comment_is_not_a_concatenation() {
     assert_eq!(
         record.call_statements[0].metadata.arguments[0].value,
         "limit * 2"
+    );
+}
+
+/// The source from the place of a call on.
+fn from_offset<'a>(code: &'a str, function: &str, offset: Option<u32>) -> &'a str {
+    let start = code.find(function).expect("function in source");
+    &code[start + offset.expect("place of the call") as usize..]
+}
+
+#[test]
+fn rest_and_grpc_calls_keep_their_place() {
+    let code = r#"package main
+
+import (
+    "net/http"
+    pb "shop/pb"
+)
+
+func refresh(client pb.StockClient) {
+    http.Get("http://cart/a")
+    http.Get("http://cart/b")
+    client.Reserve(ctx, item)
+}
+"#;
+    let main = "package main\nfunc main() { refresh(pb.NewStockClient(conn)) }\n";
+    let parsed = |(code, path)| {
+        extract_syntactic(code, path)
+            .expect("Go source parses")
+            .into()
+    };
+    let mut files: Vec<models::ir::project::TypedFileRecord> =
+        [(code, "cart/stock.go"), (main, "cart/main.go")]
+            .map(parsed)
+            .into();
+    files.iter_mut().for_each(identify);
+    resolve_project_message_edges(&mut files);
+
+    let calls = files[0].raw_restcalls.iter();
+    let calls: Vec<_> = calls
+        .map(|call| from_offset(code, "func refresh", call.offset))
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].starts_with(r#"http.Get("http://cart/a")"#));
+    assert!(calls[1].starts_with(r#"http.Get("http://cart/b")"#));
+
+    let [edge] = &files[0].raw_message_edges[..] else {
+        panic!("{:?}", files[0].raw_message_edges);
+    };
+    assert_eq!(edge.destination, "Stock/Reserve");
+    assert!(from_offset(code, "func refresh", edge.offset).starts_with("client.Reserve("));
+    // Not `cart/main.go`, which only calls `refresh`.
+    assert_eq!(edge.file_path, "cart/stock.go");
+}
+
+#[test]
+fn caller_in_another_package_sends_the_message() {
+    let code = "package bus\nimport amqp \"github.com/rabbitmq/amqp091-go\"\n\
+                func Send(ch *amqp.Channel, key string) { ch.Publish(\"shop\", key, false, false, m) }\n";
+    let near = "package bus\nfunc Paid() { Send(ch, \"paid\") }\n";
+    let far = "package main\nimport \"x/bus\"\nfunc main() { bus.Send(ch, \"sent\") }\n";
+    let parsed = |(code, path)| {
+        extract_syntactic(code, path)
+            .expect("Go source parses")
+            .into()
+    };
+    let sources = [
+        (code, "x/bus/send.go"),
+        (near, "x/bus/paid.go"),
+        (far, "x/cart/main.go"),
+    ];
+    let mut files: Vec<models::ir::project::TypedFileRecord> = sources.map(parsed).into();
+    files.iter_mut().for_each(identify);
+    resolve_project_message_edges(&mut files);
+    let edges = files[0].raw_message_edges.iter();
+    let mut sent: Vec<_> = edges
+        .map(|e| {
+            (
+                e.routing_key.as_deref().unwrap_or_default(),
+                e.file_path.as_str(),
+            )
+        })
+        .collect();
+    sent.sort();
+    assert_eq!(
+        sent,
+        [
+            ("\"paid\"", "x/bus/send.go"),
+            ("\"sent\"", "x/cart/main.go")
+        ]
     );
 }

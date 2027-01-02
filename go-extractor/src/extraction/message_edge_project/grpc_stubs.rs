@@ -6,7 +6,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use models::grpc_stubs::strip_call;
-use models::ir::{language::Language, language_rules::ProjectFiles, project::TypedFileRecord};
+use models::ir::{
+    language::Language,
+    language_rules::ProjectFiles,
+    project::{Sited, TypedFileRecord},
+};
 use models::{
     CallStatement, CommunicationProtocol, MessageEdge, MessageRole, ParsedCallStatement, Scope,
 };
@@ -37,7 +41,7 @@ const GATEWAY_HANDLERS: &[(&str, usize)] = &[
 /// The calls of generated names in a project.
 pub(super) struct GeneratedCalls {
     /// File, the edges guessed for the call, the right one.
-    edges: Vec<(usize, Vec<MessageEdge>, MessageEdge)>,
+    edges: Vec<(usize, Vec<MessageEdge>, Sited<MessageEdge>)>,
     /// By file, the calls that run in another service.
     pub(super) remote: HashMap<usize, HashSet<usize>>,
 }
@@ -65,7 +69,7 @@ impl GeneratedCalls {
                 });
                 for edge in stubs.passed(call, file, known, &syntax) {
                     if seen.insert((file_at, at(call), edge.destination.clone())) {
-                        edges.push((file_at, vec![], edge));
+                        edges.push((file_at, vec![], Sited::at(call, edge)));
                     }
                 }
                 let Some((role, destination)) = stubs.edge(call, file, known) else {
@@ -82,7 +86,7 @@ impl GeneratedCalls {
                 let edge = grpc_message_edges::edge(role, destination, &call.metadata, path);
                 let guessed = identify_message_edges(file, call).into_iter();
                 let guessed = guessed.filter(|e| e.protocol == CommunicationProtocol::Grpc);
-                edges.push((file_at, guessed.collect(), edge));
+                edges.push((file_at, guessed.collect(), Sited::at(call, edge)));
             }
         }
         Self { edges, remote }
@@ -93,8 +97,8 @@ impl GeneratedCalls {
         for (file_at, guessed, edge) in &self.edges {
             let edges = &mut files[*file_at].raw_message_edges;
             edges.retain(|e| !guessed.contains(&e.item));
-            if !edges.iter().any(|e| e.item == *edge) {
-                edges.push(edge.clone().into());
+            if !edges.iter().any(|e| e.item == edge.item) {
+                edges.push(edge.clone());
             }
         }
     }
