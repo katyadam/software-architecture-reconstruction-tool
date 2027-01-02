@@ -23,6 +23,7 @@
 - RabbitMQ: exchanges and bindings of the Java client, also from lists; Go publishes with deferred confirm, and publish wrappers whose name another service uses too (#410)
 - RabbitMQ in Java: exchanges, bindings and consumers in `for` and `forEach` loops over a list of the file, also `Arrays.asList(ARRAY)`; exchange types from a constant (#410)
 - RabbitMQ in Spring: exchanges, queues and bindings that beans declare (`new TopicExchange(..)`, `ExchangeBuilder`, `QueueBuilder`, `BindingBuilder`), with the beans that a method calls or gets as parameters (#410)
+- `agentic`: each run also writes `graph.html`, one self-contained page to explore the service graph, the calls and evidence behind each dependency, and the calls without a match
 - `agentic`: RabbitMQ messages reach the consumers of queues bound to the exchange, by the routing rules of direct, fanout and topic exchanges; Go: exchange types, queue variables (`q.Name`), `ConsumeWithContext` (#127, #310)
 - Python: RabbitMQ bindings and exchange types, queue variables, server-named queues, `aio_pika`, names from `BaseSettings` parameters and from calls on a class (`Orders.publish(..)`) (#139)
 - Links to the login service when only a library asks it for keys, user data or a token: Spring Security and Spring OAuth settings, `mp.jwt.verify.publickey.location`, `PyJWKClient`; common variables of a compose file (`<<: *keys`) have values; `{application}` in the `search-locations` of a config server (#407)

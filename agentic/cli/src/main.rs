@@ -6,6 +6,7 @@ mod guest_code_tests;
 mod jev;
 mod legacy;
 mod output;
+mod page;
 #[cfg(test)]
 mod shared_code_tests;
 
@@ -32,7 +33,7 @@ struct Cli {
     /// Constants JSON (`{"constants": [{"name", "value"}]}`).
     #[arg(short = 'f', long)]
     constants_file: Option<PathBuf>,
-    /// Output directory; `match/` and `final/` go below it.
+    /// Output directory; `match/`, `final/` and `graph.html` go below it.
     #[arg(short = 'o', long)]
     output_dir: PathBuf,
     /// Let Jev decide the calls static rules leave open; needs `TYPESAFE_API_KEY`.
@@ -89,6 +90,10 @@ async fn main() -> Result<()> {
     let (matches, mut metrics) = plan.finish(r.links, r.unmatched, r.excluded);
     metrics.jev = client.is_some().then_some(r.metrics);
     output::write_all(&args.output_dir, &matches, &metrics)?;
+    // Last, so that it cannot cost a run its JSON files.
+    let services = &config.service_descriptions;
+    let page = page::html(&matches, &extracted.project, services, &args.project_dir)?;
+    output::write_page(&args.output_dir, &page)?;
     println!("{}", serde_json::to_string(&metrics)?);
     Ok(())
 }
